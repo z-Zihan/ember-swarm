@@ -1,0 +1,264 @@
+import { CONFIG } from './game/config';
+import { loadRecords, submitRun, type Records } from './game/save';
+import { GAME_TRANSITIONS, StateMachine, type GameState } from './game/StateMachine';
+import { World } from './game/World';
+import { PALETTE } from './render/color';
+import { Renderer } from './render/Renderer';
+import { SoundFx } from './systems/Audio';
+import { Input } from './systems/Input';
+import { rollUpgrades } from './systems/Upgrades';
+import { GameOverScreen } from './ui/GameOverScreen';
+import { HUD } from './ui/HUD';
+import { LevelUpScreen } from './ui/LevelUpScreen';
+import { PauseMenu } from './ui/PauseMenu';
+import { TitleScreen } from './ui/TitleScreen';
+import { drawText } from './ui/widgets';
+
+/** 标题画面背景的缓慢漂移速度（像素/秒），让网格和余烬有视差流动感 */
+const MENU_DRIFT = { x: 18, y: -10 };
+
+/**
+ * 游戏入口：组装渲染/输入/音频/UI，用状态机驱动 menu → playing ⇄ levelup/paused → gameover 的循环。
+ * 一局的全部运行时状态都在 World 中，开新局直接重建。
+ */
+class Game {
+  private readonly renderer: Renderer;
+  private readonly input: Input;
+  private readonly audio = new SoundFx();
+  private readonly fsm = new StateMachine<GameState>('menu', GAME_TRANSITIONS);
+
+  private readonly title = new TitleScreen();
+  private readonly hud = new HUD();
+  private readonly pause = new PauseMenu();
+  private readonly levelUp = new LevelUpScreen();
+  private readonly gameOver = new GameOverScreen();
+
+  private world: World | null = null;
+  private records: Records = loadRecords();
+  private menuCamX = 0;
+  private menuCamY = 0;
+
+  private lastTime = 0;
+  private showDebug = false;
+  /** FPS 统计（每 0.5 秒刷新一次显示值） */
+  private fps = 0;
+  private fpsFrames = 0;
+  private fpsTimer = 0;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new Renderer(canvas);
+    this.input = new Input(canvas);
+    this.input.onFirstGesture(() => this.audio.unlock());
+    canvas.focus();
+
+    // 窗口失焦时自动暂停，避免切出去回来已经被围死
+    window.addEventListener('blur', () => {
+      if (this.fsm.state === 'playing') this.openPause();
+    });
+  }
+
+  start(): void {
+    requestAnimationFrame((now) => {
+      this.lastTime = now;
+      this.frame(now);
+    });
+  }
+
+  private readonly frame = (now: number): void => {
+    // 限制单帧时长，防止切后台回来后时间"爆炸"
+    const dt = Math.min((now - this.lastTime) / 1000, CONFIG.maxFrameTime);
+    this.lastTime = now;
+    this.fsm.tick(dt);
+    this.updateFps(dt);
+
+    this.handleGlobalKeys();
+    this.update(dt);
+    this.draw(dt);
+
+    this.input.endFrame();
+    requestAnimationFrame(this.frame);
+  };
+
+  // ───────────────────────── 逻辑 ─────────────────────────
+
+  private handleGlobalKeys(): void {
+    const { input } = this;
+    if (input.pressedAny('KeyM')) this.audio.toggleMute();
+    if (input.pressedAny('F3')) this.showDebug = !this.showDebug;
+  }
+
+  private update(dt: number): void {
+    const { width: w, height: h } = this.renderer;
+    const { input } = this;
+
+    switch (this.fsm.state) {
+      case 'menu': {
+        this.menuCamX += MENU_DRIFT.x * dt;
+        this.menuCamY += MENU_DRIFT.y * dt;
+        if (this.title.update(dt, input, w, h) === 'start') this.startRun();
+        break;
+      }
+
+      case 'playing': {
+        const world = this.world;
+        if (!world) break;
+        if (input.pressedAny('Escape') && !world.player.dead) {
+          this.openPause();
+          break;
+        }
+        this.simulate(world, dt);
+        if (world.isOver) this.endRun(world);
+        else if (world.player.pendingLevelUps > 0 && !world.player.dead) this.openLevelUp(world);
+        break;
+      }
+
+      case 'levelup': {
+        const world = this.world;
+        if (!world) break;
+        // 升级期间模拟冻结，只让相机震动和横幅继续衰减
+        world.camera.update(dt);
+        const picked = this.levelUp.update(dt, input, w, h);
+        if (!picked) break;
+        picked.apply(world);
+        world.player.pendingLevelUps--;
+        this.audio.play('select');
+        // 一次拾取连升多级时，继续抽下一轮
+        if (world.player.pendingLevelUps > 0) this.levelUp.open(rollUpgrades(world));
+        else this.fsm.go('playing');
+        break;
+      }
+
+      case 'paused': {
+        const action = this.pause.update(dt, input, w, h);
+        if (action === 'resume') {
+          this.audio.play('select');
+          this.fsm.go('playing');
+        } else if (action === 'quit') {
+          this.audio.play('select');
+          this.toMenu();
+        }
+        break;
+      }
+
+      case 'gameover': {
+        const action = this.gameOver.update(dt, input, w, h);
+        if (action === 'retry') this.startRun();
+        else if (action === 'menu') this.toMenu();
+        break;
+      }
+    }
+  }
+
+  /** 按固定上限拆分子步推进模拟，保证高速物体的碰撞稳定 */
+  private simulate(world: World, dt: number): void {
+    world.viewW = this.renderer.width;
+    world.viewH = this.renderer.height;
+    const steps = Math.max(1, Math.ceil(dt / CONFIG.maxSubstep));
+    const sub = dt / steps;
+    const move = this.input.moveAxis();
+    for (let i = 0; i < steps; i++) {
+      world.update(sub, move);
+      // 升级或死亡演出结束时立即停下，剩余子步不再推进
+      if (world.isOver || (world.player.pendingLevelUps > 0 && !world.player.dead)) break;
+    }
+  }
+
+  private startRun(): void {
+    const world = new World(this.audio);
+    world.camera.snap(world.player.x, world.player.y);
+    world.viewW = this.renderer.width;
+    world.viewH = this.renderer.height;
+    this.world = world;
+    this.hud.reset();
+    this.audio.play('select');
+    this.fsm.go('playing');
+  }
+
+  private endRun(world: World): void {
+    const submit = submitRun(world.time, world.kills);
+    this.records = submit.records;
+    this.gameOver.open({ time: world.time, kills: world.kills, level: world.player.level, submit });
+    this.fsm.go('gameover');
+  }
+
+  private openPause(): void {
+    this.pause.open();
+    this.fsm.go('paused');
+  }
+
+  private openLevelUp(world: World): void {
+    this.levelUp.open(rollUpgrades(world));
+    this.audio.play('levelup');
+    this.fsm.go('levelup');
+  }
+
+  private toMenu(): void {
+    // 标题背景从当前镜头位置继续漂移，避免网格跳变
+    if (this.world) {
+      this.menuCamX = this.world.camera.x;
+      this.menuCamY = this.world.camera.y;
+    }
+    this.world = null;
+    this.fsm.go('menu');
+  }
+
+  // ───────────────────────── 绘制 ─────────────────────────
+
+  private draw(dt: number): void {
+    const { renderer, world } = this;
+    const { ctx, width: w, height: h } = renderer;
+    const state = this.fsm.state;
+
+    if (state === 'menu' || !world) {
+      renderer.beginFrame(dt, this.menuCamX, this.menuCamY);
+      renderer.drawAtmosphere();
+      this.title.draw(ctx, w, h, this.records);
+    } else {
+      renderer.beginFrame(dt, world.camera.x, world.camera.y);
+      renderer.drawWorld(world);
+      renderer.drawAtmosphere();
+      // 暂停/升级时 HUD 的血条动画也随之冻结
+      this.hud.draw(ctx, world, w, h, state === 'playing' ? dt : 0);
+
+      if (state === 'levelup') this.levelUp.draw(ctx, w, h, world.player.level);
+      else if (state === 'paused') this.pause.draw(ctx, world, w, h);
+      else if (state === 'gameover') this.gameOver.draw(ctx, w, h);
+    }
+
+    if (this.audio.muted) {
+      drawText(ctx, '静音', w - 18, h - 18, { size: 12, align: 'right', color: PALETTE.textDim });
+    }
+    if (this.showDebug) this.drawDebug(ctx);
+  }
+
+  private updateFps(dt: number): void {
+    this.fpsFrames++;
+    this.fpsTimer += dt;
+    if (this.fpsTimer >= 0.5) {
+      this.fps = Math.round(this.fpsFrames / this.fpsTimer);
+      this.fpsFrames = 0;
+      this.fpsTimer = 0;
+    }
+  }
+
+  private drawDebug(ctx: CanvasRenderingContext2D): void {
+    const lines = [`FPS ${this.fps}`, `状态 ${this.fsm.state}`];
+    const world = this.world;
+    if (world) {
+      lines.push(
+        `敌人 ${world.enemies.length}`,
+        `弹体 ${world.projectiles.length}`,
+        `宝石 ${world.gems.length}`,
+        `粒子 ${world.particles.count}`,
+      );
+    }
+    const y0 = this.renderer.height - 20 - (lines.length - 1) * 16;
+    lines.forEach((line, i) => {
+      drawText(ctx, line, 18, y0 + i * 16, { size: 12, align: 'left', color: '#7dff9a' });
+    });
+  }
+}
+
+const canvas = document.getElementById('game');
+if (!(canvas instanceof HTMLCanvasElement)) throw new Error('找不到 #game 画布');
+new Game(canvas).start();

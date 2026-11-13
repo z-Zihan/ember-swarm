@@ -1,0 +1,61 @@
+import type { World } from '../game/World';
+
+export type WeaponId = 'missile' | 'orbit' | 'nova';
+export type WeaponLayer = 'under' | 'over';
+
+export const MAX_WEAPON_LEVEL = 5;
+
+/** 数值表：每个字段一个按等级排列的数组（下标 0 = Lv1） */
+export type StatTable<K extends string> = Readonly<Record<K, readonly number[]>>;
+
+export interface StatLabel {
+  label: string;
+  unit?: string;
+  decimals?: number;
+}
+
+/**
+ * 根据数值表自动生成"升到某级"的描述，如：伤害 10→12 · 飞弹数 1→2。
+ * 描述与数值始终同源，调参后无需手动改文案。
+ */
+export function describeLevelUp<K extends string>(
+  table: StatTable<K>,
+  labels: Readonly<Record<K, StatLabel>>,
+  toLevel: number,
+): string {
+  const parts: string[] = [];
+  for (const key of Object.keys(labels) as K[]) {
+    const arr = table[key];
+    const from = arr[toLevel - 2];
+    const to = arr[toLevel - 1];
+    if (from === undefined || to === undefined || from === to) continue;
+    const { label, unit = '', decimals = 0 } = labels[key];
+    parts.push(`${label} ${from.toFixed(decimals)}${unit}→${to.toFixed(decimals)}${unit}`);
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * 武器基类。
+ * 武器只负责"何时攻击、打到谁"，伤害结算统一走 systems/Combat。
+ * 视觉上自带 draw，新增武器时可以完全自包含。
+ */
+export abstract class Weapon {
+  abstract readonly id: WeaponId;
+  /** 绘制层：under 在敌人下方，over 在敌人上方 */
+  readonly layer: WeaponLayer = 'over';
+  level = 1;
+
+  get isMaxed(): boolean {
+    return this.level >= MAX_WEAPON_LEVEL;
+  }
+
+  levelUp(): void {
+    if (!this.isMaxed) this.level++;
+  }
+
+  abstract update(dt: number, world: World): void;
+
+  /** 在世界坐标系中绘制武器自身的视觉（投射物由渲染器统一绘制） */
+  draw(_ctx: CanvasRenderingContext2D, _world: World): void {}
+}
