@@ -1,16 +1,16 @@
-import { clamp, easeOutBack } from '../game/math';
-import { PALETTE, rgba } from '../render/color';
+import { clamp, easeOutCubic } from '../game/math';
+import { PALETTE, rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
 import type { UpgradeOption } from '../systems/Upgrades';
 import { drawUpgradeIcon } from './icons';
-import { contains, dimScreen, drawText, wrapText, type Rect } from './widgets';
+import { contains, dimScreen, drawKey, drawKeyRow, drawRule, drawTag, drawText, wrapText, type Rect } from './widgets';
 
-const CARD_W = 220;
-const CARD_H = 280;
-const CARD_GAP = 24;
+const CARD_W = 228;
+const CARD_H = 300;
+const CARD_GAP = 20;
 /** 打开后短暂屏蔽输入，避免战斗中连按的按键误选卡片 */
 const INPUT_DELAY = 0.35;
-/** 卡片依次弹出的间隔 */
+/** 卡片依次入场的间隔 */
 const STAGGER = 0.07;
 
 const PICK_KEYS: readonly (readonly string[])[] = [
@@ -18,6 +18,28 @@ const PICK_KEYS: readonly (readonly string[])[] = [
   ['Digit2', 'Numpad2'],
   ['Digit3', 'Numpad3'],
 ];
+
+/** 标题行右侧的操作提示 */
+const KEY_HINTS: readonly (readonly [readonly string[], string])[] = [
+  [['1', '2', '3'], '直接选择'],
+  [['←', '→'], '切换'],
+  [['Enter'], '确认'],
+];
+
+/** 卡片品质：决定角标文字与描边颜色 */
+interface Quality {
+  label: string;
+  color: string;
+}
+
+/** 由升级项推导品质（纯展示用）：新武器 > 武器强化 > 属性 > 恢复 */
+function qualityOf(opt: UpgradeOption): Quality {
+  if (opt.key === 'heal') return { label: '恢复', color: PALETTE.heal };
+  if (opt.key.startsWith('weapon:')) {
+    return opt.tag === '新武器' ? { label: '新武器', color: TOKENS.signal } : { label: '武器强化', color: TOKENS.bone };
+  }
+  return { label: '属性', color: TOKENS.steel };
+}
 
 /** 升级选卡界面：1/2/3、←→ + Enter 或鼠标点击选择 */
 export class LevelUpScreen {
@@ -65,63 +87,126 @@ export class LevelUpScreen {
   draw(ctx: CanvasRenderingContext2D, w: number, h: number, level: number): void {
     this.layout(w, h);
     const t = this.time;
-    dimScreen(ctx, w, h, clamp(t / 0.25, 0, 1) * 0.6);
+    const fade = clamp(t / 0.25, 0, 1);
+    dimScreen(ctx, w, h, fade * 0.66);
 
-    const top = this.rects[0]?.y ?? h / 2;
-    drawText(ctx, '升 级 ！', w / 2, top - 70, {
-      size: 40,
-      weight: 'bold',
-      color: PALETTE.emberHot,
-      glow: PALETTE.ember,
-      glowBlur: 22 + Math.sin(t * 4) * 6,
+    // 标题区（参考 .m-eyebrow + .m-h）：角标行 → 大字 → 细线 + 琥珀短条
+    const first = this.rects[0];
+    const last = this.rects[this.rects.length - 1];
+    const left = first?.x ?? w / 2 - 200;
+    const right = last ? last.x + last.w : w / 2 + 200;
+    const top = first?.y ?? h / 2;
+    const tw = drawTag(ctx, `LV ${level}`, left, top - 92, { size: 12, mono: true, alpha: fade });
+    drawText(ctx, '幸存者等级提升', left + tw + 12, top - 92, {
+      size: 12,
+      weight: 600,
+      spacing: 0.26,
+      align: 'left',
+      color: TOKENS.boneDim,
+      alpha: fade,
     });
-    drawText(ctx, `等级 ${level} · 选择一项强化`, w / 2, top - 32, { size: 14, color: PALETTE.textDim });
+    drawText(ctx, '选择强化', left - 2, top - 50, {
+      size: 38,
+      weight: 900,
+      spacing: 0.16,
+      align: 'left',
+      color: TOKENS.bone,
+      alpha: fade,
+      shadow: true,
+    });
+    drawRule(ctx, left, top - 22, right - left, rgba(TOKENS.bone, 0.2), fade);
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = TOKENS.signal;
+    ctx.fillRect(left, top - 23, 72, 3);
+    ctx.restore();
 
     this.options.forEach((opt, i) => {
       const r = this.rects[i];
       if (r) this.drawCard(ctx, opt, r, i);
     });
+
+    drawKeyRow(ctx, KEY_HINTS, right, top - 50, { size: 11, weight: 600, spacing: 0.2, align: 'right', color: TOKENS.steel, alpha: fade });
   }
 
   private drawCard(ctx: CanvasRenderingContext2D, opt: UpgradeOption, r: Rect, i: number): void {
     const local = this.time - i * STAGGER;
     if (local <= 0) return;
-    const scale = easeOutBack(clamp(local / 0.35, 0, 1));
+    const k = easeOutCubic(clamp(local / 0.35, 0, 1));
     const alpha = clamp(local / 0.2, 0, 1);
     const active = i === this.selected && this.time >= INPUT_DELAY;
-    const cx = r.x + r.w / 2;
-    const cy = r.y + r.h / 2;
+    const q = qualityOf(opt);
+    // 自下而上滑入；选中项再抬起一点
+    const x = Math.round(r.x);
+    const y = Math.round(r.y + (1 - k) * 24 - (active ? 6 : 0));
+    const cw = Math.round(r.w);
+    const ch = Math.round(r.h);
 
     ctx.save();
-    ctx.translate(cx, cy + (active ? -6 : 0));
-    ctx.scale(scale, scale);
     ctx.globalAlpha = alpha;
-
-    // 卡面
-    ctx.fillStyle = active ? rgba(opt.color, 0.14) : rgba(PALETTE.panel, 0.94);
-    ctx.strokeStyle = active ? opt.color : rgba(opt.color, 0.45);
-    ctx.lineWidth = active ? 2.5 : 1.5;
+    // 底板 + 细线框（选中时换成品质色）
+    ctx.fillStyle = active ? rgba(TOKENS.ink2, 0.96) : rgba(TOKENS.ink, 0.9);
+    ctx.fillRect(x, y, cw, ch);
+    ctx.strokeStyle = active ? q.color : rgba(TOKENS.bone, 0.2);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
+    // 顶部品质色条
+    ctx.fillStyle = q.color;
+    ctx.fillRect(x, y, cw, 3);
+    // 选中时四角加取景框
     if (active) {
-      ctx.shadowColor = opt.color;
-      ctx.shadowBlur = 18 + Math.sin(this.time * 5) * 5;
+      const L = 10;
+      const o = -5;
+      ctx.fillStyle = q.color;
+      for (const [cx, cy, sx, sy] of [
+        [x + o, y + o, 1, 1],
+        [x + cw - o, y + o, -1, 1],
+        [x + o, y + ch - o, 1, -1],
+        [x + cw - o, y + ch - o, -1, -1],
+      ] as const) {
+        ctx.fillRect(sx > 0 ? cx : cx - L, sy > 0 ? cy : cy - 1.5, L, 1.5);
+        ctx.fillRect(sx > 0 ? cx : cx - 1.5, sy > 0 ? cy : cy - L, 1.5, L);
+      }
     }
-    ctx.beginPath();
-    ctx.roundRect(-r.w / 2, -r.h / 2, r.w, r.h, 12);
-    ctx.fill();
-    ctx.stroke();
-    ctx.shadowBlur = 0;
-
-    const top = -r.h / 2;
-    drawText(ctx, String(i + 1), -r.w / 2 + 16, top + 18, { size: 13, weight: 'bold', color: PALETTE.textDim, alpha });
-    drawText(ctx, opt.tag, r.w / 2 - 14, top + 18, { size: 12, align: 'right', color: opt.color, alpha });
-    drawUpgradeIcon(ctx, opt.icon, 0, top + 82, 28, opt.color);
-    drawText(ctx, opt.title, 0, top + 142, { size: 20, weight: 'bold', color: PALETTE.text, alpha });
-
-    const lines = wrapText(ctx, opt.description, r.w - 32, 13);
-    lines.forEach((line, li) => {
-      drawText(ctx, line, 0, top + 176 + li * 20, { size: 13, color: PALETTE.textDim, alpha });
-    });
     ctx.restore();
+
+    // 角标：左上品质，右上快捷键
+    drawTag(ctx, q.label, x + 14, y + 24, { size: 11, bg: q.color, alpha });
+    drawKey(ctx, String(i + 1), x + cw - 14, y + 24, { align: 'right', alpha, size: 11 });
+
+    // 图标：菱形细线框内的几何图标
+    const iy = y + 96;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x + cw / 2, iy);
+    ctx.rotate(Math.PI / 4);
+    ctx.strokeStyle = rgba(opt.color, active ? 0.7 : 0.35);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(-30, -30, 60, 60);
+    ctx.restore();
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    drawUpgradeIcon(ctx, opt.icon, x + cw / 2, iy, 22, opt.color);
+    ctx.restore();
+
+    // 标题 + 等级变化
+    drawText(ctx, opt.title, x + 18, y + 166, {
+      size: 20,
+      weight: 700,
+      spacing: 0.12,
+      align: 'left',
+      color: TOKENS.bone,
+      alpha,
+    });
+    if (opt.tag.startsWith('Lv')) {
+      drawText(ctx, opt.tag.toUpperCase(), x + cw - 18, y + 167, { size: 11, mono: true, align: 'right', color: q.color, alpha });
+    }
+    drawRule(ctx, x + 18, y + 186, cw - 36, rgba(TOKENS.bone, 0.2), alpha);
+
+    const lines = wrapText(ctx, opt.description, cw - 36, 13);
+    lines.forEach((line, li) => {
+      drawText(ctx, line, x + 18, y + 206 + li * 21, { size: 13, align: 'left', color: TOKENS.boneDim, alpha });
+    });
   }
 
   /** 卡片横向居中排列，窄屏时等比缩窄 */
@@ -130,7 +215,7 @@ export class LevelUpScreen {
     const cw = Math.min(CARD_W, (w - 40 - CARD_GAP * (n - 1)) / Math.max(1, n));
     const total = cw * n + CARD_GAP * (n - 1);
     const x0 = (w - total) / 2;
-    const y = Math.max(130, (h - CARD_H) / 2 + 30);
+    const y = Math.max(140, (h - CARD_H) / 2 + 30);
     this.rects = this.options.map((_, i) => ({ x: x0 + i * (cw + CARD_GAP), y, w: cw, h: CARD_H }));
   }
 }

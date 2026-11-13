@@ -20,7 +20,7 @@ export const MISSILE_LABELS: Readonly<Record<MissileStat, StatLabel>> = {
   cooldown: { label: '冷却', unit: 's', decimals: 2 },
 };
 
-export const MISSILE_COLOR = '#ff9a3d';
+export const MISSILE_COLOR = '#e8e4da';
 
 const SPEED = 440;
 const LIFE = 1.5;

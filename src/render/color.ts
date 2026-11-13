@@ -15,22 +15,53 @@ export function rgba(hex: string, alpha: number): string {
   return out;
 }
 
-/** 全局调色板：暗色背景 + 余烬暖色 + 玩家冷色对比 */
-export const PALETTE = {
-  bg: '#0b0910',
-  bgDeep: '#050409',
-  player: '#7cf6ff',
-  playerCore: '#e8feff',
-  ember: '#ff7a2f',
-  emberHot: '#ffd27a',
-  hp: '#ff4d5e',
-  xp: '#5ad1ff',
-  gold: '#ffcc4d',
-  boss: '#ff2d55',
-  text: '#f4ece4',
-  textDim: '#a79c95',
-  panel: '#120e16',
-  panelBorder: '#ff8c50',
+/**
+ * 设计 tokens：「避难所标识牌 × 电影标题卡」。
+ * 深墨底 + 高对比米白文字 + 琥珀信号色强调，其余颜色都从这几种派生。
+ */
+export const TOKENS = {
+  /** 墨黑：底色 */
+  ink: '#0b0d0f',
+  ink2: '#14181b',
+  /** 骨白：主文字 */
+  bone: '#e8e4da',
+  /** 骨白 64% 叠在墨底上的实色（rgba() 需要 hex，故预先混合） */
+  boneDim: '#9a978f',
+  /** 琥珀信号色：唯一的强调色 */
+  signal: '#ffb347',
+  signalHot: '#ffc977',
+  /** 铁锈：余烬、次级暖色 */
+  rust: '#d2622a',
+  /** 钢灰：标签、说明文字 */
+  steel: '#8d9aa3',
+  /** 警报红：伤害、Boss、危急 */
+  alarm: '#ff5a40',
 } as const;
 
+/** 全局调色板：保留原有语义键名，色值全部映射到 TOKENS 体系 */
+export const PALETTE = {
+  bg: '#0e1013',
+  bgDeep: TOKENS.ink,
+  /** 玩家：骨白，与暖色虫群形成冷暖对比 */
+  player: TOKENS.bone,
+  playerCore: '#fbf8f1',
+  ember: TOKENS.rust,
+  emberHot: TOKENS.signal,
+  hp: TOKENS.alarm,
+  /** 经验：琥珀信号色（进度条语言与参考一致） */
+  xp: TOKENS.signal,
+  gold: TOKENS.signalHot,
+  boss: TOKENS.alarm,
+  /** 回复：低饱和鼠尾草绿，只在治疗飘字/卡片上出现 */
+  heal: '#b4cf9a',
+  text: TOKENS.bone,
+  textDim: TOKENS.boneDim,
+  steel: TOKENS.steel,
+  panel: TOKENS.ink,
+  panelBorder: TOKENS.bone,
+} as const;
+
+/** 标签/正文字体 */
 export const UI_FONT = '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif';
+/** 数字字体：等宽，用于计时、计数、数值 */
+export const MONO_FONT = '"SF Mono", "JetBrains Mono", Menlo, Consolas, "PingFang SC", "Microsoft YaHei", ui-monospace, monospace';

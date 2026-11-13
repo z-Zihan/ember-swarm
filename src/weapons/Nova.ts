@@ -19,7 +19,7 @@ export const NOVA_LABELS: Readonly<Record<NovaStat, StatLabel>> = {
   cooldown: { label: '冷却', unit: 's', decimals: 1 },
 };
 
-export const NOVA_COLOR = '#ff5a3d';
+export const NOVA_COLOR = '#ffb347';
 
 /** 冲击波扩散速度（像素/秒） */
 const EXPAND_SPEED = 540;
@@ -96,7 +96,7 @@ export class Nova extends Weapon {
       ctx.arc(w.x, w.y, w.r, 0, TAU);
       ctx.fill();
       // 外环
-      ctx.strokeStyle = rgba('#ffd27a', 0.9 * alpha);
+      ctx.strokeStyle = rgba('#ffc977', 0.9 * alpha);
       ctx.lineWidth = 4 * (1 - progress) + 1.5;
       ctx.stroke();
     }

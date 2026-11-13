@@ -2,7 +2,7 @@ import { CONFIG } from './game/config';
 import { loadRecords, submitRun, type Records } from './game/save';
 import { GAME_TRANSITIONS, StateMachine, type GameState } from './game/StateMachine';
 import { World } from './game/World';
-import { PALETTE } from './render/color';
+import { TOKENS } from './render/color';
 import { Renderer } from './render/Renderer';
 import { SoundFx } from './systems/Audio';
 import { Input } from './systems/Input';
@@ -12,7 +12,7 @@ import { HUD } from './ui/HUD';
 import { LevelUpScreen } from './ui/LevelUpScreen';
 import { PauseMenu } from './ui/PauseMenu';
 import { TitleScreen } from './ui/TitleScreen';
-import { drawText } from './ui/widgets';
+import { drawTag, drawText } from './ui/widgets';
 
 /** 标题画面背景的缓慢漂移速度（像素/秒），让网格和余烬有视差流动感 */
 const MENU_DRIFT = { x: 18, y: -10 };
@@ -218,7 +218,7 @@ class Game {
       renderer.drawWorld(world);
       renderer.drawAtmosphere();
       // 暂停/升级时 HUD 的血条动画也随之冻结
-      this.hud.draw(ctx, world, w, h, state === 'playing' ? dt : 0);
+      this.hud.draw(ctx, world, w, h, state === 'playing' ? dt : 0, state !== 'playing');
 
       if (state === 'levelup') this.levelUp.draw(ctx, w, h, world.player.level);
       else if (state === 'paused') this.pause.draw(ctx, world, w, h);
@@ -226,7 +226,7 @@ class Game {
     }
 
     if (this.audio.muted) {
-      drawText(ctx, '静音', w - 18, h - 18, { size: 12, align: 'right', color: PALETTE.textDim });
+      drawTag(ctx, '静音', w - 18, h - 20, { size: 11, bg: TOKENS.steel, align: 'right' });
     }
     if (this.showDebug) this.drawDebug(ctx);
   }
@@ -254,7 +254,7 @@ class Game {
     }
     const y0 = this.renderer.height - 20 - (lines.length - 1) * 16;
     lines.forEach((line, i) => {
-      drawText(ctx, line, 18, y0 + i * 16, { size: 12, align: 'left', color: '#7dff9a' });
+      drawText(ctx, line, 18, y0 + i * 16, { size: 11, mono: true, align: 'left', color: TOKENS.steel });
     });
   }
 }

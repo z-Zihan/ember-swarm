@@ -26,12 +26,12 @@ interface StatDef {
 }
 
 export const STAT_DEFS: Readonly<Record<StatId, StatDef>> = {
-  vitality: { name: '熔心', color: '#ff4d5e', description: '最大生命 +20，并立即回复 20' },
-  swiftness: { name: '疾风', color: '#7dffb0', description: '移动速度 +8%' },
-  magnet: { name: '引力', color: '#5ad1ff', description: '拾取范围 +35%' },
-  might: { name: '烈焰', color: '#ff9a3d', description: '所有武器伤害 +12%' },
-  haste: { name: '迅捷', color: '#ffd23d', description: '所有武器冷却 -7%' },
-  regen: { name: '再燃', color: '#ff7fbf', description: '每秒回复 0.5 生命' },
+  vitality: { name: '熔心', color: '#ff5a40', description: '最大生命 +20，并立即回复 20' },
+  swiftness: { name: '疾风', color: '#e8e4da', description: '移动速度 +8%' },
+  magnet: { name: '引力', color: '#8d9aa3', description: '拾取范围 +35%' },
+  might: { name: '烈焰', color: '#d2622a', description: '所有武器伤害 +12%' },
+  haste: { name: '迅捷', color: '#ffb347', description: '所有武器冷却 -7%' },
+  regen: { name: '再燃', color: '#b4cf9a', description: '每秒回复 0.5 生命' },
 };
 
 /** 抽卡权重：优先给已有武器升级，其次新武器，属性兜底 */
@@ -107,11 +107,11 @@ function healOption(): UpgradeOption {
     title: '余烬甘露',
     tag: '恢复',
     description: `回复 ${HEAL_RATIO * 100}% 最大生命`,
-    color: PALETTE.hp,
+    color: PALETTE.heal,
     icon: 'heal',
     apply: (w) => {
       const healed = w.player.heal(w.player.maxHp * HEAL_RATIO);
-      w.texts.add(w.player.x, w.player.y - 24, `+${Math.round(healed)}`, '#7dff9a', 16);
+      w.texts.add(w.player.x, w.player.y - 24, `+${Math.round(healed)}`, PALETTE.heal, 16);
     },
   };
 }

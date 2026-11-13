@@ -1,8 +1,11 @@
 import type { Vec2 } from '../game/math';
 import type { Input } from '../systems/Input';
-import { PALETTE, rgba, UI_FONT } from '../render/color';
+import { MONO_FONT, PALETTE, rgba, TOKENS, UI_FONT } from '../render/color';
 
-/** UI 通用组件与绘制工具（全部在屏幕空间、CSS 像素下工作） */
+/**
+ * UI 通用组件与绘制工具（全部在屏幕空间、CSS 像素下工作）。
+ * 视觉语言：深墨底板 + 1px 骨白细线 + 琥珀强调条 + 拉开字距的小标签。
+ */
 
 export interface Rect {
   x: number;
@@ -20,31 +23,63 @@ export interface TextStyle {
   color?: string;
   align?: CanvasTextAlign;
   baseline?: CanvasTextBaseline;
-  weight?: 'normal' | 'bold';
+  weight?: 'normal' | 'bold' | number;
+  /** 等宽数字字体 */
+  mono?: boolean;
+  /** 字距（em），标签类文字通常 0.2~0.35 */
+  spacing?: number;
+  /** 投影：深底上的细字用柔和黑影提高可读性 */
+  shadow?: boolean;
   /** 辉光颜色；UI 文字数量少，可以直接用 shadowBlur */
   glow?: string;
   glowBlur?: number;
   alpha?: number;
 }
 
+/** 设置字体与字距；返回字距像素值，供对齐补偿 */
+function applyFont(ctx: CanvasRenderingContext2D, s: TextStyle): number {
+  ctx.font = `${s.weight ?? 'normal'} ${s.size}px ${s.mono ? MONO_FONT : UI_FONT}`;
+  const px = (s.spacing ?? 0) * s.size;
+  ctx.letterSpacing = `${px}px`;
+  return px;
+}
+
 export function drawText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, s: TextStyle): void {
   ctx.save();
-  ctx.font = `${s.weight ?? 'normal'} ${s.size}px ${UI_FONT}`;
-  ctx.textAlign = s.align ?? 'center';
+  const sp = applyFont(ctx, s);
+  const align = s.align ?? 'center';
+  ctx.textAlign = align;
   ctx.textBaseline = s.baseline ?? 'middle';
   ctx.fillStyle = s.color ?? PALETTE.text;
   ctx.globalAlpha = s.alpha ?? 1;
   if (s.glow) {
     ctx.shadowColor = s.glow;
     ctx.shadowBlur = s.glowBlur ?? 16;
+  } else if (s.shadow) {
+    ctx.shadowColor = 'rgba(0,0,0,0.7)';
+    ctx.shadowBlur = 4;
+    ctx.shadowOffsetY = 1;
   }
-  ctx.fillText(text, x, y);
+  // 字距会在末字后多留一段空白，居中/右对齐时补回去（同参考里的 margin-right: -.24em）
+  const dx = align === 'center' ? sp / 2 : align === 'right' || align === 'end' ? sp : 0;
+  ctx.fillText(text, x + dx, y);
   ctx.restore();
+}
+
+/** 测量文字宽度（不含末尾字距） */
+export function measureText(ctx: CanvasRenderingContext2D, text: string, s: TextStyle): number {
+  ctx.save();
+  const sp = applyFont(ctx, s);
+  const w = ctx.measureText(text).width - (text ? sp : 0);
+  ctx.restore();
+  return w;
 }
 
 /** 按宽度自动换行（逐字切分，兼容中文） */
 export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, size: number): string[] {
+  ctx.save();
   ctx.font = `normal ${size}px ${UI_FONT}`;
+  ctx.letterSpacing = '0px';
   const lines: string[] = [];
   let line = '';
   for (const ch of text) {
@@ -57,39 +92,138 @@ export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: 
     }
   }
   if (line) lines.push(line);
+  ctx.restore();
   return lines;
 }
 
-/** 半透明面板 */
-export function drawPanel(ctx: CanvasRenderingContext2D, r: Rect, borderColor: string = PALETTE.panelBorder, alpha = 1): void {
+/**
+ * 细线描边面板（参考 .m-card）：深墨底板 + 1px 骨白细线；
+ * accent 不为空时在顶部画 3px 强调条。
+ */
+export function drawPanel(
+  ctx: CanvasRenderingContext2D,
+  r: Rect,
+  accent: string | null = TOKENS.signal,
+  alpha = 1,
+  fill = 0.9,
+): void {
   ctx.save();
   ctx.globalAlpha = alpha;
-  ctx.fillStyle = rgba(PALETTE.panel, 0.92);
-  ctx.strokeStyle = rgba(borderColor, 0.5);
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.roundRect(r.x, r.y, r.w, r.h, 10);
-  ctx.fill();
-  ctx.stroke();
+  ctx.fillStyle = rgba(PALETTE.panel, fill);
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.strokeStyle = rgba(TOKENS.bone, 0.2);
+  ctx.lineWidth = 1;
+  ctx.strokeRect(Math.round(r.x) + 0.5, Math.round(r.y) + 0.5, Math.round(r.w) - 1, Math.round(r.h) - 1);
+  if (accent) {
+    ctx.fillStyle = accent;
+    ctx.fillRect(r.x, r.y, r.w, 3);
+  }
   ctx.restore();
 }
 
-/** 全屏暗色遮罩 */
+/** 1px 水平细线 */
+export function drawRule(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, color = rgba(TOKENS.bone, 0.2), alpha = 1): void {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), 1);
+  ctx.restore();
+}
+
+/**
+ * 实底角标（参考 .m-tag）：琥珀底 + 墨黑粗字。返回占用宽度。
+ * align 为 'left' 时 x 是左边缘，'right' 时是右边缘。
+ */
+export function drawTag(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  opts: { size?: number; bg?: string; color?: string; align?: 'left' | 'right'; alpha?: number; mono?: boolean } = {},
+): number {
+  const size = opts.size ?? 12;
+  const style: TextStyle = { size, weight: 800, spacing: 0.06, mono: opts.mono, align: 'left', color: opts.color ?? TOKENS.ink };
+  const tw = measureText(ctx, text, style);
+  const padX = Math.round(size * 0.5);
+  const w = tw + padX * 2;
+  const h = Math.round(size * 1.55);
+  const left = opts.align === 'right' ? x - w : x;
+  ctx.save();
+  ctx.globalAlpha = opts.alpha ?? 1;
+  ctx.fillStyle = opts.bg ?? TOKENS.signal;
+  ctx.fillRect(Math.round(left), Math.round(y - h / 2), Math.round(w), h);
+  ctx.restore();
+  drawText(ctx, text, left + padX, y + 0.5, { ...style, alpha: opts.alpha });
+  return w;
+}
+
+/** 键帽（参考 kbd）：1px 细线框 + 等宽小字。返回占用宽度 */
+export function drawKey(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  opts: { align?: 'left' | 'right'; alpha?: number; color?: string; size?: number } = {},
+): number {
+  const size = opts.size ?? 10;
+  const style: TextStyle = { size, mono: true, weight: 500, align: 'left', color: opts.color ?? TOKENS.bone };
+  const tw = measureText(ctx, text, style);
+  const w = Math.max(18, tw + 9);
+  const h = size + 8;
+  const left = opts.align === 'right' ? x - w : x;
+  ctx.save();
+  ctx.globalAlpha = opts.alpha ?? 1;
+  ctx.fillStyle = rgba(TOKENS.ink, 0.45);
+  ctx.fillRect(Math.round(left), Math.round(y - h / 2), Math.round(w), h);
+  ctx.strokeStyle = rgba(opts.color ?? TOKENS.bone, 0.45);
+  ctx.lineWidth = 1;
+  ctx.strokeRect(Math.round(left) + 0.5, Math.round(y - h / 2) + 0.5, Math.round(w) - 1, h - 1);
+  ctx.restore();
+  drawText(ctx, text, left + (w - tw) / 2, y + 0.5, { ...style, alpha: opts.alpha });
+  return w;
+}
+
+/**
+ * 右对齐的键位提示行：若干组 [键帽..., 说明]，从 right 向左排（参考 .m-legend）。
+ * label 为说明文字样式（需右对齐）。
+ */
+export function drawKeyRow(
+  ctx: CanvasRenderingContext2D,
+  groups: readonly (readonly [readonly string[], string])[],
+  right: number,
+  y: number,
+  label: TextStyle,
+): void {
+  const alpha = label.alpha ?? 1;
+  let x = right;
+  for (let gi = groups.length - 1; gi >= 0; gi--) {
+    const group = groups[gi];
+    if (!group) continue;
+    const [keys, desc] = group;
+    drawText(ctx, desc, x, y, label);
+    x -= measureText(ctx, desc, label) + 6;
+    for (let ki = keys.length - 1; ki >= 0; ki--) x -= drawKey(ctx, keys[ki] ?? '', x, y, { align: 'right', alpha }) + 3;
+    x -= 18;
+  }
+}
+
+/** 全屏墨色遮罩（参考 .m-veil） */
 export function dimScreen(ctx: CanvasRenderingContext2D, w: number, h: number, alpha: number): void {
-  ctx.fillStyle = `rgba(5,4,9,${alpha})`;
+  ctx.fillStyle = `rgba(6,8,10,${alpha})`;
   ctx.fillRect(0, 0, w, h);
 }
 
 export interface MenuItem<A extends string> {
   label: string;
   action: A;
-  /** 右侧快捷键提示 */
+  /** 右侧快捷键提示（以键帽形式绘制） */
   hint?: string;
 }
 
 /**
  * 竖排菜单：支持鼠标悬停/点击 与 键盘 ↑↓/WS + Enter/Space。
  * 键盘导航为后续接入手柄预留了同样的交互模型。
+ * 样式参考 .btn：选中项琥珀实底 + 墨黑字，其余为半透明底板 + 细线框。
  */
 export class MenuList<A extends string> {
   selected = 0;
@@ -121,37 +255,46 @@ export class MenuList<A extends string> {
     return null;
   }
 
-  draw(ctx: CanvasRenderingContext2D, time: number, alpha = 1): void {
+  draw(ctx: CanvasRenderingContext2D, _time: number, alpha = 1): void {
     this.items.forEach((item, i) => {
       const r = this.rects[i];
       if (!r) return;
       const active = i === this.selected;
+      const x = Math.round(r.x);
+      const y = Math.round(r.y);
+      const w = Math.round(r.w);
+      const h = Math.round(r.h);
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = active ? rgba(PALETTE.ember, 0.22) : rgba(PALETTE.panel, 0.75);
-      ctx.strokeStyle = active ? PALETTE.ember : rgba(PALETTE.text, 0.18);
-      ctx.lineWidth = active ? 2 : 1;
-      if (active) {
-        ctx.shadowColor = PALETTE.ember;
-        ctx.shadowBlur = 14 + Math.sin(time * 5) * 4;
+      ctx.fillStyle = active ? TOKENS.signal : rgba(TOKENS.ink, 0.55);
+      ctx.fillRect(x, y, w, h);
+      if (!active) {
+        ctx.strokeStyle = rgba(TOKENS.bone, 0.42);
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
       }
-      ctx.beginPath();
-      ctx.roundRect(r.x, r.y, r.w, r.h, 8);
-      ctx.fill();
-      ctx.stroke();
       ctx.restore();
-      drawText(ctx, item.label, r.x + r.w / 2, r.y + r.h / 2, {
-        size: 18,
-        weight: active ? 'bold' : 'normal',
-        color: active ? PALETTE.emberHot : PALETTE.text,
+      // 选中项左侧的指示刻线
+      if (active) {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = TOKENS.ink;
+        ctx.fillRect(x + 12, y + h / 2 - 1, 8, 2);
+        ctx.restore();
+      }
+      drawText(ctx, item.label, x + 30, y + h / 2 + 1, {
+        size: 15,
+        weight: 600,
+        spacing: 0.22,
+        align: 'left',
+        color: active ? TOKENS.ink : TOKENS.bone,
         alpha,
       });
       if (item.hint) {
-        drawText(ctx, item.hint, r.x + r.w - 14, r.y + r.h / 2, {
-          size: 12,
+        drawKey(ctx, item.hint, x + w - 12, y + h / 2, {
           align: 'right',
-          color: PALETTE.textDim,
           alpha,
+          color: active ? TOKENS.ink : TOKENS.bone,
         });
       }
     });

@@ -16,11 +16,15 @@ import type { Weapon, WeaponId } from '../weapons/Weapon';
 import { CONFIG } from './config';
 import { distSq, removeWhere, TAU, type Vec2 } from './math';
 
-/** 屏幕中央的大字提示（波次、Boss 等） */
+/** 无线电呼叫字幕（波次、Boss 等），HUD 以打字机效果逐字显示 */
 export interface Banner {
-  text: string;
-  sub: string;
+  /** 呼叫方标签，如「避难所呼叫」 */
+  who: string;
+  /** 字幕正文 */
+  line: string;
   color: string;
+  /** 可选的屏幕警报横幅文字（Boss 等重大事件） */
+  warn?: string;
   time: number;
   duration: number;
 }
@@ -115,8 +119,8 @@ export class World {
     this.chests.push(new Chest(x, y));
   }
 
-  announce(text: string, sub: string, color: string, duration: number): void {
-    this.banner = { text, sub, color, time: 0, duration };
+  announce(who: string, line: string, color: string, duration: number, warn?: string): void {
+    this.banner = { who, line, color, warn, time: 0, duration };
   }
 
   // ───────────────────────── 查询 ─────────────────────────
@@ -332,7 +336,7 @@ export class World {
       this.camera.shake(0.2);
       this.particles.burst(c.x, c.y, PALETTE.gold, 36, 380, { life: 0.7, size: 2.5 });
       this.particles.ring(c.x, c.y, PALETTE.gold, 120, 0.5, 4);
-      this.texts.add(player.x, player.y - 26, `+${Math.round(healed)} HP`, '#7dff9a', 18);
+      this.texts.add(player.x, player.y - 26, `+${Math.round(healed)} HP`, PALETTE.heal, 18);
     }
   }
 }

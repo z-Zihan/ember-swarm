@@ -1,8 +1,8 @@
 import { clamp, formatTime } from '../game/math';
 import type { RunSubmitResult } from '../game/save';
-import { PALETTE } from '../render/color';
+import { PALETTE, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
-import { dimScreen, drawPanel, drawText, MenuList } from './widgets';
+import { dimScreen, drawPanel, drawRule, drawTag, drawText, MenuList } from './widgets';
 
 export type GameOverAction = 'retry' | 'menu';
 
@@ -14,7 +14,22 @@ export interface RunSummary {
   submit: RunSubmitResult;
 }
 
-/** 结算界面：本局数据 + 破纪录提示 + 再来一局 / 返回标题 */
+const CARD_W = 430;
+const PAD = 26;
+const ROW_H = 36;
+const MENU_H = 46;
+const MENU_GAP = 10;
+const CARD_H = PAD + 112 + 50 + ROW_H * 3 + 40 + MENU_H * 2 + MENU_GAP + PAD;
+
+/** 按存活时间给出的评级（纯展示） */
+function ratingOf(time: number): string {
+  if (time >= 300) return '破晓者';
+  if (time >= 180) return '老兵';
+  if (time >= 60) return '坚守者';
+  return '初燃';
+}
+
+/** 结算界面：避难所简报卡——评级 + 本局数据 + 破纪录角标 + 再来一局 / 返回标题 */
 export class GameOverScreen {
   private readonly menu = new MenuList<GameOverAction>([
     { label: '再来一局', action: 'retry', hint: 'Enter' },
@@ -31,7 +46,8 @@ export class GameOverScreen {
 
   update(dt: number, input: Input, w: number, h: number): GameOverAction | null {
     this.time += dt;
-    this.menu.layout(w / 2, h / 2 + 90, 220, 46, 12);
+    const { ix, iw, menuY } = this.layout(w, h);
+    this.menu.layout(ix + iw / 2, menuY, iw, MENU_H, MENU_GAP);
     // 淡入期间不响应，避免死亡瞬间的按键直接触发重开
     if (this.time < 0.6) {
       input.consumeClick();
@@ -44,42 +60,72 @@ export class GameOverScreen {
     const s = this.summary;
     if (!s) return;
     const fade = clamp(this.time / 0.6, 0, 1);
-    dimScreen(ctx, w, h, 0.7 * fade);
+    dimScreen(ctx, w, h, 0.66 * fade);
 
-    drawText(ctx, '余烬熄灭', w / 2, h / 2 - 160, {
-      size: 44,
-      weight: 'bold',
-      color: PALETTE.boss,
-      glow: PALETTE.boss,
-      glowBlur: 24,
+    const { cx, cy, cw, ix, iw, menuY } = this.layout(w, h);
+    drawPanel(ctx, { x: cx, y: cy, w: cw, h: CARD_H }, PALETTE.boss, fade);
+
+    let y = cy + PAD + 8;
+    drawText(ctx, '避难所简报 · 幸存者信号丢失', ix, y, {
+      size: 12,
+      weight: 600,
+      spacing: 0.28,
+      align: 'left',
+      color: TOKENS.steel,
       alpha: fade,
     });
+    y += 46;
+    drawText(ctx, '余烬熄灭', ix - 2, y, { size: 50, weight: 900, spacing: 0.08, align: 'left', color: PALETTE.boss, alpha: fade });
+    y += 58;
 
-    const pw = Math.min(400, w - 40);
-    const px = (w - pw) / 2;
-    const py = h / 2 - 110;
-    drawPanel(ctx, { x: px, y: py, w: pw, h: 170 }, PALETTE.panelBorder, fade);
+    // 评级（参考 .m-rating）
+    drawText(ctx, '生存评级', ix, y, { size: 13, weight: 500, spacing: 0.18, align: 'left', color: TOKENS.steel, alpha: fade });
+    drawText(ctx, ratingOf(s.time), ix + iw, y - 2, {
+      size: 34,
+      weight: 900,
+      spacing: 0.08,
+      align: 'right',
+      color: TOKENS.signal,
+      alpha: fade,
+    });
+    y += 34;
 
+    // 数据表：细线分隔，标签拉字距、数值等宽
     const rows: [string, string, boolean][] = [
       ['存活时间', formatTime(s.time), s.submit.newBestTime],
-      ['击杀数', String(s.kills), s.submit.newBestKills],
-      ['等级', String(s.level), false],
+      ['击杀数', s.kills.toLocaleString('en-US'), s.submit.newBestKills],
+      ['等级', `LV ${s.level}`, false],
     ];
+    drawRule(ctx, ix, y, iw, undefined, fade);
     rows.forEach(([label, value, best], i) => {
-      const y = py + 34 + i * 34;
-      drawText(ctx, label, px + 30, y, { size: 15, align: 'left', color: PALETTE.textDim, alpha: fade });
-      drawText(ctx, value, px + pw - 30, y, { size: 18, weight: 'bold', align: 'right', alpha: fade });
-      if (best) {
-        drawText(ctx, '新纪录', px + pw - 100, y, { size: 12, align: 'right', color: PALETTE.gold, glow: PALETTE.gold, alpha: fade });
-      }
+      // 数据行依次亮起
+      const a = fade * clamp((this.time - 0.4 - i * 0.12) / 0.25, 0, 1);
+      const ry = y + i * ROW_H + ROW_H / 2;
+      drawText(ctx, label, ix, ry, { size: 13, weight: 500, spacing: 0.18, align: 'left', color: TOKENS.steel, alpha: a });
+      drawText(ctx, value, ix + iw, ry, { size: 17, mono: true, align: 'right', color: TOKENS.bone, alpha: a });
+      if (best) drawTag(ctx, '新纪录', ix + iw - 96, ry, { size: 11, align: 'right', alpha: a });
+      drawRule(ctx, ix, y + (i + 1) * ROW_H, iw, undefined, fade);
     });
+    y += ROW_H * 3 + 18;
+
     const rec = s.submit.records;
-    drawText(ctx, `最佳 ${formatTime(rec.bestTime)} · ${rec.bestKills} 击杀 · 共 ${rec.runs} 局`, w / 2, py + 145, {
-      size: 12,
-      color: PALETTE.textDim,
+    drawText(ctx, `历史最佳 ${formatTime(rec.bestTime)} · ${rec.bestKills} 击杀 · 共 ${rec.runs} 局`, ix, y, {
+      size: 11,
+      mono: true,
+      spacing: 0.04,
+      align: 'left',
+      color: TOKENS.steel,
       alpha: fade,
     });
 
+    this.menu.layout(ix + iw / 2, menuY, iw, MENU_H, MENU_GAP);
     this.menu.draw(ctx, this.time, fade);
+  }
+
+  private layout(w: number, h: number): { cx: number; cy: number; cw: number; ix: number; iw: number; menuY: number } {
+    const cw = Math.min(CARD_W, w - 32);
+    const cx = Math.round((w - cw) / 2);
+    const cy = Math.round(Math.max(16, (h - CARD_H) / 2));
+    return { cx, cy, cw, ix: cx + PAD, iw: cw - PAD * 2, menuY: cy + CARD_H - PAD - (MENU_H * 2 + MENU_GAP) };
   }
 }

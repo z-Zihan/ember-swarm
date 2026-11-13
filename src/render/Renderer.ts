@@ -6,7 +6,7 @@ import type { Projectile } from '../entities/Projectile';
 import { TAU } from '../game/math';
 import type { World } from '../game/World';
 import { Background } from './Background';
-import { PALETTE, rgba } from './color';
+import { PALETTE, rgba, TOKENS } from './color';
 import { drawGlow } from './glow';
 import { polygonPath, starPath } from './shapes';
 
@@ -119,7 +119,7 @@ export class Renderer {
     ctx.globalAlpha = blink ? 0.35 : 1;
 
     // 本体
-    ctx.fillStyle = p.flash > 0 ? '#ffffff' : '#0d2328';
+    ctx.fillStyle = p.flash > 0 ? '#ffffff' : TOKENS.ink2;
     ctx.strokeStyle = PALETTE.player;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
@@ -224,7 +224,7 @@ export class Renderer {
     ctx.moveTo(p.x, p.y);
     ctx.lineTo(p.x - p.vx * tail, p.y - p.vy * tail);
     ctx.stroke();
-    ctx.fillStyle = '#fff4e0';
+    ctx.fillStyle = '#fbf8f1';
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.radius * 0.6, 0, TAU);
     ctx.fill();
@@ -255,7 +255,7 @@ export class Renderer {
     ctx.globalCompositeOperation = 'lighter';
     drawGlow(ctx, PALETTE.gold, c.x, y, c.radius * 3.5, pulse);
     ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = '#3a2408';
+    ctx.fillStyle = '#2a1f12';
     ctx.strokeStyle = PALETTE.gold;
     ctx.lineWidth = 2;
     ctx.beginPath();

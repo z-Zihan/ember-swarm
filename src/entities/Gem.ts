@@ -1,8 +1,8 @@
 import { CONFIG } from '../game/config';
 import { randRange, TAU } from '../game/math';
 
-/** 宝石档位颜色：蓝（小）/ 绿（中）/ 红（大） */
-export const GEM_COLORS = ['#5ad1ff', '#6dff8a', '#ff4d7a'] as const;
+/** 宝石档位颜色：冷灰（小）/ 琥珀（中）/ 白炽（大），越值钱越"热" */
+export const GEM_COLORS = ['#9fb3bd', '#ffb347', '#fff1c9'] as const;
 export type GemTier = 0 | 1 | 2;
 
 /** 经验宝石 */

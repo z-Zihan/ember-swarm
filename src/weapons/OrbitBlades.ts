@@ -22,7 +22,7 @@ export const ORBIT_LABELS: Readonly<Record<OrbitStat, StatLabel>> = {
   spin: { label: '转速', decimals: 1 },
 };
 
-export const ORBIT_COLOR = '#7cf6ff';
+export const ORBIT_COLOR = '#b9cdd4';
 
 /** 同一把刃对同一敌人的命中间隔 */
 const HIT_INTERVAL = 0.35;
@@ -103,7 +103,7 @@ export class OrbitBlades extends Weapon {
       ctx.save();
       ctx.translate(b.x, b.y);
       ctx.rotate(a + Math.PI / 2);
-      ctx.fillStyle = '#e8feff';
+      ctx.fillStyle = '#f4f6f5';
       ctx.beginPath();
       ctx.moveTo(BLADE_RADIUS * 1.3, 0);
       ctx.lineTo(0, -BLADE_RADIUS * 0.35);

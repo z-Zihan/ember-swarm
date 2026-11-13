@@ -1,17 +1,27 @@
 import type { World } from '../game/World';
+import { formatTime } from '../game/math';
 import { STAT_IDS } from '../entities/Player';
-import { PALETTE } from '../render/color';
+import { rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
 import { STAT_DEFS } from '../systems/Upgrades';
 import { WEAPON_DEFS } from '../weapons/registry';
-import { dimScreen, drawPanel, drawText, MenuList } from './widgets';
+import { dimScreen, drawPanel, drawRule, drawText, MenuList, type TextStyle } from './widgets';
 
 export type PauseAction = 'resume' | 'quit';
 
-/** 暂停菜单：继续 / 返回标题，并展示当前构筑 */
+const CARD_W = 430;
+const PAD = 26;
+const ROW_H = 30;
+const MENU_H = 46;
+const MENU_GAP = 10;
+
+/** 卡片小标签（参考 .m-k） */
+const KICKER: TextStyle = { size: 12, weight: 600, spacing: 0.28, align: 'left', color: TOKENS.steel };
+
+/** 暂停菜单：细线卡片 + 当前构筑一览 + 继续 / 返回标题 */
 export class PauseMenu {
   private readonly menu = new MenuList<PauseAction>([
-    { label: '继续游戏', action: 'resume', hint: 'ESC' },
+    { label: '继续游戏', action: 'resume', hint: 'Esc' },
     { label: '返回标题', action: 'quit' },
   ]);
   private time = 0;
@@ -21,46 +31,81 @@ export class PauseMenu {
     this.time = 0;
   }
 
-  update(dt: number, input: Input, w: number, h: number): PauseAction | null {
+  /** 菜单位置在 draw 中随卡片高度布局，这里沿用上一帧的结果 */
+  update(dt: number, input: Input, _w: number, _h: number): PauseAction | null {
     this.time += dt;
     if (input.pressedAny('Escape')) return 'resume';
-    this.menu.layout(w / 2, h / 2 + 70, 220, 46, 12);
     return this.menu.update(input);
   }
 
   draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): void {
-    dimScreen(ctx, w, h, 0.65);
-    drawText(ctx, '已暂停', w / 2, h / 2 - 150, {
-      size: 40,
-      weight: 'bold',
-      color: PALETTE.emberHot,
-      glow: PALETTE.ember,
-      glowBlur: 20,
-    });
+    dimScreen(ctx, w, h, 0.62);
 
-    // 当前构筑一览
-    const pw = Math.min(460, w - 40);
-    const px = (w - pw) / 2;
-    const py = h / 2 - 110;
-    drawPanel(ctx, { x: px, y: py, w: pw, h: 160 });
-    drawText(ctx, '武器', px + 20, py + 22, { size: 13, align: 'left', color: PALETTE.textDim });
-    world.weapons.forEach((wpn, i) => {
+    const stats = STAT_IDS.filter((id) => world.player.statLevels[id] > 0);
+    const statRows = Math.max(1, Math.ceil(stats.length / 2));
+    const cw = Math.min(CARD_W, w - 32);
+    const ch = PAD + 120 + 34 + world.weapons.length * ROW_H + 24 + statRows * ROW_H + 24 + MENU_H * 2 + MENU_GAP + PAD;
+    const cx = Math.round((w - cw) / 2);
+    const cy = Math.round(Math.max(16, (h - ch) / 2));
+    drawPanel(ctx, { x: cx, y: cy, w: cw, h: ch });
+
+    const ix = cx + PAD;
+    const iw = cw - PAD * 2;
+    let y = cy + PAD + 8;
+    drawText(ctx, '撤入掩体 · 行动暂停', ix, y, KICKER);
+    y += 42;
+    drawText(ctx, '已暂停', ix - 2, y, { size: 48, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone });
+    y += 42;
+    const wave = Math.max(0, world.spawner.wave) + 1;
+    drawText(ctx, `第 ${wave} 波 · 存活 ${formatTime(world.time)} · 击杀 ${world.kills} · LV ${world.player.level}`, ix, y, {
+      size: 11,
+      mono: true,
+      spacing: 0.04,
+      align: 'left',
+      color: TOKENS.steel,
+    });
+    y += 28;
+
+    // 武器
+    y = this.section(ctx, '武器', ix, y, iw);
+    for (const wpn of world.weapons) {
       const def = WEAPON_DEFS[wpn.id];
-      drawText(ctx, `${def.name} Lv${wpn.level}`, px + 20, py + 48 + i * 24, { size: 14, align: 'left', color: def.color });
-    });
-    drawText(ctx, '属性', px + pw / 2 + 10, py + 22, { size: 13, align: 'left', color: PALETTE.textDim });
-    let row = 0;
-    for (const id of STAT_IDS) {
-      const lv = world.player.statLevels[id];
-      if (lv === 0) continue;
-      const def = STAT_DEFS[id];
-      const col = row % 2;
-      const y = py + 48 + Math.floor(row / 2) * 24;
-      drawText(ctx, `${def.name} ${lv}`, px + pw / 2 + 10 + col * 100, y, { size: 14, align: 'left', color: def.color });
-      row++;
+      ctx.fillStyle = def.color;
+      ctx.fillRect(ix, y + ROW_H / 2 - 3, 6, 6);
+      drawText(ctx, def.name, ix + 16, y + ROW_H / 2, { size: 14, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone });
+      drawText(ctx, `LV ${wpn.level}`, ix + iw, y + ROW_H / 2, { size: 13, mono: true, align: 'right', color: TOKENS.bone });
+      y += ROW_H;
+      drawRule(ctx, ix, y, iw);
     }
-    if (row === 0) drawText(ctx, '暂无', px + pw / 2 + 10, py + 48, { size: 14, align: 'left', color: PALETTE.textDim });
+    y += 10;
 
+    // 属性：两列
+    y = this.section(ctx, '属性', ix, y, iw);
+    if (stats.length === 0) {
+      drawText(ctx, '暂无', ix, y + ROW_H / 2, { size: 13, align: 'left', color: TOKENS.boneDim });
+    }
+    const colW = (iw - 20) / 2;
+    stats.forEach((id, i) => {
+      const def = STAT_DEFS[id];
+      const sx = ix + (i % 2) * (colW + 20);
+      const sy = y + Math.floor(i / 2) * ROW_H + ROW_H / 2;
+      ctx.fillStyle = def.color;
+      ctx.fillRect(sx, sy - 3, 6, 6);
+      drawText(ctx, def.name, sx + 16, sy, { size: 14, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone });
+      drawText(ctx, String(world.player.statLevels[id]), sx + colW, sy, { size: 13, mono: true, align: 'right', color: TOKENS.bone });
+    });
+    y += statRows * ROW_H;
+    drawRule(ctx, ix, y, iw);
+    y += 24;
+
+    this.menu.layout(ix + iw / 2, y, iw, MENU_H, MENU_GAP);
     this.menu.draw(ctx, this.time);
+  }
+
+  /** 分节标题：字距小标签 + 细线，返回下一行起点 */
+  private section(ctx: CanvasRenderingContext2D, label: string, x: number, y: number, w: number): number {
+    drawText(ctx, label, x, y + 12, { ...KICKER, size: 11, color: rgba(TOKENS.bone, 0.6) });
+    drawRule(ctx, x, y + 24, w);
+    return y + 24;
   }
 }

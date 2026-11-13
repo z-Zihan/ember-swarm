@@ -1,7 +1,10 @@
 import { CONFIG } from '../game/config';
 import { randRange, TAU } from '../game/math';
-import { PALETTE, rgba } from './color';
+import { PALETTE, rgba, TOKENS } from './color';
 import { drawGlow } from './glow';
+
+/** 主网格线间隔（格） */
+const MAJOR_EVERY = 4;
 
 /** 屏幕空间的氛围余烬粒子 */
 interface Ember {
@@ -15,7 +18,7 @@ interface Ember {
 }
 
 /**
- * 背景层：暗色底 + 世界网格 + 视差余烬 + 暗角。
+ * 背景层：墨色底 + 测绘网格 + 视差余烬 + 暗角。
  * 余烬在屏幕空间中模拟，随相机移动做视差偏移，营造纵深感。
  */
 export class Background {
@@ -70,16 +73,17 @@ export class Background {
     }
   }
 
-  /** 底色 + 网格（网格对齐世界坐标，体现移动感） */
+  /** 底色 + 测绘网格（网格对齐世界坐标，体现移动感；每 4 格一条主线） */
   drawBase(ctx: CanvasRenderingContext2D, camX: number, camY: number): void {
     const { w, h } = this;
     ctx.fillStyle = PALETTE.bg;
     ctx.fillRect(0, 0, w, h);
 
     const size = CONFIG.render.gridSize;
+    const major = size * MAJOR_EVERY;
     const ox = (((w / 2 - camX) % size) + size) % size;
     const oy = (((h / 2 - camY) % size) + size) % size;
-    ctx.strokeStyle = rgba(PALETTE.ember, 0.045);
+    ctx.strokeStyle = rgba(TOKENS.bone, 0.022);
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let x = ox; x < w; x += size) {
@@ -91,6 +95,19 @@ export class Background {
       ctx.lineTo(w, Math.round(y) + 0.5);
     }
     ctx.stroke();
+
+    // 主线交点画小十字标记，像地图上的测绘点
+    const mx = (((w / 2 - camX) % major) + major) % major;
+    const my = (((h / 2 - camY) % major) + major) % major;
+    ctx.fillStyle = rgba(TOKENS.bone, 0.09);
+    for (let x = mx; x < w + 4; x += major) {
+      for (let y = my; y < h + 4; y += major) {
+        const px = Math.round(x);
+        const py = Math.round(y);
+        ctx.fillRect(px - 4, py, 9, 1);
+        ctx.fillRect(px, py - 4, 1, 9);
+      }
+    }
   }
 
   drawEmbers(ctx: CanvasRenderingContext2D): void {
@@ -98,7 +115,7 @@ export class Background {
     for (const e of this.embers) {
       const flicker = 0.55 + 0.45 * Math.sin(this.time * 3 + e.phase * 5);
       const color = e.z > 0.7 ? PALETTE.emberHot : PALETTE.ember;
-      drawGlow(ctx, color, e.x, e.y, e.size * 4 * e.z + 2, 0.5 * flicker * e.z);
+      drawGlow(ctx, color, e.x, e.y, e.size * 4 * e.z + 2, 0.4 * flicker * e.z);
     }
     ctx.globalCompositeOperation = 'source-over';
   }
@@ -115,8 +132,8 @@ export class Background {
     if (!g) return c;
     const r = Math.hypot(w, h) / 2;
     const grad = g.createRadialGradient(w / 2, h / 2, r * 0.35, w / 2, h / 2, r);
-    grad.addColorStop(0, 'rgba(5,4,9,0)');
-    grad.addColorStop(1, 'rgba(5,4,9,0.85)');
+    grad.addColorStop(0, 'rgba(6,8,10,0)');
+    grad.addColorStop(1, 'rgba(6,8,10,0.85)');
     g.fillStyle = grad;
     g.fillRect(0, 0, w, h);
     return c;

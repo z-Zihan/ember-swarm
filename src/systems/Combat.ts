@@ -60,7 +60,7 @@ export function killEnemy(world: World, enemy: Enemy): void {
       world.hitstop = Math.max(world.hitstop, 0.25);
       world.particles.burst(x, y, PALETTE.gold, 60, 600, { life: 1.2, size: 3 });
       world.particles.ring(x, y, PALETTE.gold, 420, 0.9, 8);
-      world.announce('烬王已陨落', '虫群仍未停息……', PALETTE.gold, 3.5);
+      world.announce('幸存者回报', '烬王已陨落。虫群……仍未停息。', PALETTE.gold, 4.5);
       if (world.boss === enemy) world.boss = null;
       break;
     default:

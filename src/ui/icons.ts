@@ -36,7 +36,7 @@ export function drawUpgradeIcon(
       ctx.moveTo(x - s * 0.7, y + s * 0.7);
       ctx.lineTo(x + s * 0.1, y - s * 0.1);
       ctx.stroke();
-      ctx.fillStyle = '#fff4e0';
+      ctx.fillStyle = '#fbf8f1';
       ctx.beginPath();
       ctx.arc(x + s * 0.25, y - s * 0.25, s * 0.3, 0, TAU);
       ctx.fill();
@@ -47,7 +47,7 @@ export function drawUpgradeIcon(
       ctx.beginPath();
       ctx.arc(x, y, s * 0.7, 0, TAU);
       ctx.stroke();
-      ctx.fillStyle = '#e8feff';
+      ctx.fillStyle = '#f4f6f5';
       for (let i = 0; i < 3; i++) {
         const a = (i / 3) * TAU - Math.PI / 2;
         ctx.save();
