@@ -1,6 +1,6 @@
 import type { World } from '../game/World';
 
-export type WeaponId = 'missile' | 'orbit' | 'nova';
+export type WeaponId = 'missile' | 'orbit' | 'nova' | 'arc' | 'flamethrower' | 'grenade';
 export type WeaponLayer = 'under' | 'over';
 
 export const MAX_WEAPON_LEVEL = 5;

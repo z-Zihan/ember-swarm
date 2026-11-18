@@ -15,7 +15,11 @@ export type SoundName =
   | 'chest'
   | 'boss'
   | 'select'
-  | 'death';
+  | 'death'
+  | 'zap'
+  | 'flame'
+  | 'boom'
+  | 'spit';
 
 /** 每种音效的最小触发间隔（秒） */
 const THROTTLE: Readonly<Record<SoundName, number>> = {
@@ -30,6 +34,10 @@ const THROTTLE: Readonly<Record<SoundName, number>> = {
   boss: 1,
   select: 0.05,
   death: 1,
+  zap: 0.06,
+  flame: 0.09,
+  boom: 0.08,
+  spit: 0.12,
 };
 
 const MUTE_KEY = 'ember-swarm.muted';
@@ -155,6 +163,20 @@ export class SoundFx {
       case 'death':
         this.tone({ freq: 300, freqEnd: 30, dur: 1.2, type: 'sawtooth', gain: 0.16 });
         this.noise({ dur: 0.8, gain: 0.16, filter: 'lowpass', freq: 2000, freqEnd: 60 });
+        break;
+      case 'zap':
+        this.tone({ freq: 1800, freqEnd: 600, dur: 0.06, type: 'sawtooth', gain: 0.04 });
+        this.noise({ dur: 0.07, gain: 0.07, filter: 'bandpass', freq: 4200 });
+        break;
+      case 'flame':
+        this.noise({ dur: 0.1, gain: 0.04, filter: 'lowpass', freq: 900, freqEnd: 400 });
+        break;
+      case 'boom':
+        this.tone({ freq: 110, freqEnd: 38, dur: 0.25, type: 'sine', gain: 0.2 });
+        this.noise({ dur: 0.28, gain: 0.14, filter: 'lowpass', freq: 1600, freqEnd: 120 });
+        break;
+      case 'spit':
+        this.tone({ freq: 420, freqEnd: 760, dur: 0.07, type: 'triangle', gain: 0.05 });
         break;
     }
   }

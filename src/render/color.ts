@@ -15,6 +15,27 @@ export function rgba(hex: string, alpha: number): string {
   return out;
 }
 
+const mixCache = new Map<string, string>();
+
+/** 两个 #rrggbb 颜色按 t 线性混合，返回 #rrggbb（带缓存，用于从主色派生暗部/亮部） */
+export function mix(a: string, b: string, t: number): string {
+  const key = a + b + t;
+  let out = mixCache.get(key);
+  if (out === undefined) {
+    const na = parseInt(a.slice(1), 16);
+    const nb = parseInt(b.slice(1), 16);
+    let n = 0;
+    for (const shift of [16, 8, 0]) {
+      const ca = (na >> shift) & 255;
+      const cb = (nb >> shift) & 255;
+      n |= Math.round(ca + (cb - ca) * t) << shift;
+    }
+    out = `#${n.toString(16).padStart(6, '0')}`;
+    mixCache.set(key, out);
+  }
+  return out;
+}
+
 /**
  * 设计 tokens：「避难所标识牌 × 电影标题卡」。
  * 深墨底 + 高对比米白文字 + 琥珀信号色强调，其余颜色都从这几种派生。
@@ -54,6 +75,8 @@ export const PALETTE = {
   boss: TOKENS.alarm,
   /** 回复：低饱和鼠尾草绿，只在治疗飘字/卡片上出现 */
   heal: '#b4cf9a',
+  /** 灼烧：跳伤飘字与燃烧火苗 */
+  burn: '#ff7a2a',
   text: TOKENS.bone,
   textDim: TOKENS.boneDim,
   steel: TOKENS.steel,

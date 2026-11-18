@@ -10,6 +10,10 @@ export interface WaveParams {
   rate: number;
   /** 零散刷怪中坦克的占比 */
   bruteWeight: number;
+  /** 新型敌人（迅螳 / 荆棘炮 / 自爆蛹）在零散刷怪中的权重 */
+  mantisWeight: number;
+  spitterWeight: number;
+  bomberWeight: number;
   /** 成群冲锋的间隔与规模 */
   groupInterval: number;
   groupSize: number;
@@ -20,11 +24,19 @@ export interface WaveParams {
   speedMul: number;
 }
 
+/** 新型敌人开始出现的波次（0 起算） */
+const NEW_KINDS_WAVE = 2;
+
 /** 由波次推导刷怪参数（公式化，便于无限波次延伸） */
 export function waveParams(wave: number): WaveParams {
+  // 新型敌人从 NEW_KINDS_WAVE 起进池，此后逐波加权
+  const n = wave - NEW_KINDS_WAVE;
   return {
     rate: 1.3 + wave * 0.95,
     bruteWeight: wave === 0 ? 0 : Math.min(0.4, 0.12 + wave * 0.07),
+    mantisWeight: n < 0 ? 0 : Math.min(0.2, 0.08 + n * 0.03),
+    spitterWeight: n < 0 ? 0 : Math.min(0.12, 0.05 + n * 0.02),
+    bomberWeight: n < 0 ? 0 : Math.min(0.15, 0.06 + n * 0.025),
     groupInterval: Math.max(3.5, 9 - wave * 1.1),
     groupSize: 6 + wave * 4,
     eliteInterval: Math.max(15, 42 - wave * 5),
@@ -77,8 +89,11 @@ export class Spawner {
     while (this.trickle >= 1) {
       this.trickle -= 1;
       const kind = weightedPick<EnemyKind>([
-        { value: 'swarmer', weight: 1 - p.bruteWeight },
+        { value: 'swarmer', weight: 1 - p.bruteWeight - p.mantisWeight - p.spitterWeight - p.bomberWeight },
         { value: 'brute', weight: p.bruteWeight },
+        { value: 'mantis', weight: p.mantisWeight },
+        { value: 'spitter', weight: p.spitterWeight },
+        { value: 'bomber', weight: p.bomberWeight },
       ]);
       this.spawnAtEdge(world, kind, randRange(0, TAU), 0, p);
     }

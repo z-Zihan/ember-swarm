@@ -1,5 +1,6 @@
 import { Chest } from '../entities/Chest';
 import { Enemy, ENEMY_DEFS, type EnemyDef } from '../entities/Enemy';
+import { EnemyBullet } from '../entities/EnemyBullet';
 import { Gem } from '../entities/Gem';
 import { Player } from '../entities/Player';
 import type { Projectile } from '../entities/Projectile';
@@ -8,7 +9,7 @@ import { PALETTE } from '../render/color';
 import { FloatingTexts } from '../render/FloatingText';
 import { ParticleSystem } from '../render/Particles';
 import type { SoundFx } from '../systems/Audio';
-import { damageEnemy } from '../systems/Combat';
+import { damageEnemy, killEnemy, tickBurn } from '../systems/Combat';
 import { Spawner, waveParams } from '../systems/Spawner';
 import { SpatialHash } from '../systems/SpatialHash';
 import { WEAPON_DEFS } from '../weapons/registry';
@@ -37,6 +38,8 @@ const DEATH_DURATION = 1.8;
 const BOSS_SUMMON_COUNT = 10;
 /** 大额经验拆分成多颗宝石时，单颗的最大值 */
 const MAX_GEM_VALUE = 25;
+/** 敌方子弹颜色：白芯 + 酸绿光晕，与玩家投射物区分 */
+export const ENEMY_SHOT_COLOR = '#c8f08a';
 
 /**
  * 一局游戏的全部运行时状态与模拟逻辑。
@@ -46,6 +49,8 @@ export class World {
   readonly player = new Player();
   readonly enemies: Enemy[] = [];
   readonly projectiles: Projectile[] = [];
+  /** 敌方投射物（荆棘炮的子弹） */
+  readonly enemyProjectiles: EnemyBullet[] = [];
   readonly gems: Gem[] = [];
   readonly chests: Chest[] = [];
   readonly weapons: Weapon[] = [];
@@ -176,9 +181,11 @@ export class World {
       this.deathTimer -= dt;
       this.rebuildGrid();
       this.updateEnemies(dt);
+      this.updateEnemyProjectiles(dt);
       this.particles.update(dt);
       this.texts.update(dt);
       removeWhere(this.enemies, (e) => e.dead);
+      removeWhere(this.enemyProjectiles, (b) => b.dead);
       return;
     }
 
@@ -190,6 +197,7 @@ export class World {
     this.updateEnemies(dt);
     for (const w of this.weapons) w.update(dt, this);
     this.updateProjectiles(dt);
+    this.updateEnemyProjectiles(dt);
     this.updateContactDamage();
     this.updatePickups(dt);
 
@@ -199,6 +207,7 @@ export class World {
 
     removeWhere(this.enemies, (e) => e.dead);
     removeWhere(this.projectiles, (p) => p.dead);
+    removeWhere(this.enemyProjectiles, (b) => b.dead);
     removeWhere(this.gems, (g) => g.dead);
     removeWhere(this.chests, (c) => c.dead);
   }
@@ -243,7 +252,40 @@ export class World {
           this.summonAround(e);
         }
       }
+
+      const ranged = e.def.ranged;
+      if (ranged && !player.dead) {
+        e.fireTimer -= dt;
+        if (e.fireTimer <= 0 && distSq(e.x, e.y, player.x, player.y) < ranged.fireRange * ranged.fireRange) {
+          e.fireTimer = ranged.fireInterval;
+          const a = Math.atan2(player.y - e.y, player.x - e.x);
+          this.enemyProjectiles.push(
+            new EnemyBullet(e.x, e.y, a, ranged.shotSpeed, ranged.shotDamage, ranged.shotLife, ENEMY_SHOT_COLOR),
+          );
+          this.particles.burst(e.x, e.y, e.def.color, 4, 120, { life: 0.2, size: 1.5 });
+          this.audio.play('spit');
+        }
+      }
+
+      if (e.def.bomb && e.fuse === 0) this.detonate(e);
+
+      tickBurn(this, e, dt);
     }
+  }
+
+  /** 自爆蛹引信燃尽：对玩家结算范围伤害，自身不掉落 */
+  private detonate(e: Enemy): void {
+    const bomb = e.def.bomb;
+    if (!bomb || e.dead) return;
+    killEnemy(this, e, false);
+    const { player } = this;
+    const r = bomb.blastRadius + player.radius;
+    if (!player.dead && distSq(e.x, e.y, player.x, player.y) < r * r) this.hurtPlayer(bomb.blastDamage);
+    this.camera.shake(0.3);
+    this.audio.play('boom');
+    this.particles.burst(e.x, e.y, e.def.color, 28, 420, { life: 0.55, size: 2.5 });
+    this.particles.burst(e.x, e.y, PALETTE.emberHot, 12, 160, { kind: 'dot', life: 0.7, size: 3, drag: 2 });
+    this.particles.ring(e.x, e.y, e.def.color, bomb.blastRadius, 0.35, 5);
   }
 
   /** Boss 召唤：在自身周围一圈生成小怪 */
@@ -282,19 +324,41 @@ export class World {
     }
   }
 
+  /** 敌方子弹：命中玩家即消失（无敌帧期间同样被"挡下"） */
+  private updateEnemyProjectiles(dt: number): void {
+    const { player } = this;
+    for (const b of this.enemyProjectiles) {
+      b.update(dt);
+      if (b.dead) continue;
+      const r = b.radius + player.radius;
+      if (distSq(b.x, b.y, player.x, player.y) > r * r) continue;
+      b.dead = true;
+      if (!this.hurtPlayer(b.damage)) {
+        this.particles.burst(b.x, b.y, b.color, 4, 120, { life: 0.2, size: 1.5 });
+      }
+    }
+  }
+
   private updateContactDamage(): void {
     const { player } = this;
     if (player.invuln > 0) return;
     for (const e of this.enemiesNear(player.x, player.y, player.radius, this.scratch)) {
-      if (!player.takeDamage(e.damage)) break;
-      this.camera.shake(0.35);
-      this.hitstop = Math.max(this.hitstop, 0.06);
-      this.audio.play('hurt');
-      this.particles.burst(player.x, player.y, PALETTE.hp, 14, 260, { life: 0.4 });
-      this.texts.add(player.x, player.y - 22, `-${e.damage}`, PALETTE.hp, 16);
-      if (player.dead) this.onPlayerDeath();
+      this.hurtPlayer(e.damage);
       break;
     }
+  }
+
+  /** 玩家受伤的统一入口（接触/子弹/爆炸），无敌帧内返回 false */
+  hurtPlayer(amount: number): boolean {
+    const { player } = this;
+    if (!player.takeDamage(amount)) return false;
+    this.camera.shake(0.35);
+    this.hitstop = Math.max(this.hitstop, 0.06);
+    this.audio.play('hurt');
+    this.particles.burst(player.x, player.y, PALETTE.hp, 14, 260, { life: 0.4 });
+    this.texts.add(player.x, player.y - 22, `-${amount}`, PALETTE.hp, 16);
+    if (player.dead) this.onPlayerDeath();
+    return true;
   }
 
   private onPlayerDeath(): void {

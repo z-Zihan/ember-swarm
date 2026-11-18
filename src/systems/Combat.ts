@@ -7,6 +7,15 @@ import { PALETTE } from '../render/color';
  * 统一处理伤害倍率、击退、受击反馈与击杀掉落，武器只负责"打到谁"。
  */
 
+/** 灼烧持续时间（秒），每次新命中都会刷新 */
+export const BURN_DURATION = 2;
+/** 灼烧每秒伤害 = 命中伤害 × 该比例 */
+export const BURN_RATIO = 0.3;
+/** 灼烧最多叠加的层数（按单层 DPS 计上限） */
+const BURN_MAX_STACKS = 5;
+/** 灼烧跳伤间隔 */
+const BURN_TICK = 0.5;
+
 /** 对敌人造成伤害。dirX/dirY 为击退方向（单位向量） */
 export function damageEnemy(
   world: World,
@@ -32,9 +41,51 @@ export function damageEnemy(
   if (enemy.hp <= 0) killEnemy(world, enemy);
 }
 
-export function killEnemy(world: World, enemy: Enemy): void {
+/**
+ * 施加灼烧：叠加一层 DPS（不超过上限）并刷新持续时间。
+ * baseDamage 为未乘 might 的命中伤害，跳伤时再统一乘倍率。
+ */
+export function applyBurn(enemy: Enemy, baseDamage: number): void {
+  if (enemy.dead) return;
+  const dps = baseDamage * BURN_RATIO;
+  if (!enemy.burning) enemy.burnTick = BURN_TICK;
+  enemy.burnDps = Math.min(enemy.burnDps + dps, dps * BURN_MAX_STACKS);
+  enemy.burnTime = BURN_DURATION;
+}
+
+/** 结算灼烧：每 BURN_TICK 秒跳一次伤害，不触发闪白/击退，飘字用灼烧色 */
+export function tickBurn(world: World, enemy: Enemy, dt: number): void {
+  if (enemy.dead || !enemy.burning) return;
+  const step = Math.min(dt, enemy.burnTime);
+  enemy.burnTime -= dt;
+  enemy.burnCarry += enemy.burnDps * world.player.might * step;
+  enemy.burnTick -= dt;
+  if (enemy.burnTick <= 0 || enemy.burnTime <= 0) {
+    enemy.burnTick = BURN_TICK;
+    const dmg = Math.floor(enemy.burnCarry);
+    if (dmg >= 1) {
+      enemy.burnCarry -= dmg;
+      enemy.hp -= dmg;
+      world.texts.add(enemy.x, enemy.y - enemy.radius - 4, String(dmg), PALETTE.burn, 11);
+      if (enemy.hp <= 0) {
+        killEnemy(world, enemy);
+        return;
+      }
+    }
+  }
+  if (enemy.burnTime <= 0) enemy.clearBurn();
+}
+
+/** 击杀敌人。dropLoot=false 时不掉经验/宝箱（如自爆蛹自爆） */
+export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
   if (enemy.dead) return;
   enemy.dead = true;
+  enemy.clearBurn();
+  enemy.fuse = -1;
+  if (!dropLoot) {
+    // 自爆不算击杀，也不掉落，表现由调用方负责
+    return;
+  }
   world.kills++;
 
   const { x, y, radius } = enemy;

@@ -77,6 +77,64 @@ export function drawUpgradeIcon(
       ctx.globalAlpha = 1;
       break;
     }
+    case 'arc': {
+      // 锯齿闪电 + 两端节点
+      ctx.lineWidth = Math.max(1.5, s * 0.14);
+      ctx.beginPath();
+      ctx.moveTo(x - s * 0.7, y + s * 0.55);
+      ctx.lineTo(x - s * 0.2, y + s * 0.05);
+      ctx.lineTo(x - s * 0.05, y + s * 0.35);
+      ctx.lineTo(x + s * 0.25, y - s * 0.2);
+      ctx.lineTo(x + s * 0.35, y + s * 0.05);
+      ctx.lineTo(x + s * 0.7, y - s * 0.55);
+      ctx.stroke();
+      ctx.fillStyle = '#f4fbff';
+      for (const [px, py] of [[-0.7, 0.55], [0.7, -0.55]] as const) {
+        ctx.beginPath();
+        ctx.arc(x + s * px, y + s * py, s * 0.14, 0, TAU);
+        ctx.fill();
+      }
+      break;
+    }
+    case 'flamethrower': {
+      // 喷口 + 向右展开的锥形火舌
+      ctx.fillStyle = rgba(color, 0.35);
+      ctx.beginPath();
+      ctx.moveTo(x - s * 0.45, y);
+      ctx.lineTo(x + s * 0.75, y - s * 0.55);
+      ctx.quadraticCurveTo(x + s * 0.95, y, x + s * 0.75, y + s * 0.55);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(x - s * 0.35, y);
+      ctx.lineTo(x + s * 0.45, y - s * 0.28);
+      ctx.quadraticCurveTo(x + s * 0.6, y, x + s * 0.45, y + s * 0.28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fff1c9';
+      ctx.fillRect(x - s * 0.8, y - s * 0.12, s * 0.4, s * 0.24);
+      break;
+    }
+    case 'grenade': {
+      // 圆壳 + 引信火花
+      ctx.beginPath();
+      ctx.arc(x - s * 0.05, y + s * 0.12, s * 0.5, 0, TAU);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x + s * 0.2, y - s * 0.3);
+      ctx.quadraticCurveTo(x + s * 0.35, y - s * 0.65, x + s * 0.6, y - s * 0.6);
+      ctx.stroke();
+      ctx.fillStyle = '#ffc977';
+      ctx.beginPath();
+      ctx.arc(x + s * 0.62, y - s * 0.62, s * 0.14, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x - s * 0.05, y + s * 0.12, s * 0.2, 0, TAU);
+      ctx.fill();
+      break;
+    }
     case 'vitality': {
       // 十字
       const w = s * 0.32;

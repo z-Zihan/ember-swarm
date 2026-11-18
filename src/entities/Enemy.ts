@@ -1,7 +1,43 @@
 import { randRange } from '../game/math';
 
-export type EnemyKind = 'swarmer' | 'brute' | 'elite' | 'boss';
-export type EnemyShape = 'triangle' | 'hexagon' | 'diamond' | 'star';
+export type EnemyKind = 'swarmer' | 'brute' | 'elite' | 'boss' | 'mantis' | 'spitter' | 'bomber';
+export type EnemyShape = 'triangle' | 'hexagon' | 'diamond' | 'star' | 'blade' | 'pod';
+
+/** 冲刺参数：不同敌人可以有不同的蓄力/冲刺节奏 */
+export interface DashProfile {
+  /** 蓄力时长 */
+  readonly windup: number;
+  /** 冲刺时长 */
+  readonly duration: number;
+  /** 冲刺速度倍率 */
+  readonly speedMul: number;
+  /** 只有距离玩家足够近时才会发动冲刺 */
+  readonly triggerRange: number;
+}
+
+/** 远程型：保持距离并周期性发射敌方子弹 */
+export interface RangedProfile {
+  /** 与玩家保持的距离区间 [近, 远] */
+  readonly keepMin: number;
+  readonly keepMax: number;
+  /** 射击间隔（秒） */
+  readonly fireInterval: number;
+  /** 只在该距离内开火 */
+  readonly fireRange: number;
+  readonly shotDamage: number;
+  readonly shotSpeed: number;
+  readonly shotLife: number;
+}
+
+/** 自爆型：靠近玩家后点燃引信，倒计时结束自爆 */
+export interface BombProfile {
+  /** 进入该半径触发引信 */
+  readonly fuseRange: number;
+  /** 引信时长（红色闪烁警告） */
+  readonly fuseTime: number;
+  readonly blastRadius: number;
+  readonly blastDamage: number;
+}
 
 /** 敌人模板（静态数值），实例化时再乘以波次倍率 */
 export interface EnemyDef {
@@ -26,7 +62,19 @@ export interface EnemyDef {
   readonly summonInterval: number;
   /** 击杀时的屏幕震动强度 */
   readonly killShake: number;
+  /** 自定义冲刺参数，缺省用 DEFAULT_DASH */
+  readonly dash?: DashProfile;
+  readonly ranged?: RangedProfile;
+  readonly bomb?: BombProfile;
 }
+
+/** 默认冲刺参数（精英 / Boss） */
+export const DEFAULT_DASH: DashProfile = {
+  windup: 0.55,
+  duration: 0.45,
+  speedMul: 3.4,
+  triggerRange: 480,
+};
 
 export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
   swarmer: {
@@ -93,16 +141,75 @@ export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
     summonInterval: 7,
     killShake: 1,
   },
+  mantis: {
+    kind: 'mantis',
+    name: '迅螳',
+    hp: 22,
+    speed: 150,
+    radius: 11,
+    damage: 9,
+    xp: 2,
+    color: '#b9cdd4',
+    shape: 'blade',
+    knockbackResist: 0.1,
+    dropsChest: false,
+    dashInterval: 2.2,
+    summonInterval: 0,
+    killShake: 0.06,
+    // 短蓄力、短距离的高频小冲刺
+    dash: { windup: 0.3, duration: 0.22, speedMul: 3, triggerRange: 260 },
+  },
+  spitter: {
+    kind: 'spitter',
+    name: '荆棘炮',
+    hp: 30,
+    speed: 95,
+    radius: 12,
+    damage: 6,
+    xp: 3,
+    color: '#9cc46a',
+    shape: 'star',
+    knockbackResist: 0.2,
+    dropsChest: false,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 0.06,
+    ranged: {
+      keepMin: 260,
+      keepMax: 340,
+      fireInterval: 2.4,
+      fireRange: 420,
+      shotDamage: 10,
+      shotSpeed: 240,
+      shotLife: 3,
+    },
+  },
+  bomber: {
+    kind: 'bomber',
+    name: '自爆蛹',
+    hp: 26,
+    speed: 70,
+    radius: 13,
+    damage: 6,
+    xp: 2,
+    color: '#ff5a40',
+    shape: 'pod',
+    knockbackResist: 0.3,
+    dropsChest: false,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 0.08,
+    bomb: { fuseRange: 55, fuseTime: 0.6, blastRadius: 70, blastDamage: 22 },
+  },
 };
 
 /** 冲刺阶段：待机 → 蓄力（减速+预警）→ 冲刺 */
 export type DashPhase = 'idle' | 'windup' | 'dash';
 
-const DASH_WINDUP = 0.55;
-const DASH_DURATION = 0.45;
-const DASH_SPEED_MUL = 3.4;
-/** 只有距离玩家足够近时才会发动冲刺 */
-const DASH_TRIGGER_RANGE = 480;
+/** 引信燃烧期间的移速倍率 */
+const FUSE_SPEED_MUL = 0.25;
+/** 远程型在保持区间内的横移速度倍率 */
+const STRAFE_SPEED_MUL = 0.45;
 
 export class Enemy {
   x: number;
@@ -129,6 +236,21 @@ export class Enemy {
   dashDirX = 0;
   dashDirY = 0;
   summonTimer: number;
+  readonly dashProfile: DashProfile;
+
+  /** 远程型射击计时 */
+  fireTimer: number;
+  /** 远程型横移方向（1 / -1），让它绕着玩家游走 */
+  strafeDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+
+  /** 自爆引信：-1 表示未点燃，>=0 为剩余时间 */
+  fuse = -1;
+
+  /** 灼烧：当前总 DPS（多次命中叠加，有上限）、剩余时长、跳伤计时、未结算的小数伤害 */
+  burnDps = 0;
+  burnTime = 0;
+  burnTick = 0;
+  burnCarry = 0;
 
   constructor(
     readonly def: EnemyDef,
@@ -146,6 +268,24 @@ export class Enemy {
     this.radius = def.radius;
     this.dashTimer = def.dashInterval * randRange(0.6, 1);
     this.summonTimer = def.summonInterval;
+    this.dashProfile = def.dash ?? DEFAULT_DASH;
+    this.fireTimer = def.ranged ? def.ranged.fireInterval * randRange(0.5, 1) : 0;
+  }
+
+  get burning(): boolean {
+    return this.burnTime > 0;
+  }
+
+  get fusing(): boolean {
+    return this.fuse >= 0;
+  }
+
+  /** 清除灼烧状态（死亡或灼烧结束时调用） */
+  clearBurn(): void {
+    this.burnDps = 0;
+    this.burnTime = 0;
+    this.burnTick = 0;
+    this.burnCarry = 0;
   }
 
   update(dt: number, targetX: number, targetY: number): void {
@@ -159,13 +299,39 @@ export class Enemy {
     let dirY = dy / dist;
     let speed = this.speed;
 
+    const ranged = this.def.ranged;
+    if (ranged) {
+      // 远程型：太远就靠近，太近就后撤，区间内绕着玩家横移
+      if (dist < ranged.keepMin) {
+        dirX = -dirX;
+        dirY = -dirY;
+      } else if (dist <= ranged.keepMax) {
+        const tx = -dirY * this.strafeDir;
+        const ty = dirX * this.strafeDir;
+        dirX = tx;
+        dirY = ty;
+        speed *= STRAFE_SPEED_MUL;
+      }
+    }
+
+    const bomb = this.def.bomb;
+    if (bomb) {
+      if (this.fuse < 0 && dist < bomb.fuseRange) this.fuse = bomb.fuseTime;
+      if (this.fuse >= 0) {
+        // 引信燃烧：几乎停下，倒计时结束由 World 结算爆炸
+        speed *= FUSE_SPEED_MUL;
+        this.fuse = Math.max(0, this.fuse - dt);
+      }
+    }
+
     if (this.def.dashInterval > 0) {
+      const dash = this.dashProfile;
       switch (this.dashPhase) {
         case 'idle':
           this.dashTimer -= dt;
-          if (this.dashTimer <= 0 && dist < DASH_TRIGGER_RANGE) {
+          if (this.dashTimer <= 0 && dist < dash.triggerRange) {
             this.dashPhase = 'windup';
-            this.dashTimer = DASH_WINDUP;
+            this.dashTimer = dash.windup;
           }
           break;
         case 'windup':
@@ -176,13 +342,13 @@ export class Enemy {
           this.dashTimer -= dt;
           if (this.dashTimer <= 0) {
             this.dashPhase = 'dash';
-            this.dashTimer = DASH_DURATION;
+            this.dashTimer = dash.duration;
           }
           break;
         case 'dash':
           dirX = this.dashDirX;
           dirY = this.dashDirY;
-          speed *= DASH_SPEED_MUL;
+          speed *= dash.speedMul;
           this.dashTimer -= dt;
           if (this.dashTimer <= 0) {
             this.dashPhase = 'idle';
@@ -197,7 +363,8 @@ export class Enemy {
     const decay = Math.exp(-9 * dt);
     this.vx *= decay;
     this.vy *= decay;
-    this.angle = Math.atan2(dirY, dirX);
+    // 远程型始终面朝玩家（而非移动方向）
+    this.angle = ranged ? Math.atan2(dy, dx) : Math.atan2(dirY, dirX);
   }
 
   get isBoss(): boolean {

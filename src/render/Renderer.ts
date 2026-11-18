@@ -1,14 +1,16 @@
 import type { Chest } from '../entities/Chest';
 import type { Enemy } from '../entities/Enemy';
+import type { EnemyBullet } from '../entities/EnemyBullet';
 import type { Gem } from '../entities/Gem';
 import type { Player } from '../entities/Player';
 import type { Projectile } from '../entities/Projectile';
 import { TAU } from '../game/math';
 import type { World } from '../game/World';
 import { Background } from './Background';
-import { PALETTE, rgba, TOKENS } from './color';
+import { PALETTE, rgba } from './color';
+import { drawCreature, drawPlayerFigure } from './creatures';
 import { drawGlow } from './glow';
-import { polygonPath, starPath } from './shapes';
+import { polygonPath } from './shapes';
 
 /** 视口剔除的额外边距 */
 const CULL_MARGIN = 80;
@@ -87,6 +89,8 @@ export class Renderer {
     for (const e of world.enemies) if (this.visible(e.x, e.y, e.radius * 2)) this.drawEnemy(e);
     for (const p of world.projectiles) this.drawProjectile(p);
     if (!world.player.dead) this.drawPlayer(world.player);
+    // 敌方子弹画在玩家之上，保证始终可见
+    for (const b of world.enemyProjectiles) if (this.visible(b.x, b.y, 12)) this.drawEnemyBullet(b);
     for (const w of world.weapons) if (w.layer === 'over' && !world.player.dead) w.draw(ctx, world);
     world.particles.draw(ctx);
     world.texts.draw(ctx);
@@ -114,29 +118,17 @@ export class Renderer {
     ctx.globalAlpha = blink ? 0.35 : 1;
 
     ctx.globalCompositeOperation = 'lighter';
-    drawGlow(ctx, PALETTE.player, p.x, p.y, p.radius * 4 + Math.sin(t * 4) * 2, 0.55);
+    drawGlow(ctx, PALETTE.player, p.x, p.y - 3, p.radius * 4 + Math.sin(t * 4) * 2, 0.45 * (blink ? 0.35 : 1));
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = blink ? 0.35 : 1;
 
-    // 本体
-    ctx.fillStyle = p.flash > 0 ? '#ffffff' : TOKENS.ink2;
-    ctx.strokeStyle = PALETTE.player;
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.radius, 0, TAU);
-    ctx.fill();
-    ctx.stroke();
+    // 本体：兜帽斗篷剪影（含核心呼吸灯）
+    drawPlayerFigure(ctx, p, t);
 
-    // 核心（呼吸）
-    ctx.fillStyle = PALETTE.playerCore;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, 4.5 + Math.sin(t * 6) * 0.8, 0, TAU);
-    ctx.fill();
-
-    // 朝向指示
+    // 朝向指示（烬火喷射等武器依赖朝向，保留为淡色小箭头）
     const a = Math.atan2(p.facing.y, p.facing.x);
-    const r = p.radius + 6;
-    ctx.fillStyle = PALETTE.player;
+    const r = p.radius + 8;
+    ctx.fillStyle = rgba(PALETTE.player, 0.55);
     ctx.beginPath();
     ctx.moveTo(p.x + Math.cos(a) * (r + 6), p.y + Math.sin(a) * (r + 6));
     ctx.lineTo(p.x + Math.cos(a + 0.35) * r, p.y + Math.sin(a + 0.35) * r);
@@ -156,47 +148,28 @@ export class Renderer {
     const r = e.radius;
 
     ctx.globalCompositeOperation = 'lighter';
-    const glowBoost = e.dashPhase === 'windup' ? 1 + Math.sin(e.age * 40) * 0.5 : 0.35;
+    const glowBoost =
+      e.dashPhase === 'windup' || e.fusing ? 1 + Math.sin(e.age * 40) * 0.5 : e.burning ? 0.6 : 0.35;
     drawGlow(ctx, color, e.x, e.y, r * (e.isBoss ? 3 : 2.4), glowBoost * alpha);
+    // 灼烧：额外一层闪动的火光
+    if (e.burning) drawGlow(ctx, PALETTE.burn, e.x, e.y - r * 0.3, r * 1.8, (0.45 + Math.sin(e.age * 25) * 0.15) * alpha);
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = alpha;
 
-    // 冲刺预警线
+    // 冲刺预警线：长度与实际冲刺距离一致
     if (e.dashPhase === 'windup') {
+      const dash = e.dashProfile;
+      const len = Math.min(220, e.speed * dash.speedMul * dash.duration);
       ctx.strokeStyle = rgba(color, 0.35);
       ctx.lineWidth = r * 0.8;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(e.x, e.y);
-      ctx.lineTo(e.x + e.dashDirX * 160, e.y + e.dashDirY * 160);
+      ctx.lineTo(e.x + e.dashDirX * len, e.y + e.dashDirY * len);
       ctx.stroke();
     }
 
-    switch (def.shape) {
-      case 'triangle':
-        polygonPath(ctx, e.x, e.y, r, 3, e.angle);
-        break;
-      case 'hexagon':
-        polygonPath(ctx, e.x, e.y, r, 6, e.age * 0.6);
-        break;
-      case 'diamond':
-        polygonPath(ctx, e.x, e.y, r, 4, e.angle);
-        break;
-      case 'star':
-        starPath(ctx, e.x, e.y, r, r * 0.55, 7, e.age * 0.5);
-        break;
-    }
-    ctx.fillStyle = e.flash > 0 ? '#ffffff' : rgba(color, 0.18);
-    ctx.fill();
-    ctx.strokeStyle = e.flash > 0 ? '#ffffff' : color;
-    ctx.lineWidth = e.isBoss ? 3.5 : 2;
-    ctx.stroke();
-
-    // 内核：让形状更有"生物感"
-    ctx.fillStyle = e.flash > 0 ? '#ffffff' : color;
-    ctx.beginPath();
-    ctx.arc(e.x, e.y, r * 0.25, 0, TAU);
-    ctx.fill();
+    drawCreature(ctx, e);
 
     // 非 Boss 的厚血量敌人显示小血条（Boss 血条在 HUD 中）
     if (!e.isBoss && e.hp < e.maxHp && def.kind !== 'swarmer') {
@@ -229,6 +202,22 @@ export class Renderer {
     ctx.arc(p.x, p.y, p.radius * 0.6, 0, TAU);
     ctx.fill();
     ctx.globalCompositeOperation = 'source-over';
+  }
+
+  /** 敌方子弹：酸绿光晕 + 白芯，无拖尾，与玩家投射物区分 */
+  private drawEnemyBullet(b: EnemyBullet): void {
+    const ctx = this.ctx;
+    const pulse = 1 + Math.sin(b.age * 20) * 0.15;
+    ctx.globalCompositeOperation = 'lighter';
+    drawGlow(ctx, b.color, b.x, b.y, b.radius * 3.2 * pulse, 0.9);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = b.color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.radius * 0.7, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
   }
 
   private drawGem(g: Gem): void {
