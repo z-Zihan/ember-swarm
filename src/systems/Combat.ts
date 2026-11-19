@@ -1,6 +1,6 @@
 import type { Enemy } from '../entities/Enemy';
 import type { World } from '../game/World';
-import { PALETTE } from '../render/color';
+import { mix, PALETTE, TOKENS } from '../render/color';
 
 /**
  * 战斗结算：所有对敌人造成伤害的入口都走这里，
@@ -96,6 +96,8 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
   world.particles.burst(x, y, def.color, Math.round(8 + scale * 6), 260 + scale * 40, { life: 0.5 });
   world.particles.burst(x, y, PALETTE.emberHot, Math.round(3 + scale * 3), 120, { kind: 'dot', life: 0.7, size: 2.5, drag: 2 });
   world.particles.ring(x, y, def.color, radius * 2.4, 0.3, 2 + scale);
+  // 碎裂：体色亮/暗两种碎片翻滚飞散
+  emitShards(world, x, y, def.color, scale);
 
   world.camera.shake(def.killShake);
   world.audio.play('kill');
@@ -117,4 +119,12 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
     default:
       break;
   }
+}
+
+/** 死亡碎裂碎片：一半主色、一半暗部色，数量/尺寸随体型增长（纯表现） */
+export function emitShards(world: World, x: number, y: number, color: string, scale: number): void {
+  const count = Math.round(3 + scale * 1.5);
+  const opts = { kind: 'shard', life: 0.6, size: 1.8 + scale * 1.1, drag: 3.5 } as const;
+  world.particles.burst(x, y, color, count, 200 + scale * 35, opts);
+  world.particles.burst(x, y, mix(color, TOKENS.ink, 0.5), count, 160 + scale * 30, opts);
 }

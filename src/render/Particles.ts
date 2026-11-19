@@ -6,8 +6,10 @@ import { drawGlow } from './glow';
  * - spark：沿速度方向拉长的线段火花
  * - dot：带辉光的小圆点（余烬）
  * - ring：扩散的冲击环
+ * - shard：翻滚的三角碎片（敌人死亡碎裂），正常混合，保留体色
+ * - dust：脚下扬起的暗色灰尘，正常混合，逐渐变大变淡
  */
-export type ParticleKind = 'spark' | 'dot' | 'ring';
+export type ParticleKind = 'spark' | 'dot' | 'ring' | 'shard' | 'dust';
 
 interface Particle {
   kind: ParticleKind;
@@ -22,6 +24,8 @@ interface Particle {
   color: string;
   /** 速度阻尼 */
   drag: number;
+  /** shard：角速度（弧度/秒）；其余类型为 0 */
+  spin: number;
 }
 
 export interface BurstOptions {
@@ -65,6 +69,7 @@ export class ParticleSystem {
     p.size = size;
     p.color = color;
     p.drag = drag;
+    p.spin = kind === 'shard' ? randRange(-16, 16) : 0;
     this.items.push(p);
   }
 
@@ -109,6 +114,34 @@ export class ParticleSystem {
   }
 
   draw(ctx: CanvasRenderingContext2D): void {
+    // 先画正常混合的实体碎屑（碎片/灰尘），再叠加发光类粒子
+    let solid = false;
+    for (const p of this.items) {
+      const t = p.life / p.maxLife; // 1 → 0
+      if (p.kind === 'shard') {
+        const a = Math.atan2(p.vy, p.vx) + p.spin * (p.maxLife - p.life);
+        const s = p.size;
+        const c = Math.cos(a) * s;
+        const n = Math.sin(a) * s;
+        ctx.globalAlpha = Math.min(1, t * 2);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.moveTo(p.x + c, p.y + n);
+        ctx.lineTo(p.x - c * 0.6 - n * 0.7, p.y - n * 0.6 + c * 0.7);
+        ctx.lineTo(p.x - c * 0.6 + n * 0.5, p.y - n * 0.6 - c * 0.5);
+        ctx.fill();
+        solid = true;
+      } else if (p.kind === 'dust') {
+        ctx.globalAlpha = t * 0.45;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * (1.6 - t * 0.6), 0, TAU);
+        ctx.fill();
+        solid = true;
+      }
+    }
+    if (solid) ctx.globalAlpha = 1;
+
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
     for (const p of this.items) {
@@ -137,6 +170,8 @@ export class ParticleSystem {
           ctx.stroke();
           break;
         }
+        default:
+          break;
       }
     }
     ctx.globalAlpha = 1;

@@ -203,6 +203,29 @@ export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
   },
 };
 
+/**
+ * 视觉变体（精英词缀的视觉钩子）：只影响绘制，不影响任何数值。
+ * 暂由 elite 种类自动挂上 ELITE_VARIANT；后续词缀系统可为任意敌人挂不同 id/光环色的变体。
+ */
+export interface VisualVariant {
+  /** 缓存键的一部分：同 kind + 同 id 共享一张静态层贴图 */
+  readonly id: string;
+  /** 光环颜色（drawGlow 外圈 + 光环描边） */
+  readonly auraColor: string;
+  /** 视觉体型倍率（碰撞半径不变） */
+  readonly scale: number;
+  /** 是否在头顶加角刺 */
+  readonly horns: boolean;
+}
+
+/** 精英默认变体：琥珀光环 + 1.3x 体型 + 角刺 */
+export const ELITE_VARIANT: VisualVariant = {
+  id: 'elite',
+  auraColor: '#ffc977',
+  scale: 1.3,
+  horns: true,
+};
+
 /** 冲刺阶段：待机 → 蓄力（减速+预警）→ 冲刺 */
 export type DashPhase = 'idle' | 'windup' | 'dash';
 
@@ -243,6 +266,9 @@ export class Enemy {
   /** 远程型横移方向（1 / -1），让它绕着玩家游走 */
   strafeDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
 
+  /** 可选视觉变体（精英光环/角刺等），纯渲染用 */
+  visualVariant: VisualVariant | undefined;
+
   /** 自爆引信：-1 表示未点燃，>=0 为剩余时间 */
   fuse = -1;
 
@@ -270,6 +296,7 @@ export class Enemy {
     this.summonTimer = def.summonInterval;
     this.dashProfile = def.dash ?? DEFAULT_DASH;
     this.fireTimer = def.ranged ? def.ranged.fireInterval * randRange(0.5, 1) : 0;
+    this.visualVariant = def.kind === 'elite' ? ELITE_VARIANT : undefined;
   }
 
   get burning(): boolean {

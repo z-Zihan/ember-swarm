@@ -5,11 +5,12 @@ import { Gem } from '../entities/Gem';
 import { Player } from '../entities/Player';
 import type { Projectile } from '../entities/Projectile';
 import { Camera } from '../render/Camera';
+import { CreatureFx } from '../render/creatureFx';
 import { PALETTE } from '../render/color';
 import { FloatingTexts } from '../render/FloatingText';
 import { ParticleSystem } from '../render/Particles';
 import type { SoundFx } from '../systems/Audio';
-import { damageEnemy, killEnemy, tickBurn } from '../systems/Combat';
+import { damageEnemy, emitShards, killEnemy, tickBurn } from '../systems/Combat';
 import { Spawner, waveParams } from '../systems/Spawner';
 import { SpatialHash } from '../systems/SpatialHash';
 import { WEAPON_DEFS } from '../weapons/registry';
@@ -60,6 +61,8 @@ export class World {
   readonly camera = new Camera();
   readonly enemyGrid = new SpatialHash<Enemy>(64);
   readonly spawner = new Spawner();
+  /** 生物附带的纯表现粒子（扬尘、引信火花） */
+  private readonly creatureFx = new CreatureFx();
 
   /** 本局已进行的游戏时间（不含暂停/升级） */
   time = 0;
@@ -182,6 +185,7 @@ export class World {
       this.rebuildGrid();
       this.updateEnemies(dt);
       this.updateEnemyProjectiles(dt);
+      this.creatureFx.update(dt, this);
       this.particles.update(dt);
       this.texts.update(dt);
       removeWhere(this.enemies, (e) => e.dead);
@@ -201,6 +205,7 @@ export class World {
     this.updateContactDamage();
     this.updatePickups(dt);
 
+    this.creatureFx.update(dt, this);
     this.particles.update(dt);
     this.texts.update(dt);
     this.camera.follow(this.player.x, this.player.y, dt);
@@ -286,6 +291,7 @@ export class World {
     this.particles.burst(e.x, e.y, e.def.color, 28, 420, { life: 0.55, size: 2.5 });
     this.particles.burst(e.x, e.y, PALETTE.emberHot, 12, 160, { kind: 'dot', life: 0.7, size: 3, drag: 2 });
     this.particles.ring(e.x, e.y, e.def.color, bomb.blastRadius, 0.35, 5);
+    emitShards(this, e.x, e.y, e.def.color, e.radius / 10);
   }
 
   /** Boss 召唤：在自身周围一圈生成小怪 */
