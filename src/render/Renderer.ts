@@ -12,6 +12,8 @@ import { drawCreature, drawPlayerFigure } from './creatures';
 import { drawGlow } from './glow';
 import { polygonPath } from './shapes';
 
+/** 被霜牙减速的敌人叠加的冷色调 */
+const CHILL_TINT = '#9fdcff';
 /** 视口剔除的额外边距 */
 const CULL_MARGIN = 80;
 
@@ -170,6 +172,23 @@ export class Renderer {
     }
 
     drawCreature(ctx, e);
+
+    // 霜牙减速：叠一层淡蓝冷光 + 半透明霜壳
+    if (e.chilled) {
+      // 末段 0.4s 渐隐
+      const k = Math.min(1, e.chillTime / 0.4);
+      ctx.globalCompositeOperation = 'lighter';
+      drawGlow(ctx, CHILL_TINT, e.x, e.y, r * 2, 0.55 * k * alpha);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = rgba(CHILL_TINT, 0.22 * k);
+      ctx.strokeStyle = rgba('#e6f6ff', 0.4 * k);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, r * 0.95, 0, TAU);
+      ctx.fill();
+      ctx.stroke();
+      ctx.globalAlpha = alpha;
+    }
 
     // 非 Boss 的厚血量敌人显示小血条（Boss 血条在 HUD 中）
     if (!e.isBoss && e.hp < e.maxHp && def.kind !== 'swarmer') {

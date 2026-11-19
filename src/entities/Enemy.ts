@@ -278,6 +278,15 @@ export class Enemy {
   burnTick = 0;
   burnCarry = 0;
 
+  /**
+   * 减速：霜牙（chill）与荆棘领域（snare）各占一个槽位，各自只刷新不叠加；
+   * 两者同时生效时取更强的一个，不叠乘。mul 为移速倍率，time 为剩余时长。
+   */
+  chillMul = 1;
+  chillTime = 0;
+  snareMul = 1;
+  snareTime = 0;
+
   constructor(
     readonly def: EnemyDef,
     x: number,
@@ -303,6 +312,16 @@ export class Enemy {
     return this.burnTime > 0;
   }
 
+  /** 被霜牙冻结减速中（绘制淡蓝色调） */
+  get chilled(): boolean {
+    return this.chillTime > 0;
+  }
+
+  /** 当前生效的减速倍率（多来源取最小值） */
+  get slowMul(): number {
+    return Math.min(this.chillTime > 0 ? this.chillMul : 1, this.snareTime > 0 ? this.snareMul : 1);
+  }
+
   get fusing(): boolean {
     return this.fuse >= 0;
   }
@@ -318,6 +337,8 @@ export class Enemy {
   update(dt: number, targetX: number, targetY: number): void {
     this.age += dt;
     this.flash = Math.max(0, this.flash - dt);
+    this.chillTime = Math.max(0, this.chillTime - dt);
+    this.snareTime = Math.max(0, this.snareTime - dt);
 
     const dx = targetX - this.x;
     const dy = targetY - this.y;
@@ -385,6 +406,8 @@ export class Enemy {
       }
     }
 
+    // 减速只作用于自主移动，不影响击退
+    speed *= this.slowMul;
     this.x += (dirX * speed + this.vx) * dt;
     this.y += (dirY * speed + this.vy) * dt;
     const decay = Math.exp(-9 * dt);

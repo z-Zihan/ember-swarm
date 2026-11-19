@@ -135,6 +135,99 @@ export function drawUpgradeIcon(
       ctx.fill();
       break;
     }
+    case 'boomerang': {
+      // 十字回旋镖 + 一道回旋弧线
+      ctx.strokeStyle = rgba(color, 0.45);
+      ctx.beginPath();
+      ctx.arc(x, y, s * 0.78, -Math.PI * 0.9, -Math.PI * 0.2);
+      ctx.stroke();
+      ctx.beginPath();
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * TAU + Math.PI / 4;
+        const c = Math.cos(a);
+        const n = Math.sin(a);
+        ctx.moveTo(x + (c - n) * s * 0.1, y + (n + c) * s * 0.1);
+        ctx.quadraticCurveTo(x + (c * 0.4 + n * 0.15) * s, y + (n * 0.4 - c * 0.15) * s, x + (c * 0.62 + n * 0.14) * s, y + (n * 0.62 - c * 0.14) * s);
+        ctx.quadraticCurveTo(x + c * 0.38 * s, y + n * 0.38 * s, x + (c + n) * s * 0.1, y + (n - c) * s * 0.1);
+      }
+      ctx.fill();
+      ctx.fillStyle = '#ffc977';
+      ctx.beginPath();
+      ctx.arc(x, y, s * 0.12, 0, TAU);
+      ctx.fill();
+      break;
+    }
+    case 'frost': {
+      // 斜向冰锥 + 三颗冰晶点
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(-Math.PI / 4);
+      ctx.fillStyle = rgba('#d8f1ff', 0.9);
+      ctx.beginPath();
+      ctx.moveTo(s * 0.75, 0);
+      ctx.lineTo(-s * 0.2, -s * 0.22);
+      ctx.lineTo(-s * 0.6, -s * 0.08);
+      ctx.lineTo(-s * 0.45, 0);
+      ctx.lineTo(-s * 0.6, s * 0.08);
+      ctx.lineTo(-s * 0.2, s * 0.22);
+      ctx.closePath();
+      ctx.fill();
+      ctx.lineWidth = Math.max(1, s * 0.07);
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = color;
+      for (const [px, py] of [[-0.55, -0.35], [0.4, 0.55], [-0.15, 0.7]] as const) {
+        polygonPath(ctx, x + s * px, y + s * py, s * 0.1, 4, 0);
+        ctx.fill();
+      }
+      break;
+    }
+    case 'wolf': {
+      // 狼头正面：尖耳 + 倒三角长吻 + 双眼
+      ctx.beginPath();
+      ctx.moveTo(x - s * 0.6, y - s * 0.7);
+      ctx.lineTo(x - s * 0.25, y - s * 0.3);
+      ctx.lineTo(x + s * 0.25, y - s * 0.3);
+      ctx.lineTo(x + s * 0.6, y - s * 0.7);
+      ctx.lineTo(x + s * 0.62, y - s * 0.05);
+      ctx.lineTo(x, y + s * 0.75);
+      ctx.lineTo(x - s * 0.62, y - s * 0.05);
+      ctx.closePath();
+      ctx.fillStyle = rgba(color, 0.35);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fff1c9';
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(x + side * s * 0.12, y - s * 0.02);
+        ctx.lineTo(x + side * s * 0.38, y - s * 0.12);
+        ctx.lineTo(x + side * s * 0.3, y + s * 0.05);
+        ctx.closePath();
+        ctx.fill();
+      }
+      break;
+    }
+    case 'thorns': {
+      // 圆环 + 向外的尖刺
+      ctx.strokeStyle = rgba(color, 0.6);
+      ctx.beginPath();
+      ctx.arc(x, y, s * 0.42, 0, TAU);
+      ctx.stroke();
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TAU;
+        const len = i % 2 === 0 ? 0.8 : 0.66;
+        ctx.moveTo(x + Math.cos(a - 0.2) * s * 0.42, y + Math.sin(a - 0.2) * s * 0.42);
+        ctx.lineTo(x + Math.cos(a) * s * len, y + Math.sin(a) * s * len);
+        ctx.lineTo(x + Math.cos(a + 0.2) * s * 0.42, y + Math.sin(a + 0.2) * s * 0.42);
+      }
+      ctx.fill();
+      ctx.fillStyle = rgba(color, 0.5);
+      ctx.beginPath();
+      ctx.arc(x, y, s * 0.14, 0, TAU);
+      ctx.fill();
+      break;
+    }
     case 'vitality': {
       // 十字
       const w = s * 0.32;
