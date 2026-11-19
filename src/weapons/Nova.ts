@@ -49,7 +49,7 @@ export class Nova extends Weapon {
     const player = world.player;
     this.cooldown -= dt;
     if (this.cooldown <= 0) {
-      this.cooldown = levelValue(NOVA_STATS.cooldown, this.level) * player.cooldownMul;
+      this.cooldown = levelValue(NOVA_STATS.cooldown, this.level) * player.mods.cooldownMul;
       this.waves.push({
         x: player.x,
         y: player.y,

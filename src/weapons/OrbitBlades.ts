@@ -4,7 +4,7 @@ import type { World } from '../game/World';
 import { rgba } from '../render/color';
 import { drawGlow } from '../render/glow';
 import { damageEnemy } from '../systems/Combat';
-import { Weapon, type StatLabel, type StatTable } from './Weapon';
+import { MAX_WEAPON_LEVEL, Weapon, type StatLabel, type StatTable, type WeaponId } from './Weapon';
 
 type OrbitStat = 'damage' | 'count' | 'radius' | 'spin';
 
@@ -29,9 +29,22 @@ const HIT_INTERVAL = 0.35;
 const BLADE_RADIUS = 12;
 const KNOCKBACK = 150;
 
-/** 环绕刃：数把光刃围绕玩家旋转，持续切割近身敌人 */
+/** 剑刃风暴（环绕刃进化）：在满级数值上的加成 */
+export const ORBIT_PRIME = {
+  /** 额外刃数 */
+  extraCount: 4,
+  spinMul: 1.5,
+  radiusMul: 1.2,
+  /** 刃体（命中判定与绘制）放大倍率 */
+  bladeScale: 1.5,
+} as const;
+
+/** 剑刃风暴配色：淡金 */
+export const ORBIT_PRIME_COLOR = '#ffd98a';
+
+/** 环绕刃：数把光刃围绕玩家旋转，持续切割近身敌人；prime=true 时为进化形态「剑刃风暴」 */
 export class OrbitBlades extends Weapon {
-  override readonly id = 'orbit' as const;
+  override readonly id: WeaponId;
   private angle = 0;
   /** 敌人 → 下次可被命中的时间（世界时间） */
   private readonly nextHit = new Map<Enemy, number>();
@@ -39,12 +52,35 @@ export class OrbitBlades extends Weapon {
   private readonly scratch: Enemy[] = [];
   private cleanupTimer = 0;
 
+  constructor(private readonly prime = false) {
+    super();
+    this.id = prime ? 'orbit_prime' : 'orbit';
+    if (prime) this.level = MAX_WEAPON_LEVEL;
+  }
+
+  private get count(): number {
+    return levelValue(ORBIT_STATS.count, this.level) + (this.prime ? ORBIT_PRIME.extraCount : 0);
+  }
+
+  private get radius(): number {
+    return levelValue(ORBIT_STATS.radius, this.level) * (this.prime ? ORBIT_PRIME.radiusMul : 1);
+  }
+
+  private get spin(): number {
+    return levelValue(ORBIT_STATS.spin, this.level) * (this.prime ? ORBIT_PRIME.spinMul : 1);
+  }
+
+  private get bladeRadius(): number {
+    return BLADE_RADIUS * (this.prime ? ORBIT_PRIME.bladeScale : 1);
+  }
+
   override update(dt: number, world: World): void {
     const player = world.player;
-    const count = levelValue(ORBIT_STATS.count, this.level);
-    const radius = levelValue(ORBIT_STATS.radius, this.level);
+    const count = this.count;
+    const radius = this.radius;
+    const bladeR = this.bladeRadius;
     const damage = levelValue(ORBIT_STATS.damage, this.level);
-    this.angle = (this.angle + levelValue(ORBIT_STATS.spin, this.level) * dt) % TAU;
+    this.angle = (this.angle + this.spin * dt) % TAU;
 
     while (this.blades.length < count) this.blades.push({ x: 0, y: 0 });
     this.blades.length = count;
@@ -55,7 +91,7 @@ export class OrbitBlades extends Weapon {
       blade.x = player.x + Math.cos(a) * radius;
       blade.y = player.y + Math.sin(a) * radius;
 
-      for (const e of world.enemiesNear(blade.x, blade.y, BLADE_RADIUS, this.scratch)) {
+      for (const e of world.enemiesNear(blade.x, blade.y, bladeR, this.scratch)) {
         if ((this.nextHit.get(e) ?? 0) > world.time) continue;
         this.nextHit.set(e, world.time + HIT_INTERVAL);
         // 击退方向：从玩家指向敌人（向外推开）
@@ -76,10 +112,12 @@ export class OrbitBlades extends Weapon {
 
   override draw(ctx: CanvasRenderingContext2D, world: World): void {
     const player = world.player;
-    const radius = levelValue(ORBIT_STATS.radius, this.level);
+    const radius = this.radius;
+    const R = this.bladeRadius;
+    const color = this.prime ? ORBIT_PRIME_COLOR : ORBIT_COLOR;
 
     // 淡淡的轨道
-    ctx.strokeStyle = rgba(ORBIT_COLOR, 0.08);
+    ctx.strokeStyle = rgba(color, this.prime ? 0.16 : 0.08);
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.arc(player.x, player.y, radius, 0, TAU);
@@ -89,11 +127,11 @@ export class OrbitBlades extends Weapon {
     for (let i = 0; i < this.blades.length; i++) {
       const b = this.blades[i] as Vec2;
       const a = this.angle + (i / this.blades.length) * TAU;
-      drawGlow(ctx, ORBIT_COLOR, b.x, b.y, BLADE_RADIUS * 2.6, 0.55);
+      drawGlow(ctx, color, b.x, b.y, R * 2.6, 0.55);
 
       // 拖尾：沿轨道往回画一段弧
-      ctx.strokeStyle = rgba(ORBIT_COLOR, 0.35);
-      ctx.lineWidth = 6;
+      ctx.strokeStyle = rgba(color, 0.35);
+      ctx.lineWidth = this.prime ? 8 : 6;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.arc(player.x, player.y, radius, a - 0.5, a);
@@ -105,10 +143,10 @@ export class OrbitBlades extends Weapon {
       ctx.rotate(a + Math.PI / 2);
       ctx.fillStyle = '#f4f6f5';
       ctx.beginPath();
-      ctx.moveTo(BLADE_RADIUS * 1.3, 0);
-      ctx.lineTo(0, -BLADE_RADIUS * 0.35);
-      ctx.lineTo(-BLADE_RADIUS * 1.3, 0);
-      ctx.lineTo(0, BLADE_RADIUS * 0.35);
+      ctx.moveTo(R * 1.3, 0);
+      ctx.lineTo(0, -R * 0.35);
+      ctx.lineTo(-R * 1.3, 0);
+      ctx.lineTo(0, R * 0.35);
       ctx.closePath();
       ctx.fill();
       ctx.restore();

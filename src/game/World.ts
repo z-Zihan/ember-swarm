@@ -21,9 +21,10 @@ import { FloatingTexts } from '../render/FloatingText';
 import { ParticleSystem } from '../render/Particles';
 import type { SoundFx } from '../systems/Audio';
 import { damageEnemy, emitShards, killEnemy, tickBurn } from '../systems/Combat';
+import { EventDirector } from '../systems/Events';
 import { Spawner, waveParams } from '../systems/Spawner';
 import { SpatialHash } from '../systems/SpatialHash';
-import { WEAPON_DEFS } from '../weapons/registry';
+import { baseWeaponOf, WEAPON_DEFS, type EvolutionDef } from '../weapons/registry';
 import type { Weapon, WeaponId } from '../weapons/Weapon';
 import { CONFIG } from './config';
 import { distSq, randInt, randRange, removeWhere, TAU, type Vec2 } from './math';
@@ -108,6 +109,8 @@ export class World {
   readonly camera = new Camera();
   readonly enemyGrid = new SpatialHash<Enemy>(64);
   readonly spawner = new Spawner();
+  /** 波次事件（血月潮 / 精英突袭 / 补给空投） */
+  readonly events = new EventDirector();
   /** 生物附带的纯表现粒子（扬尘、引信火花） */
   private readonly creatureFx = new CreatureFx();
 
@@ -141,9 +144,27 @@ export class World {
     return this.weapons.find((w) => w.id === id);
   }
 
+  /** 是否已拥有该武器或其进化形态 */
+  ownsWeaponLine(id: WeaponId): boolean {
+    return this.weapons.some((w) => baseWeaponOf(w.id) === id);
+  }
+
   addWeapon(id: WeaponId): void {
-    if (this.getWeapon(id)) return;
+    if (this.ownsWeaponLine(id)) return;
     this.weapons.push(WEAPON_DEFS[id].create());
+  }
+
+  /** 进化：原武器原地替换为超形态（保持武器栏位置） */
+  evolveWeapon(evo: EvolutionDef): void {
+    const i = this.weapons.findIndex((w) => w.id === evo.from);
+    if (i < 0) return;
+    this.weapons[i] = WEAPON_DEFS[evo.to].create();
+    const { player } = this;
+    const def = WEAPON_DEFS[evo.to];
+    this.texts.add(player.x, player.y - 30, `进化 · ${def.name}`, PALETTE.gold, 20);
+    this.particles.burst(player.x, player.y, PALETTE.gold, 50, 460, { life: 0.9, size: 2.6 });
+    this.particles.ring(player.x, player.y, def.color, 220, 0.7, 5);
+    this.camera.shake(0.3);
   }
 
   // ───────────────────────── 生成 ─────────────────────────
@@ -169,11 +190,11 @@ export class World {
     }
   }
 
-  /** 在 (x, y) 周围炸出一圈宝石（Boss 掉落），总经验平分到每颗 */
-  dropGemRing(x: number, y: number, total: number): void {
-    const value = Math.max(1, Math.round(total / BOSS_GEM_RING));
-    for (let i = 0; i < BOSS_GEM_RING; i++) {
-      const a = (i / BOSS_GEM_RING) * TAU;
+  /** 在 (x, y) 周围炸出一圈宝石（Boss 掉落 / 补给宝石雨），总经验平分到每颗 */
+  dropGemRing(x: number, y: number, total: number, count: number = BOSS_GEM_RING): void {
+    const value = Math.max(1, Math.round(total / count));
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * TAU;
       const g = this.pushGem(x + Math.cos(a) * 40, y + Math.sin(a) * 40, value);
       if (!g) continue;
       g.vx = Math.cos(a) * 420;
@@ -305,8 +326,10 @@ export class World {
 
     this.time += dt;
     this.spawner.update(dt, this);
+    this.events.update(dt, this);
     this.player.moveMul = this.puddleSlowAt(this.player.x, this.player.y);
     this.player.update(dt, move);
+    this.updateRegen(dt);
 
     this.rebuildGrid();
     this.updateEnemies(dt);
@@ -327,6 +350,15 @@ export class World {
     removeWhere(this.enemyProjectiles, (b) => b.dead);
     removeWhere(this.gems, (g) => g.dead);
     removeWhere(this.chests, (c) => c.dead);
+  }
+
+  /** 再生苔：每隔固定时间回一次血并飘字 */
+  private updateRegen(dt: number): void {
+    const healed = this.player.tickRegen(dt);
+    if (healed > 0) {
+      const p = this.player;
+      this.texts.add(p.x, p.y - 22, `+${Math.round(healed * 10) / 10}`, PALETTE.heal, 12);
+    }
   }
 
   private updateBanner(dt: number): void {
@@ -597,8 +629,10 @@ export class World {
   private updateContactDamage(): void {
     const { player } = this;
     if (player.invuln > 0) return;
+    // 甲壳只减免接触伤害（子弹/爆炸不受影响），无敌帧判定照旧在 takeDamage 内
+    const mul = player.mods.contactDamageMul;
     for (const e of this.enemiesNear(player.x, player.y, player.radius, this.scratch)) {
-      if (this.hurtPlayer(e.damage) && e.affix?.id === 'vampiric') {
+      if (this.hurtPlayer(Math.max(1, Math.round(e.damage * mul))) && e.affix?.id === 'vampiric') {
         // 吸血词缀：命中玩家时回复自身 30% 最大生命
         const healed = Math.min(e.maxHp - e.hp, Math.round(e.maxHp * VAMPIRIC_HEAL_RATIO));
         e.hp += healed;

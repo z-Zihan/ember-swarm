@@ -61,7 +61,7 @@ export class Frost extends Weapon {
     const player = world.player;
     this.cooldown -= dt;
     if (this.cooldown <= 0) {
-      this.cooldown = levelValue(FROST_STATS.cooldown, this.level) * player.cooldownMul;
+      this.cooldown = levelValue(FROST_STATS.cooldown, this.level) * player.mods.cooldownMul;
       this.fire(world);
     }
 

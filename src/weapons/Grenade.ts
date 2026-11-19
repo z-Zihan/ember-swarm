@@ -62,7 +62,7 @@ export class Grenade extends Weapon {
       } else {
         this.queued = levelValue(GRENADE_STATS.count, this.level);
         this.volleyTimer = 0;
-        this.cooldown = COOLDOWN * player.cooldownMul;
+        this.cooldown = COOLDOWN * player.mods.cooldownMul;
       }
     }
 

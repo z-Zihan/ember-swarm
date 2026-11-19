@@ -10,10 +10,16 @@ export type WeaponId =
   | 'boomerang'
   | 'frost'
   | 'wolf'
-  | 'thorns';
+  | 'thorns'
+  // 进化形态（武器满级 + 指定被动达标后替换原武器）
+  | 'missile_prime'
+  | 'orbit_prime';
 export type WeaponLayer = 'under' | 'over';
 
 export const MAX_WEAPON_LEVEL = 5;
+
+/** 进化形态的武器 id：直接以满级形态出场，不再升级 */
+export const EVOLVED_WEAPON_IDS: ReadonlySet<WeaponId> = new Set<WeaponId>(['missile_prime', 'orbit_prime']);
 
 /** 数值表：每个字段一个按等级排列的数组（下标 0 = Lv1） */
 export type StatTable<K extends string> = Readonly<Record<K, readonly number[]>>;
@@ -55,6 +61,11 @@ export abstract class Weapon {
   /** 绘制层：under 在敌人下方，over 在敌人上方 */
   readonly layer: WeaponLayer = 'over';
   level = 1;
+
+  /** 是否为进化形态 */
+  get evolved(): boolean {
+    return EVOLVED_WEAPON_IDS.has(this.id);
+  }
 
   get isMaxed(): boolean {
     return this.level >= MAX_WEAPON_LEVEL;

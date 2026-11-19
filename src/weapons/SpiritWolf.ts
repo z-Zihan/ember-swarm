@@ -159,7 +159,7 @@ export class SpiritWolf extends Weapon {
     if (!t || w.biteTimer > 0) return;
     const reach = RADIUS + t.radius + 4;
     if (distSq(w.x, w.y, t.x, t.y) > reach * reach) return;
-    w.biteTimer = levelValue(WOLF_STATS.bite, this.level) * world.player.cooldownMul;
+    w.biteTimer = levelValue(WOLF_STATS.bite, this.level) * world.player.mods.cooldownMul;
     w.lunge = LUNGE_TIME;
     const dx = t.x - w.x;
     const dy = t.y - w.y;

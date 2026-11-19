@@ -32,13 +32,18 @@ interface Quality {
   color: string;
 }
 
-/** 由升级项推导品质（纯展示用）：新武器 > 武器强化 > 属性 > 恢复 */
+/** 由升级项推导品质（纯展示用）：进化 > 新武器 > 武器强化 > 被动 > 恢复 */
 function qualityOf(opt: UpgradeOption): Quality {
-  if (opt.key === 'heal') return { label: '恢复', color: PALETTE.heal };
-  if (opt.key.startsWith('weapon:')) {
-    return opt.tag === '新武器' ? { label: '新武器', color: TOKENS.signal } : { label: '武器强化', color: TOKENS.bone };
+  switch (opt.kind) {
+    case 'evolve':
+      return { label: '进化', color: PALETTE.gold };
+    case 'heal':
+      return { label: '恢复', color: PALETTE.heal };
+    case 'weapon':
+      return opt.tag === '新武器' ? { label: '新武器', color: TOKENS.signal } : { label: '武器强化', color: TOKENS.bone };
+    case 'passive':
+      return { label: '被动', color: TOKENS.steel };
   }
-  return { label: '属性', color: TOKENS.steel };
 }
 
 /** 升级选卡界面：1/2/3、←→ + Enter 或鼠标点击选择 */
@@ -136,6 +141,7 @@ export class LevelUpScreen {
     const alpha = clamp(local / 0.2, 0, 1);
     const active = i === this.selected && this.time >= INPUT_DELAY;
     const q = qualityOf(opt);
+    const evolve = opt.kind === 'evolve';
     // 自下而上滑入；选中项再抬起一点
     const x = Math.round(r.x);
     const y = Math.round(r.y + (1 - k) * 24 - (active ? 6 : 0));
@@ -147,9 +153,16 @@ export class LevelUpScreen {
     // 底板 + 细线框（选中时换成品质色）
     ctx.fillStyle = active ? rgba(TOKENS.ink2, 0.96) : rgba(TOKENS.ink, 0.9);
     ctx.fillRect(x, y, cw, ch);
-    ctx.strokeStyle = active ? q.color : rgba(TOKENS.bone, 0.2);
+    ctx.strokeStyle = active || evolve ? q.color : rgba(TOKENS.bone, 0.2);
     ctx.lineWidth = 1;
     ctx.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
+    if (evolve) {
+      // 进化卡：常驻金色双描边，外圈呼吸闪烁
+      ctx.globalAlpha = alpha * (0.45 + 0.35 * Math.sin(this.time * 4));
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x - 2, y - 2, cw + 4, ch + 4);
+      ctx.globalAlpha = alpha;
+    }
     // 顶部品质色条
     ctx.fillStyle = q.color;
     ctx.fillRect(x, y, cw, 3);
@@ -200,6 +213,9 @@ export class LevelUpScreen {
     });
     if (opt.tag.startsWith('Lv')) {
       drawText(ctx, opt.tag.toUpperCase(), x + cw - 18, y + 167, { size: 11, mono: true, align: 'right', color: q.color, alpha });
+    } else if (evolve) {
+      drawText(ctx, '超形态', x + cw - 18, y + 167, { size: 11, weight: 700, spacing: 0.2, align: 'right', color: q.color, alpha });
+      drawText(ctx, '★ 武器觉醒 ★', x + cw / 2, y + 145, { size: 10, weight: 700, spacing: 0.3, color: q.color, alpha });
     }
     drawRule(ctx, x + 18, y + 186, cw - 36, rgba(TOKENS.bone, 0.2), alpha);
 

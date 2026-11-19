@@ -1,4 +1,4 @@
-import { AFFIX_IDS, ENEMY_DEFS, type EliteAffix, type EnemyKind } from '../entities/Enemy';
+import { AFFIX_IDS, ENEMY_DEFS, type Enemy, type EliteAffix, type EnemyKind } from '../entities/Enemy';
 import { CONFIG } from '../game/config';
 import { randInt, randRange, TAU, weightedPick } from '../game/math';
 import type { World } from '../game/World';
@@ -113,7 +113,8 @@ export class Spawner {
 
     const p = waveParams(wave);
 
-    this.trickle += p.rate * dt;
+    // 血月潮等事件只放大零散刷怪速率，总量仍受 maxEnemies 硬顶
+    this.trickle += p.rate * world.events.spawnRateMul * dt;
     while (this.trickle >= 1) {
       this.trickle -= 1;
       const kind =
@@ -157,6 +158,21 @@ export class Spawner {
     return time === undefined || kind === undefined ? null : { time, name: ENEMY_DEFS[kind].name };
   }
 
+  /**
+   * 精英突袭：在 angle 方向的屏幕外生成一只必带词缀的精英，种类从当前已解锁池抽取。
+   * 事件只刷 3 只，不受场上数量上限约束，保证事件必定兑现。
+   */
+  spawnRaider(world: World, angle: number, affix: EliteAffix): Enemy {
+    const wave = Math.max(0, this.wave);
+    const p = waveParams(wave);
+    const kinds = unlockedKinds(wave);
+    const kind = kinds[randInt(0, kinds.length - 1)] ?? 'brute';
+    const ringRadius = Math.hypot(world.viewW, world.viewH) / 2 + CONFIG.waves.spawnMargin;
+    const x = world.player.x + Math.cos(angle) * ringRadius;
+    const y = world.player.y + Math.sin(angle) * ringRadius;
+    return world.spawnEnemy(ENEMY_DEFS[kind], x, y, p.hpMul, p.speedMul, affix);
+  }
+
   /** 在以玩家为中心、刚好位于屏幕外的圆环上生成敌人 */
   private spawnAtEdge(
     world: World,
@@ -189,6 +205,20 @@ export class Spawner {
     world.camera.shake(0.6);
     world.audio.play('boss');
   }
+}
+
+/**
+ * 当前波次已解锁的普通敌种（供精英突袭挑选）。
+ * 不含自爆蛹：它自爆不掉落，会吞掉突袭的 3 倍奖励。
+ */
+function unlockedKinds(wave: number): EnemyKind[] {
+  const p = waveParams(wave);
+  const kinds: EnemyKind[] = ['swarmer'];
+  if (p.bruteWeight > 0) kinds.push('brute');
+  if (p.mantisWeight > 0) kinds.push('mantis');
+  if (p.spitterWeight > 0) kinds.push('spitter');
+  for (const k of NEW_KIND_TABLE) if (wave >= k.wave) kinds.push(k.kind);
+  return kinds;
 }
 
 /** 在已解锁的新敌种里按权重抽一个 */

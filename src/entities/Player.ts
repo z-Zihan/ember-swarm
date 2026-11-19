@@ -1,25 +1,17 @@
 import { CONFIG, xpToNextLevel } from '../game/config';
 import type { Vec2 } from '../game/math';
-
-/** 可通过升级卡提升的玩家属性 */
-export const STAT_IDS = ['vitality', 'swiftness', 'magnet', 'might', 'haste', 'regen'] as const;
-export type StatId = (typeof STAT_IDS)[number];
-
-export const STAT_MAX_LEVEL = 5;
-
-/** 每级属性带来的加成 */
-export const STAT_STEP: Readonly<Record<StatId, number>> = {
-  vitality: 20, // 最大生命 +20
-  swiftness: 0.08, // 移速 +8%
-  magnet: 0.35, // 拾取范围 +35%
-  might: 0.12, // 伤害 +12%
-  haste: 0.07, // 冷却 -7%
-  regen: 0.5, // 每秒回复 +0.5
-};
+import {
+  computeModifiers,
+  emptyPassiveLevels,
+  PASSIVE_MAX_LEVEL,
+  REGEN_INTERVAL,
+  type PassiveId,
+  type PlayerModifiers,
+} from '../systems/Passives';
 
 /**
  * 玩家实体：位置、生命、经验与各项属性。
- * 属性统一由 statLevels 推导（recalcStats），避免多处直接改数值导致状态不一致。
+ * 属性统一由被动等级推导（recalcStats → PlayerModifiers），避免多处直接改数值导致状态不一致。
  */
 export class Player {
   x = 0;
@@ -32,12 +24,10 @@ export class Player {
   /** 场地减速倍率（冰蛞蝓水洼等），由 World 每帧写入 */
   moveMul = 1;
   pickupRange: number = CONFIG.player.pickupRange;
-  /** 伤害倍率 */
-  might = 1;
-  /** 冷却倍率（越小越快） */
-  cooldownMul = 1;
-  /** 每秒生命回复 */
-  regen = 0;
+  /** 被动道具汇总出的属性修正（武器伤害/冷却等统一读这里） */
+  mods: PlayerModifiers = computeModifiers(emptyPassiveLevels());
+  /** 再生苔回复计时 */
+  regenTimer: number = REGEN_INTERVAL;
 
   level = 1;
   xp = 0;
@@ -54,14 +44,7 @@ export class Player {
   moving = false;
   dead = false;
 
-  readonly statLevels: Record<StatId, number> = {
-    vitality: 0,
-    swiftness: 0,
-    magnet: 0,
-    might: 0,
-    haste: 0,
-    regen: 0,
-  };
+  readonly passiveLevels = emptyPassiveLevels();
 
   update(dt: number, move: Vec2): void {
     if (this.dead) return;
@@ -74,7 +57,16 @@ export class Player {
     }
     this.invuln = Math.max(0, this.invuln - dt);
     this.flash = Math.max(0, this.flash - dt);
-    if (this.regen > 0) this.hp = Math.min(this.maxHp, this.hp + this.regen * dt);
+  }
+
+  /** 推进再生苔计时，到点时回复并返回实际回复量（否则 0） */
+  tickRegen(dt: number): number {
+    const amount = this.mods.regenPerTick;
+    if (this.dead || amount <= 0) return 0;
+    this.regenTimer -= dt;
+    if (this.regenTimer > 0) return 0;
+    this.regenTimer += REGEN_INTERVAL;
+    return this.heal(amount);
   }
 
   /** 受到伤害；处于无敌帧时忽略并返回 false */
@@ -104,23 +96,19 @@ export class Player {
     }
   }
 
-  upgradeStat(id: StatId): void {
-    this.statLevels[id] = Math.min(STAT_MAX_LEVEL, this.statLevels[id] + 1);
+  /** 被动 +1 级（已满级时忽略），返回是否生效 */
+  upgradePassive(id: PassiveId): boolean {
+    if (this.passiveLevels[id] >= PASSIVE_MAX_LEVEL) return false;
+    this.passiveLevels[id]++;
     this.recalcStats();
+    return true;
   }
 
-  /** 根据属性等级重新计算所有派生属性 */
+  /** 根据被动等级重新计算所有派生属性 */
   recalcStats(): void {
-    const lv = this.statLevels;
     const base = CONFIG.player;
-    const oldMax = this.maxHp;
-    this.maxHp = base.maxHp + lv.vitality * STAT_STEP.vitality;
-    // 生命上限提升的部分同时回复
-    this.hp = Math.min(this.maxHp, this.hp + Math.max(0, this.maxHp - oldMax));
-    this.speed = base.speed * (1 + lv.swiftness * STAT_STEP.swiftness);
-    this.pickupRange = base.pickupRange * (1 + lv.magnet * STAT_STEP.magnet);
-    this.might = 1 + lv.might * STAT_STEP.might;
-    this.cooldownMul = 1 - lv.haste * STAT_STEP.haste;
-    this.regen = lv.regen * STAT_STEP.regen;
+    this.mods = computeModifiers(this.passiveLevels);
+    this.speed = base.speed * this.mods.speedMul;
+    this.pickupRange = base.pickupRange * this.mods.pickupMul;
   }
 }

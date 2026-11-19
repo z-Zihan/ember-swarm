@@ -1,9 +1,8 @@
 import type { World } from '../game/World';
 import { formatTime } from '../game/math';
-import { STAT_IDS } from '../entities/Player';
 import { rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
-import { STAT_DEFS } from '../systems/Upgrades';
+import { PASSIVE_DEFS, PASSIVE_IDS } from '../systems/Passives';
 import { WEAPON_DEFS } from '../weapons/registry';
 import { dimScreen, drawPanel, drawRule, drawText, MenuList, type TextStyle } from './widgets';
 
@@ -41,7 +40,7 @@ export class PauseMenu {
   draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): void {
     dimScreen(ctx, w, h, 0.62);
 
-    const stats = STAT_IDS.filter((id) => world.player.statLevels[id] > 0);
+    const stats = PASSIVE_IDS.filter((id) => world.player.passiveLevels[id] > 0);
     const statRows = Math.max(1, Math.ceil(stats.length / 2));
     const cw = Math.min(CARD_W, w - 32);
     const ch = PAD + 120 + 34 + world.weapons.length * ROW_H + 24 + statRows * ROW_H + 24 + MENU_H * 2 + MENU_GAP + PAD;
@@ -73,26 +72,26 @@ export class PauseMenu {
       ctx.fillStyle = def.color;
       ctx.fillRect(ix, y + ROW_H / 2 - 3, 6, 6);
       drawText(ctx, def.name, ix + 16, y + ROW_H / 2, { size: 14, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone });
-      drawText(ctx, `LV ${wpn.level}`, ix + iw, y + ROW_H / 2, { size: 13, mono: true, align: 'right', color: TOKENS.bone });
+      drawText(ctx, wpn.evolved ? '进化' : `LV ${wpn.level}`, ix + iw, y + ROW_H / 2, { size: 13, mono: true, align: 'right', color: TOKENS.bone });
       y += ROW_H;
       drawRule(ctx, ix, y, iw);
     }
     y += 10;
 
-    // 属性：两列
-    y = this.section(ctx, '属性', ix, y, iw);
+    // 当前被动：两列
+    y = this.section(ctx, '当前被动', ix, y, iw);
     if (stats.length === 0) {
       drawText(ctx, '暂无', ix, y + ROW_H / 2, { size: 13, align: 'left', color: TOKENS.boneDim });
     }
     const colW = (iw - 20) / 2;
     stats.forEach((id, i) => {
-      const def = STAT_DEFS[id];
+      const def = PASSIVE_DEFS[id];
       const sx = ix + (i % 2) * (colW + 20);
       const sy = y + Math.floor(i / 2) * ROW_H + ROW_H / 2;
       ctx.fillStyle = def.color;
       ctx.fillRect(sx, sy - 3, 6, 6);
       drawText(ctx, def.name, sx + 16, sy, { size: 14, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone });
-      drawText(ctx, String(world.player.statLevels[id]), sx + colW, sy, { size: 13, mono: true, align: 'right', color: TOKENS.bone });
+      drawText(ctx, `LV ${world.player.passiveLevels[id]}`, sx + colW, sy, { size: 13, mono: true, align: 'right', color: TOKENS.bone });
     });
     y += statRows * ROW_H;
     drawRule(ctx, ix, y, iw);

@@ -1,0 +1,117 @@
+/**
+ * 被动道具：定义、每级数值与玩家属性修正层（playerModifiers）。
+ * 所有属性加成只在 computeModifiers 里按乘区结算一次，
+ * 武器 / 战斗 / 拾取只读取结果，不各自硬乘。
+ */
+
+export const PASSIVE_IDS = ['swiftboots', 'power', 'cooldown', 'magnet', 'armor', 'regen'] as const;
+export type PassiveId = (typeof PASSIVE_IDS)[number];
+
+export const PASSIVE_MAX_LEVEL = 5;
+
+/** 疾风之靴：每级移速 +6% */
+const SWIFT_STEP = 0.06;
+/** 余烬核心：每级全武器伤害 +8% */
+const POWER_STEP = 0.08;
+/** 冷却晶簇：每级冷却 ×0.95（乘法叠算） */
+const COOLDOWN_STEP = 0.05;
+/** 冷却倍率下限 */
+const COOLDOWN_FLOOR = 0.6;
+/** 磁石：每级拾取范围 +18% */
+const MAGNET_STEP = 0.18;
+/** 甲壳：每级接触伤害 ×0.94（乘法叠算） */
+const ARMOR_STEP = 0.06;
+/** 再生苔：回复间隔与每次回复量 = BASE + STEP × 等级 */
+export const REGEN_INTERVAL = 5;
+const REGEN_BASE = 0.5;
+const REGEN_STEP = 0.5;
+
+export interface PassiveDef {
+  readonly name: string;
+  readonly color: string;
+  /** 升到 toLevel 时的描述 */
+  describe(toLevel: number): string;
+}
+
+/** 百分比文案：0.06 → "6%" */
+function pct(v: number): string {
+  return `${Math.round(v * 100)}%`;
+}
+
+export const PASSIVE_DEFS: Readonly<Record<PassiveId, PassiveDef>> = {
+  swiftboots: {
+    name: '疾风之靴',
+    color: '#e8e4da',
+    describe: (lv) => `移动速度 +${pct(SWIFT_STEP * lv)}（每级 +${pct(SWIFT_STEP)}）`,
+  },
+  power: {
+    name: '余烬核心',
+    color: '#d2622a',
+    describe: (lv) => `全部武器伤害 +${pct(POWER_STEP * lv)}（每级 +${pct(POWER_STEP)}）`,
+  },
+  cooldown: {
+    name: '冷却晶簇',
+    color: '#ffb347',
+    describe: (lv) => `武器冷却 ×${cooldownMul(lv).toFixed(2)}（每级 -${pct(COOLDOWN_STEP)}，乘法叠算）`,
+  },
+  magnet: {
+    name: '磁石',
+    color: '#8d9aa3',
+    describe: (lv) => `拾取范围 +${pct(MAGNET_STEP * lv)}（每级 +${pct(MAGNET_STEP)}）`,
+  },
+  armor: {
+    name: '甲壳',
+    color: '#b4bec6',
+    describe: (lv) => `受到的接触伤害 -${pct(1 - armorMul(lv))}（每级 -${pct(ARMOR_STEP)}，乘法叠算）`,
+  },
+  regen: {
+    name: '再生苔',
+    color: '#b4cf9a',
+    describe: (lv) => `每 ${REGEN_INTERVAL} 秒回复 ${regenAmount(lv)} 生命`,
+  },
+};
+
+function cooldownMul(lv: number): number {
+  return Math.max(COOLDOWN_FLOOR, Math.pow(1 - COOLDOWN_STEP, lv));
+}
+
+function armorMul(lv: number): number {
+  return Math.pow(1 - ARMOR_STEP, lv);
+}
+
+function regenAmount(lv: number): number {
+  return lv > 0 ? REGEN_BASE + REGEN_STEP * lv : 0;
+}
+
+export type PassiveLevels = Record<PassiveId, number>;
+
+export function emptyPassiveLevels(): PassiveLevels {
+  return { swiftboots: 0, power: 0, cooldown: 0, magnet: 0, armor: 0, regen: 0 };
+}
+
+/** 玩家属性修正层：所有乘区都在这里，其他模块只读 */
+export interface PlayerModifiers {
+  /** 移速倍率 */
+  readonly speedMul: number;
+  /** 全武器伤害倍率（含灼烧） */
+  readonly damageMul: number;
+  /** 武器冷却倍率（越小越快） */
+  readonly cooldownMul: number;
+  /** 拾取范围倍率 */
+  readonly pickupMul: number;
+  /** 接触伤害承受倍率 */
+  readonly contactDamageMul: number;
+  /** 每 REGEN_INTERVAL 秒回复量（0 = 无） */
+  readonly regenPerTick: number;
+}
+
+export function computeModifiers(lv: Readonly<PassiveLevels>): PlayerModifiers {
+  return {
+    speedMul: 1 + lv.swiftboots * SWIFT_STEP,
+    damageMul: 1 + lv.power * POWER_STEP,
+    cooldownMul: cooldownMul(lv.cooldown),
+    pickupMul: 1 + lv.magnet * MAGNET_STEP,
+    contactDamageMul: armorMul(lv.armor),
+    regenPerTick: regenAmount(lv.regen),
+  };
+}

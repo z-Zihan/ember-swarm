@@ -62,7 +62,7 @@ export function damageEnemy(
   if (enemy.dead || enemy.phased) return;
   const blocked = shieldBlocks(world, enemy, dirX, dirY);
   const mul = (blocked && enemy.def.shield ? enemy.def.shield.mul : 1) * armorMul(enemy);
-  const dmg = Math.max(1, Math.round(baseDamage * world.player.might * mul));
+  const dmg = Math.max(1, Math.round(baseDamage * world.player.mods.damageMul * mul));
   enemy.hp -= dmg;
   enemy.flash = 0.1;
 
@@ -90,7 +90,7 @@ export function damageEnemy(
 
 /**
  * 施加灼烧：叠加一层 DPS（不超过上限）并刷新持续时间。
- * baseDamage 为未乘 might 的命中伤害，跳伤时再统一乘倍率。
+ * baseDamage 为未乘伤害倍率（mods.damageMul）的命中伤害，跳伤时再统一乘倍率。
  */
 export function applyBurn(enemy: Enemy, baseDamage: number): void {
   if (enemy.dead || enemy.phased) return;
@@ -106,7 +106,7 @@ export function tickBurn(world: World, enemy: Enemy, dt: number): void {
   const step = Math.min(dt, enemy.burnTime);
   enemy.burnTime -= dt;
   // 虚化期间灼烧照常计时但不结算伤害
-  if (!enemy.phased) enemy.burnCarry += enemy.burnDps * world.player.might * armorMul(enemy) * step;
+  if (!enemy.phased) enemy.burnCarry += enemy.burnDps * world.player.mods.damageMul * armorMul(enemy) * step;
   enemy.burnTick -= dt;
   if (enemy.burnTick <= 0 || enemy.burnTime <= 0) {
     enemy.burnTick = BURN_TICK;
@@ -161,10 +161,11 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
   if (def.split) world.splitEnemy(enemy);
   if (def.puddle) world.addPuddle(x, y, def.puddle);
 
-  // 烬之母：经验炸成一圈宝石 + 大宝箱
+  // 烬之母：经验炸成一圈宝石 + 大宝箱；波次事件（血月潮/精英突袭）放大掉落
   const brood = def.kind === 'broodmother';
-  if (brood) world.dropGemRing(x, y, enemy.xp);
-  else world.dropXp(x, y, enemy.xp);
+  const xp = enemy.xp * world.events.lootMul(enemy);
+  if (brood) world.dropGemRing(x, y, xp);
+  else world.dropXp(x, y, xp);
   if (def.dropsChest) world.spawnChest(x, y, brood);
 
   switch (def.kind) {

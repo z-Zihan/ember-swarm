@@ -6,6 +6,7 @@ import type { Player } from '../entities/Player';
 import type { Projectile } from '../entities/Projectile';
 import { TAU } from '../game/math';
 import type { PendingBlast, Puddle, World } from '../game/World';
+import { BLOOD_MOON_COLOR, CRATE_RADIUS, type SupplyCrate } from '../systems/Events';
 import { Background } from './Background';
 import { mix, PALETTE, rgba, TOKENS, UI_FONT } from './color';
 import { drawCreature, drawEgg, drawPlayerFigure } from './creatures';
@@ -20,6 +21,10 @@ const CULL_MARGIN = 80;
 const PUDDLE_COLOR = '#7fd8f0';
 /** 幻影完全虚化时的不透明度 */
 const PHANTOM_ALPHA = 0.28;
+/** 血月 vignette 边缘最大不透明度 */
+const BLOOD_MOON_ALPHA = 0.42;
+/** 补给箱下落的起始高度（像素） */
+const CRATE_DROP_HEIGHT = 260;
 
 /**
  * 世界渲染器：负责画布尺寸/DPR、相机变换以及所有实体的程序化绘制。
@@ -39,6 +44,10 @@ export class Renderer {
   private viewR = 0;
   private viewT = 0;
   private viewB = 0;
+  /** 血月 vignette 渐变缓存（只随视口尺寸变化） */
+  private bloodGrad: CanvasGradient | null = null;
+  private bloodGradW = 0;
+  private bloodGradH = 0;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -92,6 +101,8 @@ export class Renderer {
     for (const pd of world.puddles) if (this.visible(pd.x, pd.y, pd.radius)) this.drawPuddle(pd);
     for (const g of world.gems) if (this.visible(g.x, g.y, 10)) this.drawGem(g);
     for (const c of world.chests) this.drawChest(c);
+    const crate = world.events.crate;
+    if (crate) this.drawSupplyCrate(crate);
     for (const w of world.weapons) if (w.layer === 'under') w.draw(ctx, world);
     for (const egg of world.eggs) {
       if (this.visible(egg.x, egg.y, 20)) drawEgg(ctx, egg.x, egg.y, 1 - egg.time / egg.maxTime);
@@ -107,6 +118,32 @@ export class Renderer {
     world.particles.draw(ctx);
     world.texts.draw(ctx);
 
+    ctx.restore();
+  }
+
+  /**
+   * 血月潮：屏幕边缘暗红径向渐变。渐变对象按视口尺寸缓存，强度用 globalAlpha 控制，
+   * 每帧只有一次 fillRect，开销可忽略。
+   */
+  drawBloodMoon(intensity: number): void {
+    if (intensity <= 0) return;
+    const ctx = this.ctx;
+    const w = this.width;
+    const h = this.height;
+    if (!this.bloodGrad || this.bloodGradW !== w || this.bloodGradH !== h) {
+      const r = Math.hypot(w, h) / 2;
+      const grad = ctx.createRadialGradient(w / 2, h / 2, r * 0.45, w / 2, h / 2, r);
+      grad.addColorStop(0, rgba(BLOOD_MOON_COLOR, 0));
+      grad.addColorStop(0.6, rgba(BLOOD_MOON_COLOR, 0.35));
+      grad.addColorStop(1, rgba(BLOOD_MOON_COLOR, 1));
+      this.bloodGrad = grad;
+      this.bloodGradW = w;
+      this.bloodGradH = h;
+    }
+    ctx.save();
+    ctx.globalAlpha = BLOOD_MOON_ALPHA * intensity * (0.85 + 0.15 * Math.sin(this.time * 2));
+    ctx.fillStyle = this.bloodGrad;
+    ctx.fillRect(0, 0, w, h);
     ctx.restore();
   }
 
@@ -374,5 +411,61 @@ export class Renderer {
       ctx.arc(c.x, y, c.radius * 1.5, spin + Math.PI, spin + Math.PI + TAU * 0.35);
       ctx.stroke();
     }
+  }
+
+  /** 补给箱：预警期为收缩的落地阴影圈 + 从高处坠下的箱子，落地后同宝箱样式但更大、带光柱 */
+  private drawSupplyCrate(c: SupplyCrate): void {
+    const ctx = this.ctx;
+    const gold = PALETTE.gold;
+    if (c.warn > 0) {
+      const k = 1 - c.warn; // 0 → 1
+      const r = CRATE_RADIUS * (3 - k * 1.6);
+      ctx.fillStyle = rgba(TOKENS.ink, 0.25 + 0.3 * k);
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, r, r * 0.55, 0, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = rgba(gold, 0.5 + 0.4 * Math.abs(Math.sin(c.warn * 14)));
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, CRATE_RADIUS * 2.2, CRATE_RADIUS * 1.2, 0, 0, TAU);
+      ctx.stroke();
+      // 坠落中的箱子（下落加速）
+      const fy = c.y - CRATE_DROP_HEIGHT * (1 - k * k);
+      this.drawCrateBox(c.x, fy, 1);
+      return;
+    }
+    // 光柱
+    const pulse = 0.6 + Math.sin(c.age * 4) * 0.3;
+    const beam = ctx.createLinearGradient(c.x, c.y - 140, c.x, c.y);
+    beam.addColorStop(0, rgba(gold, 0));
+    beam.addColorStop(1, rgba(gold, 0.22 * pulse));
+    ctx.fillStyle = beam;
+    ctx.fillRect(c.x - 9, c.y - 140, 18, 140);
+    ctx.globalCompositeOperation = 'lighter';
+    drawGlow(ctx, gold, c.x, c.y, CRATE_RADIUS * 4, pulse);
+    ctx.globalCompositeOperation = 'source-over';
+    this.drawCrateBox(c.x, c.y + Math.sin(c.age * 3) * 1.5, pulse);
+  }
+
+  private drawCrateBox(x: number, y: number, pulse: number): void {
+    const ctx = this.ctx;
+    const gold = PALETTE.gold;
+    const w = CRATE_RADIUS * 1.8;
+    const h = CRATE_RADIUS * 1.4;
+    ctx.fillStyle = '#2a1f12';
+    ctx.strokeStyle = gold;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, y - h / 2, w, h, 3);
+    ctx.fill();
+    ctx.stroke();
+    // 十字绑带
+    ctx.strokeStyle = rgba(gold, 0.6 + 0.4 * pulse);
+    ctx.beginPath();
+    ctx.moveTo(x, y - h / 2);
+    ctx.lineTo(x, y + h / 2);
+    ctx.moveTo(x - w / 2, y - h / 6);
+    ctx.lineTo(x + w / 2, y - h / 6);
+    ctx.stroke();
   }
 }

@@ -1,8 +1,8 @@
 import type { Enemy } from '../entities/Enemy';
 import { Projectile } from '../entities/Projectile';
-import { levelValue, randRange } from '../game/math';
+import { levelValue, randInt, randRange } from '../game/math';
 import type { World } from '../game/World';
-import { Weapon, type StatLabel, type StatTable } from './Weapon';
+import { MAX_WEAPON_LEVEL, Weapon, type StatLabel, type StatTable, type WeaponId } from './Weapon';
 
 type MissileStat = 'damage' | 'count' | 'pierce' | 'cooldown';
 
@@ -32,18 +32,44 @@ const KNOCKBACK = 90;
 /** 同一轮多发飞弹之间的发射间隔，形成连射节奏 */
 const VOLLEY_GAP = 0.06;
 
-/** 余烬飞弹：自动锁定最近的敌人，发射追踪飞弹 */
+/** 箭雨风暴（余烬飞弹进化）：一次扇形齐射 */
+export const MISSILE_PRIME = {
+  /** 每轮齐射发数（含两端） */
+  countMin: 6,
+  countMax: 8,
+  /** 单发伤害相对满级的倍率（略降） */
+  damageMul: 0.85,
+  /** 扇形总张角（弧度） */
+  fanArc: 1.3,
+  /** 冷却（秒，仍受冷却倍率影响） */
+  cooldown: 0.6,
+} as const;
+
+/** 箭雨风暴配色：淡金 */
+export const MISSILE_PRIME_COLOR = '#ffd98a';
+
+/** 余烬飞弹：自动锁定最近的敌人，发射追踪飞弹；prime=true 时为进化形态「箭雨风暴」 */
 export class MagicMissile extends Weapon {
-  override readonly id = 'missile' as const;
+  override readonly id: WeaponId;
   private cooldown = 0.4;
   /** 当前轮次剩余待发射的飞弹 */
   private queued = 0;
   private volleyTimer = 0;
   private readonly targets: Enemy[] = [];
 
+  constructor(private readonly prime = false) {
+    super();
+    this.id = prime ? 'missile_prime' : 'missile';
+    if (prime) this.level = MAX_WEAPON_LEVEL;
+  }
+
   override update(dt: number, world: World): void {
     const player = world.player;
     this.cooldown -= dt;
+    if (this.prime) {
+      this.updatePrime(world);
+      return;
+    }
 
     if (this.queued === 0 && this.cooldown <= 0) {
       world.nearestEnemies(player.x, player.y, RANGE, levelValue(MISSILE_STATS.count, this.level), this.targets);
@@ -53,7 +79,7 @@ export class MagicMissile extends Weapon {
       }
       this.queued = levelValue(MISSILE_STATS.count, this.level);
       this.volleyTimer = 0;
-      this.cooldown = levelValue(MISSILE_STATS.cooldown, this.level) * player.cooldownMul;
+      this.cooldown = levelValue(MISSILE_STATS.cooldown, this.level) * player.mods.cooldownMul;
     }
 
     if (this.queued > 0) {
@@ -65,6 +91,44 @@ export class MagicMissile extends Weapon {
         this.fire(world, index);
       }
     }
+  }
+
+  /** 箭雨风暴：冷却到点后朝最近敌人方向一次性扇形齐射，各发分配不同目标 */
+  private updatePrime(world: World): void {
+    if (this.cooldown > 0) return;
+    const player = world.player;
+    const count = randInt(MISSILE_PRIME.countMin, MISSILE_PRIME.countMax);
+    world.nearestEnemies(player.x, player.y, RANGE, count, this.targets);
+    if (this.targets.length === 0) {
+      this.cooldown = 0.1;
+      return;
+    }
+    this.cooldown = MISSILE_PRIME.cooldown * player.mods.cooldownMul;
+    const first = this.targets[0] as Enemy;
+    const center = Math.atan2(first.y - player.y, first.x - player.x);
+    const damage = Math.round(levelValue(MISSILE_STATS.damage, this.level) * MISSILE_PRIME.damageMul);
+    const pierce = levelValue(MISSILE_STATS.pierce, this.level);
+    for (let i = 0; i < count; i++) {
+      const t = count > 1 ? i / (count - 1) - 0.5 : 0;
+      world.projectiles.push(
+        new Projectile({
+          x: player.x,
+          y: player.y,
+          angle: center + t * MISSILE_PRIME.fanArc,
+          speed: SPEED,
+          damage,
+          radius: RADIUS,
+          life: LIFE,
+          pierce,
+          turnRate: TURN_RATE,
+          color: MISSILE_PRIME_COLOR,
+          knockback: KNOCKBACK,
+          target: this.targets[i % this.targets.length] ?? null,
+        }),
+      );
+    }
+    world.particles.burst(player.x, player.y, MISSILE_PRIME_COLOR, 8, 180, { life: 0.25, size: 1.8 });
+    world.audio.play('shoot');
   }
 
   private fire(world: World, index: number): void {

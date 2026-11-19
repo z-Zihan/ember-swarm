@@ -70,7 +70,7 @@ export class Boomerang extends Weapon {
     this.cooldown -= dt;
     // 上一轮全部接住后才开始冷却，避免场上堆积
     if (this.cooldown <= 0 && this.rangs.length === 0) {
-      this.cooldown = levelValue(BOOMERANG_STATS.cooldown, this.level) * player.cooldownMul;
+      this.cooldown = levelValue(BOOMERANG_STATS.cooldown, this.level) * player.mods.cooldownMul;
       this.throwVolley(world);
     }
 

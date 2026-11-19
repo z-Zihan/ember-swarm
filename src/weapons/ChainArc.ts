@@ -58,7 +58,7 @@ export class ChainArc extends Weapon {
       this.cooldown = 0.1; // 没有目标时短间隔重试
       return;
     }
-    this.cooldown = levelValue(ARC_STATS.cooldown, this.level) * player.cooldownMul;
+    this.cooldown = levelValue(ARC_STATS.cooldown, this.level) * player.mods.cooldownMul;
 
     const damage = levelValue(ARC_STATS.damage, this.level);
     const jumps = levelValue(ARC_STATS.jumps, this.level);

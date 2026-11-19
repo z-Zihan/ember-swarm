@@ -6,7 +6,7 @@ import type { UpgradeIcon } from '../systems/Upgrades';
 
 /**
  * 升级图标：纯几何绘制，以 (x, y) 为中心、size 为外接半径。
- * 武器/属性图标在升级卡与 HUD 武器栏中共用。
+ * 武器/被动图标在升级卡与 HUD 武器栏/被动栏中共用。
  */
 export function drawUpgradeIcon(
   ctx: CanvasRenderingContext2D,
@@ -16,6 +16,12 @@ export function drawUpgradeIcon(
   size: number,
   color: string,
 ): void {
+  if (icon === 'missile_prime' || icon === 'orbit_prime') {
+    // 进化形态：沿用原武器图标，外加金色四角星芒
+    drawUpgradeIcon(ctx, icon === 'missile_prime' ? 'missile' : 'orbit', x, y, size, color);
+    drawEvolvedSparks(ctx, x, y, size);
+    return;
+  }
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   drawGlow(ctx, color, x, y, size * 1.8, 0.45);
@@ -28,6 +34,7 @@ export function drawUpgradeIcon(
   const s = size;
 
   switch (icon) {
+
     case 'missile': {
       // 斜向飞行的光球 + 拖尾
       ctx.strokeStyle = rgba(color, 0.6);
@@ -228,16 +235,33 @@ export function drawUpgradeIcon(
       ctx.fill();
       break;
     }
-    case 'vitality': {
-      // 十字
-      const w = s * 0.32;
+    case 'armor': {
+      // 盾形甲壳 + 中脊
       ctx.beginPath();
-      ctx.roundRect(x - w / 2, y - s * 0.7, w, s * 1.4, 3);
-      ctx.roundRect(x - s * 0.7, y - w / 2, s * 1.4, w, 3);
-      ctx.fill();
+      ctx.moveTo(x, y - s * 0.75);
+      ctx.lineTo(x + s * 0.6, y - s * 0.45);
+      ctx.quadraticCurveTo(x + s * 0.6, y + s * 0.35, x, y + s * 0.8);
+      ctx.quadraticCurveTo(x - s * 0.6, y + s * 0.35, x - s * 0.6, y - s * 0.45);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x, y - s * 0.45);
+      ctx.lineTo(x, y + s * 0.45);
+      ctx.stroke();
       break;
     }
-    case 'swiftness': {
+    case 'supply': {
+      // 补给箱：方箱 + 十字绑带
+      ctx.strokeRect(x - s * 0.6, y - s * 0.5, s * 1.2, s * 1.0);
+      ctx.beginPath();
+      ctx.moveTo(x, y - s * 0.5);
+      ctx.lineTo(x, y + s * 0.5);
+      ctx.moveTo(x - s * 0.6, y - s * 0.1);
+      ctx.lineTo(x + s * 0.6, y - s * 0.1);
+      ctx.stroke();
+      break;
+    }
+    case 'swiftboots': {
       // 双箭头
       for (const off of [-0.3, 0.25]) {
         ctx.beginPath();
@@ -261,7 +285,7 @@ export function drawUpgradeIcon(
       ctx.stroke();
       break;
     }
-    case 'might': {
+    case 'power': {
       // 火焰形
       ctx.beginPath();
       ctx.moveTo(x, y - s * 0.8);
@@ -271,7 +295,7 @@ export function drawUpgradeIcon(
       ctx.fill();
       break;
     }
-    case 'haste': {
+    case 'cooldown': {
       // 沙漏
       ctx.beginPath();
       ctx.moveTo(x - s * 0.5, y - s * 0.65);
@@ -299,6 +323,35 @@ export function drawUpgradeIcon(
       ctx.fill();
       break;
     }
+  }
+  ctx.restore();
+}
+
+/** 进化图标的金色星芒：四角小十字 */
+function drawEvolvedSparks(ctx: CanvasRenderingContext2D, x: number, y: number, s: number): void {
+  ctx.save();
+  ctx.fillStyle = '#ffd98a';
+  for (const [sx, sy] of [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1],
+  ] as const) {
+    const cx = x + sx * s * 0.85;
+    const cy = y + sy * s * 0.85;
+    const r = Math.max(2, s * 0.22);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx + r * 0.3, cy);
+    ctx.lineTo(cx, cy + r);
+    ctx.lineTo(cx - r * 0.3, cy);
+    ctx.closePath();
+    ctx.moveTo(cx - r, cy);
+    ctx.lineTo(cx, cy + r * 0.3);
+    ctx.lineTo(cx + r, cy);
+    ctx.lineTo(cx, cy - r * 0.3);
+    ctx.closePath();
+    ctx.fill();
   }
   ctx.restore();
 }

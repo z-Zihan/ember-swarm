@@ -54,7 +54,7 @@ export class Flamethrower extends Weapon {
     const player = world.player;
     this.timer -= dt;
     if (this.timer <= 0 && this.flames.length < MAX_FLAMES) {
-      this.timer = levelValue(FLAME_STATS.interval, this.level) * player.cooldownMul;
+      this.timer = levelValue(FLAME_STATS.interval, this.level) * player.mods.cooldownMul;
       const cone = levelValue(FLAME_STATS.cone, this.level);
       const a = Math.atan2(player.facing.y, player.facing.x) + randRange(-cone, cone);
       const speed = SPEED * randRange(0.85, 1.1);

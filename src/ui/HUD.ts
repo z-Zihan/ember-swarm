@@ -1,6 +1,8 @@
 import { clamp, formatTime } from '../game/math';
 import type { Banner, World } from '../game/World';
 import { PALETTE, rgba, TOKENS } from '../render/color';
+import { BLOOD_MOON_COLOR, type EventBanner } from '../systems/Events';
+import { PASSIVE_DEFS, PASSIVE_IDS, PASSIVE_MAX_LEVEL } from '../systems/Passives';
 import { WEAPON_DEFS } from '../weapons/registry';
 import { MAX_WEAPON_LEVEL } from '../weapons/Weapon';
 import { drawUpgradeIcon } from './icons';
@@ -15,11 +17,18 @@ const TYPE_CPS = 24;
 const TYPE_DELAY = 0.3;
 /** 警报横幅时长（秒） */
 const WARN_DURATION = 3.4;
+/** 武器栏 / 被动栏的位置与格子尺寸 */
+const WEAPON_ROW_Y = 112;
+const WEAPON_SLOT = 34;
+const PASSIVE_ROW_Y = WEAPON_ROW_Y + WEAPON_SLOT + 8;
+const PASSIVE_SLOT = 26;
+/** 事件横幅所在高度（计时器下方） */
+const EVENT_BANNER_Y = 92;
 
 /** 字距标签（参考 .h-k）：小号、拉开字距、骨白 72% */
 const LABEL: TextStyle = { size: 11, weight: 600, spacing: 0.26, align: 'left', color: rgba(TOKENS.bone, 0.72), shadow: true };
 
-/** 游戏内 HUD：经验条 / HP / 等级 / 计时 / 击杀 / 武器栏 / Boss 血条 / 无线电字幕 */
+/** 游戏内 HUD：经验条 / HP / 等级 / 计时 / 击杀 / 武器栏 / 被动栏 / 事件横幅 / Boss 血条 / 无线电字幕 */
 export class HUD {
   /** 平滑显示的 HP 比例（掉血时有"延迟扣除"的白条效果） */
   private displayHp = 1;
@@ -36,7 +45,9 @@ export class HUD {
     this.drawXpBar(ctx, world, w);
     this.drawVitals(ctx, world, hpRatio);
     this.drawWeapons(ctx, world);
+    this.drawPassives(ctx, world);
     this.drawTimer(ctx, world, w);
+    this.drawEventStatus(ctx, world, w);
     this.drawKills(ctx, world, w);
     this.drawChestPointers(ctx, world, w, h);
     if (world.boss && !world.boss.dead) this.drawBossBar(ctx, world, w, h);
@@ -139,14 +150,15 @@ export class HUD {
   /** 武器栏：细线方格 + 几何图标 + 等级刻度 */
   private drawWeapons(ctx: CanvasRenderingContext2D, world: World): void {
     const x0 = PAD + 14;
-    const y = 112;
-    const size = 34;
+    const y = WEAPON_ROW_Y;
+    const size = WEAPON_SLOT;
     world.weapons.forEach((wpn, i) => {
       const def = WEAPON_DEFS[wpn.id];
       const x = x0 + i * (size + 6);
       ctx.fillStyle = rgba(TOKENS.ink, 0.6);
       ctx.fillRect(x, y, size, size);
-      ctx.strokeStyle = rgba(TOKENS.bone, 0.24);
+      // 进化武器：金色描边 + 金色满格刻度
+      ctx.strokeStyle = wpn.evolved ? PALETTE.gold : rgba(TOKENS.bone, 0.24);
       ctx.lineWidth = 1;
       ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
       // 顶部一道武器色短线，表明归属
@@ -154,10 +166,62 @@ export class HUD {
       ctx.fillRect(x, y, size, 2);
       drawUpgradeIcon(ctx, wpn.id, x + size / 2, y + size / 2 - 2, 9, def.color);
       for (let l = 0; l < MAX_WEAPON_LEVEL; l++) {
-        ctx.fillStyle = l < wpn.level ? TOKENS.bone : rgba(TOKENS.bone, 0.18);
+        ctx.fillStyle = wpn.evolved ? PALETTE.gold : l < wpn.level ? TOKENS.bone : rgba(TOKENS.bone, 0.18);
         ctx.fillRect(x + 4 + l * 5.5, y + size - 6, 3, 3);
       }
     });
+  }
+
+  /** 被动栏：武器栏下方一行小方格，图标 + 等级刻度（只显示已获得的被动） */
+  private drawPassives(ctx: CanvasRenderingContext2D, world: World): void {
+    const x0 = PAD + 14;
+    const y = PASSIVE_ROW_Y;
+    const size = PASSIVE_SLOT;
+    let i = 0;
+    for (const id of PASSIVE_IDS) {
+      const lv = world.player.passiveLevels[id];
+      if (lv <= 0) continue;
+      const def = PASSIVE_DEFS[id];
+      const x = x0 + i++ * (size + 5);
+      ctx.fillStyle = rgba(TOKENS.ink, 0.6);
+      ctx.fillRect(x, y, size, size);
+      ctx.strokeStyle = rgba(TOKENS.bone, 0.2);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
+      drawUpgradeIcon(ctx, id, x + size / 2, y + size / 2 - 2, 6.5, def.color);
+      for (let l = 0; l < PASSIVE_MAX_LEVEL; l++) {
+        ctx.fillStyle = l < lv ? def.color : rgba(TOKENS.bone, 0.18);
+        ctx.fillRect(x + 3 + l * 4, y + size - 5, 2.5, 2.5);
+      }
+    }
+  }
+
+  /** 计时器下方：事件横幅（触发后 3 秒），之后血月潮持续期间显示剩余时间 */
+  private drawEventStatus(ctx: CanvasRenderingContext2D, world: World, w: number): void {
+    const ev = world.events;
+    if (ev.banner) {
+      this.drawEventBanner(ctx, ev.banner, w);
+    } else if (ev.bloodMoonActive) {
+      const label = `血月潮 · ${Math.ceil(ev.bloodMoonLeft)}s`;
+      // 与 drawTag 内部同样的宽度算法，用于居中
+      const tw = measureText(ctx, label, { size: 11, weight: 800, spacing: 0.06 }) + 11;
+      drawTag(ctx, label, w / 2 - tw / 2, EVENT_BANNER_Y, { size: 11, bg: BLOOD_MOON_COLOR, color: TOKENS.bone, alpha: 0.9 });
+    }
+  }
+
+  /** 事件横幅：彩色角标 + 字距标题 + 说明，上下细线，淡入淡出 */
+  private drawEventBanner(ctx: CanvasRenderingContext2D, b: EventBanner, w: number): void {
+    const alpha = Math.min(clamp(b.time / 0.2, 0, 1), clamp((b.duration - b.time) / 0.4, 0, 1));
+    // 入场时字距由宽收紧
+    const spacing = 0.2 + 0.3 * (1 - clamp(b.time / 0.3, 0, 1));
+    const titleStyle: TextStyle = { size: 22, weight: 800, spacing, color: b.color, alpha, shadow: true };
+    const subStyle: TextStyle = { size: 12, weight: 500, spacing: 0.08, color: TOKENS.bone, alpha, shadow: true };
+    const y = EVENT_BANNER_Y + 6;
+    drawText(ctx, b.title, w / 2, y, titleStyle);
+    drawText(ctx, b.sub, w / 2, y + 24, subStyle);
+    const rw = Math.max(measureText(ctx, b.title, titleStyle), measureText(ctx, b.sub, subStyle)) + 32;
+    drawRule(ctx, w / 2 - rw / 2, y - 18, rw, b.color, alpha);
+    drawRule(ctx, w / 2 - rw / 2, y + 38, rw, b.color, alpha);
   }
 
   /** 顶部中央：波次角标 + 等宽计时 */
@@ -202,10 +266,13 @@ export class HUD {
     drawRule(ctx, right - 72, 72, 72, TOKENS.signal);
   }
 
-  /** 屏幕外宝箱的方位标记（参考 .h-wm：描边菱形 + 指向刻线） */
+  /** 屏幕外宝箱 / 已落地补给箱的方位标记（参考 .h-wm：描边菱形 + 指向刻线） */
   private drawChestPointers(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): void {
     const cam = world.camera;
-    for (const c of world.chests) {
+    const crate = world.events.crate;
+    const targets: readonly { x: number; y: number }[] =
+      crate && crate.warn <= 0 ? [...world.chests, crate] : world.chests;
+    for (const c of targets) {
       const sx = c.x - cam.x + w / 2;
       const sy = c.y - cam.y + h / 2;
       if (sx > 0 && sx < w && sy > 0 && sy < h) continue;

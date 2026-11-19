@@ -3,12 +3,13 @@ import { ARC_COLOR, ARC_LABELS, ARC_STATS, ChainArc } from './ChainArc';
 import { Frost, FROST_COLOR, FROST_LABELS, FROST_STATS } from './Frost';
 import { FLAME_COLOR, FLAME_LABELS, FLAME_STATS, Flamethrower } from './Flamethrower';
 import { Grenade, GRENADE_COLOR, GRENADE_LABELS, GRENADE_STATS } from './Grenade';
-import { MagicMissile, MISSILE_COLOR, MISSILE_LABELS, MISSILE_STATS } from './MagicMissile';
+import type { PassiveId } from '../systems/Passives';
+import { MagicMissile, MISSILE_COLOR, MISSILE_LABELS, MISSILE_PRIME, MISSILE_PRIME_COLOR, MISSILE_STATS } from './MagicMissile';
 import { Nova, NOVA_COLOR, NOVA_LABELS, NOVA_STATS } from './Nova';
-import { ORBIT_COLOR, ORBIT_LABELS, ORBIT_STATS, OrbitBlades } from './OrbitBlades';
+import { ORBIT_COLOR, ORBIT_LABELS, ORBIT_PRIME, ORBIT_PRIME_COLOR, ORBIT_STATS, OrbitBlades } from './OrbitBlades';
 import { SpiritWolf, WOLF_COLOR, WOLF_LABELS, WOLF_STATS } from './SpiritWolf';
 import { Thorns, THORNS_COLOR, THORNS_LABELS, THORNS_STATS } from './Thorns';
-import { describeLevelUp, type Weapon, type WeaponId } from './Weapon';
+import { describeLevelUp, EVOLVED_WEAPON_IDS, type Weapon, type WeaponId } from './Weapon';
 
 /** 武器注册表：新增武器只需实现 Weapon 子类并在此登记 */
 export interface WeaponDef {
@@ -103,9 +104,48 @@ export const WEAPON_DEFS: Readonly<Record<WeaponId, WeaponDef>> = {
     describe: (lv) => describeLevelUp(THORNS_STATS, THORNS_LABELS, lv),
     create: () => new Thorns(),
   },
+  // ── 进化形态：不进入新武器池，只能由进化获得 ──
+  missile_prime: {
+    id: 'missile_prime',
+    name: '箭雨风暴',
+    color: MISSILE_PRIME_COLOR,
+    summary: `每轮扇形齐射 ${MISSILE_PRIME.countMin}~${MISSILE_PRIME.countMax} 发追踪飞弹，单发伤害 ×${MISSILE_PRIME.damageMul}`,
+    describe: () => '',
+    create: () => new MagicMissile(true),
+  },
+  orbit_prime: {
+    id: 'orbit_prime',
+    name: '剑刃风暴',
+    color: ORBIT_PRIME_COLOR,
+    summary: `刃数 +${ORBIT_PRIME.extraCount} · 转速 +${Math.round((ORBIT_PRIME.spinMul - 1) * 100)}% · 半径 +${Math.round((ORBIT_PRIME.radiusMul - 1) * 100)}%，刃体更大`,
+    describe: () => '',
+    create: () => new OrbitBlades(true),
+  },
 };
 
-export const WEAPON_IDS = Object.keys(WEAPON_DEFS) as WeaponId[];
+/** 可在升级中作为新武器获得的基础武器（不含进化形态） */
+export const WEAPON_IDS = (Object.keys(WEAPON_DEFS) as WeaponId[]).filter((id) => !EVOLVED_WEAPON_IDS.has(id));
+
+/**
+ * 进化表：基础武器满级 + 指定被动达到等级 → 可进化为超形态（替换原武器，占同一格）。
+ * 新增进化线只需在此登记并实现对应武器。
+ */
+export interface EvolutionDef {
+  readonly from: WeaponId;
+  readonly to: WeaponId;
+  readonly passive: PassiveId;
+  readonly passiveLevel: number;
+}
+
+export const EVOLUTIONS: readonly EvolutionDef[] = [
+  { from: 'missile', to: 'missile_prime', passive: 'power', passiveLevel: 3 },
+  { from: 'orbit', to: 'orbit_prime', passive: 'swiftboots', passiveLevel: 3 },
+];
+
+/** 武器所属的基础武器（进化形态 → 原武器，其余返回自身） */
+export function baseWeaponOf(id: WeaponId): WeaponId {
+  return EVOLUTIONS.find((e) => e.to === id)?.from ?? id;
+}
 
 /** 武器栏上限 */
 export const MAX_WEAPON_SLOTS = 4;

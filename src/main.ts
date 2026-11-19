@@ -175,7 +175,7 @@ class Game {
   }
 
   private endRun(world: World): void {
-    const submit = submitRun(world.time, world.kills);
+    const submit = submitRun(world.time, world.kills, world.weapons.map((wpn) => wpn.id));
     this.records = submit.records;
     this.gameOver.open({ time: world.time, kills: world.kills, level: world.player.level, submit });
     this.fsm.go('gameover');
@@ -217,6 +217,7 @@ class Game {
       renderer.beginFrame(dt, world.camera.x, world.camera.y);
       renderer.drawWorld(world);
       renderer.drawAtmosphere();
+      renderer.drawBloodMoon(world.events.bloodMoonIntensity);
       // 暂停/升级时 HUD 的血条动画也随之冻结
       this.hud.draw(ctx, world, w, h, state === 'playing' ? dt : 0, state !== 'playing');
 
