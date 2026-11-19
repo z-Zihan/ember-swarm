@@ -1,5 +1,15 @@
 import { Chest } from '../entities/Chest';
-import { Enemy, ENEMY_DEFS, type EnemyDef } from '../entities/Enemy';
+import {
+  BROOD_SHOT_COLOR,
+  Enemy,
+  ENEMY_DEFS,
+  HEAL_BEAM_COLOR,
+  VAMPIRIC_HEAL_RATIO,
+  type BroodProfile,
+  type EliteAffix,
+  type EnemyDef,
+  type PuddleProfile,
+} from '../entities/Enemy';
 import { EnemyBullet } from '../entities/EnemyBullet';
 import { Gem } from '../entities/Gem';
 import { Player } from '../entities/Player';
@@ -16,7 +26,7 @@ import { SpatialHash } from '../systems/SpatialHash';
 import { WEAPON_DEFS } from '../weapons/registry';
 import type { Weapon, WeaponId } from '../weapons/Weapon';
 import { CONFIG } from './config';
-import { distSq, removeWhere, TAU, type Vec2 } from './math';
+import { distSq, randInt, randRange, removeWhere, TAU, type Vec2 } from './math';
 
 /** 无线电呼叫字幕（波次、Boss 等），HUD 以打字机效果逐字显示 */
 export interface Banner {
@@ -41,6 +51,40 @@ const BOSS_SUMMON_COUNT = 10;
 const MAX_GEM_VALUE = 25;
 /** 敌方子弹颜色：白芯 + 酸绿光晕，与玩家投射物区分 */
 export const ENEMY_SHOT_COLOR = '#c8f08a';
+/** 场上水洼上限，超出时挤掉最旧的 */
+const MAX_PUDDLES = 24;
+/** 第二 Boss 死亡时宝石圈的颗数 */
+const BOSS_GEM_RING = 18;
+
+/** 冰蛞蝓死后留下的减速水洼 */
+export interface Puddle {
+  x: number;
+  y: number;
+  readonly radius: number;
+  readonly slowMul: number;
+  life: number;
+  readonly maxLife: number;
+}
+
+/** 延时爆炸（爆炸词缀精英的遗爆）：预警结束后对玩家结算范围伤害 */
+export interface PendingBlast {
+  readonly x: number;
+  readonly y: number;
+  readonly radius: number;
+  readonly damage: number;
+  readonly color: string;
+  time: number;
+  readonly maxTime: number;
+}
+
+/** 烬之母产下的卵：孵化倒计时结束后孵出余烬虫 */
+export interface Egg {
+  readonly x: number;
+  readonly y: number;
+  time: number;
+  readonly maxTime: number;
+  dead: boolean;
+}
 
 /**
  * 一局游戏的全部运行时状态与模拟逻辑。
@@ -54,6 +98,9 @@ export class World {
   readonly enemyProjectiles: EnemyBullet[] = [];
   readonly gems: Gem[] = [];
   readonly chests: Chest[] = [];
+  readonly puddles: Puddle[] = [];
+  readonly blasts: PendingBlast[] = [];
+  readonly eggs: Egg[] = [];
   readonly weapons: Weapon[] = [];
 
   readonly particles = new ParticleSystem(CONFIG.render.maxParticles);
@@ -77,6 +124,7 @@ export class World {
 
   private deathTimer = 0;
   private readonly scratch: Enemy[] = [];
+  private readonly allyScratch: Enemy[] = [];
 
   constructor(readonly audio: SoundFx) {
     this.addWeapon('missile');
@@ -100,10 +148,15 @@ export class World {
 
   // ───────────────────────── 生成 ─────────────────────────
 
-  spawnEnemy(def: EnemyDef, x: number, y: number, hpMul: number, speedMul: number): Enemy {
-    const e = new Enemy(def, x, y, hpMul, speedMul);
+  spawnEnemy(def: EnemyDef, x: number, y: number, hpMul: number, speedMul: number, affix?: EliteAffix): Enemy {
+    const e = new Enemy(def, x, y, hpMul, speedMul, affix);
     this.enemies.push(e);
     return e;
+  }
+
+  /** 场上敌人（含待孵化的卵）是否已达上限：分裂体/召唤物都要受它约束 */
+  get enemiesFull(): boolean {
+    return this.enemies.length + this.eggs.length >= CONFIG.waves.maxEnemies;
   }
 
   /** 掉落经验：大额拆成多颗，超出上限时合并进最早的宝石 */
@@ -112,19 +165,74 @@ export class World {
     while (remaining > 0) {
       const value = Math.min(remaining, MAX_GEM_VALUE);
       remaining -= value;
-      if (this.gems.length >= CONFIG.gem.maxCount) {
-        const oldest = this.gems[0];
-        if (oldest) {
-          oldest.value += value;
-          continue;
-        }
-      }
-      this.gems.push(new Gem(x, y, value));
+      this.pushGem(x, y, value);
     }
   }
 
-  spawnChest(x: number, y: number): void {
-    this.chests.push(new Chest(x, y));
+  /** 在 (x, y) 周围炸出一圈宝石（Boss 掉落），总经验平分到每颗 */
+  dropGemRing(x: number, y: number, total: number): void {
+    const value = Math.max(1, Math.round(total / BOSS_GEM_RING));
+    for (let i = 0; i < BOSS_GEM_RING; i++) {
+      const a = (i / BOSS_GEM_RING) * TAU;
+      const g = this.pushGem(x + Math.cos(a) * 40, y + Math.sin(a) * 40, value);
+      if (!g) continue;
+      g.vx = Math.cos(a) * 420;
+      g.vy = Math.sin(a) * 420;
+    }
+  }
+
+  /** 新增一颗宝石；超出上限时合并进最早的宝石并返回 undefined */
+  private pushGem(x: number, y: number, value: number): Gem | undefined {
+    if (this.gems.length >= CONFIG.gem.maxCount) {
+      const oldest = this.gems[0];
+      if (oldest) {
+        oldest.value += value;
+        return undefined;
+      }
+    }
+    const g = new Gem(x, y, value);
+    this.gems.push(g);
+    return g;
+  }
+
+  spawnChest(x: number, y: number, big = false): void {
+    this.chests.push(new Chest(x, y, big));
+  }
+
+  /** 分裂者死亡：裂成派生小体，向两侧弹开；受场上数量上限约束 */
+  splitEnemy(e: Enemy): void {
+    const split = e.def.split;
+    if (!split) return;
+    const p = waveParams(Math.max(0, this.spawner.wave));
+    for (let i = 0; i < split.count; i++) {
+      if (this.enemiesFull) break;
+      const a = e.angle + Math.PI / 2 + (i / split.count) * TAU;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const c = this.spawnEnemy(split.child, e.x + ca * e.radius * 0.5, e.y + sa * e.radius * 0.5, p.hpMul, p.speedMul);
+      c.vx = ca * 220;
+      c.vy = sa * 220;
+      // 跳过出生淡入，裂开即可见
+      c.age = 0.25;
+    }
+  }
+
+  /** 冰蛞蝓死亡：原地留下减速水洼 */
+  addPuddle(x: number, y: number, puddle: PuddleProfile): void {
+    if (this.puddles.length >= MAX_PUDDLES) this.puddles.shift();
+    this.puddles.push({
+      x,
+      y,
+      radius: puddle.radius,
+      slowMul: puddle.slowMul,
+      life: puddle.duration,
+      maxLife: puddle.duration,
+    });
+  }
+
+  /** 布置一次延时爆炸（预警 delay 秒后结算） */
+  armBlast(x: number, y: number, radius: number, damage: number, delay: number, color: string): void {
+    this.blasts.push({ x, y, radius, damage, color, time: delay, maxTime: delay });
   }
 
   announce(who: string, line: string, color: string, duration: number, warn?: string): void {
@@ -136,8 +244,9 @@ export class World {
   /** 与圆 (x, y, r) 相交的存活敌人（精确判定） */
   enemiesNear(x: number, y: number, r: number, out: Enemy[]): Enemy[] {
     this.enemyGrid.query(x, y, r, out);
+    // 虚化中的幻影不可被选中、不阻挡投射物
     removeWhere(out, (e) => {
-      if (e.dead) return true;
+      if (e.dead || e.phased) return true;
       const rr = r + e.radius;
       return distSq(x, y, e.x, e.y) > rr * rr;
     });
@@ -185,6 +294,7 @@ export class World {
       this.rebuildGrid();
       this.updateEnemies(dt);
       this.updateEnemyProjectiles(dt);
+      this.updateHazards(dt);
       this.creatureFx.update(dt, this);
       this.particles.update(dt);
       this.texts.update(dt);
@@ -195,6 +305,7 @@ export class World {
 
     this.time += dt;
     this.spawner.update(dt, this);
+    this.player.moveMul = this.puddleSlowAt(this.player.x, this.player.y);
     this.player.update(dt, move);
 
     this.rebuildGrid();
@@ -202,6 +313,7 @@ export class World {
     for (const w of this.weapons) w.update(dt, this);
     this.updateProjectiles(dt);
     this.updateEnemyProjectiles(dt);
+    this.updateHazards(dt);
     this.updateContactDamage();
     this.updatePickups(dt);
 
@@ -273,6 +385,8 @@ export class World {
       }
 
       if (e.def.bomb && e.fuse === 0) this.detonate(e);
+      if (e.def.heal && !player.dead) this.updateHealer(e, dt);
+      if (e.def.brood && !player.dead) this.updateBrood(e, e.def.brood, dt);
 
       tickBurn(this, e, dt);
     }
@@ -294,12 +408,147 @@ export class World {
     emitShards(this, e.x, e.y, e.def.color, e.radius / 10);
   }
 
+  /** 妨愈虫：周期性给半径内受伤的友军回血（不治疗 Boss 与其他妨愈虫，防止互奶拖时间） */
+  private updateHealer(e: Enemy, dt: number): void {
+    const heal = e.def.heal;
+    if (!heal) return;
+    e.healTimer -= dt;
+    if (e.healTimer > 0) return;
+    e.healTimer = heal.interval;
+    let healed = 0;
+    for (const o of this.enemiesNear(e.x, e.y, heal.radius, this.allyScratch)) {
+      if (o === e || o.isBoss || o.def.heal || o.hp >= o.maxHp) continue;
+      const amount = Math.max(1, Math.round(o.maxHp * heal.ratio));
+      o.hp = Math.min(o.maxHp, o.hp + amount);
+      this.healBeam(e, o, amount);
+      if (++healed >= heal.maxTargets) break;
+    }
+    // 无论是否奶到人都放一圈脉冲，让玩家一眼认出治疗者
+    this.particles.ring(e.x, e.y, HEAL_BEAM_COLOR, heal.radius, 0.5, healed > 0 ? 3 : 1.5);
+  }
+
+  /** 治疗光束：沿连线撒一串上浮的绿色光点 + 目标处小爆闪 */
+  private healBeam(from: Enemy, to: Enemy, amount: number): void {
+    const steps = 7;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      this.particles.emit(
+        'dot',
+        from.x + (to.x - from.x) * t,
+        from.y + (to.y - from.y) * t,
+        randRange(-10, 10),
+        -24,
+        0.3 + t * 0.2,
+        2.2 - t * 0.6,
+        HEAL_BEAM_COLOR,
+        2,
+      );
+    }
+    this.particles.burst(to.x, to.y, HEAL_BEAM_COLOR, 5, 90, { kind: 'dot', life: 0.45, size: 1.8, drag: 3 });
+    this.texts.add(to.x, to.y - to.radius - 4, `+${amount}`, HEAL_BEAM_COLOR, 10);
+  }
+
+  /** 烬之母：孵卵 / 弹幕环轮替释放 */
+  private updateBrood(e: Enemy, brood: BroodProfile, dt: number): void {
+    e.skillTimer -= dt;
+    if (e.skillTimer > 0) return;
+    e.skillTimer = brood.interval;
+    if (e.nextHatch) this.layEggs(e, brood);
+    else this.fireRing(e, brood);
+    e.nextHatch = !e.nextHatch;
+  }
+
+  /** 在自身周围的卵位产卵，卵计入敌人上限 */
+  private layEggs(e: Enemy, brood: BroodProfile): void {
+    const count = randInt(brood.hatchMin, brood.hatchMax);
+    const r = e.radius + 28;
+    const offset = randRange(0, TAU);
+    for (let i = 0; i < count; i++) {
+      if (this.enemiesFull) break;
+      const a = offset + (i / count) * TAU;
+      const x = e.x + Math.cos(a) * r;
+      const y = e.y + Math.sin(a) * r;
+      this.eggs.push({ x, y, time: brood.eggTime, maxTime: brood.eggTime, dead: false });
+      this.particles.burst(x, y, e.def.color, 4, 80, { kind: 'dot', life: 0.35, size: 2, drag: 3 });
+    }
+    this.particles.ring(e.x, e.y, e.def.color, r * 1.6, 0.45, 3);
+  }
+
+  /** 弹幕环：随机初相的等角度环形弹，间隙可走位穿过 */
+  private fireRing(e: Enemy, brood: BroodProfile): void {
+    const count = randInt(brood.ringMin, brood.ringMax);
+    const offset = randRange(0, TAU);
+    for (let i = 0; i < count; i++) {
+      const a = offset + (i / count) * TAU;
+      this.enemyProjectiles.push(
+        new EnemyBullet(
+          e.x + Math.cos(a) * e.radius * 0.8,
+          e.y + Math.sin(a) * e.radius * 0.8,
+          a,
+          brood.ringSpeed,
+          brood.ringDamage,
+          brood.ringLife,
+          BROOD_SHOT_COLOR,
+        ),
+      );
+    }
+    this.particles.ring(e.x, e.y, BROOD_SHOT_COLOR, e.radius * 2.2, 0.4, 4);
+    this.camera.shake(0.15);
+    this.audio.play('spit');
+  }
+
+  /** 地面/延时危害：水洼计时、遗爆结算、卵孵化 */
+  private updateHazards(dt: number): void {
+    for (const pd of this.puddles) pd.life -= dt;
+    removeWhere(this.puddles, (pd) => pd.life <= 0);
+
+    const { player } = this;
+    for (const b of this.blasts) {
+      b.time -= dt;
+      if (b.time > 0) continue;
+      const r = b.radius + player.radius;
+      if (!player.dead && distSq(b.x, b.y, player.x, player.y) < r * r) this.hurtPlayer(b.damage);
+      this.camera.shake(0.3);
+      this.audio.play('boom');
+      this.particles.burst(b.x, b.y, b.color, 26, 420, { life: 0.55, size: 2.5 });
+      this.particles.burst(b.x, b.y, PALETTE.emberHot, 10, 160, { kind: 'dot', life: 0.7, size: 3, drag: 2 });
+      this.particles.ring(b.x, b.y, b.color, b.radius, 0.35, 5);
+    }
+    removeWhere(this.blasts, (b) => b.time <= 0);
+
+    if (this.eggs.length > 0) {
+      const p = waveParams(Math.max(0, this.spawner.wave));
+      for (const egg of this.eggs) {
+        egg.time -= dt;
+        if (egg.time > 0) continue;
+        egg.dead = true;
+        // 卵在产下时已占用名额，这里只防御极端情况
+        if (this.enemies.length < CONFIG.waves.maxEnemies) {
+          const c = this.spawnEnemy(ENEMY_DEFS.swarmer, egg.x, egg.y, p.hpMul, p.speedMul);
+          c.age = 0.25;
+        }
+        const shell = ENEMY_DEFS.broodmother.color;
+        this.particles.burst(egg.x, egg.y, shell, 8, 160, { kind: 'shard', life: 0.4, size: 2, drag: 3 });
+      }
+      removeWhere(this.eggs, (egg) => egg.dead);
+    }
+  }
+
+  /** 某点所在水洼的最强减速倍率（不在水洼内为 1，多个水洼不叠乘） */
+  private puddleSlowAt(x: number, y: number): number {
+    let mul = 1;
+    for (const pd of this.puddles) {
+      if (pd.slowMul < mul && distSq(x, y, pd.x, pd.y) < pd.radius * pd.radius) mul = pd.slowMul;
+    }
+    return mul;
+  }
+
   /** Boss 召唤：在自身周围一圈生成小怪 */
   private summonAround(e: Enemy): void {
     const p = waveParams(Math.max(0, this.spawner.wave));
     const r = e.radius + 30;
     for (let i = 0; i < BOSS_SUMMON_COUNT; i++) {
-      if (this.enemies.length >= CONFIG.waves.maxEnemies) break;
+      if (this.enemiesFull) break;
       const a = (i / BOSS_SUMMON_COUNT) * TAU;
       this.spawnEnemy(ENEMY_DEFS.swarmer, e.x + Math.cos(a) * r, e.y + Math.sin(a) * r, p.hpMul, p.speedMul);
     }
@@ -309,7 +558,7 @@ export class World {
   private updateProjectiles(dt: number): void {
     for (const p of this.projectiles) {
       // 目标丢失后就近重新索敌
-      if (p.turnRate > 0 && (!p.target || p.target.dead)) {
+      if (p.turnRate > 0 && (!p.target || p.target.dead || p.target.phased)) {
         p.target = this.findNearestEnemy(p.x, p.y, 320, p.hitSet);
       }
       p.update(dt);
@@ -349,7 +598,13 @@ export class World {
     const { player } = this;
     if (player.invuln > 0) return;
     for (const e of this.enemiesNear(player.x, player.y, player.radius, this.scratch)) {
-      this.hurtPlayer(e.damage);
+      if (this.hurtPlayer(e.damage) && e.affix?.id === 'vampiric') {
+        // 吸血词缀：命中玩家时回复自身 30% 最大生命
+        const healed = Math.min(e.maxHp - e.hp, Math.round(e.maxHp * VAMPIRIC_HEAL_RATIO));
+        e.hp += healed;
+        if (healed > 0) this.texts.add(e.x, e.y - e.radius - 6, `+${healed}`, e.affix.color, 12);
+        this.particles.burst(e.x, e.y, e.affix.color, 10, 160, { kind: 'dot', life: 0.5, size: 2, drag: 2.5 });
+      }
       break;
     }
   }
@@ -399,7 +654,7 @@ export class World {
       const r = player.radius + c.radius;
       if (distSq(c.x, c.y, player.x, player.y) > r * r) continue;
       c.dead = true;
-      const healed = player.heal(player.maxHp * CONFIG.chest.healRatio);
+      const healed = player.heal(player.maxHp * c.healRatio);
       // 宝箱额外效果：吸取全场经验宝石
       for (const g of this.gems) g.magnet = true;
       this.audio.play('chest');

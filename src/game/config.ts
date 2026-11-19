@@ -29,13 +29,16 @@ export const CONFIG = {
     /** 宝箱回复比例（按最大生命） */
     healRatio: 0.3,
     radius: 14,
+    /** 大宝箱（第二 Boss 掉落）：回复比例与半径 */
+    bigHealRatio: 0.6,
+    bigRadius: 22,
   },
 
   waves: {
     /** 每波时长（秒） */
     duration: 60,
-    /** Boss 出现时间 */
-    bossTime: 300,
+    /** Boss 时间表（秒）：依次为烬王、烬之母，每个只触发一次 */
+    bossTimes: [300, 600],
     /** 场上敌人数量上限 */
     maxEnemies: 420,
     /** 刷怪点距离屏幕边缘的额外距离 */

@@ -29,6 +29,8 @@ export class Player {
   maxHp: number = CONFIG.player.maxHp;
   hp: number = this.maxHp;
   speed: number = CONFIG.player.speed;
+  /** 场地减速倍率（冰蛞蝓水洼等），由 World 每帧写入 */
+  moveMul = 1;
   pickupRange: number = CONFIG.player.pickupRange;
   /** 伤害倍率 */
   might = 1;
@@ -65,8 +67,8 @@ export class Player {
     if (this.dead) return;
     this.moving = move.x !== 0 || move.y !== 0;
     if (this.moving) {
-      this.x += move.x * this.speed * dt;
-      this.y += move.y * this.speed * dt;
+      this.x += move.x * this.speed * this.moveMul * dt;
+      this.y += move.y * this.speed * this.moveMul * dt;
       this.facing.x = move.x;
       this.facing.y = move.y;
     }

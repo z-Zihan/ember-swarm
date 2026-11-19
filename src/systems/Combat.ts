@@ -1,4 +1,10 @@
-import type { Enemy } from '../entities/Enemy';
+import {
+  ARMORED_DAMAGE_MUL,
+  VOLATILE_DAMAGE_MUL,
+  VOLATILE_DELAY,
+  VOLATILE_RADIUS,
+  type Enemy,
+} from '../entities/Enemy';
 import type { World } from '../game/World';
 import { mix, PALETTE, TOKENS } from '../render/color';
 
@@ -16,6 +22,33 @@ const BURN_MAX_STACKS = 5;
 /** 灼烧跳伤间隔 */
 const BURN_TICK = 0.5;
 
+/** 护盾格挡的火花色（冷钢白），与背后受击的暖色火花区分 */
+const BLOCK_SPARK = '#dfe9f2';
+/** 护盾兵背后受击的火花色 */
+const BACKSTAB_SPARK = '#ff8a4a';
+
+/** 坚甲词缀的受伤倍率（灼烧同样生效） */
+function armorMul(enemy: Enemy): number {
+  return enemy.affix?.id === 'armored' ? ARMORED_DAMAGE_MUL : 1;
+}
+
+/**
+ * 护盾判定：攻击来向落在正面 halfArc 以内即被格挡。
+ * 来向优先取击退方向的反向（投射物飞行方向）；无方向的范围伤害以玩家位置为来源。
+ */
+function shieldBlocks(world: World, enemy: Enemy, dirX: number, dirY: number): boolean {
+  const shield = enemy.def.shield;
+  if (!shield) return false;
+  let ax = -dirX;
+  let ay = -dirY;
+  if (ax * ax + ay * ay < 0.01) {
+    ax = world.player.x - enemy.x;
+    ay = world.player.y - enemy.y;
+  }
+  const len = Math.hypot(ax, ay) || 1;
+  return (ax * Math.cos(enemy.angle) + ay * Math.sin(enemy.angle)) / len > Math.cos(shield.halfArc);
+}
+
 /** 对敌人造成伤害。dirX/dirY 为击退方向（单位向量） */
 export function damageEnemy(
   world: World,
@@ -25,8 +58,11 @@ export function damageEnemy(
   dirY: number,
   knockback: number,
 ): void {
-  if (enemy.dead) return;
-  const dmg = Math.max(1, Math.round(baseDamage * world.player.might));
+  // 虚化中的幻影免疫一切伤害
+  if (enemy.dead || enemy.phased) return;
+  const blocked = shieldBlocks(world, enemy, dirX, dirY);
+  const mul = (blocked && enemy.def.shield ? enemy.def.shield.mul : 1) * armorMul(enemy);
+  const dmg = Math.max(1, Math.round(baseDamage * world.player.might * mul));
   enemy.hp -= dmg;
   enemy.flash = 0.1;
 
@@ -34,8 +70,19 @@ export function damageEnemy(
   enemy.vx += dirX * k;
   enemy.vy += dirY * k;
 
-  world.texts.add(enemy.x, enemy.y - enemy.radius - 4, String(dmg), dmg >= 30 ? PALETTE.emberHot : PALETTE.text);
-  world.particles.burst(enemy.x, enemy.y, '#ffffff', 3, 220, { life: 0.18, size: 1.6 });
+  if (blocked) {
+    // 格挡：盾面迸出冷白火花，飘字缩小发灰
+    enemy.blockFlash = 0.15;
+    const fx = enemy.x + Math.cos(enemy.angle) * enemy.radius * 1.1;
+    const fy = enemy.y + Math.sin(enemy.angle) * enemy.radius * 1.1;
+    world.texts.add(enemy.x, enemy.y - enemy.radius - 4, String(dmg), PALETTE.steel, 10);
+    world.particles.burst(fx, fy, BLOCK_SPARK, 5, 260, { life: 0.2, size: 1.4 });
+  } else {
+    world.texts.add(enemy.x, enemy.y - enemy.radius - 4, String(dmg), dmg >= 30 ? PALETTE.emberHot : PALETTE.text);
+    world.particles.burst(enemy.x, enemy.y, '#ffffff', 3, 220, { life: 0.18, size: 1.6 });
+    // 护盾兵被绕背/侧击：额外一簇暖色火花，提示打中了弱点
+    if (enemy.def.shield) world.particles.burst(enemy.x, enemy.y, BACKSTAB_SPARK, 5, 200, { life: 0.25, size: 1.6 });
+  }
   world.audio.play('hit');
 
   if (enemy.hp <= 0) killEnemy(world, enemy);
@@ -46,7 +93,7 @@ export function damageEnemy(
  * baseDamage 为未乘 might 的命中伤害，跳伤时再统一乘倍率。
  */
 export function applyBurn(enemy: Enemy, baseDamage: number): void {
-  if (enemy.dead) return;
+  if (enemy.dead || enemy.phased) return;
   const dps = baseDamage * BURN_RATIO;
   if (!enemy.burning) enemy.burnTick = BURN_TICK;
   enemy.burnDps = Math.min(enemy.burnDps + dps, dps * BURN_MAX_STACKS);
@@ -58,7 +105,8 @@ export function tickBurn(world: World, enemy: Enemy, dt: number): void {
   if (enemy.dead || !enemy.burning) return;
   const step = Math.min(dt, enemy.burnTime);
   enemy.burnTime -= dt;
-  enemy.burnCarry += enemy.burnDps * world.player.might * step;
+  // 虚化期间灼烧照常计时但不结算伤害
+  if (!enemy.phased) enemy.burnCarry += enemy.burnDps * world.player.might * armorMul(enemy) * step;
   enemy.burnTick -= dt;
   if (enemy.burnTick <= 0 || enemy.burnTime <= 0) {
     enemy.burnTick = BURN_TICK;
@@ -102,8 +150,22 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
   world.camera.shake(def.killShake);
   world.audio.play('kill');
 
-  world.dropXp(x, y, def.xp);
-  if (def.dropsChest) world.spawnChest(x, y);
+  const affix = enemy.affix;
+  if (affix) {
+    world.texts.add(x, y - radius - 14, `${affix.name}精英 · 击破`, affix.color, 14);
+    // 爆炸词缀：死后橙红脉冲预警，0.8s 后自爆
+    if (affix.id === 'volatile') {
+      world.armBlast(x, y, VOLATILE_RADIUS, enemy.damage * VOLATILE_DAMAGE_MUL, VOLATILE_DELAY, affix.color);
+    }
+  }
+  if (def.split) world.splitEnemy(enemy);
+  if (def.puddle) world.addPuddle(x, y, def.puddle);
+
+  // 烬之母：经验炸成一圈宝石 + 大宝箱
+  const brood = def.kind === 'broodmother';
+  if (brood) world.dropGemRing(x, y, enemy.xp);
+  else world.dropXp(x, y, enemy.xp);
+  if (def.dropsChest) world.spawnChest(x, y, brood);
 
   switch (def.kind) {
     case 'elite':
@@ -114,6 +176,14 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
       world.particles.burst(x, y, PALETTE.gold, 60, 600, { life: 1.2, size: 3 });
       world.particles.ring(x, y, PALETTE.gold, 420, 0.9, 8);
       world.announce('幸存者回报', '烬王已陨落。虫群……仍未停息。', PALETTE.gold, 4.5);
+      if (world.boss === enemy) world.boss = null;
+      break;
+    case 'broodmother':
+      world.hitstop = Math.max(world.hitstop, 0.3);
+      world.particles.burst(x, y, PALETTE.gold, 70, 650, { life: 1.3, size: 3 });
+      world.particles.burst(x, y, def.color, 40, 420, { kind: 'shard', life: 1, size: 4, drag: 2.5 });
+      world.particles.ring(x, y, PALETTE.gold, 480, 1, 8);
+      world.announce('幸存者回报', '烬之母倒下了，巢穴的心跳……停了。', PALETTE.gold, 4.5);
       if (world.boss === enemy) world.boss = null;
       break;
     default:

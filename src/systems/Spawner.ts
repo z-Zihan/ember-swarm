@@ -1,6 +1,6 @@
-import { ENEMY_DEFS, type EnemyKind } from '../entities/Enemy';
+import { AFFIX_IDS, ENEMY_DEFS, type EliteAffix, type EnemyKind } from '../entities/Enemy';
 import { CONFIG } from '../game/config';
-import { randRange, TAU, weightedPick } from '../game/math';
+import { randInt, randRange, TAU, weightedPick } from '../game/math';
 import type { World } from '../game/World';
 import { PALETTE } from '../render/color';
 
@@ -14,6 +14,12 @@ export interface WaveParams {
   mantisWeight: number;
   spitterWeight: number;
   bomberWeight: number;
+  /**
+   * v0.4 新敌种（分裂者 / 冰蛞蝓 / 护盾兵 / 妨愈虫 / 幻影）在零散刷怪中的总占比：
+   * 先按此概率决定是否出新敌种，再在已解锁的新敌种里按 NEW_KIND_TABLE 权重抽取，
+   * 不挤占原有权重表（原表权重和最高已达 0.87）。
+   */
+  newKindShare: number;
   /** 成群冲锋的间隔与规模 */
   groupInterval: number;
   groupSize: number;
@@ -27,6 +33,16 @@ export interface WaveParams {
 /** 新型敌人开始出现的波次（0 起算） */
 const NEW_KINDS_WAVE = 2;
 
+/** v0.4 新敌种：解锁波次（2 分钟起逐个解锁）与池内相对权重 */
+const NEW_KIND_TABLE: readonly { kind: EnemyKind; wave: number; weight: number }[] = [
+  { kind: 'splitter', wave: 2, weight: 1 },
+  { kind: 'slime', wave: 3, weight: 0.9 },
+  { kind: 'shieldbearer', wave: 4, weight: 0.7 },
+  // 妨愈虫偏少，避免满屏治疗拖时间
+  { kind: 'healer', wave: 5, weight: 0.45 },
+  { kind: 'phantom', wave: 6, weight: 0.8 },
+];
+
 /** 由波次推导刷怪参数（公式化，便于无限波次延伸） */
 export function waveParams(wave: number): WaveParams {
   // 新型敌人从 NEW_KINDS_WAVE 起进池，此后逐波加权
@@ -37,6 +53,7 @@ export function waveParams(wave: number): WaveParams {
     mantisWeight: n < 0 ? 0 : Math.min(0.2, 0.08 + n * 0.03),
     spitterWeight: n < 0 ? 0 : Math.min(0.12, 0.05 + n * 0.02),
     bomberWeight: n < 0 ? 0 : Math.min(0.15, 0.06 + n * 0.025),
+    newKindShare: n < 0 ? 0 : Math.min(0.24, 0.08 + n * 0.03),
     groupInterval: Math.max(3.5, 9 - wave * 1.1),
     groupSize: 6 + wave * 4,
     eliteInterval: Math.max(15, 42 - wave * 5),
@@ -47,6 +64,14 @@ export function waveParams(wave: number): WaveParams {
 
 /** 精英最早出现时间（秒） */
 const ELITE_START = 35;
+
+/** 零散刷怪升级为词缀精英的概率：5 分钟后 6%，10 分钟后 12% */
+function affixChance(time: number): number {
+  return time >= 600 ? 0.12 : time >= 300 ? 0.06 : 0;
+}
+
+/** Boss 时间表对应的种类（与 CONFIG.waves.bossTimes 一一对应） */
+const BOSS_ORDER: readonly EnemyKind[] = ['boss', 'broodmother'];
 
 const HEADINGS = ['东侧', '东南方', '南侧', '西南方', '西侧', '西北方', '北侧', '东北方'] as const;
 
@@ -65,7 +90,8 @@ export class Spawner {
   private trickle = 0;
   private groupTimer = 6;
   private eliteTimer = 10;
-  private bossSpawned = false;
+  /** 下一个待触发的 Boss 在时间表中的下标 */
+  private bossIndex = 0;
   /** 下一次成群冲锋的方向，提前确定以便无线电播报 */
   private groupAngle = randRange(0, TAU);
 
@@ -78,9 +104,11 @@ export class Spawner {
       else world.announce('避难所呼叫', `第 ${wave + 1} 波 · 虫群自${from}逼近`, PALETTE.emberHot, 4.2);
     }
 
-    if (!this.bossSpawned && world.time >= CONFIG.waves.bossTime) {
-      this.bossSpawned = true;
-      this.spawnBoss(world, wave);
+    const bossTimes = CONFIG.waves.bossTimes;
+    while (this.bossIndex < bossTimes.length && world.time >= (bossTimes[this.bossIndex] ?? Infinity)) {
+      const kind = BOSS_ORDER[this.bossIndex] ?? 'boss';
+      this.bossIndex++;
+      this.spawnBoss(world, wave, kind);
     }
 
     const p = waveParams(wave);
@@ -88,14 +116,19 @@ export class Spawner {
     this.trickle += p.rate * dt;
     while (this.trickle >= 1) {
       this.trickle -= 1;
-      const kind = weightedPick<EnemyKind>([
-        { value: 'swarmer', weight: 1 - p.bruteWeight - p.mantisWeight - p.spitterWeight - p.bomberWeight },
-        { value: 'brute', weight: p.bruteWeight },
-        { value: 'mantis', weight: p.mantisWeight },
-        { value: 'spitter', weight: p.spitterWeight },
-        { value: 'bomber', weight: p.bomberWeight },
-      ]);
-      this.spawnAtEdge(world, kind, randRange(0, TAU), 0, p);
+      const kind =
+        Math.random() < p.newKindShare
+          ? pickNewKind(wave)
+          : weightedPick<EnemyKind>([
+              { value: 'swarmer', weight: 1 - p.bruteWeight - p.mantisWeight - p.spitterWeight - p.bomberWeight },
+              { value: 'brute', weight: p.bruteWeight },
+              { value: 'mantis', weight: p.mantisWeight },
+              { value: 'spitter', weight: p.spitterWeight },
+              { value: 'bomber', weight: p.bomberWeight },
+            ]);
+      // 只有零散刷怪会升级为词缀精英（成群冲锋数量大，不参与）
+      const affix = Math.random() < affixChance(world.time) ? AFFIX_IDS[randInt(0, AFFIX_IDS.length - 1)] : undefined;
+      this.spawnAtEdge(world, kind, randRange(0, TAU), 0, p, affix);
     }
 
     this.groupTimer -= dt;
@@ -117,30 +150,50 @@ export class Spawner {
     }
   }
 
+  /** 下一个 Boss 的出现时间与名称（全部出场后为 null），供 HUD 倒计时 */
+  get nextBoss(): { time: number; name: string } | null {
+    const time = CONFIG.waves.bossTimes[this.bossIndex];
+    const kind = BOSS_ORDER[this.bossIndex];
+    return time === undefined || kind === undefined ? null : { time, name: ENEMY_DEFS[kind].name };
+  }
+
   /** 在以玩家为中心、刚好位于屏幕外的圆环上生成敌人 */
-  private spawnAtEdge(world: World, kind: EnemyKind, angle: number, spread: number, p: WaveParams): void {
-    if (world.enemies.length >= CONFIG.waves.maxEnemies) return;
+  private spawnAtEdge(
+    world: World,
+    kind: EnemyKind,
+    angle: number,
+    spread: number,
+    p: WaveParams,
+    affix?: EliteAffix,
+  ): void {
+    if (world.enemiesFull) return;
     const ringRadius = Math.hypot(world.viewW, world.viewH) / 2 + CONFIG.waves.spawnMargin;
     const x = world.player.x + Math.cos(angle) * ringRadius + randRange(-spread, spread);
     const y = world.player.y + Math.sin(angle) * ringRadius + randRange(-spread, spread);
-    world.spawnEnemy(ENEMY_DEFS[kind], x, y, p.hpMul, p.speedMul);
+    world.spawnEnemy(ENEMY_DEFS[kind], x, y, p.hpMul, p.speedMul, affix);
   }
 
-  private spawnBoss(world: World, wave: number): void {
+  private spawnBoss(world: World, wave: number, kind: EnemyKind): void {
+    const def = ENEMY_DEFS[kind];
     const angle = randRange(0, TAU);
     const ringRadius = Math.hypot(world.viewW, world.viewH) / 2 + CONFIG.waves.spawnMargin;
     const x = world.player.x + Math.cos(angle) * ringRadius;
     const y = world.player.y + Math.sin(angle) * ringRadius;
-    const boss = world.spawnEnemy(ENEMY_DEFS.boss, x, y, 1 + wave * 0.15, 1);
+    const boss = world.spawnEnemy(def, x, y, 1 + wave * 0.15, 1);
     world.boss = boss;
-    world.announce(
-      '避难所 · 紧急频道',
-      `${ENEMY_DEFS.boss.name}自${headingName(angle)}苏醒，正朝你压过来——撑住！`,
-      PALETTE.boss,
-      5.5,
-      `${ENEMY_DEFS.boss.name} 降临`,
-    );
+    const line =
+      kind === 'broodmother'
+        ? `${def.name}自${headingName(angle)}爬出巢穴，腹中满是卵——别让它孵下去！`
+        : `${def.name}自${headingName(angle)}苏醒，正朝你压过来——撑住！`;
+    world.announce('避难所 · 紧急频道', line, PALETTE.boss, 5.5, `${def.name} 降临`);
     world.camera.shake(0.6);
     world.audio.play('boss');
   }
+}
+
+/** 在已解锁的新敌种里按权重抽一个 */
+function pickNewKind(wave: number): EnemyKind {
+  const pool: { value: EnemyKind; weight: number }[] = [];
+  for (const k of NEW_KIND_TABLE) if (wave >= k.wave) pool.push({ value: k.kind, weight: k.weight });
+  return pool.length > 0 ? weightedPick(pool) : 'swarmer';
 }

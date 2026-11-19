@@ -1,4 +1,3 @@
-import { CONFIG } from '../game/config';
 import { clamp, formatTime } from '../game/math';
 import type { Banner, World } from '../game/World';
 import { PALETTE, rgba, TOKENS } from '../render/color';
@@ -164,11 +163,12 @@ export class HUD {
   /** 顶部中央：波次角标 + 等宽计时 */
   private drawTimer(ctx: CanvasRenderingContext2D, world: World, w: number): void {
     const wave = Math.max(0, world.spawner.wave) + 1;
-    const toBoss = CONFIG.waves.bossTime - world.time;
-    const bossSoon = toBoss > 0 && toBoss <= 30 && !world.boss;
+    const next = world.spawner.nextBoss;
+    const toBoss = next ? next.time - world.time : 0;
+    const bossSoon = next !== null && toBoss > 0 && toBoss <= 30 && !world.boss;
 
     const tagText = `W${String(wave).padStart(2, '0')}`;
-    const label = bossSoon ? `烬王 ${Math.ceil(toBoss)} 秒后抵达` : '存活时间';
+    const label = bossSoon && next ? `${next.name} ${Math.ceil(toBoss)} 秒后抵达` : '存活时间';
     const labelStyle: TextStyle = { ...LABEL, color: bossSoon ? PALETTE.boss : LABEL.color };
     const tagW = measureText(ctx, tagText, { size: 11, weight: 800, spacing: 0.06, mono: true }) + 11;
     const lw = measureText(ctx, label, labelStyle);

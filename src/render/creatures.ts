@@ -1,4 +1,4 @@
-import type { Enemy, EnemyKind, VisualVariant } from '../entities/Enemy';
+import { BROOD_SHOT_COLOR, ENEMY_DEFS, type Enemy, type EnemyKind, type VisualVariant } from '../entities/Enemy';
 import type { Player } from '../entities/Player';
 import { CONFIG } from '../game/config';
 import { TAU, type Vec2 } from '../game/math';
@@ -256,6 +256,12 @@ const HEAD_X: Readonly<Record<EnemyKind, number>> = {
   mantis: 0.7,
   spitter: 0.3,
   bomber: 0,
+  splitter: 0.45,
+  healer: 0.35,
+  shieldbearer: 0.4,
+  phantom: 0.5,
+  slime: 0.6,
+  broodmother: 0.62,
 };
 
 /** 变体角刺：头顶一对前弯角 + 中央冠刺，烘焙进变体的静态层 */
@@ -543,11 +549,315 @@ function paintBomber(g: CanvasRenderingContext2D, color: string, r: number): voi
   g.stroke();
 }
 
+/** 分裂者静态层：沿 y 轴并排的两瓣细胞体 + 内膜 + 两枚细胞核 + 前端口器 */
+function paintSplitter(g: CanvasRenderingContext2D, color: string, r: number): void {
+  g.fillStyle = mix(color, TOKENS.ink, SHADE_T);
+  g.strokeStyle = color;
+  g.lineWidth = 1.6;
+  // 两瓣分别 fill + stroke，后画的一瓣压住前一瓣的描边，自然形成中缝
+  for (const side of [-1, 1]) {
+    g.beginPath();
+    g.ellipse(0, side * 0.42 * r, 0.72 * r, 0.58 * r, 0, 0, TAU);
+    g.fill();
+    g.stroke();
+  }
+  g.strokeStyle = rgba(color, 0.4);
+  g.lineWidth = 1;
+  g.beginPath();
+  for (const side of [-1, 1]) {
+    g.moveTo(0.48 * r, side * 0.42 * r);
+    g.ellipse(0, side * 0.42 * r, 0.48 * r, 0.36 * r, 0, 0, TAU);
+  }
+  g.stroke();
+  g.fillStyle = mix(color, HOT_WHITE, 0.3);
+  g.beginPath();
+  for (const side of [-1, 1]) {
+    g.moveTo(0.32 * r, side * 0.42 * r);
+    g.arc(0.1 * r, side * 0.42 * r, 0.22 * r, 0, TAU);
+  }
+  g.fill();
+  g.fillStyle = mix(color, TOKENS.ink, 0.5);
+  g.beginPath();
+  for (const side of [-1, 1]) {
+    g.moveTo(0.21 * r, side * 0.38 * r);
+    g.arc(0.13 * r, side * 0.38 * r, 0.08 * r, 0, TAU);
+  }
+  g.fill();
+  // 口器：前端中缝处的暗色月牙
+  g.fillStyle = TOKENS.ink;
+  g.beginPath();
+  g.ellipse(0.66 * r, 0, 0.1 * r, 0.22 * r, 0, 0, TAU);
+  g.fill();
+}
+
+/** 小分裂体静态层：单瓣细胞 + 内膜 + 单核 */
+function paintSplitterMini(g: CanvasRenderingContext2D, color: string, r: number): void {
+  g.fillStyle = mix(color, TOKENS.ink, SHADE_T);
+  g.strokeStyle = color;
+  g.lineWidth = 1.4;
+  g.beginPath();
+  g.ellipse(0, 0, 0.8 * r, 0.7 * r, 0, 0, TAU);
+  g.fill();
+  g.stroke();
+  g.strokeStyle = rgba(color, 0.4);
+  g.lineWidth = 1;
+  g.beginPath();
+  g.ellipse(0, 0, 0.52 * r, 0.44 * r, 0, 0, TAU);
+  g.stroke();
+  g.fillStyle = mix(color, HOT_WHITE, 0.3);
+  g.beginPath();
+  g.arc(0.12 * r, 0, 0.26 * r, 0, TAU);
+  g.fill();
+  g.fillStyle = TOKENS.ink;
+  g.beginPath();
+  g.ellipse(0.74 * r, 0, 0.1 * r, 0.2 * r, 0, 0, TAU);
+  g.fill();
+}
+
+/** 妨愈虫静态层：朝前的钟形伞盖 + 伞肋 + 十字治疗纹 */
+function paintHealer(g: CanvasRenderingContext2D, color: string, r: number): void {
+  g.fillStyle = mix(color, TOKENS.ink, SHADE_T);
+  g.strokeStyle = color;
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.moveTo(-0.35 * r, -0.8 * r);
+  g.quadraticCurveTo(0.95 * r, -0.95 * r, 0.95 * r, 0);
+  g.quadraticCurveTo(0.95 * r, 0.95 * r, -0.35 * r, 0.8 * r);
+  g.quadraticCurveTo(-0.12 * r, 0, -0.35 * r, -0.8 * r);
+  g.closePath();
+  g.fill();
+  g.stroke();
+  g.strokeStyle = rgba(color, 0.42);
+  g.lineWidth = 1;
+  g.beginPath();
+  for (const sy of [-0.62, -0.25, 0.25, 0.62]) {
+    g.moveTo(-0.22 * r, sy * r);
+    g.quadraticCurveTo(0.35 * r, sy * 1.05 * r, 0.82 * r, sy * 0.45 * r);
+  }
+  g.stroke();
+  g.fillStyle = mix(color, HOT_WHITE, 0.55);
+  g.beginPath();
+  g.rect(0.18 * r, -0.07 * r, 0.42 * r, 0.14 * r);
+  g.rect(0.32 * r, -0.21 * r, 0.14 * r, 0.42 * r);
+  g.fill();
+}
+
+/** 护盾兵静态层（身体）：厚甲壳 + 甲片缝 + 小头与双眼 */
+function paintShieldBody(g: CanvasRenderingContext2D, color: string, r: number): void {
+  g.fillStyle = mix(color, TOKENS.ink, 0.7);
+  g.strokeStyle = color;
+  g.lineWidth = 2;
+  g.beginPath();
+  g.ellipse(-0.18 * r, 0, 0.74 * r, 0.8 * r, 0, 0, TAU);
+  g.fill();
+  g.stroke();
+  g.strokeStyle = rgba(color, 0.4);
+  g.lineWidth = 1.2;
+  g.beginPath();
+  for (const sx of [-0.62, -0.32]) {
+    g.moveTo(sx * r, -0.66 * r);
+    g.quadraticCurveTo((sx + 0.12) * r, 0, sx * r, 0.66 * r);
+  }
+  g.moveTo(-0.9 * r, 0);
+  g.lineTo(-0.05 * r, 0);
+  g.stroke();
+  g.fillStyle = mix(color, TOKENS.ink, 0.5);
+  g.strokeStyle = color;
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.arc(0.42 * r, 0, 0.26 * r, 0, TAU);
+  g.fill();
+  g.stroke();
+  g.fillStyle = '#cfe6ff';
+  g.beginPath();
+  g.arc(0.52 * r, -0.1 * r, 0.06 * r, 0, TAU);
+  g.arc(0.52 * r, 0.1 * r, 0.06 * r, 0, TAU);
+  g.fill();
+}
+
+/** 护盾兵静态层（盾）：前置 180° 厚弧盾板 + 铆钉 + 中央盾徽 */
+function paintShield(g: CanvasRenderingContext2D, color: string, r: number): void {
+  g.fillStyle = mix(color, TOKENS.ink, 0.35);
+  g.strokeStyle = mix(color, HOT_WHITE, 0.45);
+  g.lineWidth = 2;
+  g.beginPath();
+  g.arc(0, 0, 1.2 * r, -Math.PI / 2, Math.PI / 2);
+  g.arc(0, 0, 0.92 * r, Math.PI / 2, -Math.PI / 2, true);
+  g.closePath();
+  g.fill();
+  g.stroke();
+  // 盾面分段线
+  g.strokeStyle = rgba(TOKENS.ink, 0.5);
+  g.lineWidth = 1;
+  g.beginPath();
+  for (const a of [-0.9, 0.9]) {
+    g.moveTo(Math.cos(a) * 0.94 * r, Math.sin(a) * 0.94 * r);
+    g.lineTo(Math.cos(a) * 1.18 * r, Math.sin(a) * 1.18 * r);
+  }
+  g.stroke();
+  g.fillStyle = mix(color, HOT_WHITE, 0.6);
+  g.beginPath();
+  for (const a of [-1.3, -0.55, 0.55, 1.3]) {
+    const x = Math.cos(a) * 1.06 * r;
+    const y = Math.sin(a) * 1.06 * r;
+    g.moveTo(x + 0.05 * r, y);
+    g.arc(x, y, 0.05 * r, 0, TAU);
+  }
+  g.fill();
+  // 中央盾徽：菱形
+  g.fillStyle = mix(color, HOT_WHITE, 0.25);
+  g.strokeStyle = TOKENS.ink;
+  g.beginPath();
+  g.moveTo(1.22 * r, 0);
+  g.lineTo(1.06 * r, -0.14 * r);
+  g.lineTo(0.9 * r, 0);
+  g.lineTo(1.06 * r, 0.14 * r);
+  g.closePath();
+  g.fill();
+  g.stroke();
+}
+
+/** 幻影静态层：兜帽状魂体 + 锯齿尾 + 深色面孔 + 体纹 */
+function paintPhantom(g: CanvasRenderingContext2D, color: string, r: number): void {
+  g.fillStyle = mix(color, TOKENS.ink, SHADE_T);
+  g.strokeStyle = color;
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.moveTo(0.85 * r, 0);
+  g.quadraticCurveTo(0.8 * r, -0.75 * r, 0, -0.7 * r);
+  g.quadraticCurveTo(-0.6 * r, -0.62 * r, -1.1 * r, -0.36 * r);
+  g.lineTo(-0.82 * r, -0.14 * r);
+  g.lineTo(-1.28 * r, 0);
+  g.lineTo(-0.82 * r, 0.14 * r);
+  g.lineTo(-1.1 * r, 0.36 * r);
+  g.quadraticCurveTo(-0.6 * r, 0.62 * r, 0, 0.7 * r);
+  g.quadraticCurveTo(0.8 * r, 0.75 * r, 0.85 * r, 0);
+  g.closePath();
+  g.fill();
+  g.stroke();
+  g.strokeStyle = rgba(color, 0.35);
+  g.lineWidth = 1;
+  g.beginPath();
+  for (const sy of [-0.35, 0, 0.35]) {
+    g.moveTo(-0.05 * r, sy * r);
+    g.quadraticCurveTo(-0.45 * r, sy * 1.3 * r, -0.85 * r, sy * 0.8 * r);
+  }
+  g.stroke();
+  g.fillStyle = TOKENS.ink;
+  g.beginPath();
+  g.ellipse(0.42 * r, 0, 0.3 * r, 0.44 * r, 0, 0, TAU);
+  g.fill();
+}
+
+/** 冰蛞蝓静态层：前圆后尖的蛞蝓身 + 外套膜 + 背部冰晶 + 体侧斑点 */
+function paintSlime(g: CanvasRenderingContext2D, color: string, r: number): void {
+  g.fillStyle = mix(color, TOKENS.ink, SHADE_T);
+  g.strokeStyle = color;
+  g.lineWidth = 1.6;
+  g.beginPath();
+  g.moveTo(-1.25 * r, 0);
+  g.quadraticCurveTo(-0.9 * r, -0.5 * r, 0, -0.58 * r);
+  g.quadraticCurveTo(0.88 * r, -0.6 * r, 0.9 * r, 0);
+  g.quadraticCurveTo(0.88 * r, 0.6 * r, 0, 0.58 * r);
+  g.quadraticCurveTo(-0.9 * r, 0.5 * r, -1.25 * r, 0);
+  g.closePath();
+  g.fill();
+  g.stroke();
+  // 外套膜
+  g.fillStyle = mix(color, TOKENS.ink, 0.55);
+  g.strokeStyle = rgba(color, 0.6);
+  g.lineWidth = 1.2;
+  g.beginPath();
+  g.ellipse(0.28 * r, 0, 0.5 * r, 0.4 * r, 0, 0, TAU);
+  g.fill();
+  g.stroke();
+  // 背部冰晶：由前到后渐小的菱形
+  g.fillStyle = mix(color, '#ffffff', 0.55);
+  g.strokeStyle = mix(color, TOKENS.ink, 0.3);
+  g.lineWidth = 1;
+  g.beginPath();
+  for (const [x, s] of [[-0.25, 0.2], [-0.58, 0.16], [-0.88, 0.11]] as const) {
+    g.moveTo((x + s) * r, 0);
+    g.lineTo(x * r, -s * 0.7 * r);
+    g.lineTo((x - s) * r, 0);
+    g.lineTo(x * r, s * 0.7 * r);
+    g.closePath();
+  }
+  g.fill();
+  g.stroke();
+  g.fillStyle = rgba('#ffffff', 0.35);
+  g.beginPath();
+  for (const [x, y, s] of [[-0.4, -0.36, 0.06], [-0.75, 0.28, 0.05], [0.05, 0.42, 0.05], [-0.1, -0.44, 0.04]] as const) {
+    g.moveTo((x + s) * r, y * r);
+    g.arc(x * r, y * r, s * r, 0, TAU);
+  }
+  g.fill();
+}
+
+/** 烬之母卵囊腹部的卵泡位置（单位 r，与 paintBroodSac 一致，绘制辉光时复用） */
+const BROOD_EGGS: readonly (readonly [number, number])[] = [
+  [-0.85, -0.3],
+  [-1.15, 0.14],
+  [-0.78, 0.3],
+  [-1.38, -0.12],
+  [-1.08, -0.4],
+];
+
+/** 烬之母静态层（卵囊）：身后的大腹 + 分节 + 一簇卵泡 */
+function paintBroodSac(g: CanvasRenderingContext2D, color: string, r: number): void {
+  g.fillStyle = mix(color, TOKENS.ink, SHADE_T);
+  g.strokeStyle = color;
+  g.lineWidth = 3;
+  g.beginPath();
+  g.ellipse(-1.02 * r, 0, 0.72 * r, 0.62 * r, 0, 0, TAU);
+  g.fill();
+  g.stroke();
+  g.strokeStyle = rgba(color, 0.4);
+  g.lineWidth = 1.5;
+  g.beginPath();
+  for (const sx of [-0.72, -1.02, -1.32]) {
+    const h = Math.sqrt(Math.max(0, 1 - ((sx + 1.02) / 0.72) ** 2)) * 0.6 * r;
+    g.moveTo(sx * r, -h);
+    g.quadraticCurveTo((sx - 0.08) * r, 0, sx * r, h);
+  }
+  g.stroke();
+  g.fillStyle = mix(color, '#ffd0a0', 0.45);
+  g.strokeStyle = mix(color, TOKENS.ink, 0.4);
+  g.lineWidth = 1.2;
+  g.beginPath();
+  for (const [x, y] of BROOD_EGGS) {
+    g.moveTo((x + 0.12) * r, y * r);
+    g.ellipse(x * r, y * r, 0.12 * r, 0.1 * r, 0, 0, TAU);
+  }
+  g.fill();
+  g.stroke();
+}
+
+/** 烬之母静态层（头胸）：沿用烬王甲壳，再加一圈背刺冠 */
+function paintBroodHead(g: CanvasRenderingContext2D, color: string, r: number): void {
+  paintBoss(g, color, r);
+  g.fillStyle = mix(color, HOT_WHITE, 0.35);
+  g.strokeStyle = mix(color, TOKENS.ink, 0.35);
+  g.lineWidth = 1.2;
+  g.beginPath();
+  for (const a of [-2.3, -1.85, 1.85, 2.3]) {
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    g.moveTo(ca * 0.72 * r - sa * 0.07 * r, sa * 0.66 * r + ca * 0.07 * r);
+    g.lineTo(ca * 1.0 * r, sa * 0.92 * r);
+    g.lineTo(ca * 0.72 * r + sa * 0.07 * r, sa * 0.66 * r - ca * 0.07 * r);
+    g.closePath();
+  }
+  g.fill();
+  g.stroke();
+}
+
 // ───────────────────────── 敌人：分发 + 变体 ─────────────────────────
 
 /**
  * 按种类分发到专用造型；调用方已设置好出生淡入的 globalAlpha。
  * 带 visualVariant 的敌人先画光环，再整体按变体倍率放大。
+ * 造型统一按 def.radius 绘制：词缀精英放大的碰撞半径由 visualVariant.scale 体现，避免重复放大。
  */
 export function drawCreature(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const v = e.visualVariant;
@@ -586,13 +896,36 @@ export function drawCreature(ctx: CanvasRenderingContext2D, e: Enemy): void {
     case 'bomber':
       drawBomber(ctx, e);
       break;
+    case 'splitter':
+      ctx.rotate(e.angle);
+      drawSplitter(ctx, e);
+      break;
+    case 'healer':
+      ctx.rotate(e.angle);
+      drawHealer(ctx, e);
+      break;
+    case 'shieldbearer':
+      ctx.rotate(e.angle);
+      drawShieldbearer(ctx, e);
+      break;
+    case 'phantom':
+      ctx.rotate(e.angle);
+      drawPhantom(ctx, e);
+      break;
+    case 'slime':
+      ctx.rotate(e.angle);
+      drawSlime(ctx, e);
+      break;
+    case 'broodmother':
+      drawBroodmother(ctx, e);
+      break;
   }
   ctx.restore();
 }
 
 /** 变体光环：外圈辉光 + 一道缓转的缺口光环；蓄力时增亮 */
 function drawAura(ctx: CanvasRenderingContext2D, e: Enemy, v: VisualVariant): void {
-  const R = e.radius * v.scale;
+  const R = e.def.radius * v.scale;
   const hot = e.dashPhase === 'windup' ? 1 : 0;
   const pulse = 0.5 + Math.sin(e.age * 3) * 0.5;
   glow(ctx, v.auraColor, 0, 0, R * (2.4 + pulse * 0.3), 0.3 + pulse * 0.12 + hot * 0.35);
@@ -604,13 +937,97 @@ function drawAura(ctx: CanvasRenderingContext2D, e: Enemy, v: VisualVariant): vo
   ctx.moveTo(Math.cos(spin + Math.PI) * R * 1.3, Math.sin(spin + Math.PI) * R * 1.3);
   ctx.arc(0, 0, R * 1.3, spin + Math.PI, spin + Math.PI + TAU * 0.42);
   ctx.stroke();
+  drawAffixFx(ctx, e, R);
+}
+
+/** 词缀专属视觉：迅捷残影 / 爆炸脉冲 / 吸血血滴 / 坚甲金属描边（不随朝向旋转） */
+function drawAffixFx(ctx: CanvasRenderingContext2D, e: Enemy, R: number): void {
+  const affix = e.affix;
+  if (!affix) return;
+  const c = affix.color;
+  switch (affix.id) {
+    case 'swift': {
+      // 青色残影：沿移动反方向排开 3 个渐淡的身形轮廓
+      const bx = -Math.cos(e.angle);
+      const by = -Math.sin(e.angle);
+      const jitter = Math.sin(e.age * 30) * 0.05 * R;
+      for (let i = 1; i <= 3; i++) glow(ctx, c, bx * R * 0.6 * i, by * R * 0.6 * i, R * (1.2 - i * 0.15), 0.3 - i * 0.07);
+      ctx.strokeStyle = rgba(c, 0.4);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      for (let i = 1; i <= 3; i++) {
+        const k = 1 - i * 0.2;
+        const ox = bx * R * 0.6 * i + jitter;
+        const oy = by * R * 0.6 * i - jitter;
+        ctx.moveTo(ox + Math.cos(e.angle) * R * 0.9 * k, oy + Math.sin(e.angle) * R * 0.9 * k);
+        ctx.ellipse(ox, oy, R * 0.9 * k, R * 0.6 * k, e.angle, 0, TAU);
+      }
+      ctx.stroke();
+      break;
+    }
+    case 'volatile': {
+      // 橙红脉冲：一圈圈向内收缩的警示环，核心随之忽明忽暗
+      const t = (e.age * 1.6) % 1;
+      glow(ctx, c, 0, 0, R * 1.4, 0.25 + (1 - t) * 0.35);
+      ctx.strokeStyle = rgba(c, (1 - t) * 0.7);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, R * (1.75 - t * 0.6), 0, TAU);
+      ctx.stroke();
+      break;
+    }
+    case 'vampiric': {
+      // 紫红血滴：三枚绕身逆转的水滴，尖端朝外
+      const spin = -e.age * 1.3;
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      for (let i = 0; i < 3; i++) {
+        const a = spin + (i / 3) * TAU;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const cx = ca * R * 1.55;
+        const cy = sa * R * 1.55;
+        const s = R * 0.16;
+        ctx.moveTo(cx + ca * s * 2, cy + sa * s * 2);
+        ctx.quadraticCurveTo(cx - sa * s * 1.2, cy + ca * s * 1.2, cx - ca * s, cy - sa * s);
+        ctx.quadraticCurveTo(cx + sa * s * 1.2, cy - ca * s * 1.2, cx + ca * s * 2, cy + sa * s * 2);
+      }
+      ctx.fill();
+      break;
+    }
+    case 'armored': {
+      // 金属灰描边：厚钢圈 + 内侧暗线倒角 + 6 颗缓转铆钉
+      ctx.strokeStyle = rgba(c, 0.85);
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, R * 1.08, 0, TAU);
+      ctx.stroke();
+      ctx.strokeStyle = rgba(TOKENS.ink, 0.6);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(0, 0, R * 0.98, 0, TAU);
+      ctx.stroke();
+      const spin = e.age * 0.5;
+      ctx.fillStyle = mix(c, HOT_WHITE, 0.45);
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = spin + (i / 6) * TAU;
+        const x = Math.cos(a) * R * 1.08;
+        const y = Math.sin(a) * R * 1.08;
+        ctx.moveTo(x + 1.8, y);
+        ctx.arc(x, y, 1.8, 0, TAU);
+      }
+      ctx.fill();
+      break;
+    }
+  }
 }
 
 // ───────────────────────── 敌人：各种类 ─────────────────────────
 
 /** 余烬虫：水滴身体 + 两根摆动触须 + 单只发光眼；游动时身体纵横交替挤压 */
 function drawSwarmer(ctx: CanvasRenderingContext2D, e: Enemy): void {
-  const r = e.radius;
+  const r = e.def.radius;
   const flash = e.flash > 0;
   const wobble = Math.sin(e.age * 20) * 0.07;
 
@@ -641,7 +1058,7 @@ function drawSwarmer(ctx: CanvasRenderingContext2D, e: Enemy): void {
  * 返回步相位，供精英叠加额外部件。
  */
 function drawShellBeast(ctx: CanvasRenderingContext2D, e: Enemy, layer: string): number {
-  const r = e.radius;
+  const r = e.def.radius;
   const color = e.def.color;
   const flash = e.flash > 0;
   const step = e.age * 8;
@@ -674,7 +1091,7 @@ function drawBrute(ctx: CanvasRenderingContext2D, e: Enemy): void {
  * 蓄力时双眼燃亮、身后拖出火焰缨带，冲刺时缨带拉长。
  */
 function drawElite(ctx: CanvasRenderingContext2D, e: Enemy): void {
-  const r = e.radius;
+  const r = e.def.radius;
   const color = e.def.color;
   const charging = e.dashPhase === 'windup';
   const dashing = e.dashPhase === 'dash';
@@ -701,7 +1118,7 @@ function drawElite(ctx: CanvasRenderingContext2D, e: Enemy): void {
 
 /** 烬王：甲壳 + 公转的 6 枚卫星刺 + 一对前钳 + 双眼（召唤前闪烁）+ 整体呼吸胀缩 */
 function drawKing(ctx: CanvasRenderingContext2D, e: Enemy): void {
-  const r = e.radius;
+  const r = e.def.radius;
   const color = e.def.color;
   const flash = e.flash > 0;
   const shade = flash ? WHITE : mix(color, TOKENS.ink, SHADE_T);
@@ -767,7 +1184,7 @@ function drawKing(ctx: CanvasRenderingContext2D, e: Enemy): void {
  * 镰刀开合：平时随步伐小幅开合，蓄力时高举张开，冲刺时收拢前刺。
  */
 function drawMantis(ctx: CanvasRenderingContext2D, e: Enemy): void {
-  const r = e.radius;
+  const r = e.def.radius;
   const color = e.def.color;
   const flash = e.flash > 0;
   const gait = e.age * 18;
@@ -825,7 +1242,7 @@ const SPIT_TELL = 0.45;
 
 /** 荆棘炮：明显呼吸胀缩的囊袋 + 朝向玩家的炮口（开火前鼓胀发亮）+ 尾部三刺 */
 function drawSpitter(ctx: CanvasRenderingContext2D, e: Enemy): void {
-  const r = e.radius;
+  const r = e.def.radius;
   const color = e.def.color;
   const flash = e.flash > 0;
   const charge = e.fireTimer < SPIT_TELL ? 1 - Math.max(0, e.fireTimer) / SPIT_TELL : 0;
@@ -869,9 +1286,9 @@ function bomberPose(e: Enemy): { bob: number; swell: number; sway: number } {
   const bomb = e.def.bomb;
   const progress = e.fusing && bomb ? 1 - e.fuse / bomb.fuseTime : 0;
   return {
-    bob: Math.sin(e.age * 9) * 0.08 * e.radius,
+    bob: Math.sin(e.age * 9) * 0.08 * e.def.radius,
     swell: 1 + Math.sin(e.age * 4) * 0.05 + progress * 0.3,
-    sway: Math.sin(e.age * 5) * 0.18 * e.radius,
+    sway: Math.sin(e.age * 5) * 0.18 * e.def.radius,
   };
 }
 
@@ -883,7 +1300,7 @@ export function bomberFuseTip(e: Enemy): Vec2 {
   const { bob, swell, sway } = bomberPose(e);
   const k = swell * (e.visualVariant?.scale ?? 1);
   fuseTip.x = e.x + sway * k;
-  fuseTip.y = e.y + (bob + FUSE_TIP_Y * e.radius * swell) * (e.visualVariant?.scale ?? 1);
+  fuseTip.y = e.y + (bob + FUSE_TIP_Y * e.def.radius * swell) * (e.visualVariant?.scale ?? 1);
   return fuseTip;
 }
 
@@ -892,7 +1309,7 @@ export function bomberFuseTip(e: Enemy): Vec2 {
  * 不随朝向旋转（天线始终朝上），悬浮上下起伏；引信点燃后红白急闪并膨胀，外圈显示爆炸范围。
  */
 function drawBomber(ctx: CanvasRenderingContext2D, e: Enemy): void {
-  const r = e.radius;
+  const r = e.def.radius;
   const color = e.def.color;
   const bomb = e.def.bomb;
   const fusing = e.fusing && bomb !== undefined;
@@ -952,4 +1369,363 @@ function drawBomber(ctx: CanvasRenderingContext2D, e: Enemy): void {
   ctx.beginPath();
   ctx.arc(0, 0.12 * r, 0.2 * r, 0, TAU);
   ctx.fill();
+}
+
+/**
+ * 分裂者：两瓣细胞体反相胀缩（像随时要裂开）+ 周身纤毛波浪摆动 + 细胞核辉光；
+ * 血量过半后中缝透出裂光。小分裂体为单瓣、节奏更快。
+ */
+function drawSplitter(ctx: CanvasRenderingContext2D, e: Enemy): void {
+  const r = e.def.radius;
+  const color = e.def.color;
+  const flash = e.flash > 0;
+  const mini = e.isMini;
+  const pulse = Math.sin(e.age * (mini ? 11 : 5));
+  const ry = mini ? 0.72 : 1.0;
+
+  // 纤毛：一圈短毛沿身体轮廓外伸，波浪式错相摆动
+  ctx.strokeStyle = flash ? WHITE : rgba(color, 0.75);
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  const n = mini ? 7 : 12;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * TAU;
+    const bx = Math.cos(a) * 0.74 * r;
+    const by = Math.sin(a) * ry * r;
+    const wave = Math.sin(e.age * 14 + i * 1.3) * 0.35;
+    ctx.moveTo(bx, by);
+    ctx.lineTo(bx + Math.cos(a + wave) * 0.32 * r, by + Math.sin(a + wave) * 0.32 * r);
+  }
+  ctx.stroke();
+
+  const sx = 1 + pulse * 0.04;
+  const sy = 1 + pulse * 0.08;
+  if (mini) blitLayer(ctx, bodyLayer(e, 'splitter.mini', 0.9 * r, paintSplitterMini), flash, sx, sy);
+  else blitLayer(ctx, bodyLayer(e, 'splitter', 1.08 * r, paintSplitter), flash, sx, sy);
+  if (flash) return;
+
+  // 细胞核辉光
+  if (mini) glow(ctx, HOT_WHITE, 0.12 * r, 0, r * 0.8, 0.5);
+  else {
+    glow(ctx, color, 0.1 * r, -0.42 * r * sy, r * 0.75, 0.55 + pulse * 0.15);
+    glow(ctx, color, 0.1 * r, 0.42 * r * sy, r * 0.75, 0.55 - pulse * 0.15);
+  }
+
+  // 半血后中缝裂光：锯齿线从后往前亮起
+  if (!mini && e.hp < e.maxHp * 0.5) {
+    ctx.strokeStyle = rgba(HOT_WHITE, 0.55 + Math.sin(e.age * 18) * 0.25);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-0.62 * r, 0);
+    for (let i = 1; i <= 5; i++) ctx.lineTo((-0.62 + i * 0.22) * r, (i % 2 === 0 ? -1 : 1) * 0.06 * r);
+    ctx.stroke();
+  }
+}
+
+/** 治疗前的蓄能提示时长 */
+const HEAL_TELL = 0.6;
+
+/**
+ * 妨愈虫：水母式钟形伞盖（推水般纵横胀缩）+ 身后 4 条飘带触须 + 3 颗公转的治疗光点；
+ * 十字纹常亮绿光，治疗前蓄能时伞盖鼓起、外圈光环向内收拢。
+ */
+function drawHealer(ctx: CanvasRenderingContext2D, e: Enemy): void {
+  const r = e.def.radius;
+  const color = e.def.color;
+  const flash = e.flash > 0;
+  const heal = e.def.heal;
+  const charge = heal && e.healTimer < HEAL_TELL ? 1 - Math.max(0, e.healTimer) / HEAL_TELL : 0;
+  const swim = Math.sin(e.age * 4.5);
+
+  // 触须：从伞盖后缘拖出，随推水节奏摆动
+  ctx.strokeStyle = flash ? WHITE : rgba(color, 0.6);
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  for (const sy of [-0.5, -0.17, 0.17, 0.5]) {
+    const w = Math.sin(e.age * 6 + sy * 5) * 0.22 * r;
+    ctx.moveTo(-0.3 * r, sy * r);
+    ctx.bezierCurveTo(-0.8 * r, sy * r + w, -1.2 * r, sy * 1.2 * r - w, -1.65 * r, sy * 1.1 * r + w);
+  }
+  ctx.stroke();
+
+  const sx = 1 - swim * 0.06 + charge * 0.08;
+  const sy = 1 + swim * 0.08 + charge * 0.1;
+  blitLayer(ctx, bodyLayer(e, 'healer', 1.05 * r, paintHealer), flash, sx, sy);
+  if (flash) return;
+
+  // 十字纹辉光：常亮，蓄能时增强——最显眼的识别点
+  glow(ctx, e.def.color, 0.39 * r, 0, r * (1.1 + charge * 0.9), 0.55 + charge * 0.45);
+
+  // 公转治疗光点
+  const orbit = e.age * 2.2;
+  ctx.fillStyle = HOT_WHITE;
+  ctx.beginPath();
+  for (let i = 0; i < 3; i++) {
+    const a = orbit + (i / 3) * TAU;
+    const x = Math.cos(a) * 1.35 * r;
+    const y = Math.sin(a) * 1.35 * r;
+    ctx.moveTo(x + 0.09 * r, y);
+    ctx.arc(x, y, 0.09 * r, 0, TAU);
+  }
+  ctx.fill();
+
+  if (charge > 0) {
+    ctx.strokeStyle = rgba(color, charge * 0.8);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * (2.4 - charge * 1.2), 0, TAU);
+    ctx.stroke();
+  }
+}
+
+/**
+ * 护盾兵：4 只短腿迈步 + 厚甲身体 + 前置 180° 弧盾（随步伐轻微前后顶）。
+ * 格挡时盾缘闪出冷白弧光，与背后受击的暖色火花区分。
+ */
+function drawShieldbearer(ctx: CanvasRenderingContext2D, e: Enemy): void {
+  const r = e.def.radius;
+  const color = e.def.color;
+  const flash = e.flash > 0;
+  const step = e.age * 6;
+
+  ctx.strokeStyle = flash ? WHITE : mix(color, TOKENS.ink, 0.4);
+  ctx.lineWidth = 0.24 * r;
+  ctx.beginPath();
+  for (const [lx, side, ph] of [[0.05, -1, 0], [0.05, 1, 1], [-0.5, -1, 1], [-0.5, 1, 0]] as const) {
+    const off = Math.sin(step + ph * Math.PI) * 0.18 * r;
+    ctx.moveTo(lx * r, side * 0.66 * r);
+    ctx.lineTo(lx * r + off, side * 1.02 * r);
+  }
+  ctx.stroke();
+
+  const sway = Math.sin(step) * 0.03;
+  ctx.rotate(sway);
+  blitLayer(ctx, bodyLayer(e, 'shieldbearer', 1.0 * r, paintShieldBody), flash);
+  ctx.rotate(-sway);
+
+  // 盾牌：随步伐前顶
+  const push = Math.max(0, Math.sin(step * 2)) * 0.04 * r;
+  ctx.translate(push, 0);
+  blitLayer(ctx, bodyLayer(e, 'shieldbearer.shield', 1.28 * r, paintShield, false), flash);
+  const block = e.blockFlash / 0.15;
+  if (block > 0 && !flash) {
+    glow(ctx, HOT_WHITE, 1.1 * r, 0, r * 1.2, block * 0.8);
+    ctx.strokeStyle = rgba(HOT_WHITE, block);
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.24 * r, -Math.PI / 2 + 0.2, Math.PI / 2 - 0.2);
+    ctx.stroke();
+  }
+  ctx.translate(-push, 0);
+}
+
+/**
+ * 幻影：兜帽魂体 + 身后 3 缕飘散的灵丝 + 面孔中一对细长眼缝。
+ * 虚化时（整体透明度由 Renderer 处理）眼缝转白、外圈浮现缓转的虚线轮廓。
+ */
+function drawPhantom(ctx: CanvasRenderingContext2D, e: Enemy): void {
+  const r = e.def.radius;
+  const color = e.def.color;
+  const flash = e.flash > 0;
+  const fade = e.phaseFade;
+  const drift = Math.sin(e.age * 3) * 0.08 * r;
+
+  ctx.translate(0, drift);
+  // 灵丝：从尾部向后飘
+  ctx.strokeStyle = flash ? WHITE : rgba(color, 0.45);
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  for (let i = -1; i <= 1; i++) {
+    const w = Math.sin(e.age * 5 + i * 2) * 0.3 * r;
+    ctx.moveTo(-1.0 * r, i * 0.22 * r);
+    ctx.quadraticCurveTo(-1.55 * r, i * 0.35 * r + w, -2.0 * r, i * 0.5 * r - w * 0.5);
+  }
+  ctx.stroke();
+
+  const stretch = 1 + Math.sin(e.age * 6) * 0.04;
+  blitLayer(ctx, bodyLayer(e, 'phantom', 1.35 * r, paintPhantom), flash, stretch, 1 / stretch);
+
+  if (!flash) glow(ctx, fade > 0 ? HOT_WHITE : color, 0.45 * r, 0, r * (0.8 + fade * 0.5), 0.6 + fade * 0.4);
+  ctx.fillStyle = flash || fade > 0.5 ? WHITE : mix(color, HOT_WHITE, 0.5);
+  ctx.beginPath();
+  ctx.ellipse(0.5 * r, -0.16 * r, 0.06 * r, 0.16 * r, 0.25, 0, TAU);
+  ctx.ellipse(0.5 * r, 0.16 * r, 0.06 * r, 0.16 * r, -0.25, 0, TAU);
+  ctx.fill();
+
+  if (fade > 0) {
+    ctx.strokeStyle = rgba(color, fade * 0.7);
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 5]);
+    ctx.lineDashOffset = -e.age * 20;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.45, 0, TAU);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
+  }
+  ctx.translate(0, -drift);
+}
+
+/** 冰蛞蝓：蠕动波（纵向伸缩）+ 一对摆动的眼柄（冰蓝眼珠）+ 背部冰晶寒光 */
+function drawSlime(ctx: CanvasRenderingContext2D, e: Enemy): void {
+  const r = e.def.radius;
+  const color = e.def.color;
+  const flash = e.flash > 0;
+  const crawl = Math.sin(e.age * 4);
+
+  // 眼柄：从外套膜前缘伸出，左右错相摆动；一条 path 画柄，一条 path 画眼珠
+  const tx = (1.22 + crawl * 0.05) * r;
+  const w1 = Math.sin(e.age * 3 - 1) * 0.12 * r;
+  const w2 = Math.sin(e.age * 3 + 1) * 0.12 * r;
+  ctx.strokeStyle = flash ? WHITE : mix(color, TOKENS.ink, 0.25);
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(0.7 * r, -0.18 * r);
+  ctx.quadraticCurveTo(1.0 * r, -0.2 * r, tx, -0.42 * r + w1);
+  ctx.moveTo(0.7 * r, 0.18 * r);
+  ctx.quadraticCurveTo(1.0 * r, 0.2 * r, tx, 0.42 * r + w2);
+  ctx.stroke();
+
+  blitLayer(ctx, bodyLayer(e, 'slime', 1.3 * r, paintSlime), flash, 1 + crawl * 0.07, 1 - crawl * 0.05);
+  if (!flash) glow(ctx, color, -0.55 * r, 0, r * 1.2, 0.3 + Math.sin(e.age * 2.5) * 0.12);
+
+  ctx.fillStyle = flash ? WHITE : '#e6f6ff';
+  ctx.beginPath();
+  ctx.moveTo(tx + 0.12 * r, -0.42 * r + w1);
+  ctx.arc(tx, -0.42 * r + w1, 0.12 * r, 0, TAU);
+  ctx.moveTo(tx + 0.12 * r, 0.42 * r + w2);
+  ctx.arc(tx, 0.42 * r + w2, 0.12 * r, 0, TAU);
+  ctx.fill();
+}
+
+/**
+ * 烬之母：烬王造型的扩展——9 枚内外两圈交错公转的卫星刺 + 身后卵囊腹部（卵泡随心跳发光）+ 前钳 + 四眼。
+ * 技能前摇：孵卵前卵囊整体炽亮鼓胀；弹幕环前一圈粉红能量环向身体收拢。
+ */
+function drawBroodmother(ctx: CanvasRenderingContext2D, e: Enemy): void {
+  const r = e.def.radius;
+  const color = e.def.color;
+  const flash = e.flash > 0;
+  const shade = flash ? WHITE : mix(color, TOKENS.ink, SHADE_T);
+  const breath = 1 + Math.sin(e.age * 1.8) * 0.035;
+  const brood = e.def.brood;
+  const tell = brood && e.casting ? 1 - Math.max(0, e.skillTimer) / brood.tell : 0;
+  const hatchTell = e.nextHatch ? tell : 0;
+  const ringTell = e.nextHatch ? 0 : tell;
+
+  // 卫星刺：9 枚，内外两圈交错
+  const orbit = e.age * 0.7;
+  ctx.fillStyle = shade;
+  ctx.strokeStyle = flash ? WHITE : color;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  for (let i = 0; i < 9; i++) {
+    const a = orbit + (i / 9) * TAU;
+    const d = (i % 2 === 0 ? 1.32 : 1.55) * r * breath + Math.sin(e.age * 2 + i) * 0.05 * r;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const cx = ca * d;
+    const cy = sa * d;
+    ctx.moveTo(cx + ca * 0.2 * r, cy + sa * 0.2 * r);
+    ctx.lineTo(cx - sa * 0.07 * r, cy + ca * 0.07 * r);
+    ctx.lineTo(cx - ca * 0.11 * r, cy - sa * 0.11 * r);
+    ctx.lineTo(cx + sa * 0.07 * r, cy - ca * 0.07 * r);
+    ctx.closePath();
+  }
+  ctx.fill();
+  ctx.stroke();
+
+  // 弹幕环前摇：一圈能量环从外向身体收拢
+  if (ringTell > 0 && !flash) {
+    glow(ctx, BROOD_SHOT_COLOR, 0, 0, r * 2.4, ringTell * 0.6);
+    ctx.strokeStyle = rgba(BROOD_SHOT_COLOR, 0.3 + ringTell * 0.6);
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * (2.6 - ringTell * 1.5), 0, TAU);
+    ctx.stroke();
+  }
+
+  ctx.rotate(e.angle);
+
+  // 卵囊腹部：心跳胀缩，孵卵前鼓胀
+  const sac = breath + hatchTell * 0.08;
+  blitLayer(ctx, bodyLayer(e, 'broodmother.sac', 1.78 * r, paintBroodSac, false), flash, sac, sac);
+  if (!flash) {
+    const beat = 0.5 + Math.sin(e.age * 3.6) * 0.5;
+    const eggGlow = 0.25 + beat * 0.25 + hatchTell * 0.6;
+    for (const [x, y] of BROOD_EGGS) glow(ctx, '#ffb38a', x * r * sac, y * r * sac, r * 0.35, eggGlow);
+    if (hatchTell > 0) glow(ctx, HOT_WHITE, -1.02 * r * sac, 0, r * 1.2, hatchTell * 0.7);
+  }
+
+  // 前钳
+  const pinch = Math.sin(e.age * 3) * 0.06 * r;
+  ctx.fillStyle = shade;
+  ctx.strokeStyle = flash ? WHITE : color;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  for (const side of [-1, 1]) {
+    ctx.moveTo(0.55 * r, side * 0.5 * r);
+    ctx.quadraticCurveTo(1.2 * r, side * (0.58 * r + pinch), 1.12 * r, side * (0.12 * r + pinch));
+    ctx.lineTo(0.95 * r, side * 0.3 * r);
+    ctx.closePath();
+  }
+  ctx.fill();
+  ctx.stroke();
+
+  blitLayer(ctx, bodyLayer(e, 'broodmother', 1.05 * r, paintBroodHead), flash, breath, breath);
+
+  // 四眼：两对，前大后小；施法前摇时转为炽白
+  const lit = tell > 0 ? HOT_WHITE : PALETTE.gold;
+  if (!flash) {
+    for (const [x, y, s] of [[0.52, 0.24, 0.36], [0.36, 0.38, 0.24]] as const) {
+      glow(ctx, lit, x * r * breath, -y * r * breath, r * s * (1 + tell * 0.5), 1);
+      glow(ctx, lit, x * r * breath, y * r * breath, r * s * (1 + tell * 0.5), 1);
+    }
+  }
+  ctx.fillStyle = flash ? WHITE : lit;
+  ctx.beginPath();
+  for (const [x, y, s] of [[0.52, 0.24, 0.08], [0.36, 0.38, 0.055]] as const) {
+    for (const side of [-1, 1]) {
+      ctx.moveTo(x * r * breath + s * r, side * y * r * breath);
+      ctx.ellipse(x * r * breath, side * y * r * breath, s * r, s * 0.75 * r, 0, 0, TAU);
+    }
+  }
+  ctx.fill();
+}
+
+const EGG_COLOR = ENEMY_DEFS.broodmother.color;
+
+/**
+ * 烬之母的卵（世界坐标绘制）：卵壳 + 胚胎暗影 + 辉光；
+ * 孵化进度越高抖得越厉害、胚胎越大，过半后壳面裂出炽白裂纹。
+ */
+export function drawEgg(ctx: CanvasRenderingContext2D, x: number, y: number, progress: number): void {
+  const p = Math.min(1, Math.max(0, progress));
+  const shake = Math.sin(p * 60) * p * 1.6;
+  const s = 7 + p * 2.5;
+  ctx.save();
+  ctx.translate(x + shake, y);
+  glow(ctx, EGG_COLOR, 0, 0, s * 2.6, 0.35 + p * 0.5);
+  ctx.fillStyle = mix(EGG_COLOR, '#ffd0a0', 0.4);
+  ctx.strokeStyle = mix(EGG_COLOR, TOKENS.ink, 0.35);
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, s * 0.78, s, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = rgba(TOKENS.ink, 0.3 + p * 0.35);
+  ctx.beginPath();
+  ctx.ellipse(0, s * 0.12, s * 0.42 * (0.6 + p * 0.4), s * 0.52 * (0.6 + p * 0.4), 0, 0, TAU);
+  ctx.fill();
+  if (p > 0.5) {
+    ctx.strokeStyle = rgba(HOT_WHITE, (p - 0.5) * 2);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.5, -s * 0.2);
+    ctx.lineTo(-s * 0.15, -s * 0.45);
+    ctx.lineTo(s * 0.1, -s * 0.15);
+    ctx.lineTo(s * 0.45, -s * 0.5);
+    ctx.stroke();
+  }
+  ctx.restore();
 }

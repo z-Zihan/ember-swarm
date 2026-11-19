@@ -1,6 +1,19 @@
 import { randRange } from '../game/math';
 
-export type EnemyKind = 'swarmer' | 'brute' | 'elite' | 'boss' | 'mantis' | 'spitter' | 'bomber';
+export type EnemyKind =
+  | 'swarmer'
+  | 'brute'
+  | 'elite'
+  | 'boss'
+  | 'mantis'
+  | 'spitter'
+  | 'bomber'
+  | 'splitter'
+  | 'healer'
+  | 'shieldbearer'
+  | 'phantom'
+  | 'slime'
+  | 'broodmother';
 export type EnemyShape = 'triangle' | 'hexagon' | 'diamond' | 'star' | 'blade' | 'pod';
 
 /** 冲刺参数：不同敌人可以有不同的蓄力/冲刺节奏 */
@@ -39,6 +52,62 @@ export interface BombProfile {
   readonly blastDamage: number;
 }
 
+/** 分裂型：死亡时裂成若干只派生小体（派生体不带 split，不会二次分裂） */
+export interface SplitProfile {
+  readonly count: number;
+  readonly child: EnemyDef;
+}
+
+/** 治疗型：与玩家保持距离（不开火），周期性给半径内友军回血 */
+export interface HealProfile {
+  readonly keepMin: number;
+  readonly keepMax: number;
+  /** 治疗间隔（秒） */
+  readonly interval: number;
+  readonly radius: number;
+  /** 单次回复量 = 目标最大生命 × ratio */
+  readonly ratio: number;
+  /** 单次最多治疗的友军数量 */
+  readonly maxTargets: number;
+}
+
+/** 护盾型：朝向前方 arc（半角）以内来的伤害乘 mul */
+export interface ShieldProfile {
+  readonly halfArc: number;
+  readonly mul: number;
+}
+
+/** 虚化型：每 period 秒中有 duration 秒虚化（免伤、不可选中、不造成接触伤害） */
+export interface PhaseProfile {
+  readonly period: number;
+  readonly duration: number;
+}
+
+/** 水洼型：死亡时在原地留下减速水洼 */
+export interface PuddleProfile {
+  readonly radius: number;
+  readonly duration: number;
+  /** 玩家在水洼内的移速倍率 */
+  readonly slowMul: number;
+}
+
+/** 母巢型 Boss：孵卵 / 弹幕环两个技能轮替 */
+export interface BroodProfile {
+  /** 两次技能之间的间隔（秒） */
+  readonly interval: number;
+  /** 技能前摇（预警）时长 */
+  readonly tell: number;
+  readonly hatchMin: number;
+  readonly hatchMax: number;
+  /** 卵的孵化时长 */
+  readonly eggTime: number;
+  readonly ringMin: number;
+  readonly ringMax: number;
+  readonly ringSpeed: number;
+  readonly ringDamage: number;
+  readonly ringLife: number;
+}
+
 /** 敌人模板（静态数值），实例化时再乘以波次倍率 */
 export interface EnemyDef {
   readonly kind: EnemyKind;
@@ -66,6 +135,14 @@ export interface EnemyDef {
   readonly dash?: DashProfile;
   readonly ranged?: RangedProfile;
   readonly bomb?: BombProfile;
+  readonly split?: SplitProfile;
+  readonly heal?: HealProfile;
+  readonly shield?: ShieldProfile;
+  readonly phase?: PhaseProfile;
+  readonly puddle?: PuddleProfile;
+  readonly brood?: BroodProfile;
+  /** Boss 级：血条走 HUD、不参与精英词缀 */
+  readonly isBoss?: boolean;
 }
 
 /** 默认冲刺参数（精英 / Boss） */
@@ -74,6 +151,24 @@ export const DEFAULT_DASH: DashProfile = {
   duration: 0.45,
   speedMul: 3.4,
   triggerRange: 480,
+};
+
+/** 分裂者死亡后裂出的小分裂体：同 kind 派生，小、快、低血低伤，不再分裂 */
+export const SPLITTER_MINI: EnemyDef = {
+  kind: 'splitter',
+  name: '分裂体',
+  hp: 10,
+  speed: 135,
+  radius: 8,
+  damage: 5,
+  xp: 1,
+  color: '#f08f7a',
+  shape: 'triangle',
+  knockbackResist: 0,
+  dropsChest: false,
+  dashInterval: 0,
+  summonInterval: 0,
+  killShake: 0.03,
 };
 
 export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
@@ -140,6 +235,7 @@ export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
     dashInterval: 6,
     summonInterval: 7,
     killShake: 1,
+    isBoss: true,
   },
   mantis: {
     kind: 'mantis',
@@ -201,11 +297,168 @@ export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
     killShake: 0.08,
     bomb: { fuseRange: 55, fuseTime: 0.6, blastRadius: 70, blastDamage: 22 },
   },
+  splitter: {
+    kind: 'splitter',
+    name: '分裂者',
+    hp: 34,
+    speed: 85,
+    radius: 14,
+    damage: 9,
+    xp: 3,
+    color: '#e2796b',
+    shape: 'pod',
+    knockbackResist: 0.25,
+    dropsChest: false,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 0.08,
+    split: { count: 2, child: SPLITTER_MINI },
+  },
+  healer: {
+    kind: 'healer',
+    name: '妨愈虫',
+    hp: 40,
+    speed: 70,
+    radius: 13,
+    damage: 5,
+    xp: 4,
+    color: '#6fe0a0',
+    shape: 'pod',
+    knockbackResist: 0.2,
+    dropsChest: false,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 0.07,
+    // 治疗量保守：每 3.2s 给至多 5 只友军回 8% 最大生命
+    heal: { keepMin: 220, keepMax: 300, interval: 3.2, radius: 170, ratio: 0.08, maxTargets: 5 },
+  },
+  shieldbearer: {
+    kind: 'shieldbearer',
+    name: '护盾兵',
+    hp: 90,
+    speed: 46,
+    radius: 17,
+    damage: 13,
+    xp: 5,
+    color: '#7fa6c9',
+    shape: 'hexagon',
+    knockbackResist: 0.7,
+    dropsChest: false,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 0.12,
+    // 正面 180°（半角 90°）减伤 85%
+    shield: { halfArc: Math.PI / 2, mul: 0.15 },
+  },
+  phantom: {
+    kind: 'phantom',
+    name: '幻影',
+    hp: 28,
+    speed: 100,
+    radius: 12,
+    damage: 10,
+    xp: 3,
+    color: '#a58cff',
+    shape: 'diamond',
+    knockbackResist: 0.15,
+    dropsChest: false,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 0.06,
+    phase: { period: 3, duration: 1.2 },
+  },
+  slime: {
+    kind: 'slime',
+    name: '冰蛞蝓',
+    hp: 36,
+    speed: 50,
+    radius: 14,
+    damage: 5,
+    xp: 3,
+    color: '#7fd8f0',
+    shape: 'pod',
+    knockbackResist: 0.35,
+    dropsChest: false,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 0.07,
+    puddle: { radius: 70, duration: 4, slowMul: 0.65 },
+  },
+  broodmother: {
+    kind: 'broodmother',
+    name: '烬之母',
+    // 约为烬王 ×2.2
+    hp: 7920,
+    speed: 46,
+    radius: 50,
+    damage: 32,
+    xp: 260,
+    color: '#d8475e',
+    shape: 'star',
+    knockbackResist: 0.97,
+    dropsChest: true,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 1,
+    isBoss: true,
+    brood: {
+      interval: 4.2,
+      tell: 0.8,
+      hatchMin: 4,
+      hatchMax: 6,
+      eggTime: 0.6,
+      ringMin: 12,
+      ringMax: 18,
+      ringSpeed: 170,
+      ringDamage: 12,
+      ringLife: 4.5,
+    },
+  },
 };
+
+// ───────────────────────── 精英词缀 ─────────────────────────
+
+export type EliteAffix = 'swift' | 'volatile' | 'vampiric' | 'armored';
+
+export interface AffixDef {
+  readonly id: EliteAffix;
+  readonly name: string;
+  readonly color: string;
+  /** 视觉变体：体型倍率与碰撞半径倍率一致 */
+  readonly variant: VisualVariant;
+}
+
+/** 精英化倍率：血量 / 经验 / 碰撞半径 */
+export const ELITE_HP_MUL = 3.2;
+export const ELITE_XP_MUL = 4;
+export const ELITE_RADIUS_MUL = 1.35;
+/** 迅捷：移速倍率 */
+export const SWIFT_SPEED_MUL = 1.5;
+/** 坚甲：受伤倍率 */
+export const ARMORED_DAMAGE_MUL = 0.6;
+/** 吸血：命中玩家时回复最大生命的比例 */
+export const VAMPIRIC_HEAL_RATIO = 0.3;
+/** 爆炸：死亡后预警时长 / 半径 / 伤害 = 接触伤害 × 倍率 */
+export const VOLATILE_DELAY = 0.8;
+export const VOLATILE_RADIUS = 90;
+export const VOLATILE_DAMAGE_MUL = 2;
+
+function affix(id: EliteAffix, name: string, color: string): AffixDef {
+  return { id, name, color, variant: { id: `affix.${id}`, auraColor: color, scale: ELITE_RADIUS_MUL, horns: true } };
+}
+
+export const AFFIX_DEFS: Readonly<Record<EliteAffix, AffixDef>> = {
+  swift: affix('swift', '迅捷', '#5fe3e8'),
+  volatile: affix('volatile', '爆炸', '#ff6a3d'),
+  vampiric: affix('vampiric', '吸血', '#d0407a'),
+  armored: affix('armored', '坚甲', '#b4bec6'),
+};
+
+export const AFFIX_IDS: readonly EliteAffix[] = ['swift', 'volatile', 'vampiric', 'armored'];
 
 /**
  * 视觉变体（精英词缀的视觉钩子）：只影响绘制，不影响任何数值。
- * 暂由 elite 种类自动挂上 ELITE_VARIANT；后续词缀系统可为任意敌人挂不同 id/光环色的变体。
+ * elite 种类自动挂上 ELITE_VARIANT；精英词缀怪挂各自词缀的变体（见 AFFIX_DEFS）。
  */
 export interface VisualVariant {
   /** 缓存键的一部分：同 kind + 同 id 共享一张静态层贴图 */
@@ -226,6 +479,11 @@ export const ELITE_VARIANT: VisualVariant = {
   horns: true,
 };
 
+/** 烬之母弹幕环的子弹颜色（模拟与绘制共用） */
+export const BROOD_SHOT_COLOR = '#ff7a8c';
+/** 妨愈虫治疗光束/粒子颜色 */
+export const HEAL_BEAM_COLOR = '#7dffb0';
+
 /** 冲刺阶段：待机 → 蓄力（减速+预警）→ 冲刺 */
 export type DashPhase = 'idle' | 'windup' | 'dash';
 
@@ -245,9 +503,15 @@ export class Enemy {
   readonly speed: number;
   readonly damage: number;
   readonly radius: number;
+  /** 掉落经验（精英词缀会放大） */
+  readonly xp: number;
+  /** 精英词缀（undefined 为普通怪） */
+  readonly affix: AffixDef | undefined;
 
   /** 受击闪白计时 */
   flash = 0;
+  /** 护盾格挡闪光计时（纯绘制） */
+  blockFlash = 0;
   /** 存活时长，用于出生淡入与动画 */
   age = 0;
   /** 朝向角，用于绘制 */
@@ -272,6 +536,14 @@ export class Enemy {
   /** 自爆引信：-1 表示未点燃，>=0 为剩余时间 */
   fuse = -1;
 
+  /** 治疗型：距下次治疗的剩余时间 */
+  healTimer: number;
+  /** 虚化型：周期时钟（随机初相，避免同屏幻影同步闪烁） */
+  phaseClock: number;
+  /** 母巢：距下次技能的剩余时间、下一个技能（true=孵卵） */
+  skillTimer: number;
+  nextHatch = true;
+
   /** 灼烧：当前总 DPS（多次命中叠加，有上限）、剩余时长、跳伤计时、未结算的小数伤害 */
   burnDps = 0;
   burnTime = 0;
@@ -293,19 +565,48 @@ export class Enemy {
     y: number,
     hpMul = 1,
     speedMul = 1,
+    affix?: EliteAffix,
   ) {
     this.x = x;
     this.y = y;
-    this.maxHp = Math.round(def.hp * hpMul);
+    const a = affix ? AFFIX_DEFS[affix] : undefined;
+    this.affix = a;
+    this.maxHp = Math.round(def.hp * hpMul * (a ? ELITE_HP_MUL : 1));
     this.hp = this.maxHp;
-    this.speed = def.speed * speedMul * randRange(0.92, 1.08);
+    this.speed = def.speed * speedMul * randRange(0.92, 1.08) * (affix === 'swift' ? SWIFT_SPEED_MUL : 1);
     this.damage = def.damage;
-    this.radius = def.radius;
+    this.radius = def.radius * (a ? ELITE_RADIUS_MUL : 1);
+    this.xp = def.xp * (a ? ELITE_XP_MUL : 1);
+    this.healTimer = def.heal ? def.heal.interval * randRange(0.6, 1) : 0;
+    this.phaseClock = def.phase ? randRange(0, def.phase.period) : 0;
+    this.skillTimer = def.brood ? def.brood.interval : 0;
     this.dashTimer = def.dashInterval * randRange(0.6, 1);
     this.summonTimer = def.summonInterval;
     this.dashProfile = def.dash ?? DEFAULT_DASH;
     this.fireTimer = def.ranged ? def.ranged.fireInterval * randRange(0.5, 1) : 0;
-    this.visualVariant = def.kind === 'elite' ? ELITE_VARIANT : undefined;
+    this.visualVariant = a ? a.variant : def.kind === 'elite' ? ELITE_VARIANT : undefined;
+  }
+
+  /** 虚化中：免疫伤害、不可被选中、不造成接触伤害 */
+  get phased(): boolean {
+    const phase = this.def.phase;
+    return phase !== undefined && this.phaseClock % phase.period >= phase.period - phase.duration;
+  }
+
+  /** 虚化进度 0~1（0 = 实体，1 = 完全虚化），带 0.15s 过渡，纯绘制用 */
+  get phaseFade(): number {
+    const phase = this.def.phase;
+    if (!phase) return 0;
+    const t = this.phaseClock % phase.period;
+    const start = phase.period - phase.duration;
+    if (t < start) return Math.max(0, 1 - t / 0.15);
+    return Math.min(1, (t - start) / 0.15);
+  }
+
+  /** 母巢技能前摇中（绘制预警） */
+  get casting(): boolean {
+    const brood = this.def.brood;
+    return brood !== undefined && this.skillTimer < brood.tell;
   }
 
   get burning(): boolean {
@@ -337,6 +638,7 @@ export class Enemy {
   update(dt: number, targetX: number, targetY: number): void {
     this.age += dt;
     this.flash = Math.max(0, this.flash - dt);
+    this.blockFlash = Math.max(0, this.blockFlash - dt);
     this.chillTime = Math.max(0, this.chillTime - dt);
     this.snareTime = Math.max(0, this.snareTime - dt);
 
@@ -347,13 +649,17 @@ export class Enemy {
     let dirY = dy / dist;
     let speed = this.speed;
 
+    if (this.def.phase) this.phaseClock += dt;
+
     const ranged = this.def.ranged;
-    if (ranged) {
+    // 治疗型复用远程型的保持距离走位，但不开火
+    const keep = ranged ?? this.def.heal;
+    if (keep) {
       // 远程型：太远就靠近，太近就后撤，区间内绕着玩家横移
-      if (dist < ranged.keepMin) {
+      if (dist < keep.keepMin) {
         dirX = -dirX;
         dirY = -dirY;
-      } else if (dist <= ranged.keepMax) {
+      } else if (dist <= keep.keepMax) {
         const tx = -dirY * this.strafeDir;
         const ty = dirX * this.strafeDir;
         dirX = tx;
@@ -414,10 +720,15 @@ export class Enemy {
     this.vx *= decay;
     this.vy *= decay;
     // 远程型始终面朝玩家（而非移动方向）
-    this.angle = ranged ? Math.atan2(dy, dx) : Math.atan2(dirY, dirX);
+    this.angle = keep ? Math.atan2(dy, dx) : Math.atan2(dirY, dirX);
   }
 
   get isBoss(): boolean {
-    return this.def.kind === 'boss';
+    return this.def.isBoss === true;
+  }
+
+  /** 由死亡派生的小分裂体（不会二次分裂） */
+  get isMini(): boolean {
+    return this.def === SPLITTER_MINI;
   }
 }

@@ -5,10 +5,10 @@ import type { Gem } from '../entities/Gem';
 import type { Player } from '../entities/Player';
 import type { Projectile } from '../entities/Projectile';
 import { TAU } from '../game/math';
-import type { World } from '../game/World';
+import type { PendingBlast, Puddle, World } from '../game/World';
 import { Background } from './Background';
-import { PALETTE, rgba } from './color';
-import { drawCreature, drawPlayerFigure } from './creatures';
+import { mix, PALETTE, rgba, TOKENS, UI_FONT } from './color';
+import { drawCreature, drawEgg, drawPlayerFigure } from './creatures';
 import { drawGlow } from './glow';
 import { polygonPath } from './shapes';
 
@@ -16,6 +16,10 @@ import { polygonPath } from './shapes';
 const CHILL_TINT = '#9fdcff';
 /** 视口剔除的额外边距 */
 const CULL_MARGIN = 80;
+/** 冰蛞蝓水洼主色 */
+const PUDDLE_COLOR = '#7fd8f0';
+/** 幻影完全虚化时的不透明度 */
+const PHANTOM_ALPHA = 0.28;
 
 /**
  * 世界渲染器：负责画布尺寸/DPR、相机变换以及所有实体的程序化绘制。
@@ -85,10 +89,16 @@ export class Renderer {
     ctx.save();
     ctx.translate(Math.round(halfW - cam.x + cam.offsetX), Math.round(halfH - cam.y + cam.offsetY));
 
+    for (const pd of world.puddles) if (this.visible(pd.x, pd.y, pd.radius)) this.drawPuddle(pd);
     for (const g of world.gems) if (this.visible(g.x, g.y, 10)) this.drawGem(g);
     for (const c of world.chests) this.drawChest(c);
     for (const w of world.weapons) if (w.layer === 'under') w.draw(ctx, world);
+    for (const egg of world.eggs) {
+      if (this.visible(egg.x, egg.y, 20)) drawEgg(ctx, egg.x, egg.y, 1 - egg.time / egg.maxTime);
+    }
     for (const e of world.enemies) if (this.visible(e.x, e.y, e.radius * 2)) this.drawEnemy(e);
+    // 遗爆预警画在敌人之上，保证不被怪群遮住
+    for (const b of world.blasts) if (this.visible(b.x, b.y, b.radius)) this.drawBlastWarning(b);
     for (const p of world.projectiles) this.drawProjectile(p);
     if (!world.player.dead) this.drawPlayer(world.player);
     // 敌方子弹画在玩家之上，保证始终可见
@@ -145,8 +155,8 @@ export class Renderer {
     const ctx = this.ctx;
     const def = e.def;
     const color = def.color;
-    // 出生淡入
-    const alpha = Math.min(1, e.age * 4);
+    // 出生淡入；幻影虚化时整体变淡
+    const alpha = Math.min(1, e.age * 4) * (1 - (1 - PHANTOM_ALPHA) * e.phaseFade);
     const r = e.radius;
 
     ctx.globalCompositeOperation = 'lighter';
@@ -190,14 +200,25 @@ export class Renderer {
       ctx.globalAlpha = alpha;
     }
 
-    // 非 Boss 的厚血量敌人显示小血条（Boss 血条在 HUD 中）
-    if (!e.isBoss && e.hp < e.maxHp && def.kind !== 'swarmer') {
+    // 非 Boss 的厚血量敌人显示小血条（Boss 血条在 HUD 中）；词缀精英常驻血条 + 词缀名
+    const affix = e.affix;
+    if (!e.isBoss && (affix || (e.hp < e.maxHp && def.kind !== 'swarmer'))) {
       const w = r * 2;
       const y = e.y - r - 8;
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
       ctx.fillRect(e.x - w / 2, y, w, 3);
-      ctx.fillStyle = color;
+      ctx.fillStyle = affix ? affix.color : color;
       ctx.fillRect(e.x - w / 2, y, (w * Math.max(0, e.hp)) / e.maxHp, 3);
+      if (affix) {
+        ctx.font = `bold 10px ${UI_FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+        ctx.strokeText(affix.name, e.x, y - 2);
+        ctx.fillStyle = affix.color;
+        ctx.fillText(affix.name, e.x, y - 2);
+      }
     }
 
     ctx.globalAlpha = 1;
@@ -254,6 +275,67 @@ export class Renderer {
     ctx.stroke();
   }
 
+  /** 冰蛞蝓水洼：冷蓝晕染 + 冰晶描边 + 缓转的霜纹；末段 0.6s 渐隐 */
+  private drawPuddle(pd: Puddle): void {
+    const ctx = this.ctx;
+    const k = Math.min(1, pd.life / 0.6, (pd.maxLife - pd.life) / 0.2 + 0.2);
+    const r = pd.radius;
+    const grad = ctx.createRadialGradient(pd.x, pd.y, r * 0.2, pd.x, pd.y, r);
+    grad.addColorStop(0, rgba(PUDDLE_COLOR, 0.1 * k));
+    grad.addColorStop(0.8, rgba(PUDDLE_COLOR, 0.2 * k));
+    grad.addColorStop(1, rgba(PUDDLE_COLOR, 0));
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.ellipse(pd.x, pd.y, r, r * 0.86, 0, 0, TAU);
+    ctx.fill();
+    // 冰晶边：不规则波浪描边
+    const wob = this.time * 1.5;
+    ctx.strokeStyle = rgba('#e6f6ff', 0.35 * k);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    const n = 14;
+    for (let i = 0; i <= n; i++) {
+      const a = (i / n) * TAU;
+      const rr = r * (0.9 + Math.sin(a * 3 + wob + pd.x) * 0.04);
+      const x = pd.x + Math.cos(a) * rr;
+      const y = pd.y + Math.sin(a) * rr * 0.86;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    // 霜纹：三道交叉短线
+    ctx.strokeStyle = rgba(PUDDLE_COLOR, 0.3 * k);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 0; i < 3; i++) {
+      const a = wob * 0.2 + (i / 3) * Math.PI;
+      ctx.moveTo(pd.x - Math.cos(a) * r * 0.45, pd.y - Math.sin(a) * r * 0.4);
+      ctx.lineTo(pd.x + Math.cos(a) * r * 0.45, pd.y + Math.sin(a) * r * 0.4);
+    }
+    ctx.stroke();
+  }
+
+  /** 遗爆预警：虚线范围圈 + 由内向外填充的橙红脉冲，临爆前急闪 */
+  private drawBlastWarning(b: PendingBlast): void {
+    const ctx = this.ctx;
+    const progress = 1 - b.time / b.maxTime;
+    const blink = Math.sin(this.time * (20 + progress * 30)) > 0;
+    ctx.globalCompositeOperation = 'lighter';
+    drawGlow(ctx, b.color, b.x, b.y, b.radius * (0.5 + progress * 0.6), (blink ? 0.8 : 0.45) * progress);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = rgba(b.color, 0.1 + progress * 0.15);
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.radius * progress, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = rgba(blink ? '#fff1c9' : b.color, 0.45 + progress * 0.45);
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.radius, 0, TAU);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
   private drawChest(c: Chest): void {
     const ctx = this.ctx;
     const pulse = 0.6 + Math.sin(c.age * 5) * 0.3;
@@ -277,5 +359,20 @@ export class Renderer {
     ctx.stroke();
     ctx.fillStyle = PALETTE.gold;
     ctx.fillRect(c.x - 2.5, y - h / 6 - 2, 5, 6);
+    if (c.big) {
+      // 大宝箱：箱角包铁 + 外圈缓转的金色光环
+      ctx.fillStyle = mix(PALETTE.gold, TOKENS.ink, 0.25);
+      for (const sx of [-1, 1]) {
+        for (const sy of [-1, 1]) ctx.fillRect(c.x + sx * (w / 2 - 3) - 3, y + sy * (h / 2 - 3) - 3, 6, 6);
+      }
+      const spin = c.age * 1.2;
+      ctx.strokeStyle = rgba(PALETTE.gold, 0.5 * pulse);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(c.x, y, c.radius * 1.5, spin, spin + TAU * 0.35);
+      ctx.moveTo(c.x + Math.cos(spin + Math.PI) * c.radius * 1.5, y + Math.sin(spin + Math.PI) * c.radius * 1.5);
+      ctx.arc(c.x, y, c.radius * 1.5, spin + Math.PI, spin + Math.PI + TAU * 0.35);
+      ctx.stroke();
+    }
   }
 }
