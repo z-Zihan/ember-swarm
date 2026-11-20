@@ -1,4 +1,13 @@
-import { BROOD_SHOT_COLOR, ENEMY_DEFS, type Enemy, type EnemyKind, type VisualVariant } from '../entities/Enemy';
+import {
+  AFFIX_DEFS,
+  AFFIX_IDS,
+  BROOD_SHOT_COLOR,
+  Enemy,
+  ENEMY_DEFS,
+  SPLITTER_MINI,
+  type EnemyKind,
+  type VisualVariant,
+} from '../entities/Enemy';
 import type { Player } from '../entities/Player';
 import { CONFIG } from '../game/config';
 import { TAU, type Vec2 } from '../game/math';
@@ -22,6 +31,26 @@ const WHITE = '#ffffff';
 const SHADE_T = 0.78;
 /** 高光/蓄力白：偏暖的米白 */
 const HOT_WHITE = '#fff1c9';
+
+/**
+ * 按敌种预算 mix(种类主色, target, t)：动态层每帧都要用的派生色在模块加载时一次算好，
+ * 渲染热路径直接按 kind 查表，不再每帧拼 mix 缓存键。结果与实时 mix(e.def.color, …) 完全一致
+ * （用到这些表的种类，其 def.color 都等于 ENEMY_DEFS[kind].color）。
+ */
+function kindMix(target: string, t: number): Readonly<Record<EnemyKind, string>> {
+  const out = {} as Record<EnemyKind, string>;
+  for (const kind of Object.keys(ENEMY_DEFS) as EnemyKind[]) out[kind] = mix(ENEMY_DEFS[kind].color, target, t);
+  return out;
+}
+/** 主色压暗：腿 / 尾刺 / 颌 / 眼柄等动态部件 */
+const DARK_25 = kindMix(TOKENS.ink, 0.25);
+const DARK_40 = kindMix(TOKENS.ink, 0.4);
+const DARK_45 = kindMix(TOKENS.ink, 0.45);
+const DARK_55 = kindMix(TOKENS.ink, 0.55);
+/** 暗部底色（SHADE_T）：烬王 / 烬之母的卫星刺与前钳 */
+const DARK_SHADE = kindMix(TOKENS.ink, SHADE_T);
+/** 主色提亮：幻影眼缝 */
+const HOT_50 = kindMix(HOT_WHITE, 0.5);
 
 /** drawGlow 会把 globalAlpha 重置为 1；这里乘上并恢复当前 alpha，保证淡入/闪烁不被打断 */
 function glow(ctx: CanvasRenderingContext2D, color: string, x: number, y: number, radius: number, alpha: number): void {
@@ -1025,6 +1054,9 @@ function drawAura(ctx: CanvasRenderingContext2D, e: Enemy, v: VisualVariant): vo
   drawAffixFx(ctx, e, R);
 }
 
+/** 坚甲铆钉色：词缀色为常量，模块加载时预算 */
+const ARMORED_RIVET = mix(AFFIX_DEFS.armored.color, HOT_WHITE, 0.45);
+
 /** 词缀专属视觉：迅捷残影 / 爆炸脉冲 / 吸血血滴 / 坚甲金属描边（不随朝向旋转） */
 function drawAffixFx(ctx: CanvasRenderingContext2D, e: Enemy, R: number): void {
   const affix = e.affix;
@@ -1093,7 +1125,7 @@ function drawAffixFx(ctx: CanvasRenderingContext2D, e: Enemy, R: number): void {
       ctx.arc(0, 0, R * 0.98, 0, TAU);
       ctx.stroke();
       const spin = e.age * 0.5;
-      ctx.fillStyle = mix(c, HOT_WHITE, 0.45);
+      ctx.fillStyle = ARMORED_RIVET;
       ctx.beginPath();
       for (let i = 0; i < 6; i++) {
         const a = spin + (i / 6) * TAU;
@@ -1144,11 +1176,10 @@ function drawSwarmer(ctx: CanvasRenderingContext2D, e: Enemy): void {
  */
 function drawShellBeast(ctx: CanvasRenderingContext2D, e: Enemy, layer: string): number {
   const r = e.def.radius;
-  const color = e.def.color;
   const flash = e.flash > 0;
   const step = e.age * 8;
 
-  ctx.strokeStyle = flash ? WHITE : mix(color, TOKENS.ink, 0.45);
+  ctx.strokeStyle = flash ? WHITE : DARK_45[e.def.kind];
   ctx.lineWidth = 0.26 * r;
   ctx.beginPath();
   for (const [lx, side, ph] of [[0.4, -1, 0], [0.4, 1, 1], [-0.45, -1, 1], [-0.45, 1, 0]] as const) {
@@ -1206,7 +1237,7 @@ function drawKing(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
   const flash = e.flash > 0;
-  const shade = flash ? WHITE : mix(color, TOKENS.ink, SHADE_T);
+  const shade = flash ? WHITE : DARK_SHADE[e.def.kind];
   const breath = 1 + Math.sin(e.age * 2.2) * 0.035;
 
   // 卫星刺：独立于朝向，绕身体公转；每枚菱形刺沿径向朝外，一次 fill + stroke
@@ -1334,7 +1365,7 @@ function drawSpitter(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const b = Math.sin(e.age * 3.2);
 
   // 尾部三刺：左右错相摆动
-  ctx.fillStyle = flash ? WHITE : mix(color, TOKENS.ink, 0.55);
+  ctx.fillStyle = flash ? WHITE : DARK_55[e.def.kind];
   ctx.strokeStyle = flash ? WHITE : color;
   ctx.lineWidth = 1.3;
   ctx.beginPath();
@@ -1569,11 +1600,10 @@ function drawHealer(ctx: CanvasRenderingContext2D, e: Enemy): void {
  */
 function drawShieldbearer(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
-  const color = e.def.color;
   const flash = e.flash > 0;
   const step = e.age * 6;
 
-  ctx.strokeStyle = flash ? WHITE : mix(color, TOKENS.ink, 0.4);
+  ctx.strokeStyle = flash ? WHITE : DARK_40[e.def.kind];
   ctx.lineWidth = 0.24 * r;
   ctx.beginPath();
   for (const [lx, side, ph] of [[0.05, -1, 0], [0.05, 1, 1], [-0.5, -1, 1], [-0.5, 1, 0]] as const) {
@@ -1631,7 +1661,7 @@ function drawPhantom(ctx: CanvasRenderingContext2D, e: Enemy): void {
   blitLayer(ctx, bodyLayer(e, 'phantom', 1.35 * r, paintPhantom), flash, stretch, 1 / stretch);
 
   if (!flash) glow(ctx, fade > 0 ? HOT_WHITE : color, 0.45 * r, 0, r * (0.8 + fade * 0.5), 0.6 + fade * 0.4);
-  ctx.fillStyle = flash || fade > 0.5 ? WHITE : mix(color, HOT_WHITE, 0.5);
+  ctx.fillStyle = flash || fade > 0.5 ? WHITE : HOT_50[e.def.kind];
   ctx.beginPath();
   ctx.ellipse(0.5 * r, -0.16 * r, 0.06 * r, 0.16 * r, 0.25, 0, TAU);
   ctx.ellipse(0.5 * r, 0.16 * r, 0.06 * r, 0.16 * r, -0.25, 0, TAU);
@@ -1662,7 +1692,7 @@ function drawSlime(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const tx = (1.22 + crawl * 0.05) * r;
   const w1 = Math.sin(e.age * 3 - 1) * 0.12 * r;
   const w2 = Math.sin(e.age * 3 + 1) * 0.12 * r;
-  ctx.strokeStyle = flash ? WHITE : mix(color, TOKENS.ink, 0.25);
+  ctx.strokeStyle = flash ? WHITE : DARK_25[e.def.kind];
   ctx.lineWidth = 1.4;
   ctx.beginPath();
   ctx.moveTo(0.7 * r, -0.18 * r);
@@ -1691,7 +1721,7 @@ function drawBroodmother(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
   const flash = e.flash > 0;
-  const shade = flash ? WHITE : mix(color, TOKENS.ink, SHADE_T);
+  const shade = flash ? WHITE : DARK_SHADE[e.def.kind];
   const breath = 1 + Math.sin(e.age * 1.8) * 0.035;
   const brood = e.def.brood;
   const tell = brood && e.casting ? 1 - Math.max(0, e.skillTimer) / brood.tell : 0;
@@ -1779,6 +1809,9 @@ function drawBroodmother(ctx: CanvasRenderingContext2D, e: Enemy): void {
 }
 
 const EGG_COLOR = ENEMY_DEFS.broodmother.color;
+/** 卵壳填色 / 描边（常量，模块加载时预算） */
+const EGG_FILL = mix(EGG_COLOR, '#ffd0a0', 0.4);
+const EGG_STROKE = mix(EGG_COLOR, TOKENS.ink, 0.35);
 
 /** 尖叫者下颌铰点（单位 r）与颌长 */
 const JAW_HINGE_X = 0.42;
@@ -1863,7 +1896,7 @@ function drawScreamer(ctx: CanvasRenderingContext2D, e: Enemy): void {
   }
 
   // 上下颌：同一条 path，外缘弧形、内缘平直，铰点在颅骨下
-  ctx.fillStyle = flash ? WHITE : mix(color, TOKENS.ink, 0.45);
+  ctx.fillStyle = flash ? WHITE : DARK_45[e.def.kind];
   ctx.strokeStyle = flash ? WHITE : color;
   ctx.lineWidth = 1.4;
   ctx.beginPath();
@@ -1923,8 +1956,8 @@ export function drawEgg(ctx: CanvasRenderingContext2D, x: number, y: number, pro
   ctx.save();
   ctx.translate(x + shake, y);
   glow(ctx, EGG_COLOR, 0, 0, s * 2.6, 0.35 + p * 0.5);
-  ctx.fillStyle = mix(EGG_COLOR, '#ffd0a0', 0.4);
-  ctx.strokeStyle = mix(EGG_COLOR, TOKENS.ink, 0.35);
+  ctx.fillStyle = EGG_FILL;
+  ctx.strokeStyle = EGG_STROKE;
   ctx.lineWidth = 1.3;
   ctx.beginPath();
   ctx.ellipse(0, 0, s * 0.78, s, 0, 0, TAU);
@@ -1945,4 +1978,36 @@ export function drawEgg(ctx: CanvasRenderingContext2D, x: number, y: number, pro
     ctx.stroke();
   }
   ctx.restore();
+}
+
+// ───────────────────────── 预热 ─────────────────────────
+
+/** 不会带精英词缀的种类（Boss 与固定精英，只用基础 / ELITE_VARIANT 贴图） */
+const NO_AFFIX_KINDS: ReadonlySet<EnemyKind> = new Set<EnemyKind>(['boss', 'broodmother', 'elite']);
+let prewarmed = false;
+
+/**
+ * 开局预热：把所有敌种 × 视觉变体的静态层贴图（及其用到的辉光贴图）预先生成一遍，
+ * 避免战斗中某个「种类 × 词缀」首次出现时同步 buildLayer 造成 1~3ms 的单帧卡顿。
+ * 全局只做一次（贴图缓存跨局复用）；在 1×1 离屏画布上走一遍正常绘制流程即可命中所有层。
+ */
+export function prewarmCreatureLayers(): void {
+  if (prewarmed) return;
+  prewarmed = true;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const paint = (e: Enemy): void => {
+    ctx.save();
+    drawCreature(ctx, e);
+    ctx.restore();
+  };
+  for (const kind of Object.keys(ENEMY_DEFS) as EnemyKind[]) {
+    const def = ENEMY_DEFS[kind];
+    paint(new Enemy(def, 0, 0));
+    if (NO_AFFIX_KINDS.has(kind)) continue;
+    for (const id of AFFIX_IDS) paint(new Enemy(def, 0, 0, 1, 1, id));
+  }
+  paint(new Enemy(SPLITTER_MINI, 0, 0));
 }

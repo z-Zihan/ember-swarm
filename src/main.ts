@@ -4,6 +4,7 @@ import { GAME_TRANSITIONS, StateMachine, type GameState } from './game/StateMach
 import { World } from './game/World';
 import { TOKENS } from './render/color';
 import { Renderer } from './render/Renderer';
+import { layerCacheSize } from './render/spriteCache';
 import { SoundFx } from './systems/Audio';
 import { Input } from './systems/Input';
 import { rollContract, type ContractId } from './systems/Contracts';
@@ -20,6 +21,8 @@ import { drawTag, drawText } from './ui/widgets';
 
 /** 标题画面背景的缓慢漂移速度（像素/秒），让网格和余烬有视差流动感 */
 const MENU_DRIFT = { x: 18, y: -10 };
+/** F3 耗时显示的滑动平均系数（指数平均，约 20 帧窗口） */
+const PERF_SMOOTH = 0.05;
 
 /**
  * 游戏入口：组装渲染/输入/音频/UI，用状态机驱动 menu(⇄ base) → mutation → playing ⇄ levelup/paused → gameover 的循环。
@@ -54,6 +57,10 @@ class Game {
   private fps = 0;
   private fpsFrames = 0;
   private fpsTimer = 0;
+  /** F3 性能打点：当帧子步数、模拟/渲染耗时的滑动平均（ms） */
+  private lastSteps = 0;
+  private simMs = 0;
+  private drawMs = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new Renderer(canvas);
@@ -82,8 +89,11 @@ class Game {
     this.updateFps(dt);
 
     this.handleGlobalKeys();
+    this.lastSteps = 0;
     this.update(dt);
+    const t0 = performance.now();
     this.draw(dt);
+    this.drawMs += (performance.now() - t0 - this.drawMs) * PERF_SMOOTH;
 
     this.input.endFrame();
     requestAnimationFrame(this.frame);
@@ -202,18 +212,23 @@ class Game {
     }
   }
 
-  /** 按固定上限拆分子步推进模拟，保证高速物体的碰撞稳定 */
+  /** 按固定上限拆分子步推进模拟，保证高速物体的碰撞稳定（余量说明见 CONFIG.substepSlack） */
   private simulate(world: World, dt: number): void {
+    const t0 = performance.now();
     world.viewW = this.renderer.width;
     world.viewH = this.renderer.height;
-    const steps = Math.max(1, Math.ceil(dt / CONFIG.maxSubstep));
+    const steps = Math.max(1, Math.ceil(dt / CONFIG.maxSubstep - CONFIG.substepSlack));
     const sub = dt / steps;
     const move = this.input.moveAxis();
+    let ran = 0;
     for (let i = 0; i < steps; i++) {
       world.update(sub, move);
+      ran++;
       // 升级或死亡演出结束时立即停下，剩余子步不再推进
       if (world.isOver || (world.player.pendingLevelUps > 0 && !world.ended)) break;
     }
+    this.lastSteps = ran;
+    this.simMs += (performance.now() - t0 - this.simMs) * PERF_SMOOTH;
   }
 
   private openBase(): void {
@@ -335,8 +350,12 @@ class Game {
         `弹体 ${world.projectiles.length}`,
         `宝石 ${world.gems.length}`,
         `粒子 ${world.particles.count}`,
+        `飘字 ${world.texts.count}`,
+        `子步 ${this.lastSteps}`,
+        `模拟 ${this.simMs.toFixed(2)}ms`,
       );
     }
+    lines.push(`渲染 ${this.drawMs.toFixed(2)}ms`, `贴图层 ${layerCacheSize()}`);
     const y0 = this.renderer.height - 20 - (lines.length - 1) * 16;
     lines.forEach((line, i) => {
       drawText(ctx, line, 18, y0 + i * 16, { size: 11, mono: true, align: 'left', color: TOKENS.steel });

@@ -68,6 +68,8 @@ export class HUD {
   private meterCanvas: HTMLCanvasElement | null = null;
   private meterTimer = 0;
   private meterDpr = 0;
+  /** 低血暗角渐变缓存：单位圆坐标系（内半径 0.5 → 外半径 1），绘制时按半屏对角线缩放，强度走 globalAlpha */
+  private lowHpGrad: CanvasGradient | null = null;
 
   /** overlay 为 true 时有菜单盖在上面，隐藏无线电字幕避免穿帮 */
   draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, dt: number, overlay = false): void {
@@ -750,11 +752,19 @@ export class HUD {
     if (ratio > 0.35) return;
     const intensity = (1 - ratio / 0.35) * (0.5 + 0.5 * Math.sin(time * 6));
     const r = Math.hypot(w, h) / 2;
-    const grad = ctx.createRadialGradient(w / 2, h / 2, r * 0.5, w / 2, h / 2, r);
-    grad.addColorStop(0, rgba(PALETTE.hp, 0));
-    grad.addColorStop(1, rgba(PALETTE.hp, 0.3 * intensity));
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
+    if (!this.lowHpGrad) {
+      const grad = ctx.createRadialGradient(0, 0, 0.5, 0, 0, 1);
+      grad.addColorStop(0, rgba(PALETTE.hp, 0));
+      grad.addColorStop(1, rgba(PALETTE.hp, 0.3));
+      this.lowHpGrad = grad;
+    }
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    ctx.scale(r, r);
+    ctx.globalAlpha *= intensity;
+    ctx.fillStyle = this.lowHpGrad;
+    ctx.fillRect(-w / 2 / r, -h / 2 / r, w / r, h / r);
+    ctx.restore();
   }
 
   reset(): void {

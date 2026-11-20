@@ -18,6 +18,7 @@ import { Player } from '../entities/Player';
 import type { Projectile } from '../entities/Projectile';
 import { Camera } from '../render/Camera';
 import { CreatureFx } from '../render/creatureFx';
+import { prewarmCreatureLayers } from '../render/creatures';
 import { PALETTE } from '../render/color';
 import { FloatingTexts } from '../render/FloatingText';
 import { ParticleSystem } from '../render/Particles';
@@ -64,6 +65,14 @@ export const ENEMY_SHOT_COLOR = '#c8f08a';
 const MAX_PUDDLES = 24;
 /** 第二 Boss 死亡时宝石圈的颗数 */
 const BOSS_GEM_RING = 18;
+/** 查询半径超过该值时不走网格，直接线性遍历（大半径要扫上百个格子，反而更慢） */
+const LINEAR_QUERY_RADIUS = 250;
+/** nearestEnemies 用插入法维护前 k 个的上限，超过则退回全量排序 */
+const TOP_K_MAX = 8;
+/** 投射物目标丢失后的重新索敌半径 */
+const RETARGET_RANGE = 320;
+/** 粒子视口剔除的额外边距（与 Renderer 的剔除边距一致，覆盖震屏偏移） */
+const PARTICLE_VIEW_MARGIN = 80;
 
 /** 冰蛞蝓死后留下的减速水洼 */
 export interface Puddle {
@@ -159,6 +168,13 @@ export class World {
   private outroTimer = 0;
   private readonly scratch: Enemy[] = [];
   private readonly allyScratch: Enemy[] = [];
+  /** nearestEnemies 的候选缓冲与距离缓冲（top-k 插入用） */
+  private readonly nearScratch: Enemy[] = [];
+  private readonly nearDist: number[] = [];
+  /** 子步序号：投射物索敌候选池按子步失效 */
+  private stepIndex = 0;
+  private retargetStep = -1;
+  private readonly retargetCache: Enemy[] = [];
 
   constructor(
     readonly audio: SoundFx,
@@ -175,6 +191,8 @@ export class World {
     this.player.base = base ? { ...base } : null;
     this.player.recalcStats();
     this.addWeapon('missile');
+    // 开局预热全部敌种 × 变体的静态层贴图（全局一次），消除战斗中首次出现时的卡顿
+    prewarmCreatureLayers();
   }
 
   /** 本局结算信用点倍率（每个异变 +25%，Phase G 信用点系统读取） */
@@ -336,31 +354,90 @@ export class World {
 
   // ───────────────────────── 查询 ─────────────────────────
 
-  /** 与圆 (x, y, r) 相交的存活敌人（精确判定） */
+  /**
+   * 与圆 (x, y, r) 相交的存活敌人（精确判定）。
+   * r > LINEAR_QUERY_RADIUS 时直接线性遍历本子步入网格的敌人（几百次 Map.get 不如扫一遍数组）；
+   * 候选集合与网格查询相同，只有完全等距时的先后可能不同。
+   */
   enemiesNear(x: number, y: number, r: number, out: Enemy[]): Enemy[] {
+    if (r > LINEAR_QUERY_RADIUS) {
+      out.length = 0;
+      for (const e of this.enemyGrid.all) if (this.inReach(e, x, y, r)) out.push(e);
+      return out;
+    }
     this.enemyGrid.query(x, y, r, out);
-    // 虚化中的幻影不可被选中、不阻挡投射物
-    removeWhere(out, (e) => {
-      if (e.dead || e.phased) return true;
-      const rr = r + e.radius;
-      return distSq(x, y, e.x, e.y) > rr * rr;
-    });
+    // 内联过滤（原 removeWhere + 闭包每次查询都要分配）
+    let w = 0;
+    for (let i = 0; i < out.length; i++) {
+      const e = out[i] as Enemy;
+      if (this.inReach(e, x, y, r)) out[w++] = e;
+    }
+    out.length = w;
     return out;
   }
 
-  /** range 内距离最近的 count 个敌人，按距离升序写入 out */
+  /** 精确判定：存活、未虚化（虚化中的幻影不可被选中、不阻挡投射物）且与圆 (x, y, r) 相交 */
+  private inReach(e: Enemy, x: number, y: number, r: number): boolean {
+    if (e.dead || e.phased) return false;
+    const rr = r + e.radius;
+    return distSq(x, y, e.x, e.y) <= rr * rr;
+  }
+
+  /**
+   * range 内距离最近的 count 个敌人，按距离升序写入 out。
+   * count ≤ TOP_K_MAX 时用插入法维护前 k 个（距离只算一次），否则退回全量排序；
+   * 等距时保持遍历顺序在前者优先，与原稳定排序一致。
+   */
   nearestEnemies(x: number, y: number, range: number, count: number, out: Enemy[]): Enemy[] {
-    this.enemiesNear(x, y, range, out);
-    out.sort((a, b) => distSq(x, y, a.x, a.y) - distSq(x, y, b.x, b.y));
-    if (out.length > count) out.length = count;
+    const cand = this.enemiesNear(x, y, range, this.nearScratch);
+    out.length = 0;
+    if (count <= 0) return out;
+    const dist = this.nearDist;
+    if (count > TOP_K_MAX) {
+      for (const e of cand) out.push(e);
+      out.sort((a, b) => distSq(x, y, a.x, a.y) - distSq(x, y, b.x, b.y));
+      if (out.length > count) out.length = count;
+      return out;
+    }
+    let n = 0;
+    for (const e of cand) {
+      const d = distSq(x, y, e.x, e.y);
+      if (n === count && d >= (dist[n - 1] as number)) continue;
+      // 从尾部向前挪，找到插入位置（严格小于才前移，保持等距时的先来后到）
+      let i = n < count ? n++ : n - 1;
+      while (i > 0 && (dist[i - 1] as number) > d) {
+        dist[i] = dist[i - 1] as number;
+        out[i] = out[i - 1] as Enemy;
+        i--;
+      }
+      dist[i] = d;
+      out[i] = e;
+    }
+    out.length = n;
     return out;
   }
 
   /** range 内最近的敌人，可排除一组敌人（如已被穿透过的） */
   findNearestEnemy(x: number, y: number, range: number, exclude?: ReadonlySet<Enemy>): Enemy | null {
+    return this.nearestIn(this.enemiesNear(x, y, range, this.scratch), x, y, range, exclude, false);
+  }
+
+  /**
+   * 在候选列表中找 range 内最近者。checkReach=true 时候选未经精确筛选（投射物索敌缓存），
+   * 这里补做与 enemiesNear 相同的判定。
+   */
+  private nearestIn(
+    cand: readonly Enemy[],
+    x: number,
+    y: number,
+    range: number,
+    exclude: ReadonlySet<Enemy> | undefined,
+    checkReach: boolean,
+  ): Enemy | null {
     let best: Enemy | null = null;
     let bestD = Infinity;
-    for (const e of this.enemiesNear(x, y, range, this.scratch)) {
+    for (const e of cand) {
+      if (checkReach && !this.inReach(e, x, y, range)) continue;
       if (exclude?.has(e)) continue;
       const d = distSq(x, y, e.x, e.y);
       if (d < bestD) {
@@ -371,10 +448,29 @@ export class World {
     return best;
   }
 
+  /**
+   * 投射物重新索敌的候选池：同一子步内只从网格全集筛一次"未虚化"的敌人，之后各投射物复用
+   * （虚化状态只在 updateEnemies 中推进，投射物阶段内不变；死亡在使用时再判）。
+   */
+  private retargetPool(): readonly Enemy[] {
+    if (this.retargetStep !== this.stepIndex) {
+      this.retargetStep = this.stepIndex;
+      const pool = this.retargetCache;
+      pool.length = 0;
+      for (const e of this.enemyGrid.all) if (!e.dead && !e.phased) pool.push(e);
+    }
+    return this.retargetCache;
+  }
+
   // ───────────────────────── 模拟 ─────────────────────────
 
   update(dt: number, move: Vec2): void {
+    this.stepIndex++;
     this.camera.update(dt);
+    // 粒子按相机视野剔除：视野外的粒子只计寿命、不推进运动
+    const vw = this.viewW / 2 + PARTICLE_VIEW_MARGIN;
+    const vh = this.viewH / 2 + PARTICLE_VIEW_MARGIN;
+    this.particles.setView(this.camera.x - vw, this.camera.y - vh, this.camera.x + vw, this.camera.y + vh);
     this.updateBanner(dt);
 
     // 顿帧：只让相机继续震动，其余全部冻结
@@ -780,7 +876,7 @@ export class World {
     for (const p of this.projectiles) {
       // 目标丢失后就近重新索敌
       if (p.turnRate > 0 && (!p.target || p.target.dead || p.target.phased)) {
-        p.target = this.findNearestEnemy(p.x, p.y, 320, p.hitSet);
+        p.target = this.nearestIn(this.retargetPool(), p.x, p.y, RETARGET_RANGE, p.hitSet, true);
       }
       p.update(dt);
       if (p.dead) continue;

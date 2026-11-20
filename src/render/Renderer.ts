@@ -1,7 +1,7 @@
 import type { Chest } from '../entities/Chest';
 import { SCREAM_COLOR, type Enemy } from '../entities/Enemy';
 import type { EnemyBullet } from '../entities/EnemyBullet';
-import type { Gem } from '../entities/Gem';
+import { GEM_COLORS, type Gem, type GemTier } from '../entities/Gem';
 import type { Player } from '../entities/Player';
 import type { Projectile } from '../entities/Projectile';
 import { TAU } from '../game/math';
@@ -14,6 +14,7 @@ import { mix, PALETTE, rgba, TOKENS, UI_FONT } from './color';
 import { drawCreature, drawEgg, drawPlayerFigure } from './creatures';
 import { drawGlow } from './glow';
 import { polygonPath } from './shapes';
+import { buildLayer, getLayer, type LayerSprite } from './spriteCache';
 
 /** 被霜牙减速的敌人叠加的冷色调 */
 const CHILL_TINT = '#9fdcff';
@@ -38,6 +39,30 @@ const STORM_EDGE_ALPHA = 0.5;
 const EVAC_BEAM_HEIGHT = 520;
 /** 撤离信标部署的展开时长（秒） */
 const EVAC_DEPLOY_TIME = 0.6;
+/** 宝石贴图缓存键（按档位，常量串避免每帧拼接） */
+const GEM_KEYS = ['gem.0', 'gem.1', 'gem.2'] as const;
+/** 宝石描边色 */
+const GEM_STROKE = 'rgba(255,255,255,0.7)';
+
+/**
+ * 宝石贴图：3 档各预渲染一张（菱形填充 + 1px 白描边），绘制时一次 blit，
+ * 代替每颗每帧一条 polygon path 的 fill + stroke。
+ */
+function gemSprite(tier: GemTier, r: number): LayerSprite {
+  const key = GEM_KEYS[tier];
+  return (
+    getLayer(key) ??
+    buildLayer(key, r + 1.5, (g) => {
+      polygonPath(g, 0, 0, r, 4, Math.PI / 2);
+      g.fillStyle = GEM_COLORS[tier];
+      g.fill();
+      g.strokeStyle = GEM_STROKE;
+      g.lineWidth = 1;
+      g.lineJoin = 'miter';
+      g.stroke();
+    })
+  );
+}
 
 /**
  * 世界渲染器：负责画布尺寸/DPR、相机变换以及所有实体的程序化绘制。
@@ -70,6 +95,8 @@ export class Renderer {
   private stormEdgeGrad: CanvasGradient | null = null;
   private stormEdgeW = 0;
   private stormEdgeH = 0;
+  /** 水洼晕染渐变缓存：单位圆坐标系下建一次，绘制时 translate + scale(r) 适配，强度走 globalAlpha */
+  private puddleGrad: CanvasGradient | null = null;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -475,12 +502,9 @@ export class Renderer {
     ctx.globalCompositeOperation = 'lighter';
     drawGlow(ctx, g.color, g.x, g.y + bob, r * 3, 0.6);
     ctx.globalCompositeOperation = 'source-over';
-    polygonPath(ctx, g.x, g.y + bob, r, 4, Math.PI / 2);
-    ctx.fillStyle = g.color;
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.7)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    const sprite = gemSprite(g.tier, r);
+    const half = sprite.half;
+    ctx.drawImage(sprite.canvas, g.x - half, g.y + bob - half, half * 2, half * 2);
   }
 
   /** 撤离信标地面圈：绿色柔光底 + 脉动描边 + 沿圈顺时针增长的坚守进度弧（玩家在圈内时更亮） */
@@ -550,14 +574,22 @@ export class Renderer {
     const ctx = this.ctx;
     const k = Math.min(1, pd.life / 0.6, (pd.maxLife - pd.life) / 0.2 + 0.2);
     const r = pd.radius;
-    const grad = ctx.createRadialGradient(pd.x, pd.y, r * 0.2, pd.x, pd.y, r);
-    grad.addColorStop(0, rgba(PUDDLE_COLOR, 0.1 * k));
-    grad.addColorStop(0.8, rgba(PUDDLE_COLOR, 0.2 * k));
-    grad.addColorStop(1, rgba(PUDDLE_COLOR, 0));
-    ctx.fillStyle = grad;
+    if (!this.puddleGrad) {
+      const grad = ctx.createRadialGradient(0, 0, 0.2, 0, 0, 1);
+      grad.addColorStop(0, rgba(PUDDLE_COLOR, 0.1));
+      grad.addColorStop(0.8, rgba(PUDDLE_COLOR, 0.2));
+      grad.addColorStop(1, rgba(PUDDLE_COLOR, 0));
+      this.puddleGrad = grad;
+    }
+    ctx.save();
+    ctx.translate(pd.x, pd.y);
+    ctx.scale(r, r);
+    ctx.globalAlpha *= k;
+    ctx.fillStyle = this.puddleGrad;
     ctx.beginPath();
-    ctx.ellipse(pd.x, pd.y, r, r * 0.86, 0, 0, TAU);
+    ctx.ellipse(0, 0, 1, 0.86, 0, 0, TAU);
     ctx.fill();
+    ctx.restore();
     // 冰晶边：不规则波浪描边
     const wob = this.time * 1.5;
     ctx.strokeStyle = rgba('#e6f6ff', 0.35 * k);

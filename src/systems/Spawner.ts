@@ -43,6 +43,9 @@ const NEW_KINDS_WAVE = 2;
 /** 尖叫者解锁波次（0 起算）：由 ENEMY_DEFS.screamer.unlockTime 换算，240s → 第 4 波（4:00 起）。同样需先于 MAX_SPAWN_RATE 声明 */
 const SCREAMER_WAVE = Math.floor((ENEMY_DEFS.screamer.unlockTime ?? 240) / CONFIG.waves.duration);
 
+/** waveParams 按波次号缓存（纯函数、只读结果）。需在 MAX_SPAWN_RATE 之前声明：后者在模块加载时即调用 waveParams */
+const waveCache = new Map<number, Readonly<WaveParams>>();
+
 /**
  * 尸潮强度的归一化分母「本局最大刷怪速率」：取最后一个 Boss 所在波次（600s → 第 11 波）叠加血月潮时的有效速率。
  * 此后波次继续增长，强度按 1 封顶（满潮）。
@@ -64,8 +67,17 @@ const NEW_KIND_TABLE: readonly { kind: EnemyKind; wave: number; weight: number }
   { kind: 'phantom', wave: 6, weight: 0.8 },
 ];
 
-/** 由波次推导刷怪参数（公式化，便于无限波次延伸） */
-export function waveParams(wave: number): WaveParams {
+/** 由波次推导刷怪参数（公式化，便于无限波次延伸）；同一波次复用缓存对象，调用方只读 */
+export function waveParams(wave: number): Readonly<WaveParams> {
+  let p = waveCache.get(wave);
+  if (p === undefined) {
+    p = computeWaveParams(wave);
+    waveCache.set(wave, p);
+  }
+  return p;
+}
+
+function computeWaveParams(wave: number): WaveParams {
   // 新型敌人从 NEW_KINDS_WAVE 起进池，此后逐波加权
   const n = wave - NEW_KINDS_WAVE;
   const ns = wave - SCREAMER_WAVE;
@@ -130,6 +142,16 @@ export class Spawner {
   intensity = 0;
   /** 刷怪点计算用的临时向量，避免每只怪分配对象 */
   private readonly pt: Vec2 = { x: 0, y: 0 };
+  /** 零散刷怪的种类权重表：复用同一数组，波次变化时才改写权重（顺序与原字面量一致） */
+  private readonly kindTable: { value: EnemyKind; weight: number }[] = [
+    { value: 'swarmer', weight: 0 },
+    { value: 'brute', weight: 0 },
+    { value: 'mantis', weight: 0 },
+    { value: 'spitter', weight: 0 },
+    { value: 'bomber', weight: 0 },
+    { value: 'screamer', weight: 0 },
+  ];
+  private kindTableWave = Number.NaN;
 
   update(dt: number, world: World): void {
     const wave = Math.floor(world.time / CONFIG.waves.duration);
@@ -157,20 +179,9 @@ export class Spawner {
     this.trickle += p.rate * world.events.spawnRateMul * evacMul * dt;
     while (this.trickle >= 1) {
       this.trickle -= 1;
-      const kind =
-        Math.random() < p.newKindShare
-          ? pickNewKind(wave)
-          : weightedPick<EnemyKind>([
-              {
-                value: 'swarmer',
-                weight: 1 - p.bruteWeight - p.mantisWeight - p.spitterWeight - p.bomberWeight - p.screamerWeight,
-              },
-              { value: 'brute', weight: p.bruteWeight },
-              { value: 'mantis', weight: p.mantisWeight },
-              { value: 'spitter', weight: p.spitterWeight },
-              { value: 'bomber', weight: p.bomberWeight },
-              { value: 'screamer', weight: p.screamerWeight },
-            ]);
+      // 满员时这一只本来就生成不了（spawnAtEdge 会直接返回），跳过种类/词缀抽取
+      if (world.enemiesFull) continue;
+      const kind = Math.random() < p.newKindShare ? pickNewKind(wave) : weightedPick<EnemyKind>(this.kindWeights(wave, p));
       // 只有零散刷怪会升级为词缀精英（成群冲锋数量大，不参与）
       const affix = Math.random() < affixChance(world.time, world.difficulty.affixChance ?? DEFAULT_AFFIX_CHANCE) ? AFFIX_IDS[randInt(0, AFFIX_IDS.length - 1)] : undefined;
       this.spawnAtEdge(world, kind, randRange(0, TAU), 0, p, affix);
@@ -193,6 +204,22 @@ export class Spawner {
         this.spawnAtEdge(world, 'elite', randRange(0, TAU), 0, p);
       }
     }
+  }
+
+  /** 零散刷怪的种类权重表（按波次改写复用的数组） */
+  private kindWeights(wave: number, p: Readonly<WaveParams>): readonly { value: EnemyKind; weight: number }[] {
+    const t = this.kindTable;
+    if (this.kindTableWave !== wave) {
+      this.kindTableWave = wave;
+      (t[0] as { weight: number }).weight =
+        1 - p.bruteWeight - p.mantisWeight - p.spitterWeight - p.bomberWeight - p.screamerWeight;
+      (t[1] as { weight: number }).weight = p.bruteWeight;
+      (t[2] as { weight: number }).weight = p.mantisWeight;
+      (t[3] as { weight: number }).weight = p.spitterWeight;
+      (t[4] as { weight: number }).weight = p.bomberWeight;
+      (t[5] as { weight: number }).weight = p.screamerWeight;
+    }
+    return t;
   }
 
   /** 下一个 Boss 的出现时间与名称（全部出场后为 null），供 HUD 倒计时 */
@@ -233,7 +260,7 @@ export class Spawner {
     kind: EnemyKind,
     angle: number,
     spread: number,
-    p: WaveParams,
+    p: Readonly<WaveParams>,
     affix?: EliteAffix,
   ): void {
     if (world.enemiesFull) return;
@@ -273,9 +300,17 @@ function unlockedKinds(wave: number): EnemyKind[] {
   return kinds;
 }
 
+/** 各波次已解锁的新敌种抽取池（按波次缓存） */
+const newKindPools = new Map<number, readonly { value: EnemyKind; weight: number }[]>();
+
 /** 在已解锁的新敌种里按权重抽一个 */
 function pickNewKind(wave: number): EnemyKind {
-  const pool: { value: EnemyKind; weight: number }[] = [];
-  for (const k of NEW_KIND_TABLE) if (wave >= k.wave) pool.push({ value: k.kind, weight: k.weight });
+  let pool = newKindPools.get(wave);
+  if (pool === undefined) {
+    const built: { value: EnemyKind; weight: number }[] = [];
+    for (const k of NEW_KIND_TABLE) if (wave >= k.wave) built.push({ value: k.kind, weight: k.weight });
+    pool = built;
+    newKindPools.set(wave, pool);
+  }
   return pool.length > 0 ? weightedPick(pool) : 'swarmer';
 }

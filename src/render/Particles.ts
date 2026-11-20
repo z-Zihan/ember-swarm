@@ -35,15 +35,41 @@ export interface BurstOptions {
   drag?: number;
 }
 
-/** 对象池化的粒子系统，超过上限时丢弃新粒子 */
+/** 视野外粒子的保守包围半径（dot 辉光 / spark 拖尾 / shard 都远小于它） */
+const CULL_PAD = 24;
+
+/**
+ * 对象池化的粒子系统。
+ * - 超过上限时丢弃新粒子；ring（冲击环）是玩法提示（尖叫召唤圈、治疗脉冲、母巢弹幕前摇、撤离圈），
+ *   满载时改为替换最旧的非 ring 粒子，保证绝不丢失
+ * - 视口剔除：视野外的粒子只计寿命、不推进运动、不绘制（视野由 World 每子步按相机设置）
+ * - spark / shard 仍逐颗绘制：实测（Chrome，最坏场景 1800 粒子）按颜色×alpha 分桶合并 path
+ *   的 CPU 记录耗时是逐颗绘制的 2~4 倍，GPU 侧在 20 倍火花量下也无瓶颈，合批无收益故未采用
+ */
 export class ParticleSystem {
   private readonly items: Particle[] = [];
   private readonly pool: Particle[] = [];
+  /** 最旧非 ring 粒子的查找起点（items[0..hint) 全是 ring），满载替换时用 */
+  private evictHint = 0;
+
+  // 视口（世界坐标），默认无限大：未设置视野时不剔除
+  private viewL = -Infinity;
+  private viewT = -Infinity;
+  private viewR = Infinity;
+  private viewB = Infinity;
 
   constructor(private readonly max: number) {}
 
   get count(): number {
     return this.items.length;
+  }
+
+  /** 设置视野矩形（世界坐标，已含边距） */
+  setView(l: number, t: number, r: number, b: number): void {
+    this.viewL = l;
+    this.viewT = t;
+    this.viewR = r;
+    this.viewB = b;
   }
 
   emit(
@@ -57,8 +83,17 @@ export class ParticleSystem {
     color: string,
     drag = 3,
   ): void {
-    if (this.items.length >= this.max) return;
-    const p = this.pool.pop() ?? ({} as Particle);
+    let p: Particle;
+    if (this.items.length >= this.max) {
+      if (kind !== 'ring') return;
+      const victim = this.oldestNonRing();
+      if (victim < 0) return;
+      // 原地替换：加色混合与顺序无关，ring 在第二遍统一绘制，位置不影响观感
+      p = this.items[victim] as Particle;
+    } else {
+      p = this.pool.pop() ?? ({} as Particle);
+      this.items.push(p);
+    }
     p.kind = kind;
     p.x = x;
     p.y = y;
@@ -70,7 +105,20 @@ export class ParticleSystem {
     p.color = color;
     p.drag = drag;
     p.spin = kind === 'shard' ? randRange(-16, 16) : 0;
-    this.items.push(p);
+  }
+
+  /** 最旧的非 ring 粒子下标（items 保持生成顺序），没有则 -1 */
+  private oldestNonRing(): number {
+    const items = this.items;
+    for (let i = this.evictHint; i < items.length; i++) {
+      if ((items[i] as Particle).kind !== 'ring') {
+        // 替换后该位变成 ring，下次从下一位继续找
+        this.evictHint = i + 1;
+        return i;
+      }
+    }
+    this.evictHint = items.length;
+    return -1;
   }
 
   /** 从一点向四周随机喷射 */
@@ -91,6 +139,12 @@ export class ParticleSystem {
     this.emit('ring', x, y, width, 0, life, radius, color, 0);
   }
 
+  /** 粒子包围圆是否与视野相交（ring 按最终半径 + 线宽判定） */
+  private inView(p: Particle): boolean {
+    const r = p.kind === 'ring' ? p.size + p.vx : CULL_PAD;
+    return p.x + r > this.viewL && p.x - r < this.viewR && p.y + r > this.viewT && p.y - r < this.viewB;
+  }
+
   update(dt: number): void {
     const items = this.items;
     let w = 0;
@@ -101,7 +155,8 @@ export class ParticleSystem {
         this.pool.push(p);
         continue;
       }
-      if (p.kind !== 'ring') {
+      // 视野外：只计寿命，不推进运动
+      if (p.kind !== 'ring' && this.inView(p)) {
         const decay = Math.exp(-p.drag * dt);
         p.vx *= decay;
         p.vy *= decay;
@@ -111,12 +166,14 @@ export class ParticleSystem {
       items[w++] = p;
     }
     items.length = w;
+    this.evictHint = 0;
   }
 
   draw(ctx: CanvasRenderingContext2D): void {
-    // 先画正常混合的实体碎屑（碎片/灰尘），再叠加发光类粒子
+    // 先画正常混合的实体碎屑（碎片/灰尘），再叠加发光类粒子；视野外的粒子跳过
     let solid = false;
     for (const p of this.items) {
+      if ((p.kind !== 'shard' && p.kind !== 'dust') || !this.inView(p)) continue;
       const t = p.life / p.maxLife; // 1 → 0
       if (p.kind === 'shard') {
         const a = Math.atan2(p.vy, p.vx) + p.spin * (p.maxLife - p.life);
@@ -130,24 +187,24 @@ export class ParticleSystem {
         ctx.lineTo(p.x - c * 0.6 - n * 0.7, p.y - n * 0.6 + c * 0.7);
         ctx.lineTo(p.x - c * 0.6 + n * 0.5, p.y - n * 0.6 - c * 0.5);
         ctx.fill();
-        solid = true;
-      } else if (p.kind === 'dust') {
+      } else {
         ctx.globalAlpha = t * 0.45;
         ctx.fillStyle = p.color;
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.size * (1.6 - t * 0.6), 0, TAU);
         ctx.fill();
-        solid = true;
       }
+      solid = true;
     }
     if (solid) ctx.globalAlpha = 1;
 
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
     for (const p of this.items) {
-      const t = p.life / p.maxLife; // 1 → 0
+      if (p.kind === 'shard' || p.kind === 'dust' || !this.inView(p)) continue;
+      const t = p.life / p.maxLife;
       switch (p.kind) {
-        case 'spark': {
+        case 'spark':
           ctx.strokeStyle = p.color;
           ctx.globalAlpha = Math.min(1, t * 1.5);
           ctx.lineWidth = p.size * t + 0.5;
@@ -156,7 +213,6 @@ export class ParticleSystem {
           ctx.lineTo(p.x - p.vx * 0.035, p.y - p.vy * 0.035);
           ctx.stroke();
           break;
-        }
         case 'dot':
           drawGlow(ctx, p.color, p.x, p.y, p.size * 3 * (0.4 + t * 0.6), t);
           break;
@@ -181,5 +237,6 @@ export class ParticleSystem {
   clear(): void {
     for (const p of this.items) this.pool.push(p);
     this.items.length = 0;
+    this.evictHint = 0;
   }
 }

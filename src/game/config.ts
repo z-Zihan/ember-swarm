@@ -4,8 +4,17 @@
  * 后续可整体迁移为 JSON 数据驱动。
  */
 export const CONFIG = {
-  /** 单个模拟子步的最大时长（秒），帧时间较长时拆成多个子步，保证碰撞稳定 */
+  /**
+   * 单个模拟子步的最大时长（秒），帧时间较长时拆成多个子步，保证碰撞稳定。
+   * 拆分时按 ceil(dt / maxSubstep - substepSlack) 计算子步数：rAF 的 dt 受 performance.now 0.1ms 精度影响，
+   * 60Hz 下常见 16.7ms（略大于 1/60 ≈ 16.667ms），不留余量会被判成 2 子步，整套模拟白跑一遍。
+   */
   maxSubstep: 1 / 60,
+  /**
+   * 子步数量化余量（以 maxSubstep 为单位）：dt ≤ maxSubstep × (1 + slack) 仍按 1 子步处理，
+   * 即单子步最长约 17.0ms，碰撞稳定性与 1/60 无实质差别；60Hz 下（16.6~16.9ms 抖动）几乎恒为 1 子步。
+   */
+  substepSlack: 0.02,
   /** 单帧可处理的最大时长，防止切后台回来后时间"爆炸" */
   maxFrameTime: 0.1,
 
@@ -149,7 +158,7 @@ export const CONFIG = {
     gridSize: 64,
     emberCount: 90,
     maxParticles: 1800,
-    maxFloatTexts: 90,
+    maxFloatTexts: 120,
   },
 } as const;
 

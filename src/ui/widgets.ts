@@ -36,11 +36,58 @@ export interface TextStyle {
   alpha?: number;
 }
 
-/** 设置字体与字距；返回字距像素值，供对齐补偿 */
+/** 字体串缓存：weight → mono → size → css 串（HUD 每帧几十次 drawText/measureText，不再每次拼接） */
+const fontCache = new Map<string | number, Map<boolean, Map<number, string>>>();
+/** 字距串缓存：像素值 → css 串 */
+const spacingCache = new Map<number, string>();
+/** 缓存条目上限：警报横幅入场时字距/字号连续变化，超过即整表清空，防止无界增长 */
+const CSS_CACHE_LIMIT = 256;
+let fontCacheEntries = 0;
+
+function fontCss(s: TextStyle): string {
+  const weight = s.weight ?? 'normal';
+  const mono = s.mono === true;
+  let byMono = fontCache.get(weight);
+  if (!byMono) {
+    byMono = new Map();
+    fontCache.set(weight, byMono);
+  }
+  let bySize = byMono.get(mono);
+  if (!bySize) {
+    bySize = new Map();
+    byMono.set(mono, bySize);
+  }
+  let css = bySize.get(s.size);
+  if (css === undefined) {
+    css = `${weight} ${s.size}px ${mono ? MONO_FONT : UI_FONT}`;
+    if (++fontCacheEntries > CSS_CACHE_LIMIT) {
+      // 清空后当前这条仍写回刚取到的 bySize（它已脱离缓存，下次重建）
+      fontCache.clear();
+      fontCacheEntries = 0;
+    }
+    bySize.set(s.size, css);
+  }
+  return css;
+}
+
+/**
+ * 设置字体与字距；返回字距像素值，供对齐补偿。
+ * - font：缓存串直接赋值（浏览器对"与当前串相同"的赋值有快速路径；读回 ctx.font 做比较反而更贵，实测）
+ * - letterSpacing：只有本模块会改字距，且每次都在 save/restore 内（drawText / measureText / wrapText），
+ *   因此进入这里时 ctx 的字距恒为默认 0px——字距为 0 时无需赋值
+ */
 function applyFont(ctx: CanvasRenderingContext2D, s: TextStyle): number {
-  ctx.font = `${s.weight ?? 'normal'} ${s.size}px ${s.mono ? MONO_FONT : UI_FONT}`;
+  ctx.font = fontCss(s);
   const px = (s.spacing ?? 0) * s.size;
-  ctx.letterSpacing = `${px}px`;
+  if (px !== 0) {
+    let css = spacingCache.get(px);
+    if (css === undefined) {
+      css = `${px}px`;
+      if (spacingCache.size >= CSS_CACHE_LIMIT) spacingCache.clear();
+      spacingCache.set(px, css);
+    }
+    ctx.letterSpacing = css;
+  }
   return px;
 }
 

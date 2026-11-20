@@ -28,6 +28,9 @@ const SLOW_LINGER = 0.15;
 const KNOCKBACK = 0;
 /** 地面尖刺的缓转速度（弧度/秒） */
 const SPIN = 0.35;
+/** 地面晕染渐变缓存：单位圆坐标系（内半径 0.35 → 外半径 1），按绘制上下文建一次 */
+let groundGrad: CanvasGradient | null = null;
+let groundGradCtx: CanvasRenderingContext2D | null = null;
 /** 每次结算最多为多少个敌人冒火花（防止大群时粒子爆量） */
 const MAX_SPARKS = 12;
 
@@ -76,15 +79,25 @@ export class Thorns extends Weapon {
     const radius = levelValue(THORNS_STATS.radius, this.level);
     const { x, y } = player;
 
-    // 底色：中心透明、边缘暗红的地面晕染
-    const grad = ctx.createRadialGradient(x, y, radius * 0.35, x, y, radius);
-    grad.addColorStop(0, rgba(THORNS_COLOR, 0));
-    grad.addColorStop(1, rgba(THORNS_COLOR, 0.14 + this.pulse * 0.1));
-    ctx.fillStyle = grad;
+    // 底色：中心透明、边缘暗红的地面晕染（缓存渐变 + scale(radius)，强度走 globalAlpha）
+    if (!groundGrad || groundGradCtx !== ctx) {
+      const grad = ctx.createRadialGradient(0, 0, 0.35, 0, 0, 1);
+      grad.addColorStop(0, rgba(THORNS_COLOR, 0));
+      grad.addColorStop(1, rgba(THORNS_COLOR, 1));
+      groundGrad = grad;
+      groundGradCtx = ctx;
+    }
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(radius, radius);
+    ctx.globalAlpha *= 0.14 + this.pulse * 0.1;
+    ctx.fillStyle = groundGrad;
     ctx.beginPath();
-    ctx.arc(x, y, radius, 0, TAU);
+    ctx.arc(0, 0, 1, 0, TAU);
     ctx.fill();
+    ctx.restore();
 
+    // 路径点在添加时已按当时的变换落定，restore 后直接描同一条圆周（线宽不受 scale 影响）
     ctx.strokeStyle = rgba(THORNS_COLOR, 0.35 + this.pulse * 0.3);
     ctx.lineWidth = 1.5;
     ctx.stroke();

@@ -1,18 +1,22 @@
 /**
- * 颜色工具：把 #rrggbb 转成带透明度的 rgba 字符串（带缓存，避免每帧重复拼接）。
+ * 颜色工具：把 #rrggbb 转成带透明度的 rgba 字符串。
+ * 每种颜色首次使用时预生成 101 项表（alpha 0.00~1.00），之后 table[Math.round(a*100)] 直接查，
+ * 热路径上不再拼接缓存键字符串。
  */
-const cache = new Map<string, string>();
+const tables = new Map<string, readonly string[]>();
+
+function rgbaTable(hex: string): readonly string[] {
+  const n = parseInt(hex.slice(1), 16);
+  const prefix = `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},`;
+  const table: string[] = [];
+  for (let i = 0; i <= 100; i++) table.push(`${prefix}${i / 100})`);
+  tables.set(hex, table);
+  return table;
+}
 
 export function rgba(hex: string, alpha: number): string {
-  const a = Math.round(Math.max(0, Math.min(1, alpha)) * 100) / 100;
-  const key = hex + a;
-  let out = cache.get(key);
-  if (out === undefined) {
-    const n = parseInt(hex.slice(1), 16);
-    out = `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
-    cache.set(key, out);
-  }
-  return out;
+  const table = tables.get(hex) ?? rgbaTable(hex);
+  return table[Math.round(Math.max(0, Math.min(1, alpha)) * 100)] as string;
 }
 
 const mixCache = new Map<string, string>();

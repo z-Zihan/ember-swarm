@@ -26,6 +26,9 @@ const EXPAND_SPEED = 540;
 const KNOCKBACK = 380;
 /** 到达最大半径后的淡出时长 */
 const FADE_TIME = 0.18;
+/** 内部填充渐变缓存：单位圆坐标系（内半径 0.6 → 外半径 1），按绘制上下文建一次 */
+let fillGrad: CanvasGradient | null = null;
+let fillGradCtx: CanvasRenderingContext2D | null = null;
 
 interface Shockwave {
   x: number;
@@ -87,15 +90,24 @@ export class Nova extends Weapon {
     for (const w of this.waves) {
       const alpha = w.r < w.maxR ? 1 : w.fade / FADE_TIME;
       const progress = w.r / w.maxR;
-      // 内部填充：越往外越淡
-      const grad = ctx.createRadialGradient(w.x, w.y, w.r * 0.6, w.x, w.y, w.r);
-      grad.addColorStop(0, rgba(NOVA_COLOR, 0));
-      grad.addColorStop(1, rgba(NOVA_COLOR, 0.25 * alpha * (1 - progress * 0.5)));
-      ctx.fillStyle = grad;
+      // 内部填充：越往外越淡（缓存渐变 + scale(r)，强度走 globalAlpha）
+      if (!fillGrad || fillGradCtx !== ctx) {
+        const grad = ctx.createRadialGradient(0, 0, 0.6, 0, 0, 1);
+        grad.addColorStop(0, rgba(NOVA_COLOR, 0));
+        grad.addColorStop(1, rgba(NOVA_COLOR, 0.25));
+        fillGrad = grad;
+        fillGradCtx = ctx;
+      }
+      ctx.save();
+      ctx.translate(w.x, w.y);
+      ctx.scale(w.r, w.r);
+      ctx.globalAlpha *= alpha * (1 - progress * 0.5);
+      ctx.fillStyle = fillGrad;
       ctx.beginPath();
-      ctx.arc(w.x, w.y, w.r, 0, TAU);
+      ctx.arc(0, 0, 1, 0, TAU);
       ctx.fill();
-      // 外环
+      ctx.restore();
+      // 外环（restore 后描同一条圆周，线宽不受 scale 影响）
       ctx.strokeStyle = rgba('#ffc977', 0.9 * alpha);
       ctx.lineWidth = 4 * (1 - progress) + 1.5;
       ctx.stroke();

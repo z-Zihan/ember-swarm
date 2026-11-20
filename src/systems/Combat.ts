@@ -27,6 +27,13 @@ const BLOCK_SPARK = '#dfe9f2';
 /** 护盾兵背后受击的火花色 */
 const BACKSTAB_SPARK = '#ff8a4a';
 
+/** 伤害飘字的合并通道：同一敌人同通道 0.1s 内的伤害合并为一条累加显示 */
+const TEXT_HIT = 0;
+const TEXT_BLOCKED = 1;
+const TEXT_BURN = 2;
+/** 命中飘字的重击高亮阈值（累计伤害达到即用高亮色） */
+const HOT_HIT = 30;
+
 /** 受伤倍率：坚甲词缀减伤 × 尖叫者硬直易伤（灼烧同样生效） */
 function armorMul(enemy: Enemy): number {
   const armor = enemy.affix?.id === 'armored' ? ARMORED_DAMAGE_MUL : 1;
@@ -83,10 +90,10 @@ export function damageEnemy(
     enemy.blockFlash = 0.15;
     const fx = enemy.x + Math.cos(enemy.angle) * enemy.radius * 1.1;
     const fy = enemy.y + Math.sin(enemy.angle) * enemy.radius * 1.1;
-    world.texts.add(enemy.x, enemy.y - enemy.radius - 4, String(dmg), PALETTE.steel, 10);
+    world.texts.addDamage(enemy, TEXT_BLOCKED, enemy.x, enemy.y - enemy.radius - 4, dmg, PALETTE.steel, 10);
     world.particles.burst(fx, fy, BLOCK_SPARK, 5, 260, { life: 0.2, size: 1.4 });
   } else {
-    world.texts.add(enemy.x, enemy.y - enemy.radius - 4, String(dmg), dmg >= 30 ? PALETTE.emberHot : PALETTE.text);
+    world.texts.addDamage(enemy, TEXT_HIT, enemy.x, enemy.y - enemy.radius - 4, dmg, PALETTE.text, 13, HOT_HIT, PALETTE.emberHot);
     world.particles.burst(enemy.x, enemy.y, '#ffffff', 3, 220, { life: 0.18, size: 1.6 });
     // 护盾兵被绕背/侧击：额外一簇暖色火花，提示打中了弱点
     if (enemy.def.shield) world.particles.burst(enemy.x, enemy.y, BACKSTAB_SPARK, 5, 200, { life: 0.25, size: 1.6 });
@@ -122,7 +129,7 @@ export function tickBurn(world: World, enemy: Enemy, dt: number): void {
     if (dmg >= 1) {
       enemy.burnCarry -= dmg;
       enemy.hp -= dmg;
-      world.texts.add(enemy.x, enemy.y - enemy.radius - 4, String(dmg), PALETTE.burn, 11);
+      world.texts.addDamage(enemy, TEXT_BURN, enemy.x, enemy.y - enemy.radius - 4, dmg, PALETTE.burn, 11);
       if (enemy.hp <= 0) {
         killEnemy(world, enemy);
         return;
