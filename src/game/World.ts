@@ -21,6 +21,7 @@ import { FloatingTexts } from '../render/FloatingText';
 import { ParticleSystem } from '../render/Particles';
 import type { SoundFx } from '../systems/Audio';
 import { damageEnemy, emitShards, killEnemy, tickBurn } from '../systems/Combat';
+import { computeRunCredits, type BaseLevels } from '../systems/BaseTree';
 import { EventDirector } from '../systems/Events';
 import { computeMutationModifiers, creditMultiplier, type MutationId, type MutationModifiers } from '../systems/Mutations';
 import { Spawner, waveParams } from '../systems/Spawner';
@@ -142,11 +143,14 @@ export class World {
   constructor(
     readonly audio: SoundFx,
     mutations: readonly MutationId[] = [],
+    base?: Readonly<BaseLevels>,
   ) {
     this.mutations = mutations;
     this.difficulty = computeMutationModifiers(mutations);
     this.storm = new Storm(this.difficulty.stormShrinkInterval ?? undefined);
     this.player.mutation = this.difficulty;
+    // 基地改装等级在开局时快照，局内不再变化
+    this.player.base = base ? { ...base } : null;
     this.player.recalcStats();
     this.addWeapon('missile');
   }
@@ -154,6 +158,11 @@ export class World {
   /** 本局结算信用点倍率（每个异变 +25%，Phase G 信用点系统读取） */
   get creditMul(): number {
     return creditMultiplier(this.mutations);
+  }
+
+  /** 本局结算信用点（累计经验 × 0.5 × 异变倍率 + 存活秒数，公式见 BaseTree.computeRunCredits） */
+  get runCredits(): number {
+    return computeRunCredits(this.player.totalXp, this.creditMul, this.time);
   }
 
   /** 玩家死亡且演出结束 */
@@ -729,7 +738,7 @@ export class World {
       const r = player.radius + c.radius;
       if (distSq(c.x, c.y, player.x, player.y) > r * r) continue;
       c.dead = true;
-      const healed = player.heal(player.maxHp * c.healRatio);
+      const healed = player.heal(player.maxHp * (c.big ? player.mods.bigChestHealRatio : player.mods.chestHealRatio));
       // 宝箱额外效果：吸取全场经验宝石
       for (const g of this.gems) g.magnet = true;
       this.audio.play('chest');

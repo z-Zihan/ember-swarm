@@ -82,7 +82,8 @@ export class PauseMenu {
     y += 10;
 
     // 当前被动：两列
-    y = this.section(ctx, '当前被动', ix, y, iw);
+    // 栏位上限随基地「扩容背包」变化
+    y = this.section(ctx, `当前被动 ${stats.length}/${world.player.mods.passiveSlots}`, ix, y, iw);
     if (stats.length === 0) {
       drawText(ctx, '暂无', ix, y + ROW_H / 2, { size: 13, align: 'left', color: TOKENS.boneDim });
     }

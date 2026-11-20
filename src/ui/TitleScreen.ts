@@ -6,7 +6,7 @@ import { polygonPath, starPath } from '../render/shapes';
 import type { Input } from '../systems/Input';
 import { drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, MenuList, type TextStyle } from './widgets';
 
-export type TitleAction = 'start';
+export type TitleAction = 'start' | 'base';
 
 /** 版本角标 */
 const VERSION = 'v0.2';
@@ -15,6 +15,7 @@ const CONTROLS: readonly [string, string][] = [
   ['WASD / 方向键', '移动'],
   ['自动', '武器会自动攻击附近的敌人'],
   ['1 / 2 / 3 或 点击', '升级时选择强化'],
+  ['B', '标题画面进入基地改装'],
   ['ESC', '暂停 / 继续'],
   ['M', '静音开关'],
   ['F3', '显示性能信息'],
@@ -55,14 +56,17 @@ interface TitleLayout {
 const MENU_W = 248;
 const MENU_H = 46;
 const MENU_GAP = 10;
+/** 标题菜单项数（排版用） */
+const MENU_COUNT = 3;
 
 /**
  * 标题画面：电影标题卡式排版。
  * 上下黑边 + 左侧/底部渐变压暗，文字压在左下角，右侧留给缓慢环绕的虫群剪影。
  */
 export class TitleScreen {
-  private readonly menu = new MenuList<'start' | 'help'>([
+  private readonly menu = new MenuList<'start' | 'base' | 'help'>([
     { label: '开始游戏', action: 'start', hint: 'Enter' },
+    { label: '基地改装', action: 'base', hint: 'B' },
     { label: '操作说明', action: 'help' },
   ]);
   private showHelp = false;
@@ -79,6 +83,8 @@ export class TitleScreen {
     }
     const L = this.layout(w, h);
     this.menu.layout(L.left + MENU_W / 2, L.menuY, MENU_W, MENU_H, MENU_GAP);
+    // 专门键：B 直达基地改装
+    if (input.pressedAny('KeyB')) return 'base';
     const action = this.menu.update(input);
     if (action === 'help') {
       this.showHelp = true;
@@ -146,9 +152,10 @@ export class TitleScreen {
     this.menu.draw(ctx, this.time, intro);
 
     // 等宽注脚：战绩或基础操作
+    const credits = `信用点 ${records.credits.toLocaleString('en-US')}`;
     const note =
       records.runs > 0
-        ? `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills} · 共 ${records.runs} 局`
+        ? `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills} · 共 ${records.runs} 局 · ${credits}`
         : 'WASD 移动 · 武器自动攻击 · M 静音';
     drawText(ctx, note, L.left, L.noteY, { size: 11, mono: true, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha: intro });
 
@@ -162,7 +169,7 @@ export class TitleScreen {
     const left = Math.max(24, w * 0.055);
     const titleSize = Math.round(clamp(Math.min(w * 0.11, h * 0.17), 48, 148));
     const noteY = h - bars - clamp(h * 0.05, 18, 56);
-    const menuY = noteY - 26 - (MENU_H * 2 + MENU_GAP);
+    const menuY = noteY - 26 - (MENU_H * MENU_COUNT + MENU_GAP * (MENU_COUNT - 1));
     const premiseY = menuY - 30;
     const subY = premiseY - 50;
     const titleY = subY - titleSize * 0.22 - titleSize * 0.42;

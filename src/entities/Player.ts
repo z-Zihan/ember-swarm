@@ -1,5 +1,6 @@
 import { CONFIG, xpToNextLevel } from '../game/config';
 import type { Vec2 } from '../game/math';
+import type { BaseLevels } from '../systems/BaseTree';
 import type { MutationModifiers } from '../systems/Mutations';
 import {
   computeModifiers,
@@ -27,6 +28,8 @@ export class Player {
   pickupRange: number = CONFIG.player.pickupRange;
   /** 本局异变的修正层（由 World 开局写入，玩家侧乘区在 recalcStats 中并入 mods） */
   mutation: MutationModifiers | null = null;
+  /** 局外基地改装等级（由 World 开局写入，在 recalcStats 中并入 mods） */
+  base: BaseLevels | null = null;
   /** 被动道具汇总出的属性修正（武器伤害/冷却等统一读这里） */
   mods: PlayerModifiers = computeModifiers(emptyPassiveLevels());
   /** 再生苔回复计时 */
@@ -34,6 +37,8 @@ export class Player {
 
   level = 1;
   xp = 0;
+  /** 本局累计获得的经验（不随升级扣减，信用点结算读取） */
+  totalXp = 0;
   xpToNext = xpToNextLevel(1);
   /** 尚未处理的升级次数（一次拾取可能连升多级） */
   pendingLevelUps = 0;
@@ -104,12 +109,20 @@ export class Player {
 
   addXp(amount: number): void {
     this.xp += amount;
+    this.totalXp += amount;
     while (this.xp >= this.xpToNext) {
       this.xp -= this.xpToNext;
       this.level++;
       this.xpToNext = xpToNextLevel(this.level);
       this.pendingLevelUps++;
     }
+  }
+
+  /** 已获得（等级 > 0）的被动种类数，用于被动栏位上限判定 */
+  get passiveCount(): number {
+    let n = 0;
+    for (const id of Object.keys(this.passiveLevels) as PassiveId[]) if (this.passiveLevels[id] > 0) n++;
+    return n;
   }
 
   /** 被动 +1 级（已满级时忽略），返回是否生效 */
@@ -123,7 +136,7 @@ export class Player {
   /** 根据被动等级重新计算所有派生属性 */
   recalcStats(): void {
     const base = CONFIG.player;
-    this.mods = computeModifiers(this.passiveLevels, this.mutation ?? undefined);
+    this.mods = computeModifiers(this.passiveLevels, this.mutation ?? undefined, this.base ?? undefined);
     this.speed = base.speed * this.mods.speedMul;
     this.pickupRange = base.pickupRange * this.mods.pickupMul;
   }

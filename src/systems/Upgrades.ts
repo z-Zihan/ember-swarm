@@ -86,9 +86,11 @@ function buildPool(world: World): PoolEntry[] {
     }
   }
 
+  // 被动栏位已满时只能升级已有被动（栏位上限受基地「扩容背包」影响）
+  const slotsFull = player.passiveCount >= player.mods.passiveSlots;
   for (const id of PASSIVE_IDS) {
     const lv = player.passiveLevels[id];
-    if (lv >= PASSIVE_MAX_LEVEL) continue;
+    if (lv >= PASSIVE_MAX_LEVEL || (lv === 0 && slotsFull)) continue;
     pool.push({
       weight: lv === 0 ? WEIGHT_PASSIVE_NEW : WEIGHT_PASSIVE_UPGRADE,
       value: passiveOption(id, lv),

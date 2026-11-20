@@ -318,7 +318,10 @@ export class HUD {
     });
   }
 
-  /** 被动栏：武器栏下方一行小方格，图标 + 等级刻度（只显示已获得的被动） */
+  /**
+   * 被动栏：武器栏下方一行小方格，图标 + 等级刻度（已获得的被动在前），
+   * 其后以虚框补足剩余空槽；槽位数随基地「扩容背包」动态变化（mods.passiveSlots）。
+   */
   private drawPassives(ctx: CanvasRenderingContext2D, world: World): void {
     const x0 = PAD + 14;
     const y = PASSIVE_ROW_Y;
@@ -340,6 +343,16 @@ export class HUD {
         ctx.fillRect(x + 3 + l * 4, y + size - 5, 2.5, 2.5);
       }
     }
+    const slots = world.player.mods.passiveSlots;
+    ctx.save();
+    ctx.strokeStyle = rgba(TOKENS.bone, 0.14);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    for (; i < slots; i++) {
+      const x = x0 + i * (size + 5);
+      ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
+    }
+    ctx.restore();
   }
 
   /**

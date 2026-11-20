@@ -3,6 +3,7 @@ import type { RunSubmitResult } from '../game/save';
 import { PALETTE, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
 import { MUTATION_DEFS, type MutationId } from '../systems/Mutations';
+import { drawCreditIcon } from './icons';
 import { dimScreen, drawPanel, drawRule, drawTag, drawText, MenuList } from './widgets';
 
 export type GameOverAction = 'retry' | 'menu';
@@ -26,7 +27,7 @@ const MENU_H = 46;
 const MENU_GAP = 10;
 /** 底部注脚行高（历史最佳 / 本局异变） */
 const NOTE_H = 20;
-const CARD_H = PAD + 112 + 50 + ROW_H * 3 + 40 + NOTE_H + MENU_H * 2 + MENU_GAP + PAD;
+const CARD_H = PAD + 112 + 50 + ROW_H * 4 + 40 + NOTE_H + MENU_H * 2 + MENU_GAP + PAD;
 
 /** 按存活时间给出的评级（纯展示） */
 function ratingOf(time: number): string {
@@ -113,7 +114,31 @@ export class GameOverScreen {
       if (best) drawTag(ctx, '新纪录', ix + iw - 96, ry, { size: 11, align: 'right', alpha: a });
       drawRule(ctx, ix, y + (i + 1) * ROW_H, iw, undefined, fade);
     });
-    y += ROW_H * 3 + 18;
+    y += ROW_H * 3;
+
+    // 信用点入账：图标 + 本局所得（左），持有总额（右）
+    {
+      const a = fade * clamp((this.time - 0.8) / 0.3, 0, 1);
+      const ry = y + ROW_H / 2;
+      drawCreditIcon(ctx, ix + 7, ry, 7, TOKENS.signal, a);
+      drawText(ctx, `信用点 +${s.submit.creditsGained.toLocaleString('en-US')}`, ix + 22, ry, {
+        size: 15,
+        weight: 700,
+        spacing: 0.08,
+        align: 'left',
+        color: TOKENS.signal,
+        alpha: a,
+      });
+      drawText(ctx, `持有 ${s.submit.records.credits.toLocaleString('en-US')}`, ix + iw, ry, {
+        size: 13,
+        mono: true,
+        align: 'right',
+        color: TOKENS.steel,
+        alpha: a,
+      });
+      drawRule(ctx, ix, y + ROW_H, iw, undefined, fade);
+    }
+    y += ROW_H + 18;
 
     const rec = s.submit.records;
     drawText(ctx, `历史最佳 ${formatTime(rec.bestTime)} · ${rec.bestKills} 击杀 · 共 ${rec.runs} 局`, ix, y, {

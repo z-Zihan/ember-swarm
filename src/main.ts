@@ -1,5 +1,5 @@
 import { CONFIG } from './game/config';
-import { loadRecords, submitRun, type Records } from './game/save';
+import { loadRecords, purchaseBaseNode, submitRun, type Records } from './game/save';
 import { GAME_TRANSITIONS, StateMachine, type GameState } from './game/StateMachine';
 import { World } from './game/World';
 import { TOKENS } from './render/color';
@@ -8,6 +8,7 @@ import { SoundFx } from './systems/Audio';
 import { Input } from './systems/Input';
 import { rollMutationOffer, type MutationId } from './systems/Mutations';
 import { rollUpgrades } from './systems/Upgrades';
+import { BaseScreen } from './ui/BaseScreen';
 import { GameOverScreen } from './ui/GameOverScreen';
 import { HUD } from './ui/HUD';
 import { LevelUpScreen } from './ui/LevelUpScreen';
@@ -20,7 +21,7 @@ import { drawTag, drawText } from './ui/widgets';
 const MENU_DRIFT = { x: 18, y: -10 };
 
 /**
- * 游戏入口：组装渲染/输入/音频/UI，用状态机驱动 menu → mutation → playing ⇄ levelup/paused → gameover 的循环。
+ * 游戏入口：组装渲染/输入/音频/UI，用状态机驱动 menu(⇄ base) → mutation → playing ⇄ levelup/paused → gameover 的循环。
  * 一局的全部运行时状态都在 World 中，开新局直接重建。
  */
 class Game {
@@ -30,6 +31,7 @@ class Game {
   private readonly fsm = new StateMachine<GameState>('menu', GAME_TRANSITIONS);
 
   private readonly title = new TitleScreen();
+  private readonly base = new BaseScreen();
   private readonly mutation = new MutationScreen();
   private readonly hud = new HUD();
   private readonly pause = new PauseMenu();
@@ -100,7 +102,32 @@ class Game {
       case 'menu': {
         this.menuCamX += MENU_DRIFT.x * dt;
         this.menuCamY += MENU_DRIFT.y * dt;
-        if (this.title.update(dt, input, w, h) === 'start') this.openMutation();
+        const action = this.title.update(dt, input, w, h);
+        if (action === 'start') this.openMutation();
+        else if (action === 'base') this.openBase();
+        break;
+      }
+
+      case 'base': {
+        this.menuCamX += MENU_DRIFT.x * dt;
+        this.menuCamY += MENU_DRIFT.y * dt;
+        const action = this.base.update(dt, input, w, h);
+        if (!action) break;
+        if (action.kind === 'back') {
+          this.audio.play('select');
+          this.fsm.go('menu');
+          break;
+        }
+        // 价格与余额以存档为准：成功则刷新内存中的记录
+        const next = purchaseBaseNode(action.id);
+        if (next) {
+          this.records = next;
+          this.base.confirm(action.id);
+          this.audio.play('levelup');
+        } else {
+          this.base.deny(action.id);
+          this.audio.play('hurt');
+        }
         break;
       }
 
@@ -182,6 +209,14 @@ class Game {
     }
   }
 
+  private openBase(): void {
+    // 进入前重读存档，保证与 localStorage 一致（多标签页等情况）
+    this.records = loadRecords();
+    this.base.open();
+    this.audio.play('select');
+    this.fsm.go('base');
+  }
+
   private openMutation(): void {
     this.mutation.open(rollMutationOffer());
     this.audio.play('select');
@@ -189,7 +224,7 @@ class Game {
   }
 
   private startRun(): void {
-    const world = new World(this.audio, this.runMutations);
+    const world = new World(this.audio, this.runMutations, this.records.base);
     world.camera.snap(world.player.x, world.player.y);
     world.viewW = this.renderer.width;
     world.viewH = this.renderer.height;
@@ -200,7 +235,7 @@ class Game {
   }
 
   private endRun(world: World): void {
-    const submit = submitRun(world.time, world.kills, world.weapons.map((wpn) => wpn.id));
+    const submit = submitRun(world.time, world.kills, world.weapons.map((wpn) => wpn.id), world.runCredits);
     this.records = submit.records;
     this.gameOver.open({
       time: world.time,
@@ -241,11 +276,15 @@ class Game {
     const { ctx, width: w, height: h } = renderer;
     const state = this.fsm.state;
 
-    if (state === 'menu' || state === 'mutation' || !world) {
+    if (state === 'menu' || state === 'mutation' || state === 'base' || !world) {
       renderer.beginFrame(dt, this.menuCamX, this.menuCamY);
       renderer.drawAtmosphere();
       if (state === 'mutation') this.mutation.draw(ctx, w, h);
-      else this.title.draw(ctx, w, h, this.records);
+      else {
+        this.title.draw(ctx, w, h, this.records);
+        // 基地改装叠在（静止的）标题画面之上
+        if (state === 'base') this.base.draw(ctx, w, h, this.records);
+      }
     } else {
       renderer.beginFrame(dt, world.camera.x, world.camera.y);
       renderer.drawWorld(world);

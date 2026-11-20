@@ -1,3 +1,5 @@
+import { CONFIG } from '../game/config';
+import { bigChestHealRatioAt, chestHealRatioAt, passiveSlotsAt, type BaseLevels } from './BaseTree';
 import type { MutationModifiers } from './Mutations';
 
 /**
@@ -105,22 +107,32 @@ export interface PlayerModifiers {
   readonly contactDamageMul: number;
   /** 每 REGEN_INTERVAL 秒回复量（0 = 无） */
   readonly regenPerTick: number;
+  /** 被动栏位上限（基地「扩容背包」） */
+  readonly passiveSlots: number;
+  /** 普通 / 大宝箱回血比例（基地「开箱技巧」） */
+  readonly chestHealRatio: number;
+  readonly bigChestHealRatio: number;
 }
 
 /**
  * 结算玩家属性乘区。mutation 为本局异变的玩家侧乘区（迟缓弹头 / 贪婪惩罚），
- * 与被动加成相乘；缺省视为无异变。
+ * base 为局外基地改装等级（淬火核心 / 扩容背包 / 开箱技巧），均与被动加成相乘；缺省视为无异变 / 未改装。
  */
 export function computeModifiers(
   lv: Readonly<PassiveLevels>,
   mutation?: Pick<MutationModifiers, 'playerDamageMul' | 'playerPickupMul'>,
+  base?: Readonly<BaseLevels>,
 ): PlayerModifiers {
   return {
     speedMul: 1 + lv.swiftboots * SWIFT_STEP,
-    damageMul: (1 + lv.power * POWER_STEP) * (mutation?.playerDamageMul ?? 1),
+    damageMul:
+      (1 + lv.power * POWER_STEP) * (mutation?.playerDamageMul ?? 1) * (1 + (base?.damage ?? 0) * CONFIG.base.damage.step),
     cooldownMul: cooldownMul(lv.cooldown),
     pickupMul: (1 + lv.magnet * MAGNET_STEP) * (mutation?.playerPickupMul ?? 1),
     contactDamageMul: armorMul(lv.armor),
     regenPerTick: regenAmount(lv.regen),
+    passiveSlots: passiveSlotsAt(base?.slots ?? 0),
+    chestHealRatio: chestHealRatioAt(base?.chest ?? 0),
+    bigChestHealRatio: bigChestHealRatioAt(base?.chest ?? 0),
   };
 }

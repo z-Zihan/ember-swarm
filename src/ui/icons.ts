@@ -432,3 +432,21 @@ function drawStrike(ctx: CanvasRenderingContext2D, x: number, y: number, s: numb
   ctx.stroke();
   ctx.restore();
 }
+
+/** 信用点图标：六边形代币 + 内嵌菱形刻印（结算页 / 基地改装共用） */
+export function drawCreditIcon(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, color: string = TOKENS.signal, alpha = 1): void {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.globalCompositeOperation = 'lighter';
+  drawGlow(ctx, color, x, y, size * 1.8, 0.4);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = Math.max(1.5, size * 0.14);
+  ctx.lineJoin = 'round';
+  polygonPath(ctx, x, y, size, 6, Math.PI / 6);
+  ctx.stroke();
+  polygonPath(ctx, x, y, size * 0.42, 4, 0);
+  ctx.fill();
+  ctx.restore();
+}
