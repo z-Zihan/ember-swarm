@@ -24,6 +24,7 @@ import { damageEnemy, emitShards, killEnemy, tickBurn } from '../systems/Combat'
 import { EventDirector } from '../systems/Events';
 import { Spawner, waveParams } from '../systems/Spawner';
 import { SpatialHash } from '../systems/SpatialHash';
+import { Storm } from '../systems/Storm';
 import { baseWeaponOf, WEAPON_DEFS, type EvolutionDef } from '../weapons/registry';
 import type { Weapon, WeaponId } from '../weapons/Weapon';
 import { CONFIG } from './config';
@@ -111,6 +112,8 @@ export class World {
   readonly spawner = new Spawner();
   /** 波次事件（血月潮 / 精英突袭 / 补给空投） */
   readonly events = new EventDirector();
+  /** 风暴收缩圈（烬环） */
+  readonly storm = new Storm();
   /** 生物附带的纯表现粒子（扬尘、引信火花） */
   private readonly creatureFx = new CreatureFx();
 
@@ -325,6 +328,8 @@ export class World {
     }
 
     this.time += dt;
+    // 先推进烬环半径，本帧的刷怪/事件落点按最新边界钳制
+    this.storm.update(dt, this);
     this.spawner.update(dt, this);
     this.events.update(dt, this);
     this.player.moveMul = this.puddleSlowAt(this.player.x, this.player.y);
@@ -654,6 +659,20 @@ export class World {
     this.texts.add(player.x, player.y - 22, `-${amount}`, PALETTE.hp, 16);
     if (player.dead) this.onPlayerDeath();
     return true;
+  }
+
+  /**
+   * 烬环烬烧：走真实伤害（无视甲壳减免与无敌帧），反馈比受击轻——
+   * 不顿帧、只轻微震屏，飘字用灼烧色，避免每 0.5s 一次的跳伤打断操作手感。
+   */
+  burnPlayer(amount: number): void {
+    const { player } = this;
+    const dealt = player.takeTrueDamage(amount);
+    if (dealt <= 0) return;
+    this.camera.shake(0.12);
+    this.particles.burst(player.x, player.y, PALETTE.burn, 8, 180, { kind: 'dot', life: 0.45, size: 2, drag: 2 });
+    this.texts.add(player.x, player.y - 22, `-${Math.round(dealt * 10) / 10}`, PALETTE.burn, 14);
+    if (player.dead) this.onPlayerDeath();
   }
 
   private onPlayerDeath(): void {

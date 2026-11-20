@@ -1,8 +1,9 @@
 import { AFFIX_IDS, ENEMY_DEFS, type Enemy, type EliteAffix, type EnemyKind } from '../entities/Enemy';
 import { CONFIG } from '../game/config';
-import { randInt, randRange, TAU, weightedPick } from '../game/math';
+import { damp, randInt, randRange, TAU, weightedPick, type Vec2 } from '../game/math';
 import type { World } from '../game/World';
 import { PALETTE } from '../render/color';
+import { BLOOD_MOON_SPAWN_MUL } from './Events';
 
 /** 某一波的刷怪参数 */
 export interface WaveParams {
@@ -29,6 +30,22 @@ export interface WaveParams {
   hpMul: number;
   speedMul: number;
 }
+
+/** 某波的有效刷怪速率（只/秒）：零散刷怪 × 事件倍率 + 成群冲锋折算的平均速率 */
+function effectiveRate(p: WaveParams, trickleMul: number): number {
+  return p.rate * trickleMul + p.groupSize / p.groupInterval;
+}
+
+/**
+ * 尸潮强度的归一化分母「本局最大刷怪速率」：取最后一个 Boss 所在波次（600s → 第 11 波）叠加血月潮时的有效速率。
+ * 此后波次继续增长，强度按 1 封顶（满潮）。
+ */
+const MAX_SPAWN_RATE = effectiveRate(
+  waveParams(Math.floor((CONFIG.waves.bossTimes[CONFIG.waves.bossTimes.length - 1] ?? 600) / CONFIG.waves.duration)),
+  BLOOD_MOON_SPAWN_MUL,
+);
+/** 尸潮强度的平滑系数（1/秒）：波次切换/血月潮开始时约 1 秒内过渡到位 */
+const INTENSITY_DAMP = 3;
 
 /** 新型敌人开始出现的波次（0 起算） */
 const NEW_KINDS_WAVE = 2;
@@ -94,6 +111,10 @@ export class Spawner {
   private bossIndex = 0;
   /** 下一次成群冲锋的方向，提前确定以便无线电播报 */
   private groupAngle = randRange(0, TAU);
+  /** 尸潮强度（0~1，已平滑）：当前有效刷怪速率 / 本局最大刷怪速率，供 HUD 尸潮表读取 */
+  intensity = 0;
+  /** 刷怪点计算用的临时向量，避免每只怪分配对象 */
+  private readonly pt: Vec2 = { x: 0, y: 0 };
 
   update(dt: number, world: World): void {
     const wave = Math.floor(world.time / CONFIG.waves.duration);
@@ -112,6 +133,8 @@ export class Spawner {
     }
 
     const p = waveParams(wave);
+    const raw = Math.min(1, effectiveRate(p, world.events.spawnRateMul) / MAX_SPAWN_RATE);
+    this.intensity = damp(this.intensity, raw, INTENSITY_DAMP, dt);
 
     // 血月潮等事件只放大零散刷怪速率，总量仍受 maxEnemies 硬顶
     this.trickle += p.rate * world.events.spawnRateMul * dt;
@@ -167,13 +190,23 @@ export class Spawner {
     const p = waveParams(wave);
     const kinds = unlockedKinds(wave);
     const kind = kinds[randInt(0, kinds.length - 1)] ?? 'brute';
-    const ringRadius = Math.hypot(world.viewW, world.viewH) / 2 + CONFIG.waves.spawnMargin;
-    const x = world.player.x + Math.cos(angle) * ringRadius;
-    const y = world.player.y + Math.sin(angle) * ringRadius;
-    return world.spawnEnemy(ENEMY_DEFS[kind], x, y, p.hpMul, p.speedMul, affix);
+    const pt = this.edgePoint(world, angle, 0);
+    return world.spawnEnemy(ENEMY_DEFS[kind], pt.x, pt.y, p.hpMul, p.speedMul, affix);
   }
 
-  /** 在以玩家为中心、刚好位于屏幕外的圆环上生成敌人 */
+  /**
+   * 以玩家为中心、刚好位于屏幕外的圆环上取刷怪点，再钳制进烬环安全圈
+   * （圈外候选点沿圆心方向拉回到边界内侧）。返回内部复用的向量，调用方需立即取值。
+   */
+  private edgePoint(world: World, angle: number, spread: number): Vec2 {
+    const ringRadius = Math.hypot(world.viewW, world.viewH) / 2 + CONFIG.waves.spawnMargin;
+    const pt = this.pt;
+    pt.x = world.player.x + Math.cos(angle) * ringRadius + randRange(-spread, spread);
+    pt.y = world.player.y + Math.sin(angle) * ringRadius + randRange(-spread, spread);
+    return world.storm.clampInside(pt);
+  }
+
+  /** 在以玩家为中心、刚好位于屏幕外的圆环上生成敌人（钳制在安全圈内） */
   private spawnAtEdge(
     world: World,
     kind: EnemyKind,
@@ -183,18 +216,15 @@ export class Spawner {
     affix?: EliteAffix,
   ): void {
     if (world.enemiesFull) return;
-    const ringRadius = Math.hypot(world.viewW, world.viewH) / 2 + CONFIG.waves.spawnMargin;
-    const x = world.player.x + Math.cos(angle) * ringRadius + randRange(-spread, spread);
-    const y = world.player.y + Math.sin(angle) * ringRadius + randRange(-spread, spread);
-    world.spawnEnemy(ENEMY_DEFS[kind], x, y, p.hpMul, p.speedMul, affix);
+    const pt = this.edgePoint(world, angle, spread);
+    world.spawnEnemy(ENEMY_DEFS[kind], pt.x, pt.y, p.hpMul, p.speedMul, affix);
   }
 
   private spawnBoss(world: World, wave: number, kind: EnemyKind): void {
     const def = ENEMY_DEFS[kind];
-    const angle = randRange(0, TAU);
-    const ringRadius = Math.hypot(world.viewW, world.viewH) / 2 + CONFIG.waves.spawnMargin;
-    const x = world.player.x + Math.cos(angle) * ringRadius;
-    const y = world.player.y + Math.sin(angle) * ringRadius;
+    const { x, y } = this.edgePoint(world, randRange(0, TAU), 0);
+    // 钳制后方位可能改变，播报按实际出生点相对玩家的方向
+    const angle = Math.atan2(y - world.player.y, x - world.player.x);
     const boss = world.spawnEnemy(def, x, y, 1 + wave * 0.15, 1);
     world.boss = boss;
     const line =

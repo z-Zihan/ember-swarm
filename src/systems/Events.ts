@@ -22,7 +22,7 @@ const BANNER_DURATION = 3;
 
 /** 血月潮：持续时间、刷怪速率倍率、宝石掉落倍率 */
 const BLOOD_MOON_DURATION = 25;
-const BLOOD_MOON_SPAWN_MUL = 2.2;
+export const BLOOD_MOON_SPAWN_MUL = 2.2;
 const BLOOD_MOON_GEM_MUL = 2;
 /** 血月 vignette 淡入/淡出时长 */
 const BLOOD_MOON_FADE = 1.5;
@@ -154,7 +154,9 @@ export class EventDirector {
       case 'supplyDrop': {
         const a = randRange(0, TAU);
         const d = randRange(DROP_MIN_DIST, DROP_MAX_DIST);
-        this.crate = { x: world.player.x + Math.cos(a) * d, y: world.player.y + Math.sin(a) * d, warn: DROP_WARN_TIME, age: 0 };
+        // 落点钳制进烬环安全圈，避免补给落在圈外逼玩家送命
+        const pt = world.storm.clampInside({ x: world.player.x + Math.cos(a) * d, y: world.player.y + Math.sin(a) * d });
+        this.crate = { x: pt.x, y: pt.y, warn: DROP_WARN_TIME, age: 0 };
         break;
       }
     }

@@ -218,6 +218,7 @@ class Game {
       renderer.drawWorld(world);
       renderer.drawAtmosphere();
       renderer.drawBloodMoon(world.events.bloodMoonIntensity);
+      renderer.drawStormEdge(world.storm.warn);
       // 暂停/升级时 HUD 的血条动画也随之冻结
       this.hud.draw(ctx, world, w, h, state === 'playing' ? dt : 0, state !== 'playing');
 

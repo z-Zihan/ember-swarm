@@ -79,6 +79,19 @@ export class Player {
     return true;
   }
 
+  /**
+   * 真实伤害（烬环烬烧）：无视无敌帧、不触发新的无敌帧，避免与接触伤害互相吞跳。
+   * 返回实际扣除量。
+   */
+  takeTrueDamage(amount: number): number {
+    if (this.dead || amount <= 0) return 0;
+    const before = this.hp;
+    this.hp = Math.max(0, this.hp - amount);
+    this.flash = 0.12;
+    if (this.hp <= 0) this.dead = true;
+    return before - this.hp;
+  }
+
   /** 治疗，返回实际回复量 */
   heal(amount: number): number {
     const before = this.hp;

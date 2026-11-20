@@ -1,3 +1,4 @@
+import { CONFIG } from '../game/config';
 import { clamp, formatTime } from '../game/math';
 import type { Banner, World } from '../game/World';
 import { PALETTE, rgba, TOKENS } from '../render/color';
@@ -22,8 +23,23 @@ const WEAPON_ROW_Y = 112;
 const WEAPON_SLOT = 34;
 const PASSIVE_ROW_Y = WEAPON_ROW_Y + WEAPON_SLOT + 8;
 const PASSIVE_SLOT = 26;
-/** 事件横幅所在高度（计时器下方） */
-const EVENT_BANNER_Y = 92;
+/** 尸潮表所在高度（存活时间下方） */
+const METER_Y = 80;
+/** 尸潮表尺寸：标签区 + 条 + 百分比区（CSS 像素） */
+const METER_LABEL_W = 34;
+const METER_BAR_W = 180;
+const METER_BAR_H = 5;
+const METER_W = METER_LABEL_W + METER_BAR_W + 40;
+const METER_H = 16;
+/** 尸潮表文本/条宽的刷新间隔（秒）：低频重绘到离屏缓存，每帧只贴图 */
+const METER_REFRESH = 0.2;
+/** 事件横幅所在高度（尸潮表下方） */
+const EVENT_BANNER_Y = 106;
+/** 烬环倒计时进入警示色的剩余秒数 */
+const STORM_SOON = 10;
+/** 圈外警示文案 */
+const STORM_WARN_TEXT = '烬环收缩中 · 立即撤入安全区';
+const STORM_BURN_PCT = Math.round(CONFIG.storm.outsideDpsRatio * 100);
 
 /** 字距标签（参考 .h-k）：小号、拉开字距、骨白 72% */
 const LABEL: TextStyle = { size: 11, weight: 600, spacing: 0.26, align: 'left', color: rgba(TOKENS.bone, 0.72), shadow: true };
@@ -33,6 +49,10 @@ export class HUD {
   /** 平滑显示的 HP 比例（掉血时有"延迟扣除"的白条效果） */
   private displayHp = 1;
   private lagHp = 1;
+  /** 尸潮表离屏缓存（标签 + 条 + 百分比），每 METER_REFRESH 秒重绘一次 */
+  private meterCanvas: HTMLCanvasElement | null = null;
+  private meterTimer = 0;
+  private meterDpr = 0;
 
   /** overlay 为 true 时有菜单盖在上面，隐藏无线电字幕避免穿帮 */
   draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, dt: number, overlay = false): void {
@@ -47,11 +67,128 @@ export class HUD {
     this.drawWeapons(ctx, world);
     this.drawPassives(ctx, world);
     this.drawTimer(ctx, world, w);
+    this.drawStormCountdown(ctx, world, w);
+    this.drawIntensityMeter(ctx, world, w, dt);
     this.drawEventStatus(ctx, world, w);
     this.drawKills(ctx, world, w);
     this.drawChestPointers(ctx, world, w, h);
     if (world.boss && !world.boss.dead) this.drawBossBar(ctx, world, w, h);
     if (world.banner && !overlay) this.drawRadio(ctx, world.banner, w, h);
+    if (!overlay) this.drawStormWarning(ctx, world, w, h);
+  }
+
+  /** 计时器右侧：距下次烬环收缩的倒计时（收缩中 / 已稳定时切换文案） */
+  private drawStormCountdown(ctx: CanvasRenderingContext2D, world: World, w: number): void {
+    const storm = world.storm;
+    const next = storm.nextShrinkIn;
+    const soon = storm.shrinking || (next !== null && next <= STORM_SOON);
+    const value = storm.shrinking ? '收缩中' : next === null ? '已稳定' : formatTime(Math.ceil(next));
+    const color = soon ? PALETTE.hp : TOKENS.bone;
+    // 存活时间（30px 等宽 5 字符）右侧留白后放置
+    const x = w / 2 + 62;
+    drawText(ctx, '烬环', x, 45, { ...LABEL, size: 10, spacing: 0.3, color: soon ? PALETTE.hp : TOKENS.steel });
+    drawText(ctx, value, x, 60, {
+      size: 12,
+      weight: 600,
+      mono: !storm.shrinking && next !== null,
+      align: 'left',
+      color,
+      shadow: true,
+      alpha: storm.shrinking ? 0.65 + 0.35 * Math.abs(Math.sin(world.time * 6)) : 1,
+    });
+  }
+
+  /**
+   * 存活时间下方的尸潮表：标签「尸潮」+ 余烬色窄条 + 百分比。
+   * 文本与条宽每 METER_REFRESH 秒重绘到离屏画布，每帧只做一次 drawImage；
+   * 血月潮期间额外叠一圈红色脉冲描边（描边是纯图形，逐帧绘制以保证脉冲流畅）。
+   */
+  private drawIntensityMeter(ctx: CanvasRenderingContext2D, world: World, w: number, dt: number): void {
+    const dpr = ctx.getTransform().a || 1;
+    this.meterTimer -= dt;
+    if (!this.meterCanvas || this.meterDpr !== dpr || this.meterTimer <= 0) {
+      this.meterTimer = METER_REFRESH;
+      this.renderMeter(world.spawner.intensity, dpr);
+    }
+    const canvas = this.meterCanvas;
+    if (!canvas) return;
+    const left = Math.round(w / 2 - METER_W / 2);
+    const top = Math.round(METER_Y - METER_H / 2);
+    ctx.drawImage(canvas, left, top, METER_W, METER_H);
+
+    if (world.events.bloodMoonActive) {
+      const pulse = 0.5 + 0.5 * Math.sin(world.time * 8);
+      const bx = left + METER_LABEL_W;
+      const by = Math.round(METER_Y - METER_BAR_H / 2);
+      ctx.save();
+      ctx.strokeStyle = BLOOD_MOON_COLOR;
+      ctx.globalAlpha = 0.45 + 0.55 * pulse;
+      ctx.lineWidth = 1.5;
+      ctx.shadowColor = BLOOD_MOON_COLOR;
+      ctx.shadowBlur = 6 + 6 * pulse;
+      ctx.strokeRect(bx - 2.5, by - 2.5, METER_BAR_W + 5, METER_BAR_H + 5);
+      ctx.restore();
+    }
+  }
+
+  /** 把尸潮表画进离屏缓存（CSS 像素坐标，按 dpr 放大保证清晰） */
+  private renderMeter(intensity: number, dpr: number): void {
+    let c = this.meterCanvas;
+    if (!c || this.meterDpr !== dpr) {
+      c = document.createElement('canvas');
+      c.width = Math.ceil(METER_W * dpr);
+      c.height = Math.ceil(METER_H * dpr);
+      this.meterCanvas = c;
+      this.meterDpr = dpr;
+    }
+    const g = c.getContext('2d');
+    if (!g) return;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, METER_W, METER_H);
+    const ratio = clamp(intensity, 0, 1);
+    const cy = METER_H / 2;
+    drawText(g, '尸潮', 0, cy, { ...LABEL, size: 10, spacing: 0.3 });
+    const bx = METER_LABEL_W;
+    const by = Math.round(cy - METER_BAR_H / 2);
+    g.fillStyle = rgba(TOKENS.ink, 0.7);
+    g.fillRect(bx, by, METER_BAR_W, METER_BAR_H);
+    g.fillStyle = ratio >= 0.75 ? PALETTE.burn : PALETTE.ember;
+    g.fillRect(bx, by, Math.round(METER_BAR_W * ratio), METER_BAR_H);
+    g.strokeStyle = rgba(TOKENS.bone, 0.24);
+    g.lineWidth = 1;
+    g.strokeRect(bx + 0.5, by + 0.5, METER_BAR_W - 1, METER_BAR_H - 1);
+    // 25% 刻度
+    g.fillStyle = rgba(TOKENS.ink, 0.9);
+    for (let i = 1; i < 4; i++) g.fillRect(bx + Math.round((METER_BAR_W * i) / 4), by, 1, METER_BAR_H);
+    drawText(g, `${Math.round(ratio * 100)}%`, METER_W, cy, {
+      size: 10,
+      mono: true,
+      align: 'right',
+      color: ratio >= 0.75 ? PALETTE.burn : TOKENS.boneDim,
+      shadow: true,
+    });
+  }
+
+  /** 玩家在烬环外：屏幕上方脉动警示 + 距安全区距离 */
+  private drawStormWarning(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): void {
+    const storm = world.storm;
+    if (storm.warn <= 0) return;
+    const p = world.player;
+    const alpha = storm.warn * (0.7 + 0.3 * Math.abs(Math.sin(world.time * 6)));
+    const y = h * 0.3;
+    const style: TextStyle = { size: 18, weight: 800, spacing: 0.16, color: PALETTE.hp, alpha, shadow: true };
+    drawText(ctx, STORM_WARN_TEXT, w / 2, y, style);
+    const tw = measureText(ctx, STORM_WARN_TEXT, style);
+    drawRule(ctx, w / 2 - tw / 2 - 12, y - 18, tw + 24, PALETTE.hp, alpha);
+    const out = Math.max(0, Math.round((Math.hypot(p.x, p.y) - storm.radius) / 10));
+    drawText(ctx, `距安全区 ${out}m · 每秒烬烧 ${STORM_BURN_PCT}% 生命`, w / 2, y + 22, {
+      size: 11,
+      weight: 600,
+      spacing: 0.12,
+      color: TOKENS.bone,
+      alpha: storm.warn,
+      shadow: true,
+    });
   }
 
   /** 顶部贯穿的细经验条：琥珀填充 + 每 10% 一道刻度 */
@@ -418,5 +555,6 @@ export class HUD {
   reset(): void {
     this.displayHp = 1;
     this.lagHp = 1;
+    this.meterTimer = 0;
   }
 }

@@ -7,6 +7,7 @@ import type { Projectile } from '../entities/Projectile';
 import { TAU } from '../game/math';
 import type { PendingBlast, Puddle, World } from '../game/World';
 import { BLOOD_MOON_COLOR, CRATE_RADIUS, type SupplyCrate } from '../systems/Events';
+import type { Storm } from '../systems/Storm';
 import { Background } from './Background';
 import { mix, PALETTE, rgba, TOKENS, UI_FONT } from './color';
 import { drawCreature, drawEgg, drawPlayerFigure } from './creatures';
@@ -25,6 +26,13 @@ const PHANTOM_ALPHA = 0.28;
 const BLOOD_MOON_ALPHA = 0.42;
 /** 补给箱下落的起始高度（像素） */
 const CRATE_DROP_HEIGHT = 260;
+/** 烬环：圈外覆盖的暗红色、边界发光环的余烬橙红 */
+const STORM_FOG_COLOR = '#4a0c10';
+const STORM_RING_COLOR = '#ff5a2a';
+/** 圈外暗红渐变的外沿（相对半径）：边界处淡、往外逐渐加深 */
+const STORM_FOG_SPAN = 1.3;
+/** 玩家在圈外时屏幕边缘红闪的最大不透明度 */
+const STORM_EDGE_ALPHA = 0.5;
 
 /**
  * 世界渲染器：负责画布尺寸/DPR、相机变换以及所有实体的程序化绘制。
@@ -48,6 +56,15 @@ export class Renderer {
   private bloodGrad: CanvasGradient | null = null;
   private bloodGradW = 0;
   private bloodGradH = 0;
+  /**
+   * 烬环圈外渐变缓存：在单位圆坐标系下建一次，绘制时 scale(R) 适配当前半径，
+   * 收缩过程中无需重建。
+   */
+  private stormGrad: CanvasGradient | null = null;
+  /** 圈外屏幕边缘红闪渐变缓存（只随视口尺寸变化） */
+  private stormEdgeGrad: CanvasGradient | null = null;
+  private stormEdgeW = 0;
+  private stormEdgeH = 0;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -108,6 +125,8 @@ export class Renderer {
       if (this.visible(egg.x, egg.y, 20)) drawEgg(ctx, egg.x, egg.y, 1 - egg.time / egg.maxTime);
     }
     for (const e of world.enemies) if (this.visible(e.x, e.y, e.radius * 2)) this.drawEnemy(e);
+    // 烬环盖在地面与敌人之上、玩家与预警之下：圈外的怪被暗红吞没，玩家始终清晰
+    this.drawStorm(world.storm, cam.x, cam.y, halfW, halfH);
     // 遗爆预警画在敌人之上，保证不被怪群遮住
     for (const b of world.blasts) if (this.visible(b.x, b.y, b.radius)) this.drawBlastWarning(b);
     for (const p of world.projectiles) this.drawProjectile(p);
@@ -145,6 +164,85 @@ export class Renderer {
     ctx.fillStyle = this.bloodGrad;
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
+  }
+
+  /** 玩家在烬环外：屏幕边缘警报红脉动（与血月潮同样的缓存渐变 + globalAlpha 手法） */
+  drawStormEdge(intensity: number): void {
+    if (intensity <= 0) return;
+    const ctx = this.ctx;
+    const w = this.width;
+    const h = this.height;
+    if (!this.stormEdgeGrad || this.stormEdgeW !== w || this.stormEdgeH !== h) {
+      const r = Math.hypot(w, h) / 2;
+      const grad = ctx.createRadialGradient(w / 2, h / 2, r * 0.5, w / 2, h / 2, r);
+      grad.addColorStop(0, rgba(PALETTE.hp, 0));
+      grad.addColorStop(0.55, rgba(PALETTE.hp, 0.3));
+      grad.addColorStop(1, rgba(PALETTE.hp, 1));
+      this.stormEdgeGrad = grad;
+      this.stormEdgeW = w;
+      this.stormEdgeH = h;
+    }
+    ctx.save();
+    ctx.globalAlpha = STORM_EDGE_ALPHA * intensity * (0.55 + 0.45 * Math.abs(Math.sin(this.time * 5)));
+    ctx.fillStyle = this.stormEdgeGrad;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  /**
+   * 烬环：圈外暗红覆盖 + 边界余烬发光环（世界坐标，圆心为原点）。
+   * 视口完全在圈内且看不到边界时直接跳过，开销只有一次距离判断。
+   */
+  private drawStorm(storm: Storm, camX: number, camY: number, halfW: number, halfH: number): void {
+    const R = storm.radius;
+    const camD = Math.hypot(camX, camY);
+    const reach = Math.hypot(halfW, halfH) + CULL_MARGIN;
+    if (camD + reach <= R - 24) return;
+    const ctx = this.ctx;
+
+    // 圈外覆盖：视口矩形挖掉安全圆（evenodd），在单位圆坐标系下用缓存渐变填充
+    if (!this.stormGrad) {
+      const grad = ctx.createRadialGradient(0, 0, 1, 0, 0, STORM_FOG_SPAN);
+      grad.addColorStop(0, rgba(STORM_FOG_COLOR, 0.38));
+      grad.addColorStop(1, rgba(STORM_FOG_COLOR, 0.72));
+      this.stormGrad = grad;
+    }
+    ctx.save();
+    ctx.scale(R, R);
+    ctx.beginPath();
+    ctx.rect(this.viewL / R, this.viewT / R, (this.viewR - this.viewL) / R, (this.viewB - this.viewT) / R);
+    ctx.arc(0, 0, 1, 0, TAU);
+    ctx.fillStyle = this.stormGrad;
+    ctx.fill('evenodd');
+    ctx.restore();
+
+    // 边界发光环：宽幅柔光 + 亮芯 + 缓慢流动的虚线火舌；收缩过渡中更亮
+    if (Math.abs(camD - R) > reach) return;
+    const t = this.time;
+    const hot = storm.shrinking ? 1 : 0;
+    const flicker = 0.8 + 0.2 * Math.sin(t * 3.1) + 0.25 * hot * Math.abs(Math.sin(t * 9));
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = rgba(STORM_RING_COLOR, 0.12 * flicker);
+    ctx.lineWidth = 34;
+    ctx.beginPath();
+    ctx.arc(0, 0, R, 0, TAU);
+    ctx.stroke();
+    ctx.strokeStyle = rgba(STORM_RING_COLOR, 0.28 * flicker);
+    ctx.lineWidth = 12;
+    ctx.stroke();
+    ctx.strokeStyle = rgba(PALETTE.emberHot, 0.75 * flicker);
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = rgba(PALETTE.burn, 0.55);
+    ctx.lineWidth = 3;
+    ctx.setLineDash([18, 26]);
+    ctx.lineDashOffset = -t * (storm.shrinking ? 90 : 30);
+    ctx.beginPath();
+    ctx.arc(0, 0, R + 10, 0, TAU);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
   }
 
   private visible(x: number, y: number, r: number): boolean {
