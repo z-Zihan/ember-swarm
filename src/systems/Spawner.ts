@@ -36,6 +36,9 @@ function effectiveRate(p: WaveParams, trickleMul: number): number {
   return p.rate * trickleMul + p.groupSize / p.groupInterval;
 }
 
+/** 新型敌人开始出现的波次（0 起算）。需在 MAX_SPAWN_RATE 之前声明：后者在模块加载时即调用 waveParams */
+const NEW_KINDS_WAVE = 2;
+
 /**
  * 尸潮强度的归一化分母「本局最大刷怪速率」：取最后一个 Boss 所在波次（600s → 第 11 波）叠加血月潮时的有效速率。
  * 此后波次继续增长，强度按 1 封顶（满潮）。
@@ -46,9 +49,6 @@ const MAX_SPAWN_RATE = effectiveRate(
 );
 /** 尸潮强度的平滑系数（1/秒）：波次切换/血月潮开始时约 1 秒内过渡到位 */
 const INTENSITY_DAMP = 3;
-
-/** 新型敌人开始出现的波次（0 起算） */
-const NEW_KINDS_WAVE = 2;
 
 /** v0.4 新敌种：解锁波次（2 分钟起逐个解锁）与池内相对权重 */
 const NEW_KIND_TABLE: readonly { kind: EnemyKind; wave: number; weight: number }[] = [
@@ -82,9 +82,17 @@ export function waveParams(wave: number): WaveParams {
 /** 精英最早出现时间（秒） */
 const ELITE_START = 35;
 
-/** 零散刷怪升级为词缀精英的概率：5 分钟后 6%，10 分钟后 12% */
-function affixChance(time: number): number {
-  return time >= 600 ? 0.12 : time >= 300 ? 0.06 : 0;
+/** 词缀精英概率表：mid = 5 分钟后，late = 10 分钟后 */
+export interface AffixChanceTable {
+  readonly mid: number;
+  readonly late: number;
+}
+
+/** 零散刷怪升级为词缀精英的默认概率：5 分钟后 6%，10 分钟后 12%（异变「精英猎场」可整表替换） */
+export const DEFAULT_AFFIX_CHANCE: AffixChanceTable = { mid: 0.06, late: 0.12 };
+
+function affixChance(time: number, table: AffixChanceTable): number {
+  return time >= 600 ? table.late : time >= 300 ? table.mid : 0;
 }
 
 /** Boss 时间表对应的种类（与 CONFIG.waves.bossTimes 一一对应） */
@@ -151,7 +159,7 @@ export class Spawner {
               { value: 'bomber', weight: p.bomberWeight },
             ]);
       // 只有零散刷怪会升级为词缀精英（成群冲锋数量大，不参与）
-      const affix = Math.random() < affixChance(world.time) ? AFFIX_IDS[randInt(0, AFFIX_IDS.length - 1)] : undefined;
+      const affix = Math.random() < affixChance(world.time, world.difficulty.affixChance ?? DEFAULT_AFFIX_CHANCE) ? AFFIX_IDS[randInt(0, AFFIX_IDS.length - 1)] : undefined;
       this.spawnAtEdge(world, kind, randRange(0, TAU), 0, p, affix);
     }
 

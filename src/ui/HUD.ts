@@ -2,11 +2,12 @@ import { CONFIG } from '../game/config';
 import { clamp, formatTime } from '../game/math';
 import type { Banner, World } from '../game/World';
 import { PALETTE, rgba, TOKENS } from '../render/color';
-import { BLOOD_MOON_COLOR, type EventBanner } from '../systems/Events';
+import { BLOOD_MOON_COLOR, type ArmoryChallenge, type EventBanner } from '../systems/Events';
+import { MUTATION_DEFS } from '../systems/Mutations';
 import { PASSIVE_DEFS, PASSIVE_IDS, PASSIVE_MAX_LEVEL } from '../systems/Passives';
 import { WEAPON_DEFS } from '../weapons/registry';
 import { MAX_WEAPON_LEVEL } from '../weapons/Weapon';
-import { drawUpgradeIcon } from './icons';
+import { drawMutationIcon, drawUpgradeIcon } from './icons';
 import { drawRule, drawTag, drawText, measureText, type TextStyle } from './widgets';
 
 const PAD = 20;
@@ -35,6 +36,13 @@ const METER_H = 16;
 const METER_REFRESH = 0.2;
 /** 事件横幅所在高度（尸潮表下方） */
 const EVENT_BANNER_Y = 106;
+/** 事件状态行（血月潮 / 军械挑战 / 金卡计数）的行距 */
+const EVENT_ROW_H = 24;
+/** 军械挑战进度条宽度 */
+const CHALLENGE_BAR_W = 180;
+/** 右上角异变角标：所在高度与格子尺寸 */
+const MUTATION_ROW_Y = 86;
+const MUTATION_SLOT = 22;
 /** 烬环倒计时进入警示色的剩余秒数 */
 const STORM_SOON = 10;
 /** 圈外警示文案 */
@@ -71,6 +79,7 @@ export class HUD {
     this.drawIntensityMeter(ctx, world, w, dt);
     this.drawEventStatus(ctx, world, w);
     this.drawKills(ctx, world, w);
+    this.drawMutations(ctx, world, w);
     this.drawChestPointers(ctx, world, w, h);
     if (world.boss && !world.boss.dead) this.drawBossBar(ctx, world, w, h);
     if (world.banner && !overlay) this.drawRadio(ctx, world.banner, w, h);
@@ -333,17 +342,85 @@ export class HUD {
     }
   }
 
-  /** 计时器下方：事件横幅（触发后 3 秒），之后血月潮持续期间显示剩余时间 */
+  /**
+   * 计时器下方：事件横幅（触发后 3 秒），横幅之外逐行显示持续状态：
+   * 血月潮剩余时间 / 军械挑战倒计时与进度 / 剩余强化金卡次数。
+   */
   private drawEventStatus(ctx: CanvasRenderingContext2D, world: World, w: number): void {
     const ev = world.events;
     if (ev.banner) {
       this.drawEventBanner(ctx, ev.banner, w);
-    } else if (ev.bloodMoonActive) {
-      const label = `血月潮 · ${Math.ceil(ev.bloodMoonLeft)}s`;
-      // 与 drawTag 内部同样的宽度算法，用于居中
-      const tw = measureText(ctx, label, { size: 11, weight: 800, spacing: 0.06 }) + 11;
-      drawTag(ctx, label, w / 2 - tw / 2, EVENT_BANNER_Y, { size: 11, bg: BLOOD_MOON_COLOR, color: TOKENS.bone, alpha: 0.9 });
+      return;
     }
+    let y = EVENT_BANNER_Y;
+    if (ev.bloodMoonActive) {
+      this.drawCenteredTag(ctx, `血月潮 · ${Math.ceil(ev.bloodMoonLeft)}s`, w, y, BLOOD_MOON_COLOR, TOKENS.bone);
+      y += EVENT_ROW_H;
+    }
+    if (ev.challenge) {
+      this.drawChallenge(ctx, ev.challenge, w, y, world.time);
+      y += EVENT_ROW_H + 6;
+    }
+    if (world.challengeBoostRemaining > 0) {
+      this.drawCenteredTag(ctx, `强化金卡 ×${world.challengeBoostRemaining}`, w, y, PALETTE.gold, TOKENS.ink);
+    }
+  }
+
+  /** 水平居中的实底角标 */
+  private drawCenteredTag(ctx: CanvasRenderingContext2D, label: string, w: number, y: number, bg: string, color: string): void {
+    // 与 drawTag 内部同样的宽度算法，用于居中
+    const tw = measureText(ctx, label, { size: 11, weight: 800, spacing: 0.06 }) + 11;
+    drawTag(ctx, label, w / 2 - tw / 2, y, { size: 11, bg, color, alpha: 0.9 });
+  }
+
+  /** 军械挑战：金色角标 + 已杀/目标 + 倒计时，下方一道进度细条（最后 10 秒倒计时转警报红闪烁） */
+  private drawChallenge(ctx: CanvasRenderingContext2D, c: ArmoryChallenge, w: number, y: number, time: number): void {
+    const tagLabel = '军械挑战';
+    const info = `已杀 ${c.kills}/${c.goal}`;
+    const left = Math.ceil(c.left);
+    const urgent = c.left <= 10;
+    const tagW = measureText(ctx, tagLabel, { size: 11, weight: 800, spacing: 0.06 }) + 11;
+    const infoStyle: TextStyle = { size: 12, weight: 600, mono: true, align: 'left', color: TOKENS.bone, shadow: true };
+    const timeStyle: TextStyle = {
+      ...infoStyle,
+      color: urgent ? PALETTE.hp : TOKENS.boneDim,
+      alpha: urgent ? 0.6 + 0.4 * Math.abs(Math.sin(time * 6)) : 1,
+    };
+    const infoW = measureText(ctx, info, infoStyle);
+    const timeText = `${left}s`;
+    const total = tagW + 10 + infoW + 10 + measureText(ctx, timeText, timeStyle);
+    const x0 = w / 2 - total / 2;
+    drawTag(ctx, tagLabel, x0, y, { size: 11, bg: PALETTE.gold, color: TOKENS.ink, alpha: 0.95 });
+    drawText(ctx, info, x0 + tagW + 10, y, infoStyle);
+    drawText(ctx, timeText, x0 + tagW + 10 + infoW + 10, y, timeStyle);
+    // 进度细条
+    const bx = Math.round(w / 2 - CHALLENGE_BAR_W / 2);
+    const by = y + 12;
+    ctx.fillStyle = rgba(TOKENS.ink, 0.7);
+    ctx.fillRect(bx, by, CHALLENGE_BAR_W, 3);
+    ctx.fillStyle = PALETTE.gold;
+    ctx.fillRect(bx, by, Math.round(CHALLENGE_BAR_W * clamp(c.kills / c.goal, 0, 1)), 3);
+  }
+
+  /** 右上角击杀下方：本局异变的小角标（图标 + 异变色描边） */
+  private drawMutations(ctx: CanvasRenderingContext2D, world: World, w: number): void {
+    const ids = world.mutations;
+    if (ids.length === 0) return;
+    const size = MUTATION_SLOT;
+    const right = w - PAD;
+    ids.forEach((id, i) => {
+      const def = MUTATION_DEFS[id];
+      const x = right - (ids.length - i) * (size + 4) + 4;
+      const y = MUTATION_ROW_Y;
+      ctx.fillStyle = rgba(TOKENS.ink, 0.6);
+      ctx.fillRect(x, y, size, size);
+      ctx.strokeStyle = rgba(def.color, 0.6);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
+      drawMutationIcon(ctx, id, x + size / 2, y + size / 2, 6.5, def.color);
+    });
+    const labelX = right - ids.length * (size + 4) - 6;
+    drawText(ctx, '异变', labelX, MUTATION_ROW_Y + size / 2, { ...LABEL, size: 10, spacing: 0.3, align: 'right', color: TOKENS.steel });
   }
 
   /** 事件横幅：彩色角标 + 字距标题 + 说明，上下细线，淡入淡出 */

@@ -32,17 +32,19 @@ export interface StatLabel {
 
 /**
  * 根据数值表自动生成"升到某级"的描述，如：伤害 10→12 · 飞弹数 1→2。
+ * fromLevel 缺省为 toLevel - 1；强化金卡一次跨 2 级时传入起始等级。
  * 描述与数值始终同源，调参后无需手动改文案。
  */
 export function describeLevelUp<K extends string>(
   table: StatTable<K>,
   labels: Readonly<Record<K, StatLabel>>,
   toLevel: number,
+  fromLevel: number = toLevel - 1,
 ): string {
   const parts: string[] = [];
   for (const key of Object.keys(labels) as K[]) {
     const arr = table[key];
-    const from = arr[toLevel - 2];
+    const from = arr[fromLevel - 1];
     const to = arr[toLevel - 1];
     if (from === undefined || to === undefined || from === to) continue;
     const { label, unit = '', decimals = 0 } = labels[key];

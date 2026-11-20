@@ -2,9 +2,10 @@ import type { World } from '../game/World';
 import { formatTime } from '../game/math';
 import { rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
+import { MUTATION_DEFS } from '../systems/Mutations';
 import { PASSIVE_DEFS, PASSIVE_IDS } from '../systems/Passives';
 import { WEAPON_DEFS } from '../weapons/registry';
-import { dimScreen, drawPanel, drawRule, drawText, MenuList, type TextStyle } from './widgets';
+import { dimScreen, drawPanel, drawRule, drawText, measureText, MenuList, type TextStyle } from './widgets';
 
 export type PauseAction = 'resume' | 'quit';
 
@@ -43,7 +44,9 @@ export class PauseMenu {
     const stats = PASSIVE_IDS.filter((id) => world.player.passiveLevels[id] > 0);
     const statRows = Math.max(1, Math.ceil(stats.length / 2));
     const cw = Math.min(CARD_W, w - 32);
-    const ch = PAD + 120 + 34 + world.weapons.length * ROW_H + 24 + statRows * ROW_H + 24 + MENU_H * 2 + MENU_GAP + PAD;
+    // 武器 / 被动 / 本局异变三节 + 菜单
+    const ch =
+      PAD + 120 + 34 + world.weapons.length * ROW_H + 24 + statRows * ROW_H + 10 + 24 + ROW_H + 24 + MENU_H * 2 + MENU_GAP + PAD;
     const cx = Math.round((w - cw) / 2);
     const cy = Math.round(Math.max(16, (h - ch) / 2));
     drawPanel(ctx, { x: cx, y: cy, w: cw, h: ch });
@@ -94,6 +97,24 @@ export class PauseMenu {
       drawText(ctx, `LV ${world.player.passiveLevels[id]}`, sx + colW, sy, { size: 13, mono: true, align: 'right', color: TOKENS.bone });
     });
     y += statRows * ROW_H;
+    drawRule(ctx, ix, y, iw);
+    y += 10;
+
+    // 本局异变：彩色方点 + 名称，一行排开
+    y = this.section(ctx, '本局异变', ix, y, iw);
+    if (world.mutations.length === 0) {
+      drawText(ctx, '无', ix, y + ROW_H / 2, { size: 13, align: 'left', color: TOKENS.boneDim });
+    }
+    let mx = ix;
+    for (const id of world.mutations) {
+      const def = MUTATION_DEFS[id];
+      ctx.fillStyle = def.color;
+      ctx.fillRect(mx, y + ROW_H / 2 - 3, 6, 6);
+      const style: TextStyle = { size: 14, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone };
+      drawText(ctx, def.name, mx + 14, y + ROW_H / 2, style);
+      mx += 14 + measureText(ctx, def.name, style) + 18;
+    }
+    y += ROW_H;
     drawRule(ctx, ix, y, iw);
     y += 24;
 

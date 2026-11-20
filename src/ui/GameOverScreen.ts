@@ -2,6 +2,7 @@ import { clamp, formatTime } from '../game/math';
 import type { RunSubmitResult } from '../game/save';
 import { PALETTE, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
+import { MUTATION_DEFS, type MutationId } from '../systems/Mutations';
 import { dimScreen, drawPanel, drawRule, drawTag, drawText, MenuList } from './widgets';
 
 export type GameOverAction = 'retry' | 'menu';
@@ -12,6 +13,10 @@ export interface RunSummary {
   kills: number;
   level: number;
   submit: RunSubmitResult;
+  /** 本局启用的异变 */
+  mutations: readonly MutationId[];
+  /** 本局结算信用点倍率（Phase G 信用点系统读取） */
+  creditMul: number;
 }
 
 const CARD_W = 430;
@@ -19,7 +24,9 @@ const PAD = 26;
 const ROW_H = 36;
 const MENU_H = 46;
 const MENU_GAP = 10;
-const CARD_H = PAD + 112 + 50 + ROW_H * 3 + 40 + MENU_H * 2 + MENU_GAP + PAD;
+/** 底部注脚行高（历史最佳 / 本局异变） */
+const NOTE_H = 20;
+const CARD_H = PAD + 112 + 50 + ROW_H * 3 + 40 + NOTE_H + MENU_H * 2 + MENU_GAP + PAD;
 
 /** 按存活时间给出的评级（纯展示） */
 function ratingOf(time: number): string {
@@ -115,6 +122,19 @@ export class GameOverScreen {
       spacing: 0.04,
       align: 'left',
       color: TOKENS.steel,
+      alpha: fade,
+    });
+    y += NOTE_H;
+    // 本局异变（左）+ 信用点倍率（右）
+    const muts = s.mutations.map((id) => MUTATION_DEFS[id].name).join('·');
+    const noteColor = s.mutations.length > 0 ? TOKENS.signal : TOKENS.steel;
+    drawText(ctx, `异变 ${muts || '无'}`, ix, y, { size: 11, mono: true, spacing: 0.04, align: 'left', color: noteColor, alpha: fade });
+    drawText(ctx, `信用点 ×${s.creditMul.toFixed(2)}`, ix + iw, y, {
+      size: 11,
+      mono: true,
+      spacing: 0.04,
+      align: 'right',
+      color: noteColor,
       alpha: fade,
     });
 

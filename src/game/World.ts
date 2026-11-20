@@ -22,6 +22,7 @@ import { ParticleSystem } from '../render/Particles';
 import type { SoundFx } from '../systems/Audio';
 import { damageEnemy, emitShards, killEnemy, tickBurn } from '../systems/Combat';
 import { EventDirector } from '../systems/Events';
+import { computeMutationModifiers, creditMultiplier, type MutationId, type MutationModifiers } from '../systems/Mutations';
 import { Spawner, waveParams } from '../systems/Spawner';
 import { SpatialHash } from '../systems/SpatialHash';
 import { Storm } from '../systems/Storm';
@@ -110,10 +111,16 @@ export class World {
   readonly camera = new Camera();
   readonly enemyGrid = new SpatialHash<Enemy>(64);
   readonly spawner = new Spawner();
-  /** 波次事件（血月潮 / 精英突袭 / 补给空投） */
+  /** 波次事件（血月潮 / 精英突袭 / 补给空投 / 军械挑战） */
   readonly events = new EventDirector();
-  /** 风暴收缩圈（烬环） */
-  readonly storm = new Storm();
+  /** 风暴收缩圈（烬环）：收缩节拍受异变影响，在构造函数中创建 */
+  readonly storm: Storm;
+  /** 本局启用的异变（只影响本局，不写存档） */
+  readonly mutations: readonly MutationId[];
+  /** 本局难度修正层（异变乘区汇总，敌人生成 / 刷怪 / 烬环统一读这里） */
+  readonly difficulty: MutationModifiers;
+  /** 军械挑战奖励：剩余几次升级必含 1 张强化金卡（Upgrades.rollUpgrades 消耗） */
+  challengeBoostRemaining = 0;
   /** 生物附带的纯表现粒子（扬尘、引信火花） */
   private readonly creatureFx = new CreatureFx();
 
@@ -132,8 +139,21 @@ export class World {
   private readonly scratch: Enemy[] = [];
   private readonly allyScratch: Enemy[] = [];
 
-  constructor(readonly audio: SoundFx) {
+  constructor(
+    readonly audio: SoundFx,
+    mutations: readonly MutationId[] = [],
+  ) {
+    this.mutations = mutations;
+    this.difficulty = computeMutationModifiers(mutations);
+    this.storm = new Storm(this.difficulty.stormShrinkInterval ?? undefined);
+    this.player.mutation = this.difficulty;
+    this.player.recalcStats();
     this.addWeapon('missile');
+  }
+
+  /** 本局结算信用点倍率（每个异变 +25%，Phase G 信用点系统读取） */
+  get creditMul(): number {
+    return creditMultiplier(this.mutations);
   }
 
   /** 玩家死亡且演出结束 */
@@ -173,7 +193,9 @@ export class World {
   // ───────────────────────── 生成 ─────────────────────────
 
   spawnEnemy(def: EnemyDef, x: number, y: number, hpMul: number, speedMul: number, affix?: EliteAffix): Enemy {
-    const e = new Enemy(def, x, y, hpMul, speedMul, affix);
+    // 异变的敌人生命/移速乘区在此统一乘入（零散/成群/精英/Boss/分裂/召唤都经过这里）
+    const d = this.difficulty;
+    const e = new Enemy(def, x, y, hpMul * d.enemyHpMul, speedMul * d.enemySpeedMul, affix);
     this.enemies.push(e);
     return e;
   }

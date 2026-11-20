@@ -1,7 +1,8 @@
 import { TAU } from '../game/math';
-import { rgba } from '../render/color';
+import { rgba, TOKENS } from '../render/color';
 import { drawGlow } from '../render/glow';
-import { polygonPath } from '../render/shapes';
+import { polygonPath, starPath } from '../render/shapes';
+import type { MutationId } from '../systems/Mutations';
 import type { UpgradeIcon } from '../systems/Upgrades';
 
 /**
@@ -353,5 +354,81 @@ function drawEvolvedSparks(ctx: CanvasRenderingContext2D, x: number, y: number, 
     ctx.closePath();
     ctx.fill();
   }
+  ctx.restore();
+}
+
+/**
+ * 异变图标：尽量复用升级图标的几何（移速/甲壳/飞弹/磁石），
+ * 「削弱玩家」类异变额外压一道斜杠；烬环与精英为专属图形。
+ */
+export function drawMutationIcon(
+  ctx: CanvasRenderingContext2D,
+  id: MutationId,
+  x: number,
+  y: number,
+  size: number,
+  color: string,
+): void {
+  switch (id) {
+    case 'swiftHorde':
+      drawUpgradeIcon(ctx, 'swiftboots', x, y, size, color);
+      return;
+    case 'armoredHorde':
+      drawUpgradeIcon(ctx, 'armor', x, y, size, color);
+      return;
+    case 'dullRounds':
+      drawUpgradeIcon(ctx, 'missile', x, y, size, color);
+      drawStrike(ctx, x, y, size);
+      return;
+    case 'greedPenalty':
+      drawUpgradeIcon(ctx, 'magnet', x, y, size, color);
+      drawStrike(ctx, x, y, size);
+      return;
+  }
+  const s = size;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  drawGlow(ctx, color, x, y, s * 1.8, 0.45);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = Math.max(1.5, s * 0.12);
+  ctx.lineJoin = 'round';
+  if (id === 'stormRampage') {
+    // 烬环 + 四向内压箭头
+    ctx.beginPath();
+    ctx.arc(x, y, s * 0.75, 0, TAU);
+    ctx.stroke();
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * TAU + Math.PI / 4;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const tip = s * 0.2;
+      const base = s * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(x + ca * tip, y + sa * tip);
+      ctx.lineTo(x + ca * base - sa * s * 0.16, y + sa * base + ca * s * 0.16);
+      ctx.lineTo(x + ca * base + sa * s * 0.16, y + sa * base - ca * s * 0.16);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else {
+    // 精英猎场：五角星
+    starPath(ctx, x, y, s * 0.8, s * 0.36, 5, -Math.PI / 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** 削弱标记：左上到右下的警报红斜杠 */
+function drawStrike(ctx: CanvasRenderingContext2D, x: number, y: number, s: number): void {
+  ctx.save();
+  ctx.strokeStyle = TOKENS.alarm;
+  ctx.lineWidth = Math.max(1.5, s * 0.14);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.75, y - s * 0.75);
+  ctx.lineTo(x + s * 0.75, y + s * 0.75);
+  ctx.stroke();
   ctx.restore();
 }

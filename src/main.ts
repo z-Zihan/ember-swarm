@@ -6,10 +6,12 @@ import { TOKENS } from './render/color';
 import { Renderer } from './render/Renderer';
 import { SoundFx } from './systems/Audio';
 import { Input } from './systems/Input';
+import { rollMutationOffer, type MutationId } from './systems/Mutations';
 import { rollUpgrades } from './systems/Upgrades';
 import { GameOverScreen } from './ui/GameOverScreen';
 import { HUD } from './ui/HUD';
 import { LevelUpScreen } from './ui/LevelUpScreen';
+import { MutationScreen } from './ui/MutationScreen';
 import { PauseMenu } from './ui/PauseMenu';
 import { TitleScreen } from './ui/TitleScreen';
 import { drawTag, drawText } from './ui/widgets';
@@ -18,7 +20,7 @@ import { drawTag, drawText } from './ui/widgets';
 const MENU_DRIFT = { x: 18, y: -10 };
 
 /**
- * 游戏入口：组装渲染/输入/音频/UI，用状态机驱动 menu → playing ⇄ levelup/paused → gameover 的循环。
+ * 游戏入口：组装渲染/输入/音频/UI，用状态机驱动 menu → mutation → playing ⇄ levelup/paused → gameover 的循环。
  * 一局的全部运行时状态都在 World 中，开新局直接重建。
  */
 class Game {
@@ -28,12 +30,15 @@ class Game {
   private readonly fsm = new StateMachine<GameState>('menu', GAME_TRANSITIONS);
 
   private readonly title = new TitleScreen();
+  private readonly mutation = new MutationScreen();
   private readonly hud = new HUD();
   private readonly pause = new PauseMenu();
   private readonly levelUp = new LevelUpScreen();
   private readonly gameOver = new GameOverScreen();
 
   private world: World | null = null;
+  /** 本局启用的异变：「再来一局」沿用，回标题后重新选择；只存在内存，不写存档 */
+  private runMutations: readonly MutationId[] = [];
   private records: Records = loadRecords();
   private menuCamX = 0;
   private menuCamY = 0;
@@ -95,7 +100,21 @@ class Game {
       case 'menu': {
         this.menuCamX += MENU_DRIFT.x * dt;
         this.menuCamY += MENU_DRIFT.y * dt;
-        if (this.title.update(dt, input, w, h) === 'start') this.startRun();
+        if (this.title.update(dt, input, w, h) === 'start') this.openMutation();
+        break;
+      }
+
+      case 'mutation': {
+        this.menuCamX += MENU_DRIFT.x * dt;
+        this.menuCamY += MENU_DRIFT.y * dt;
+        const action = this.mutation.update(dt, input, w, h);
+        if (action === 'back') {
+          this.audio.play('select');
+          this.fsm.go('menu');
+        } else if (action === 'start') {
+          this.runMutations = this.mutation.selected;
+          this.startRun();
+        }
         break;
       }
 
@@ -163,8 +182,14 @@ class Game {
     }
   }
 
+  private openMutation(): void {
+    this.mutation.open(rollMutationOffer());
+    this.audio.play('select');
+    this.fsm.go('mutation');
+  }
+
   private startRun(): void {
-    const world = new World(this.audio);
+    const world = new World(this.audio, this.runMutations);
     world.camera.snap(world.player.x, world.player.y);
     world.viewW = this.renderer.width;
     world.viewH = this.renderer.height;
@@ -177,7 +202,14 @@ class Game {
   private endRun(world: World): void {
     const submit = submitRun(world.time, world.kills, world.weapons.map((wpn) => wpn.id));
     this.records = submit.records;
-    this.gameOver.open({ time: world.time, kills: world.kills, level: world.player.level, submit });
+    this.gameOver.open({
+      time: world.time,
+      kills: world.kills,
+      level: world.player.level,
+      submit,
+      mutations: world.mutations,
+      creditMul: world.creditMul,
+    });
     this.fsm.go('gameover');
   }
 
@@ -209,10 +241,11 @@ class Game {
     const { ctx, width: w, height: h } = renderer;
     const state = this.fsm.state;
 
-    if (state === 'menu' || !world) {
+    if (state === 'menu' || state === 'mutation' || !world) {
       renderer.beginFrame(dt, this.menuCamX, this.menuCamY);
       renderer.drawAtmosphere();
-      this.title.draw(ctx, w, h, this.records);
+      if (state === 'mutation') this.mutation.draw(ctx, w, h);
+      else this.title.draw(ctx, w, h, this.records);
     } else {
       renderer.beginFrame(dt, world.camera.x, world.camera.y);
       renderer.drawWorld(world);

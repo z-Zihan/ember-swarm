@@ -1,3 +1,5 @@
+import type { MutationModifiers } from './Mutations';
+
 /**
  * 被动道具：定义、每级数值与玩家属性修正层（playerModifiers）。
  * 所有属性加成只在 computeModifiers 里按乘区结算一次，
@@ -105,12 +107,19 @@ export interface PlayerModifiers {
   readonly regenPerTick: number;
 }
 
-export function computeModifiers(lv: Readonly<PassiveLevels>): PlayerModifiers {
+/**
+ * 结算玩家属性乘区。mutation 为本局异变的玩家侧乘区（迟缓弹头 / 贪婪惩罚），
+ * 与被动加成相乘；缺省视为无异变。
+ */
+export function computeModifiers(
+  lv: Readonly<PassiveLevels>,
+  mutation?: Pick<MutationModifiers, 'playerDamageMul' | 'playerPickupMul'>,
+): PlayerModifiers {
   return {
     speedMul: 1 + lv.swiftboots * SWIFT_STEP,
-    damageMul: 1 + lv.power * POWER_STEP,
+    damageMul: (1 + lv.power * POWER_STEP) * (mutation?.playerDamageMul ?? 1),
     cooldownMul: cooldownMul(lv.cooldown),
-    pickupMul: 1 + lv.magnet * MAGNET_STEP,
+    pickupMul: (1 + lv.magnet * MAGNET_STEP) * (mutation?.playerPickupMul ?? 1),
     contactDamageMul: armorMul(lv.armor),
     regenPerTick: regenAmount(lv.regen),
   };

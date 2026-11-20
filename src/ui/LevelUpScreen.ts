@@ -32,11 +32,13 @@ interface Quality {
   color: string;
 }
 
-/** 由升级项推导品质（纯展示用）：进化 > 新武器 > 武器强化 > 被动 > 恢复 */
+/** 由升级项推导品质（纯展示用）：进化 / 强化金卡 > 新武器 > 武器强化 > 被动 > 恢复 */
 function qualityOf(opt: UpgradeOption): Quality {
   switch (opt.kind) {
     case 'evolve':
       return { label: '进化', color: PALETTE.gold };
+    case 'boost':
+      return { label: '强化', color: PALETTE.gold };
     case 'heal':
       return { label: '恢复', color: PALETTE.heal };
     case 'weapon':
@@ -142,6 +144,8 @@ export class LevelUpScreen {
     const active = i === this.selected && this.time >= INPUT_DELAY;
     const q = qualityOf(opt);
     const evolve = opt.kind === 'evolve';
+    // 进化卡与强化金卡共用金色描边视觉，靠角标文字（进化 / 强化）区分
+    const golden = evolve || opt.kind === 'boost';
     // 自下而上滑入；选中项再抬起一点
     const x = Math.round(r.x);
     const y = Math.round(r.y + (1 - k) * 24 - (active ? 6 : 0));
@@ -153,11 +157,11 @@ export class LevelUpScreen {
     // 底板 + 细线框（选中时换成品质色）
     ctx.fillStyle = active ? rgba(TOKENS.ink2, 0.96) : rgba(TOKENS.ink, 0.9);
     ctx.fillRect(x, y, cw, ch);
-    ctx.strokeStyle = active || evolve ? q.color : rgba(TOKENS.bone, 0.2);
+    ctx.strokeStyle = active || golden ? q.color : rgba(TOKENS.bone, 0.2);
     ctx.lineWidth = 1;
     ctx.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
-    if (evolve) {
-      // 进化卡：常驻金色双描边，外圈呼吸闪烁
+    if (golden) {
+      // 进化卡 / 强化金卡：常驻金色双描边，外圈呼吸闪烁
       ctx.globalAlpha = alpha * (0.45 + 0.35 * Math.sin(this.time * 4));
       ctx.lineWidth = 2;
       ctx.strokeRect(x - 2, y - 2, cw + 4, ch + 4);
@@ -213,6 +217,9 @@ export class LevelUpScreen {
     });
     if (opt.tag.startsWith('Lv')) {
       drawText(ctx, opt.tag.toUpperCase(), x + cw - 18, y + 167, { size: 11, mono: true, align: 'right', color: q.color, alpha });
+      if (!evolve && golden) {
+        drawText(ctx, '★ 双倍强化 ★', x + cw / 2, y + 145, { size: 10, weight: 700, spacing: 0.3, color: q.color, alpha });
+      }
     } else if (evolve) {
       drawText(ctx, '超形态', x + cw - 18, y + 167, { size: 11, weight: 700, spacing: 0.2, align: 'right', color: q.color, alpha });
       drawText(ctx, '★ 武器觉醒 ★', x + cw / 2, y + 145, { size: 10, weight: 700, spacing: 0.3, color: q.color, alpha });

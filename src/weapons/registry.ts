@@ -18,8 +18,8 @@ export interface WeaponDef {
   readonly color: string;
   /** 获得新武器时展示的简介 */
   readonly summary: string;
-  /** 升到 toLevel 时的描述 */
-  describe(toLevel: number): string;
+  /** 升到 toLevel 时的描述（fromLevel 缺省为 toLevel - 1） */
+  describe(toLevel: number, fromLevel?: number): string;
   create(): Weapon;
 }
 
@@ -29,7 +29,7 @@ export const WEAPON_DEFS: Readonly<Record<WeaponId, WeaponDef>> = {
     name: '余烬飞弹',
     color: MISSILE_COLOR,
     summary: '自动锁定最近的敌人，发射追踪飞弹',
-    describe: (lv) => describeLevelUp(MISSILE_STATS, MISSILE_LABELS, lv),
+    describe: (lv, from) => describeLevelUp(MISSILE_STATS, MISSILE_LABELS, lv, from),
     create: () => new MagicMissile(),
   },
   orbit: {
@@ -37,7 +37,7 @@ export const WEAPON_DEFS: Readonly<Record<WeaponId, WeaponDef>> = {
     name: '环绕刃',
     color: ORBIT_COLOR,
     summary: '光刃环绕自身旋转，切割靠近的敌人',
-    describe: (lv) => describeLevelUp(ORBIT_STATS, ORBIT_LABELS, lv),
+    describe: (lv, from) => describeLevelUp(ORBIT_STATS, ORBIT_LABELS, lv, from),
     create: () => new OrbitBlades(),
   },
   nova: {
@@ -45,7 +45,7 @@ export const WEAPON_DEFS: Readonly<Record<WeaponId, WeaponDef>> = {
     name: '烬灭新星',
     color: NOVA_COLOR,
     summary: '周期性释放冲击波，伤害并击退周围敌人',
-    describe: (lv) => describeLevelUp(NOVA_STATS, NOVA_LABELS, lv),
+    describe: (lv, from) => describeLevelUp(NOVA_STATS, NOVA_LABELS, lv, from),
     create: () => new Nova(),
   },
   arc: {
@@ -53,7 +53,7 @@ export const WEAPON_DEFS: Readonly<Record<WeaponId, WeaponDef>> = {
     name: '震荡电弧',
     color: ARC_COLOR,
     summary: '链式闪电命中最近的敌人，并在附近敌人间连续跳跃',
-    describe: (lv) => describeLevelUp(ARC_STATS, ARC_LABELS, lv),
+    describe: (lv, from) => describeLevelUp(ARC_STATS, ARC_LABELS, lv, from),
     create: () => new ChainArc(),
   },
   flamethrower: {
@@ -61,7 +61,7 @@ export const WEAPON_DEFS: Readonly<Record<WeaponId, WeaponDef>> = {
     name: '烬火喷射',
     color: FLAME_COLOR,
     summary: '朝移动方向持续锥形喷火，命中附加可叠加的灼烧',
-    describe: (lv) => describeLevelUp(FLAME_STATS, FLAME_LABELS, lv),
+    describe: (lv, from) => describeLevelUp(FLAME_STATS, FLAME_LABELS, lv, from),
     create: () => new Flamethrower(),
   },
   grenade: {
@@ -69,7 +69,7 @@ export const WEAPON_DEFS: Readonly<Record<WeaponId, WeaponDef>> = {
     name: '破片榴弹',
     color: GRENADE_COLOR,
     summary: '向附近的敌人抛出榴弹，落地爆炸并击退周围敌人',
-    describe: (lv) => describeLevelUp(GRENADE_STATS, GRENADE_LABELS, lv),
+    describe: (lv, from) => describeLevelUp(GRENADE_STATS, GRENADE_LABELS, lv, from),
     create: () => new Grenade(),
   },
   boomerang: {
@@ -77,7 +77,7 @@ export const WEAPON_DEFS: Readonly<Record<WeaponId, WeaponDef>> = {
     name: '烬木回旋镖',
     color: BOOMERANG_COLOR,
     summary: '掷出回旋镖，飞出固定距离后折返，去程回程都穿透伤害',
-    describe: (lv) => describeLevelUp(BOOMERANG_STATS, BOOMERANG_LABELS, lv),
+    describe: (lv, from) => describeLevelUp(BOOMERANG_STATS, BOOMERANG_LABELS, lv, from),
     create: () => new Boomerang(),
   },
   frost: {
@@ -85,7 +85,7 @@ export const WEAPON_DEFS: Readonly<Record<WeaponId, WeaponDef>> = {
     name: '霜牙',
     color: FROST_COLOR,
     summary: '朝最近的敌人发射穿透冰锥，命中使敌人大幅减速',
-    describe: (lv) => describeLevelUp(FROST_STATS, FROST_LABELS, lv),
+    describe: (lv, from) => describeLevelUp(FROST_STATS, FROST_LABELS, lv, from),
     create: () => new Frost(),
   },
   wolf: {
@@ -93,7 +93,7 @@ export const WEAPON_DEFS: Readonly<Record<WeaponId, WeaponDef>> = {
     name: '烬狼',
     color: WOLF_COLOR,
     summary: '召唤幽狼随行，自动扑咬附近的敌人；倒下后会重生',
-    describe: (lv) => describeLevelUp(WOLF_STATS, WOLF_LABELS, lv),
+    describe: (lv, from) => describeLevelUp(WOLF_STATS, WOLF_LABELS, lv, from),
     create: () => new SpiritWolf(),
   },
   thorns: {
@@ -101,7 +101,7 @@ export const WEAPON_DEFS: Readonly<Record<WeaponId, WeaponDef>> = {
     name: '荆棘领域',
     color: THORNS_COLOR,
     summary: '身周展开尖刺领域，区内敌人持续受伤并减速',
-    describe: (lv) => describeLevelUp(THORNS_STATS, THORNS_LABELS, lv),
+    describe: (lv, from) => describeLevelUp(THORNS_STATS, THORNS_LABELS, lv, from),
     create: () => new Thorns(),
   },
   // ── 进化形态：不进入新武器池，只能由进化获得 ──

@@ -1,18 +1,18 @@
 import { AFFIX_IDS, type Enemy } from '../entities/Enemy';
 import { distSq, randInt, randRange, TAU } from '../game/math';
 import type { World } from '../game/World';
-import { PALETTE } from '../render/color';
+import { PALETTE, TOKENS } from '../render/color';
 import { PASSIVE_DEFS, PASSIVE_IDS, PASSIVE_MAX_LEVEL } from './Passives';
 
 /**
- * 波次事件：从 EVENT_START 秒起每 EVENT_INTERVAL 秒随机触发一次（不连续重复），
+ * 波次事件（血月潮 / 精英突袭 / 补给空投 / 军械挑战）：从 EVENT_START 秒起每 EVENT_INTERVAL 秒随机触发一次（不连续重复），
  * 触发时 HUD 顶部横幅提示，不打断操作。
  * 刷怪本身仍由 Spawner 负责，这里只提供倍率与一次性生成请求。
  */
 
-export type WaveEventId = 'bloodMoon' | 'eliteRaid' | 'supplyDrop';
+export type WaveEventId = 'bloodMoon' | 'eliteRaid' | 'supplyDrop' | 'armory';
 
-const EVENT_IDS: readonly WaveEventId[] = ['bloodMoon', 'eliteRaid', 'supplyDrop'];
+const EVENT_IDS: readonly WaveEventId[] = ['bloodMoon', 'eliteRaid', 'supplyDrop', 'armory'];
 
 /** 首次事件时间与间隔（秒） */
 const EVENT_START = 180;
@@ -41,6 +41,17 @@ const SUPPLY_HEAL_RATIO = 0.5;
 const GEM_RAIN_COUNT = 20;
 const GEM_RAIN_XP_SHARE = 0.8;
 
+/**
+ * 军械挑战：限时击杀任务（纯任务，不改刷怪压力）。
+ * 挑战时长 90s < 事件间隔 180s，且血月潮只有 25s，两者在时间上天然错开、不会叠加。
+ */
+const ARMORY_DURATION = 90;
+const ARMORY_KILL_GOAL = 40;
+/** 成功奖励：接下来几次升级必含 1 张强化金卡（写入 World.challengeBoostRemaining） */
+const ARMORY_BOOST_COUNT = 3;
+/** 挑战结果横幅时长（秒） */
+const ARMORY_RESULT_DURATION = 3;
+
 export const BLOOD_MOON_COLOR = '#c4283a';
 const RAID_COLOR = '#ff6a3d';
 
@@ -54,6 +65,7 @@ const EVENT_META: Readonly<Record<WaveEventId, EventMeta>> = {
   bloodMoon: { title: '血月潮', sub: `${BLOOD_MOON_DURATION} 秒内虫群倍增 · 宝石掉落 ×${BLOOD_MOON_GEM_MUL}`, color: BLOOD_MOON_COLOR },
   eliteRaid: { title: '精英突袭', sub: `${RAID_COUNT} 只词缀精英逼近 · 击杀掉落 ×${RAID_LOOT_MUL}`, color: RAID_COLOR },
   supplyDrop: { title: '补给空投', sub: '金色补给箱正在附近降落', color: PALETTE.gold },
+  armory: { title: '军械挑战', sub: `${ARMORY_DURATION} 秒内击杀 ${ARMORY_KILL_GOAL} 名敌人`, color: PALETTE.gold },
 };
 
 /** HUD 顶部的事件横幅 */
@@ -75,9 +87,21 @@ export interface SupplyCrate {
   age: number;
 }
 
+/** 进行中的军械挑战（HUD 读取倒计时与进度） */
+export interface ArmoryChallenge {
+  /** 剩余秒数 */
+  left: number;
+  /** 已计入的击杀数（封顶 goal） */
+  kills: number;
+  readonly goal: number;
+  /** 挑战开始时的总击杀数 */
+  readonly startKills: number;
+}
+
 export class EventDirector {
   banner: EventBanner | null = null;
   crate: SupplyCrate | null = null;
+  challenge: ArmoryChallenge | null = null;
   /** 血月潮剩余时间 */
   private bloodMoon = 0;
   private nextTime = EVENT_START;
@@ -123,6 +147,7 @@ export class EventDirector {
     }
     if (this.bloodMoon > 0) this.bloodMoon = Math.max(0, this.bloodMoon - dt);
     if (this.crate) this.updateCrate(dt, world, this.crate);
+    if (this.challenge) this.updateChallenge(dt, world, this.challenge);
 
     if (world.time >= this.nextTime) {
       this.nextTime += EVENT_INTERVAL;
@@ -135,7 +160,7 @@ export class EventDirector {
   private trigger(world: World, id: WaveEventId): void {
     this.last = id;
     const meta = EVENT_META[id];
-    this.banner = { title: meta.title, sub: meta.sub, color: meta.color, time: 0, duration: BANNER_DURATION };
+    this.showBanner(meta.title, meta.sub, meta.color, BANNER_DURATION);
     switch (id) {
       case 'bloodMoon':
         this.bloodMoon = BLOOD_MOON_DURATION;
@@ -159,8 +184,33 @@ export class EventDirector {
         this.crate = { x: pt.x, y: pt.y, warn: DROP_WARN_TIME, age: 0 };
         break;
       }
+      case 'armory':
+        this.challenge = { left: ARMORY_DURATION, kills: 0, goal: ARMORY_KILL_GOAL, startKills: world.kills };
+        break;
     }
-    world.audio.play(id === 'supplyDrop' ? 'select' : 'boss');
+    world.audio.play(id === 'supplyDrop' || id === 'armory' ? 'select' : 'boss');
+  }
+
+  private showBanner(title: string, sub: string, color: string, duration: number): void {
+    this.banner = { title, sub, color, time: 0, duration };
+  }
+
+  /** 军械挑战：计时与击杀进度；达标即成功并发放强化金卡，超时则静默失败（无惩罚） */
+  private updateChallenge(dt: number, world: World, c: ArmoryChallenge): void {
+    c.left = Math.max(0, c.left - dt);
+    c.kills = Math.min(c.goal, world.kills - c.startKills);
+    if (c.kills >= c.goal) {
+      this.challenge = null;
+      world.challengeBoostRemaining += ARMORY_BOOST_COUNT;
+      this.showBanner('军械挑战完成', `接下来 ${ARMORY_BOOST_COUNT} 次升级必含 1 张强化金卡`, PALETTE.gold, ARMORY_RESULT_DURATION);
+      world.audio.play('chest');
+      const p = world.player;
+      world.particles.ring(p.x, p.y, PALETTE.gold, 160, 0.6, 4);
+      world.texts.add(p.x, p.y - 30, '军械解锁 · 强化金卡', PALETTE.gold, 18);
+    } else if (c.left <= 0) {
+      this.challenge = null;
+      this.showBanner('军械挑战失败', '时限已到 · 无惩罚', TOKENS.steel, ARMORY_RESULT_DURATION);
+    }
   }
 
   private updateCrate(dt: number, world: World, c: SupplyCrate): void {

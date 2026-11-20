@@ -25,11 +25,19 @@ export class Storm {
   /** 圈外警示强度（0~1，进出圈时淡入淡出，供屏幕红闪/HUD 提示） */
   warn = 0;
   /** 距下一次收缩的秒数；已触底时为 null */
-  nextShrinkIn: number | null = S.shrinkInterval;
+  nextShrinkIn: number | null;
   /** 当前是否处于收缩过渡中 */
   shrinking = false;
   /** 圈外烬烧跳伤计时 */
   private tick: number = S.outsideTick;
+
+  /**
+   * shrinkInterval：收缩节拍（秒），默认取 CONFIG；异变「烬环失控」传入更短的节拍。
+   * 节拍缩短只让收缩更早触底（半径下限不变），Boss 战安全半径仍 ≥ 下限 840px。
+   */
+  constructor(private readonly shrinkInterval: number = S.shrinkInterval) {
+    this.nextShrinkIn = shrinkInterval;
+  }
 
   /** 当前半径占初始半径的比例 */
   get ratio(): number {
@@ -38,13 +46,14 @@ export class Storm {
 
   update(dt: number, world: World): void {
     const t = world.time;
-    const n = Math.floor(t / S.shrinkInterval);
+    const interval = this.shrinkInterval;
+    const n = Math.floor(t / interval);
     const from = radiusAfter(n - 1);
     const to = radiusAfter(n);
-    const k = n <= 0 ? 1 : Math.min(1, (t - n * S.shrinkInterval) / S.shrinkDuration);
+    const k = n <= 0 ? 1 : Math.min(1, (t - n * interval) / S.shrinkDuration);
     this.radius = n <= 0 ? S.initialRadius : from + (to - from) * easeOutCubic(k);
     this.shrinking = n > 0 && k < 1 && from > to;
-    this.nextShrinkIn = radiusAfter(n + 1) < to ? (n + 1) * S.shrinkInterval - t : null;
+    this.nextShrinkIn = radiusAfter(n + 1) < to ? (n + 1) * interval - t : null;
 
     // 每帧只对玩家做一次平方距离判断
     const p = world.player;
