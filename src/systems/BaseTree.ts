@@ -78,9 +78,10 @@ export function baseNodePrice(id: BaseNodeId, lv: number): number | null {
   return CONFIG.base[id].prices[lv] ?? null;
 }
 
-/** 本局结算信用点：floor(累计经验 × 折算比例 × 异变倍率 + 存活秒数 × 每秒信用点) */
-export function computeRunCredits(totalXp: number, creditMul: number, time: number): number {
+/** 本局结算信用点：floor((累计经验 × 折算比例 × 异变倍率 + 存活秒数 × 每秒信用点 + 合约奖励) × 撤离倍率) */
+export function computeRunCredits(totalXp: number, creditMul: number, time: number, bonus = 0, evacMul = 1): number {
   const c = CONFIG.credits;
-  const v = Math.floor(totalXp * c.xpRatio * creditMul + time * c.perSecond);
+  // 合约奖励先加进基数，撤离倍率再乘在总和上
+  const v = Math.floor((totalXp * c.xpRatio * creditMul + time * c.perSecond + bonus) * evacMul);
   return Number.isFinite(v) ? Math.max(0, v) : 0;
 }

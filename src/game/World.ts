@@ -25,6 +25,8 @@ import type { SoundFx } from '../systems/Audio';
 import { damageEnemy, emitShards, killEnemy, tickBurn } from '../systems/Combat';
 import { computeRunCredits, type BaseLevels } from '../systems/BaseTree';
 import { ChapterTracker } from '../systems/Chapters';
+import { ContractTracker, rollContract, type ContractId } from '../systems/Contracts';
+import { EVAC_COLOR, EvacBeacon } from '../systems/Evac';
 import { EventDirector } from '../systems/Events';
 import { computeMutationModifiers, creditMultiplier, type MutationId, type MutationModifiers } from '../systems/Mutations';
 import { Spawner, waveParams } from '../systems/Spawner';
@@ -127,12 +129,23 @@ export class World {
   readonly difficulty: MutationModifiers;
   /** 军械挑战奖励：剩余几次升级必含 1 张强化金卡（Upgrades.rollUpgrades 消耗） */
   challengeBoostRemaining = 0;
+  /** 本局随机合约（只影响本局，不写存档） */
+  readonly contract: ContractTracker;
+  /**
+   * 撤离阶段（v0.6 胜利结局）：烬之母被击杀后部署信标（evac 非空）→ 坚守 → evacuated 置位，
+   * 演出 outroTimer 秒后 isOver 为真，由 Game 走与死亡相同的 gameover 流转。
+   */
+  evac: EvacBeacon | null = null;
+  /** 本局已撤离成功（胜利） */
+  evacuated = false;
   /** 生物附带的纯表现粒子（扬尘、引信火花） */
   private readonly creatureFx = new CreatureFx();
 
   /** 本局已进行的游戏时间（不含暂停/升级） */
   time = 0;
   kills = 0;
+  /** 本局击杀的精英数（普通精英 + 词缀精英，合约「精英猎手」读取） */
+  eliteKills = 0;
   /** 顿帧剩余时间：大于 0 时冻结模拟，强化打击感 */
   hitstop = 0;
   banner: Banner | null = null;
@@ -142,6 +155,8 @@ export class World {
   viewH = 720;
 
   private deathTimer = 0;
+  /** 撤离成功后到进入结算前的演出倒计时 */
+  private outroTimer = 0;
   private readonly scratch: Enemy[] = [];
   private readonly allyScratch: Enemy[] = [];
 
@@ -149,8 +164,10 @@ export class World {
     readonly audio: SoundFx,
     mutations: readonly MutationId[] = [],
     base?: Readonly<BaseLevels>,
+    contract: ContractId = rollContract(),
   ) {
     this.mutations = mutations;
+    this.contract = new ContractTracker(contract);
     this.difficulty = computeMutationModifiers(mutations);
     this.storm = new Storm(this.difficulty.stormShrinkInterval ?? undefined);
     this.player.mutation = this.difficulty;
@@ -165,14 +182,32 @@ export class World {
     return creditMultiplier(this.mutations);
   }
 
-  /** 本局结算信用点（累计经验 × 0.5 × 异变倍率 + 存活秒数，公式见 BaseTree.computeRunCredits） */
-  get runCredits(): number {
-    return computeRunCredits(this.player.totalXp, this.creditMul, this.time);
+  /** 撤离信用点倍率：撤离成功 ×2，否则 ×1 */
+  get evacMul(): number {
+    return this.evacuated ? CONFIG.evac.creditMul : 1;
   }
 
-  /** 玩家死亡且演出结束 */
+  /**
+   * 本局结算信用点：(累计经验 × 0.5 × 异变倍率 + 存活秒数 + 合约奖励) × 撤离倍率，
+   * 公式见 BaseTree.computeRunCredits
+   */
+  get runCredits(): number {
+    return computeRunCredits(this.player.totalXp, this.creditMul, this.time, this.contract.bonus, this.evacMul);
+  }
+
+  /** 撤离阶段刷怪强度倍率（信标部署后、撤离成功前为 1.5，Spawner 读取） */
+  get evacSpawnMul(): number {
+    return this.evac && !this.evacuated ? CONFIG.evac.spawnMul : 1;
+  }
+
+  /** 本局已结束（死亡或撤离成功），之后不再推进时间、不再升级/暂停 */
+  get ended(): boolean {
+    return this.player.dead || this.evacuated;
+  }
+
+  /** 死亡 / 撤离成功的演出结束，可以进入结算 */
   get isOver(): boolean {
-    return this.player.dead && this.deathTimer <= 0;
+    return (this.player.dead && this.deathTimer <= 0) || (this.evacuated && this.outroTimer <= 0);
   }
 
   // ───────────────────────── 武器 ─────────────────────────
@@ -348,9 +383,10 @@ export class World {
       return;
     }
 
-    if (this.player.dead) {
-      // 死亡演出：怪物继续围上来，粒子继续飞，然后进入结算
-      this.deathTimer -= dt;
+    if (this.ended) {
+      // 死亡 / 撤离演出：怪物继续围上来，粒子继续飞，然后进入结算（撤离后玩家不再受伤，见 hurtPlayer）
+      if (this.evacuated) this.outroTimer -= dt;
+      else this.deathTimer -= dt;
       this.rebuildGrid();
       this.updateEnemies(dt);
       this.updateEnemyProjectiles(dt);
@@ -381,6 +417,8 @@ export class World {
     this.updateHazards(dt);
     this.updateContactDamage();
     this.updatePickups(dt);
+    this.contract.update(this);
+    this.updateEvac(dt);
 
     this.creatureFx.update(dt, this);
     this.particles.update(dt);
@@ -392,6 +430,44 @@ export class World {
     removeWhere(this.enemyProjectiles, (b) => b.dead);
     removeWhere(this.gems, (g) => g.dead);
     removeWhere(this.chests, (c) => c.dead);
+  }
+
+  /**
+   * 部署撤离信标（烬之母死亡时由 Combat 调用）。落点钳进烬环安全圈（内缩一个信标半径），
+   * 保证坚守圈完整处于圈内。玩家已死亡 / 已部署过时不部署并返回 false。
+   */
+  deployEvac(x: number, y: number): boolean {
+    if (this.evac || this.ended) return false;
+    const pt = this.storm.clampInside({ x, y }, CONFIG.evac.radius);
+    const beacon = new EvacBeacon(pt.x, pt.y);
+    this.evac = beacon;
+    this.announce(
+      '避难所 · 撤离频道',
+      `烬之母已歼灭 · 撤离信标已部署——坚守信标 ${CONFIG.evac.holdTime} 秒`,
+      EVAC_COLOR,
+      6,
+      '撤离信标已部署',
+    );
+    this.particles.ring(beacon.x, beacon.y, EVAC_COLOR, beacon.radius * 2, 0.8, 6);
+    this.particles.burst(beacon.x, beacon.y, EVAC_COLOR, 40, 360, { life: 0.9, size: 2.4 });
+    return true;
+  }
+
+  /** 撤离阶段：推进坚守进度，满额即撤离成功 */
+  private updateEvac(dt: number): void {
+    const evac = this.evac;
+    if (!evac || this.evacuated) return;
+    evac.update(dt, this);
+    if (!evac.complete || this.player.dead) return;
+    this.evacuated = true;
+    this.outroTimer = CONFIG.evac.outroTime;
+    const p = this.player;
+    this.announce('避难所 · 撤离频道', '撤离成功。欢迎回家，幸存者。', EVAC_COLOR, 4, '撤离成功');
+    this.texts.add(p.x, p.y - 30, `撤离奖励 ×${CONFIG.evac.creditMul}`, PALETTE.gold, 20);
+    this.particles.burst(evac.x, evac.y, EVAC_COLOR, 60, 520, { life: 1.1, size: 3 });
+    this.particles.ring(evac.x, evac.y, PALETTE.gold, 320, 0.9, 6);
+    this.camera.shake(0.4);
+    this.audio.play('levelup');
   }
 
   /** 再生苔：每隔固定时间回一次血并飘字 */
@@ -759,7 +835,8 @@ export class World {
   /** 玩家受伤的统一入口（接触/子弹/爆炸），无敌帧内返回 false */
   hurtPlayer(amount: number): boolean {
     const { player } = this;
-    if (!player.takeDamage(amount)) return false;
+    // 撤离成功后的演出期间玩家已登机，不再受伤
+    if (this.evacuated || !player.takeDamage(amount)) return false;
     this.camera.shake(0.35);
     this.hitstop = Math.max(this.hitstop, 0.06);
     this.audio.play('hurt');
@@ -775,6 +852,7 @@ export class World {
    */
   burnPlayer(amount: number): void {
     const { player } = this;
+    if (this.evacuated) return;
     const dealt = player.takeTrueDamage(amount);
     if (dealt <= 0) return;
     this.camera.shake(0.12);

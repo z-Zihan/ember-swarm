@@ -6,6 +6,7 @@ import { TOKENS } from './render/color';
 import { Renderer } from './render/Renderer';
 import { SoundFx } from './systems/Audio';
 import { Input } from './systems/Input';
+import { rollContract, type ContractId } from './systems/Contracts';
 import { rollMutationOffer, type MutationId } from './systems/Mutations';
 import { rollUpgrades } from './systems/Upgrades';
 import { BaseScreen } from './ui/BaseScreen';
@@ -41,6 +42,8 @@ class Game {
   private world: World | null = null;
   /** 本局启用的异变：「再来一局」沿用，回标题后重新选择；只存在内存，不写存档 */
   private runMutations: readonly MutationId[] = [];
+  /** 本局合约：进异变屏时随机（异变屏同屏展示），「再来一局」重新随机；只存在内存，不写存档 */
+  private runContract: ContractId = rollContract();
   private records: Records = loadRecords();
   private menuCamX = 0;
   private menuCamY = 0;
@@ -148,13 +151,13 @@ class Game {
       case 'playing': {
         const world = this.world;
         if (!world) break;
-        if (input.pressedAny('Escape') && !world.player.dead) {
+        if (input.pressedAny('Escape') && !world.ended) {
           this.openPause();
           break;
         }
         this.simulate(world, dt);
         if (world.isOver) this.endRun(world);
-        else if (world.player.pendingLevelUps > 0 && !world.player.dead) this.openLevelUp(world);
+        else if (world.player.pendingLevelUps > 0 && !world.ended) this.openLevelUp(world);
         break;
       }
 
@@ -188,7 +191,11 @@ class Game {
 
       case 'gameover': {
         const action = this.gameOver.update(dt, input, w, h);
-        if (action === 'retry') this.startRun();
+        if (action === 'retry') {
+          // 再来一局：沿用异变，合约重新随机
+          this.runContract = rollContract();
+          this.startRun();
+        }
         else if (action === 'menu') this.toMenu();
         break;
       }
@@ -205,7 +212,7 @@ class Game {
     for (let i = 0; i < steps; i++) {
       world.update(sub, move);
       // 升级或死亡演出结束时立即停下，剩余子步不再推进
-      if (world.isOver || (world.player.pendingLevelUps > 0 && !world.player.dead)) break;
+      if (world.isOver || (world.player.pendingLevelUps > 0 && !world.ended)) break;
     }
   }
 
@@ -218,13 +225,14 @@ class Game {
   }
 
   private openMutation(): void {
-    this.mutation.open(rollMutationOffer());
+    this.runContract = rollContract();
+    this.mutation.open(rollMutationOffer(), this.runContract);
     this.audio.play('select');
     this.fsm.go('mutation');
   }
 
   private startRun(): void {
-    const world = new World(this.audio, this.runMutations, this.records.base);
+    const world = new World(this.audio, this.runMutations, this.records.base, this.runContract);
     world.camera.snap(world.player.x, world.player.y);
     world.viewW = this.renderer.width;
     world.viewH = this.renderer.height;
@@ -235,7 +243,7 @@ class Game {
   }
 
   private endRun(world: World): void {
-    const submit = submitRun(world.time, world.kills, world.weapons.map((wpn) => wpn.id), world.runCredits);
+    const submit = submitRun(world.time, world.kills, world.weapons.map((wpn) => wpn.id), world.runCredits, world.evacuated);
     this.records = submit.records;
     this.gameOver.open({
       time: world.time,
@@ -244,6 +252,9 @@ class Game {
       submit,
       mutations: world.mutations,
       creditMul: world.creditMul,
+      evacuated: world.evacuated,
+      evacMul: world.evacMul,
+      contract: { id: world.contract.id, done: world.contract.done, bonus: world.contract.bonus },
     });
     this.fsm.go('gameover');
   }

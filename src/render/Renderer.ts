@@ -6,6 +6,7 @@ import type { Player } from '../entities/Player';
 import type { Projectile } from '../entities/Projectile';
 import { TAU } from '../game/math';
 import type { PendingBlast, Puddle, World } from '../game/World';
+import { EVAC_COLOR, type EvacBeacon } from '../systems/Evac';
 import { BLOOD_MOON_COLOR, CRATE_RADIUS, type SupplyCrate } from '../systems/Events';
 import type { Storm } from '../systems/Storm';
 import { Background } from './Background';
@@ -33,6 +34,10 @@ const STORM_RING_COLOR = '#ff5a2a';
 const STORM_FOG_SPAN = 1.3;
 /** 玩家在圈外时屏幕边缘红闪的最大不透明度 */
 const STORM_EDGE_ALPHA = 0.5;
+/** 撤离信标光柱的高度（像素，向屏幕上方延伸） */
+const EVAC_BEAM_HEIGHT = 520;
+/** 撤离信标部署的展开时长（秒） */
+const EVAC_DEPLOY_TIME = 0.6;
 
 /**
  * 世界渲染器：负责画布尺寸/DPR、相机变换以及所有实体的程序化绘制。
@@ -116,6 +121,8 @@ export class Renderer {
     ctx.translate(Math.round(halfW - cam.x + cam.offsetX), Math.round(halfH - cam.y + cam.offsetY));
 
     for (const pd of world.puddles) if (this.visible(pd.x, pd.y, pd.radius)) this.drawPuddle(pd);
+    const evac = world.evac;
+    if (evac && this.visible(evac.x, evac.y, evac.radius)) this.drawEvacZone(evac);
     for (const g of world.gems) if (this.visible(g.x, g.y, 10)) this.drawGem(g);
     for (const c of world.chests) this.drawChest(c);
     const crate = world.events.crate;
@@ -129,6 +136,8 @@ export class Renderer {
       const reach = e.screamPhase === 'channel' && e.def.scream ? e.def.scream.ringRadius : e.radius * 2;
       if (this.visible(e.x, e.y, reach)) this.drawEnemy(e);
     }
+    // 撤离光柱叠在敌人之上，怪群再密也能一眼看到信标
+    if (evac && this.visible(evac.x, evac.y - EVAC_BEAM_HEIGHT / 2, EVAC_BEAM_HEIGHT / 2)) this.drawEvacBeam(evac);
     // 烬环盖在地面与敌人之上、玩家与预警之下：圈外的怪被暗红吞没，玩家始终清晰
     this.drawStorm(world.storm, cam.x, cam.y, halfW, halfH);
     // 遗爆预警画在敌人之上，保证不被怪群遮住
@@ -472,6 +481,68 @@ export class Renderer {
     ctx.strokeStyle = 'rgba(255,255,255,0.7)';
     ctx.lineWidth = 1;
     ctx.stroke();
+  }
+
+  /** 撤离信标地面圈：绿色柔光底 + 脉动描边 + 沿圈顺时针增长的坚守进度弧（玩家在圈内时更亮） */
+  private drawEvacZone(evac: EvacBeacon): void {
+    const ctx = this.ctx;
+    const k = Math.min(1, evac.age / EVAC_DEPLOY_TIME);
+    const r = evac.radius * (0.4 + 0.6 * k);
+    const hot = evac.inside ? 1 : 0.55;
+    const pulse = 0.75 + 0.25 * Math.sin(this.time * 4);
+    const grad = ctx.createRadialGradient(evac.x, evac.y, r * 0.15, evac.x, evac.y, r);
+    grad.addColorStop(0, rgba(EVAC_COLOR, 0.05 * hot));
+    grad.addColorStop(0.85, rgba(EVAC_COLOR, 0.16 * hot * pulse));
+    grad.addColorStop(1, rgba(EVAC_COLOR, 0));
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(evac.x, evac.y, r, 0, TAU);
+    ctx.fill();
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = rgba(EVAC_COLOR, 0.18 * pulse);
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.arc(evac.x, evac.y, r, 0, TAU);
+    ctx.stroke();
+    ctx.strokeStyle = rgba(EVAC_COLOR, 0.7 * hot * k);
+    ctx.lineWidth = 2;
+    ctx.setLineDash([14, 10]);
+    ctx.lineDashOffset = -this.time * 24;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // 进度弧：从正上方顺时针
+    if (evac.progress > 0) {
+      ctx.strokeStyle = rgba('#e9ffe9', 0.85);
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(evac.x, evac.y, r + 7, -Math.PI / 2, -Math.PI / 2 + TAU * evac.ratio);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** 撤离光柱：自信标中心向上的竖直渐变光束 + 底部辉光，随时间呼吸 */
+  private drawEvacBeam(evac: EvacBeacon): void {
+    const ctx = this.ctx;
+    const k = Math.min(1, evac.age / EVAC_DEPLOY_TIME);
+    const breathe = 0.8 + 0.2 * Math.sin(this.time * 2.6);
+    const top = evac.y - EVAC_BEAM_HEIGHT * k;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const [half, alpha] of [
+      [26, 0.16],
+      [9, 0.4],
+    ] as const) {
+      const grad = ctx.createLinearGradient(0, evac.y, 0, top);
+      grad.addColorStop(0, rgba(EVAC_COLOR, alpha * breathe));
+      grad.addColorStop(1, rgba(EVAC_COLOR, 0));
+      ctx.fillStyle = grad;
+      ctx.fillRect(evac.x - half, top, half * 2, evac.y - top);
+    }
+    drawGlow(ctx, EVAC_COLOR, evac.x, evac.y, 60, 0.5 * breathe * k);
+    ctx.restore();
   }
 
   /** 冰蛞蝓水洼：冷蓝晕染 + 冰晶描边 + 缓转的霜纹；末段 0.6s 渐隐 */

@@ -148,11 +148,13 @@ export class Spawner {
     }
 
     const p = waveParams(wave);
-    const raw = Math.min(1, effectiveRate(p, world.events.spawnRateMul) / MAX_SPAWN_RATE);
+    // 撤离阶段（最后的尸潮）：零散刷怪速率与成群冲锋频率同乘，等价于有效刷怪速率整体 ×evacMul
+    const evacMul = world.evacSpawnMul;
+    const raw = Math.min(1, (effectiveRate(p, world.events.spawnRateMul) * evacMul) / MAX_SPAWN_RATE);
     this.intensity = damp(this.intensity, raw, INTENSITY_DAMP, dt);
 
     // 血月潮等事件只放大零散刷怪速率，总量仍受 maxEnemies 硬顶
-    this.trickle += p.rate * world.events.spawnRateMul * dt;
+    this.trickle += p.rate * world.events.spawnRateMul * evacMul * dt;
     while (this.trickle >= 1) {
       this.trickle -= 1;
       const kind =
@@ -176,7 +178,7 @@ export class Spawner {
 
     this.groupTimer -= dt;
     if (this.groupTimer <= 0) {
-      this.groupTimer = p.groupInterval;
+      this.groupTimer = p.groupInterval / evacMul;
       // 成群冲锋：同一方向一大团小怪
       const angle = this.groupAngle;
       this.groupAngle = randRange(0, TAU);

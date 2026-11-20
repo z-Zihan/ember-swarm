@@ -2,6 +2,7 @@ import { CONFIG } from '../game/config';
 import { clamp, formatTime } from '../game/math';
 import type { Banner, World } from '../game/World';
 import { PALETTE, rgba, TOKENS } from '../render/color';
+import { EVAC_COLOR, type EvacBeacon } from '../systems/Evac';
 import { BLOOD_MOON_COLOR, type ArmoryChallenge, type EventBanner } from '../systems/Events';
 import { MUTATION_DEFS } from '../systems/Mutations';
 import { PASSIVE_DEFS, PASSIVE_IDS, PASSIVE_MAX_LEVEL } from '../systems/Passives';
@@ -48,6 +49,12 @@ const STORM_SOON = 10;
 /** 圈外警示文案 */
 const STORM_WARN_TEXT = '烬环收缩中 · 立即撤入安全区';
 const STORM_BURN_PCT = Math.round(CONFIG.storm.outsideDpsRatio * 100);
+/** 合约小字：位于烬环倒计时右侧（相对屏幕中线的偏移） */
+const CONTRACT_X = 118;
+/** 撤离进度条：宽度上限、高度与所在高度（屏幕高度比例） */
+const EVAC_BAR_W = 360;
+const EVAC_BAR_H = 8;
+const EVAC_BAR_Y = 0.38;
 
 /** 字距标签（参考 .h-k）：小号、拉开字距、骨白 72% */
 const LABEL: TextStyle = { size: 11, weight: 600, spacing: 0.26, align: 'left', color: rgba(TOKENS.bone, 0.72), shadow: true };
@@ -76,12 +83,17 @@ export class HUD {
     this.drawPassives(ctx, world);
     this.drawTimer(ctx, world, w);
     this.drawStormCountdown(ctx, world, w);
+    this.drawContract(ctx, world, w);
     this.drawChapter(ctx, world, w);
     this.drawIntensityMeter(ctx, world, w, dt);
     this.drawEventStatus(ctx, world, w);
     this.drawKills(ctx, world, w);
     this.drawMutations(ctx, world, w);
     this.drawChestPointers(ctx, world, w, h);
+    if (world.evac) {
+      this.drawEvacPointer(ctx, world, world.evac, w, h);
+      this.drawEvacProgress(ctx, world, world.evac, w, h);
+    }
     if (world.boss && !world.boss.dead) this.drawBossBar(ctx, world, w, h);
     if (world.banner && !overlay) this.drawRadio(ctx, world.banner, w, h);
     if (!overlay) this.drawStormWarning(ctx, world, w, h);
@@ -106,6 +118,98 @@ export class HUD {
       shadow: true,
       alpha: storm.shrinking ? 0.65 + 0.35 * Math.abs(Math.sin(world.time * 6)) : 1,
     });
+  }
+
+  /** 烬环倒计时右侧：本局合约（小标签 + 名称与进度；达成转金色、失败转灰） */
+  private drawContract(ctx: CanvasRenderingContext2D, world: World, w: number): void {
+    const c = world.contract;
+    const def = c.def;
+    const x = w / 2 + CONTRACT_X;
+    drawText(ctx, '合约', x, 45, { ...LABEL, size: 10, spacing: 0.3, color: c.done ? PALETTE.gold : TOKENS.steel });
+    const progress = def.progress(world);
+    const value = c.done ? `${def.name} · 达成` : c.failed ? `${def.name} · 失败` : progress ? `${def.name} ${progress}` : def.name;
+    drawText(ctx, value, x, 60, {
+      size: 12,
+      weight: 600,
+      align: 'left',
+      color: c.done ? PALETTE.gold : c.failed ? TOKENS.steel : TOKENS.bone,
+      alpha: c.failed ? 0.6 : 1,
+      shadow: true,
+    });
+  }
+
+  /**
+   * 撤离进度条（屏幕中上方）：标签 + 状态（坚守中 / 离开信标·进度暂停）+ 绿色进度条 + 已坚守秒数。
+   * 撤离成功后满条停留到结算。
+   */
+  private drawEvacProgress(ctx: CanvasRenderingContext2D, world: World, evac: EvacBeacon, w: number, h: number): void {
+    const bw = Math.min(EVAC_BAR_W, w - 80);
+    const x = Math.round(w / 2 - bw / 2);
+    const y = Math.round(h * EVAC_BAR_Y);
+    const done = world.evacuated;
+    const inside = evac.inside || done;
+    drawText(ctx, '撤离进度', x, y - 12, { ...LABEL, size: 11, color: EVAC_COLOR });
+    const status = done ? '撤离成功' : inside ? '坚守信标中' : '离开信标 · 进度暂停';
+    drawText(ctx, status, x + 70, y - 12, {
+      size: 11,
+      weight: 600,
+      spacing: 0.1,
+      align: 'left',
+      color: inside ? TOKENS.bone : PALETTE.hp,
+      alpha: inside ? 1 : 0.6 + 0.4 * Math.abs(Math.sin(world.time * 5)),
+      shadow: true,
+    });
+    const hold = CONFIG.evac.holdTime;
+    drawText(ctx, `${Math.floor(evac.progress)} / ${hold}s`, x + bw, y - 12, {
+      size: 11,
+      mono: true,
+      align: 'right',
+      color: TOKENS.bone,
+      shadow: true,
+    });
+    ctx.fillStyle = rgba(TOKENS.ink, 0.7);
+    ctx.fillRect(x, y, bw, EVAC_BAR_H);
+    ctx.fillStyle = inside ? EVAC_COLOR : rgba(EVAC_COLOR, 0.45);
+    ctx.fillRect(x, y, Math.round(bw * evac.ratio), EVAC_BAR_H);
+    ctx.strokeStyle = rgba(TOKENS.bone, 0.24);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, bw - 1, EVAC_BAR_H - 1);
+    // 每 10 秒一道刻度
+    ctx.fillStyle = rgba(TOKENS.ink, 0.9);
+    for (let i = 1; i < hold / 10; i++) ctx.fillRect(x + Math.round((bw * i * 10) / hold), y, 1, EVAC_BAR_H);
+  }
+
+  /** 信标在屏幕外时：屏幕边缘的绿色方位标记 + 距离（样式同宝箱指示） */
+  private drawEvacPointer(ctx: CanvasRenderingContext2D, world: World, evac: EvacBeacon, w: number, h: number): void {
+    const cam = world.camera;
+    const sx = evac.x - cam.x + w / 2;
+    const sy = evac.y - cam.y + h / 2;
+    if (sx > 0 && sx < w && sy > 0 && sy < h) return;
+    const a = Math.atan2(sy - h / 2, sx - w / 2);
+    const margin = 40;
+    const px = clamp(sx, margin, w - margin);
+    const py = clamp(sy, margin + 100, h - margin);
+    const dist = Math.round(Math.hypot(evac.x - world.player.x, evac.y - world.player.y) / 10);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.save();
+    ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = rgba(TOKENS.ink, 0.5);
+    ctx.fillRect(-6, -6, 12, 12);
+    ctx.strokeStyle = EVAC_COLOR;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-6, -6, 12, 12);
+    ctx.restore();
+    ctx.rotate(a);
+    ctx.fillStyle = EVAC_COLOR;
+    ctx.beginPath();
+    ctx.moveTo(20, 0);
+    ctx.lineTo(13, -5);
+    ctx.lineTo(13, 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    drawText(ctx, `信标 ${dist}m`, px, py + 18, { size: 10, mono: true, color: EVAC_COLOR, shadow: true });
   }
 
   /** 计时器左侧：当前章节（「第 N 章」小标签 + 章节短字，章节色），与右侧烬环倒计时对称 */

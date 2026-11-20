@@ -1,9 +1,11 @@
 import { clamp, easeOutCubic } from '../game/math';
-import { rgba, TOKENS } from '../render/color';
+import { CONFIG } from '../game/config';
+import { PALETTE, rgba, TOKENS } from '../render/color';
+import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
 import type { Input } from '../systems/Input';
 import { CREDIT_BONUS_PER_MUTATION, creditMultiplier, MUTATION_DEFS, type MutationId } from '../systems/Mutations';
 import { drawMutationIcon } from './icons';
-import { contains, dimScreen, drawKey, drawKeyRow, drawRule, drawTag, drawText, wrapText, type Rect } from './widgets';
+import { contains, dimScreen, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, wrapText, type Rect } from './widgets';
 
 export type MutationAction = 'start' | 'back';
 
@@ -48,9 +50,12 @@ export class MutationScreen {
   /** 从出发按钮按 ↑ 时回到的卡片 */
   private lastCard = 0;
   private time = 0;
+  /** 本局合约（进异变屏时已随机，同屏展示） */
+  private contract: ContractId | null = null;
 
-  open(offer: MutationId[]): void {
+  open(offer: MutationId[], contract: ContractId | null = null): void {
     this.offer = offer;
+    this.contract = contract;
     this.chosen.clear();
     this.focus = offer.length;
     this.lastCard = 0;
@@ -162,6 +167,21 @@ export class MutationScreen {
       if (r) this.drawCard(ctx, id, r, i);
     });
     this.drawButton(ctx, fade);
+    this.drawContract(ctx, w, fade);
+  }
+
+  /** 出发按钮下方一行：本局合约（金色角标 + 名称 · 目标 · 奖励） */
+  private drawContract(ctx: CanvasRenderingContext2D, w: number, alpha: number): void {
+    if (!this.contract) return;
+    const def = CONTRACT_DEFS[this.contract];
+    const y = this.button.y + this.button.h + 24;
+    const text = `${def.name} · ${def.description} · 达成信用点 +${CONFIG.contract.bonus}`;
+    const style = { size: 12, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha } as const;
+    const tagW = measureText(ctx, '本局合约', { size: 11, weight: 800, spacing: 0.06 }) + 11;
+    const total = tagW + 10 + measureText(ctx, text, style);
+    const x0 = w / 2 - total / 2;
+    drawTag(ctx, '本局合约', x0, y, { size: 11, bg: PALETTE.gold, color: TOKENS.ink, alpha });
+    drawText(ctx, text, x0 + tagW + 10, y, style);
   }
 
   private setFocus(i: number): void {

@@ -143,6 +143,8 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
     return;
   }
   world.kills++;
+  // 合约「精英猎手」：普通精英与任意词缀精英都计入
+  if (enemy.def.kind === 'elite' || enemy.affix) world.eliteKills++;
 
   const { x, y, radius } = enemy;
   const def = enemy.def;
@@ -192,7 +194,8 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
       world.particles.burst(x, y, PALETTE.gold, 70, 650, { life: 1.3, size: 3 });
       world.particles.burst(x, y, def.color, 40, 420, { kind: 'shard', life: 1, size: 4, drag: 2.5 });
       world.particles.ring(x, y, PALETTE.gold, 480, 1, 8);
-      world.announce('幸存者回报', '烬之母倒下了，巢穴的心跳……停了。', PALETTE.gold, 4.5);
+      // 撤离信标部署成功时由 deployEvac 播报撤离横幅，否则（玩家已阵亡等）沿用原播报
+      if (!world.deployEvac(x, y)) world.announce('幸存者回报', '烬之母倒下了，巢穴的心跳……停了。', PALETTE.gold, 4.5);
       if (world.boss === enemy) world.boss = null;
       break;
     default:

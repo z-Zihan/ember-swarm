@@ -2,6 +2,7 @@ import { clamp, formatTime } from '../game/math';
 import type { RunSubmitResult } from '../game/save';
 import { PALETTE, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
+import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
 import { MUTATION_DEFS, type MutationId } from '../systems/Mutations';
 import { drawCreditIcon } from './icons';
 import { dimScreen, drawPanel, drawRule, drawTag, drawText, MenuList } from './widgets';
@@ -18,6 +19,12 @@ export interface RunSummary {
   mutations: readonly MutationId[];
   /** 本局结算信用点倍率（Phase G 信用点系统读取） */
   creditMul: number;
+  /** 本局是否撤离成功（胜利结算）；缺省视为死亡结算 */
+  evacuated?: boolean;
+  /** 撤离信用点倍率（撤离成功为 2，否则 1） */
+  evacMul?: number;
+  /** 本局合约与达成状态（bonus 为已计入信用点的奖励） */
+  contract?: { id: ContractId; done: boolean; bonus: number };
 }
 
 const CARD_W = 430;
@@ -27,7 +34,10 @@ const MENU_H = 46;
 const MENU_GAP = 10;
 /** 底部注脚行高（历史最佳 / 本局异变） */
 const NOTE_H = 20;
-const CARD_H = PAD + 112 + 50 + ROW_H * 4 + 40 + NOTE_H + MENU_H * 2 + MENU_GAP + PAD;
+/** 数据表行数：存活时间 / 击杀数 / 等级 / 信用点 / 本局合约 */
+const CARD_H = PAD + 112 + 50 + ROW_H * 5 + 40 + NOTE_H + MENU_H * 2 + MENU_GAP + PAD;
+/** 撤离成功的标题色（金） */
+const VICTORY_COLOR = PALETTE.gold;
 
 /** 按存活时间给出的评级（纯展示） */
 function ratingOf(time: number): string {
@@ -71,10 +81,12 @@ export class GameOverScreen {
     dimScreen(ctx, w, h, 0.66 * fade);
 
     const { cx, cy, cw, ix, iw, menuY } = this.layout(w, h);
-    drawPanel(ctx, { x: cx, y: cy, w: cw, h: CARD_H }, PALETTE.boss, fade);
+    // 撤离成功：金色卡片 + 「撤离成功」标题；死亡结算保持原样
+    const won = s.evacuated === true;
+    drawPanel(ctx, { x: cx, y: cy, w: cw, h: CARD_H }, won ? VICTORY_COLOR : PALETTE.boss, fade);
 
     let y = cy + PAD + 8;
-    drawText(ctx, '避难所简报 · 幸存者信号丢失', ix, y, {
+    drawText(ctx, won ? '避难所简报 · 幸存者已撤离' : '避难所简报 · 幸存者信号丢失', ix, y, {
       size: 12,
       weight: 600,
       spacing: 0.28,
@@ -83,7 +95,14 @@ export class GameOverScreen {
       alpha: fade,
     });
     y += 46;
-    drawText(ctx, '余烬熄灭', ix - 2, y, { size: 50, weight: 900, spacing: 0.08, align: 'left', color: PALETTE.boss, alpha: fade });
+    drawText(ctx, won ? '撤离成功' : '余烬熄灭', ix - 2, y, {
+      size: 50,
+      weight: 900,
+      spacing: 0.08,
+      align: 'left',
+      color: won ? VICTORY_COLOR : PALETTE.boss,
+      alpha: fade,
+    });
     y += 58;
 
     // 评级（参考 .m-rating）
@@ -134,6 +153,30 @@ export class GameOverScreen {
         mono: true,
         align: 'right',
         color: TOKENS.steel,
+        alpha: a,
+      });
+      // 撤离奖励角标：倍率乘在含合约奖励的总和上
+      const evacMul = s.evacMul ?? 1;
+      if (won && evacMul > 1) drawTag(ctx, `撤离奖励 ×${evacMul}`, ix + iw - 110, ry, { size: 11, align: 'right', alpha: a });
+      drawRule(ctx, ix, y + ROW_H, iw, undefined, fade);
+    }
+    y += ROW_H;
+
+    // 本局合约：名称（左）+ 达成状态（右）
+    {
+      const a = fade * clamp((this.time - 0.95) / 0.3, 0, 1);
+      const ry = y + ROW_H / 2;
+      const c = s.contract;
+      const name = c ? CONTRACT_DEFS[c.id].name : '无';
+      drawText(ctx, '本局合约', ix, ry, { size: 13, weight: 500, spacing: 0.18, align: 'left', color: TOKENS.steel, alpha: a });
+      drawText(ctx, name, ix + 86, ry, { size: 14, weight: 600, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: a });
+      const status = c?.done ? `达成 · 信用点 +${c.bonus}` : '未达成';
+      drawText(ctx, status, ix + iw, ry, {
+        size: 13,
+        weight: 600,
+        mono: true,
+        align: 'right',
+        color: c?.done ? PALETTE.gold : TOKENS.steel,
         alpha: a,
       });
       drawRule(ctx, ix, y + ROW_H, iw, undefined, fade);

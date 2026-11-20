@@ -1,6 +1,6 @@
 import type { World } from '../game/World';
 import { formatTime } from '../game/math';
-import { rgba, TOKENS } from '../render/color';
+import { PALETTE, rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
 import { MUTATION_DEFS } from '../systems/Mutations';
 import { PASSIVE_DEFS, PASSIVE_IDS } from '../systems/Passives';
@@ -44,9 +44,9 @@ export class PauseMenu {
     const stats = PASSIVE_IDS.filter((id) => world.player.passiveLevels[id] > 0);
     const statRows = Math.max(1, Math.ceil(stats.length / 2));
     const cw = Math.min(CARD_W, w - 32);
-    // 武器 / 被动 / 本局异变三节 + 菜单
+    // 武器 / 被动 / 本局异变 / 本局合约四节 + 菜单
     const ch =
-      PAD + 120 + 34 + world.weapons.length * ROW_H + 24 + statRows * ROW_H + 10 + 24 + ROW_H + 24 + MENU_H * 2 + MENU_GAP + PAD;
+      PAD + 120 + 34 + world.weapons.length * ROW_H + 24 + statRows * ROW_H + 10 + 24 + ROW_H + 10 + 24 + ROW_H + 24 + MENU_H * 2 + MENU_GAP + PAD;
     const cx = Math.round((w - cw) / 2);
     const cy = Math.round(Math.max(16, (h - ch) / 2));
     drawPanel(ctx, { x: cx, y: cy, w: cw, h: ch });
@@ -115,6 +115,30 @@ export class PauseMenu {
       drawText(ctx, def.name, mx + 14, y + ROW_H / 2, style);
       mx += 14 + measureText(ctx, def.name, style) + 18;
     }
+    y += ROW_H;
+    drawRule(ctx, ix, y, iw);
+    y += 10;
+
+    // 本局合约：名称 + 目标（左），进度 / 达成状态（右）
+    y = this.section(ctx, '本局合约', ix, y, iw);
+    const contract = world.contract;
+    const cdef = contract.def;
+    ctx.fillStyle = PALETTE.gold;
+    ctx.fillRect(ix, y + ROW_H / 2 - 3, 6, 6);
+    const nameStyle: TextStyle = { size: 14, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone };
+    drawText(ctx, cdef.name, ix + 16, y + ROW_H / 2, nameStyle);
+    drawText(ctx, cdef.description, ix + 16 + measureText(ctx, cdef.name, nameStyle) + 12, y + ROW_H / 2, {
+      size: 11,
+      align: 'left',
+      color: TOKENS.boneDim,
+    });
+    const status = contract.done ? '已达成' : contract.failed ? '已失败' : cdef.progress(world) || '进行中';
+    drawText(ctx, status, ix + iw, y + ROW_H / 2, {
+      size: 13,
+      mono: true,
+      align: 'right',
+      color: contract.done ? PALETTE.gold : contract.failed ? TOKENS.steel : TOKENS.bone,
+    });
     y += ROW_H;
     drawRule(ctx, ix, y, iw);
     y += 24;

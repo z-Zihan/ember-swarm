@@ -6,6 +6,7 @@
  * - v1：bestTime / bestKills / runs（无 version 字段）
  * - v2：新增 version 与 evolutions（历史上解锁过的进化武器 id）
  * - v3：新增 credits（跨局信用点）与 base（基地改装树各节点等级）；v2 档缺失时默认 0
+ * - v3（v0.6 追加，版本号不变）：新增 evacs（撤离成功次数）；旧档缺失 / 非法时回落 0
  * 读档时对每个字段做容错，未知/非法的武器 id 会被映射或丢弃，绝不抛错。
  */
 import { BASE_NODE_IDS, baseNodeMaxLevel, baseNodePrice, emptyBaseLevels, type BaseLevels, type BaseNodeId } from '../systems/BaseTree';
@@ -32,10 +33,12 @@ export interface Records {
   credits: number;
   /** 基地改装树各节点等级 */
   base: BaseLevels;
+  /** 撤离成功（通关）次数 */
+  evacs: number;
 }
 
 function empty(): Records {
-  return { version: SAVE_VERSION, bestTime: 0, bestKills: 0, runs: 0, evolutions: [], credits: 0, base: emptyBaseLevels() };
+  return { version: SAVE_VERSION, bestTime: 0, bestKills: 0, runs: 0, evolutions: [], credits: 0, base: emptyBaseLevels(), evacs: 0 };
 }
 
 /** 非负有限数；非法值回落 0 */
@@ -98,6 +101,8 @@ export function loadRecords(): Records {
       // v1 / v2 存档没有以下字段，回落 0
       credits: Math.floor(readCount(data.credits)),
       base: readBase(data.base),
+      // v0.6 之前的存档没有该字段，回落 0
+      evacs: Math.floor(readCount(data.evacs)),
     };
   } catch {
     return empty();
@@ -113,10 +118,16 @@ export interface RunSubmitResult {
 }
 
 /**
- * 提交一局结果（含本局持有的武器 id，用于记录解锁过的进化；credits 为本局结算的信用点），
- * 返回更新后的记录以及是否破纪录
+ * 提交一局结果（含本局持有的武器 id，用于记录解锁过的进化；credits 为本局结算的信用点；
+ * evacuated 为本局是否撤离成功），返回更新后的记录以及是否破纪录
  */
-export function submitRun(time: number, kills: number, weaponIds: readonly WeaponId[] = [], credits = 0): RunSubmitResult {
+export function submitRun(
+  time: number,
+  kills: number,
+  weaponIds: readonly WeaponId[] = [],
+  credits = 0,
+  evacuated = false,
+): RunSubmitResult {
   const prev = loadRecords();
   const gained = Math.floor(readCount(credits));
   const records: Records = {
@@ -127,6 +138,7 @@ export function submitRun(time: number, kills: number, weaponIds: readonly Weapo
     evolutions: readEvolutions([...prev.evolutions, ...weaponIds]),
     credits: prev.credits + gained,
     base: prev.base,
+    evacs: prev.evacs + (evacuated ? 1 : 0),
   };
   persist(records);
   return {
