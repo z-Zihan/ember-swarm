@@ -15,6 +15,8 @@ export interface WaveParams {
   mantisWeight: number;
   spitterWeight: number;
   bomberWeight: number;
+  /** v0.6 尖叫者：SCREAMER_WAVE（第 4 分钟）起进入原权重表，与荆棘炮同档 */
+  screamerWeight: number;
   /**
    * v0.4 新敌种（分裂者 / 冰蛞蝓 / 护盾兵 / 妨愈虫 / 幻影）在零散刷怪中的总占比：
    * 先按此概率决定是否出新敌种，再在已解锁的新敌种里按 NEW_KIND_TABLE 权重抽取，
@@ -38,6 +40,8 @@ function effectiveRate(p: WaveParams, trickleMul: number): number {
 
 /** 新型敌人开始出现的波次（0 起算）。需在 MAX_SPAWN_RATE 之前声明：后者在模块加载时即调用 waveParams */
 const NEW_KINDS_WAVE = 2;
+/** 尖叫者解锁波次（0 起算）：由 ENEMY_DEFS.screamer.unlockTime 换算，240s → 第 4 波（4:00 起）。同样需先于 MAX_SPAWN_RATE 声明 */
+const SCREAMER_WAVE = Math.floor((ENEMY_DEFS.screamer.unlockTime ?? 240) / CONFIG.waves.duration);
 
 /**
  * 尸潮强度的归一化分母「本局最大刷怪速率」：取最后一个 Boss 所在波次（600s → 第 11 波）叠加血月潮时的有效速率。
@@ -64,12 +68,15 @@ const NEW_KIND_TABLE: readonly { kind: EnemyKind; wave: number; weight: number }
 export function waveParams(wave: number): WaveParams {
   // 新型敌人从 NEW_KINDS_WAVE 起进池，此后逐波加权
   const n = wave - NEW_KINDS_WAVE;
+  const ns = wave - SCREAMER_WAVE;
   return {
     rate: 1.3 + wave * 0.95,
     bruteWeight: wave === 0 ? 0 : Math.min(0.4, 0.12 + wave * 0.07),
     mantisWeight: n < 0 ? 0 : Math.min(0.2, 0.08 + n * 0.03),
     spitterWeight: n < 0 ? 0 : Math.min(0.12, 0.05 + n * 0.02),
     bomberWeight: n < 0 ? 0 : Math.min(0.15, 0.06 + n * 0.025),
+    // 与荆棘炮同档（起步 0.05、逐波 +0.02），封顶 0.1 给零散余烬虫留至少 3% 权重
+    screamerWeight: ns < 0 ? 0 : Math.min(0.1, 0.05 + ns * 0.02),
     newKindShare: n < 0 ? 0 : Math.min(0.24, 0.08 + n * 0.03),
     groupInterval: Math.max(3.5, 9 - wave * 1.1),
     groupSize: 6 + wave * 4,
@@ -152,11 +159,15 @@ export class Spawner {
         Math.random() < p.newKindShare
           ? pickNewKind(wave)
           : weightedPick<EnemyKind>([
-              { value: 'swarmer', weight: 1 - p.bruteWeight - p.mantisWeight - p.spitterWeight - p.bomberWeight },
+              {
+                value: 'swarmer',
+                weight: 1 - p.bruteWeight - p.mantisWeight - p.spitterWeight - p.bomberWeight - p.screamerWeight,
+              },
               { value: 'brute', weight: p.bruteWeight },
               { value: 'mantis', weight: p.mantisWeight },
               { value: 'spitter', weight: p.spitterWeight },
               { value: 'bomber', weight: p.bomberWeight },
+              { value: 'screamer', weight: p.screamerWeight },
             ]);
       // 只有零散刷怪会升级为词缀精英（成群冲锋数量大，不参与）
       const affix = Math.random() < affixChance(world.time, world.difficulty.affixChance ?? DEFAULT_AFFIX_CHANCE) ? AFFIX_IDS[randInt(0, AFFIX_IDS.length - 1)] : undefined;
@@ -255,6 +266,7 @@ function unlockedKinds(wave: number): EnemyKind[] {
   if (p.bruteWeight > 0) kinds.push('brute');
   if (p.mantisWeight > 0) kinds.push('mantis');
   if (p.spitterWeight > 0) kinds.push('spitter');
+  if (p.screamerWeight > 0) kinds.push('screamer');
   for (const k of NEW_KIND_TABLE) if (wave >= k.wave) kinds.push(k.kind);
   return kinds;
 }

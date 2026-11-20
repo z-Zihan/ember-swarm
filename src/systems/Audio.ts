@@ -19,7 +19,8 @@ export type SoundName =
   | 'zap'
   | 'flame'
   | 'boom'
-  | 'spit';
+  | 'spit'
+  | 'scream';
 
 /** 每种音效的最小触发间隔（秒） */
 const THROTTLE: Readonly<Record<SoundName, number>> = {
@@ -38,6 +39,8 @@ const THROTTLE: Readonly<Record<SoundName, number>> = {
   flame: 0.09,
   boom: 0.08,
   spit: 0.12,
+  // 尖叫者成群出现时只保留一声，避免叠成噪音墙
+  scream: 0.5,
 };
 
 const MUTE_KEY = 'ember-swarm.muted';
@@ -177,6 +180,12 @@ export class SoundFx {
         break;
       case 'spit':
         this.tone({ freq: 420, freqEnd: 760, dur: 0.07, type: 'triangle', gain: 0.05 });
+        break;
+      case 'scream':
+        // 尖啸：贯穿整个 1.5s 蓄力的升调锯齿 + 高频带通嘶声，结尾越来越尖
+        this.tone({ freq: 320, freqEnd: 1500, dur: 1.5, type: 'sawtooth', gain: 0.05 });
+        this.tone({ freq: 480, freqEnd: 2100, dur: 1.5, type: 'square', gain: 0.02 });
+        this.noise({ dur: 1.5, gain: 0.05, filter: 'bandpass', freq: 1800, freqEnd: 5200 });
         break;
     }
   }

@@ -27,9 +27,11 @@ const BLOCK_SPARK = '#dfe9f2';
 /** 护盾兵背后受击的火花色 */
 const BACKSTAB_SPARK = '#ff8a4a';
 
-/** 坚甲词缀的受伤倍率（灼烧同样生效） */
+/** 受伤倍率：坚甲词缀减伤 × 尖叫者硬直易伤（灼烧同样生效） */
 function armorMul(enemy: Enemy): number {
-  return enemy.affix?.id === 'armored' ? ARMORED_DAMAGE_MUL : 1;
+  const armor = enemy.affix?.id === 'armored' ? ARMORED_DAMAGE_MUL : 1;
+  const scream = enemy.def.scream;
+  return scream && enemy.staggered ? armor * scream.staggerDamageMul : armor;
 }
 
 /**
@@ -69,6 +71,12 @@ export function damageEnemy(
   const k = knockback * (1 - enemy.def.knockbackResist);
   enemy.vx += dirX * k;
   enemy.vy += dirY * k;
+
+  // 尖叫者蓄力中：单次重伤或被击退即打断（霜牙减速的打断在 World.updateScreamer 中判定）
+  const scream = enemy.def.scream;
+  if (scream && enemy.screamPhase === 'channel' && enemy.hp > 0 && (dmg >= scream.interruptDamage || k >= scream.interruptKnockback)) {
+    world.interruptScream(enemy);
+  }
 
   if (blocked) {
     // 格挡：盾面迸出冷白火花，飘字缩小发灰

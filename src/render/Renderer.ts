@@ -1,5 +1,5 @@
 import type { Chest } from '../entities/Chest';
-import type { Enemy } from '../entities/Enemy';
+import { SCREAM_COLOR, type Enemy } from '../entities/Enemy';
 import type { EnemyBullet } from '../entities/EnemyBullet';
 import type { Gem } from '../entities/Gem';
 import type { Player } from '../entities/Player';
@@ -124,7 +124,11 @@ export class Renderer {
     for (const egg of world.eggs) {
       if (this.visible(egg.x, egg.y, 20)) drawEgg(ctx, egg.x, egg.y, 1 - egg.time / egg.maxTime);
     }
-    for (const e of world.enemies) if (this.visible(e.x, e.y, e.radius * 2)) this.drawEnemy(e);
+    // 尖叫蓄力的预警波纹远大于本体，剔除半径按波纹最大半径放宽
+    for (const e of world.enemies) {
+      const reach = e.screamPhase === 'channel' && e.def.scream ? e.def.scream.ringRadius : e.radius * 2;
+      if (this.visible(e.x, e.y, reach)) this.drawEnemy(e);
+    }
     // 烬环盖在地面与敌人之上、玩家与预警之下：圈外的怪被暗红吞没，玩家始终清晰
     this.drawStorm(world.storm, cam.x, cam.y, halfW, halfH);
     // 遗爆预警画在敌人之上，保证不被怪群遮住
@@ -296,7 +300,11 @@ export class Renderer {
 
     ctx.globalCompositeOperation = 'lighter';
     const glowBoost =
-      e.dashPhase === 'windup' || e.fusing ? 1 + Math.sin(e.age * 40) * 0.5 : e.burning ? 0.6 : 0.35;
+      e.dashPhase === 'windup' || e.fusing || e.screamPhase === 'channel'
+        ? 1 + Math.sin(e.age * 40) * 0.5
+        : e.burning
+          ? 0.6
+          : 0.35;
     drawGlow(ctx, color, e.x, e.y, r * (e.isBoss ? 3 : 2.4), glowBoost * alpha);
     // 灼烧：额外一层闪动的火光
     if (e.burning) drawGlow(ctx, PALETTE.burn, e.x, e.y - r * 0.3, r * 1.8, (0.45 + Math.sin(e.age * 25) * 0.15) * alpha);
@@ -315,6 +323,8 @@ export class Renderer {
       ctx.lineTo(e.x + e.dashDirX * len, e.y + e.dashDirY * len);
       ctx.stroke();
     }
+
+    if (e.screamPhase === 'channel') this.drawScreamTell(e, alpha);
 
     drawCreature(ctx, e);
 
@@ -357,6 +367,60 @@ export class Renderer {
     }
 
     ctx.globalAlpha = 1;
+  }
+
+  /**
+   * 尖叫蓄力预警（世界坐标，不随变体缩放）：
+   * 主波纹随蓄力进度从 0 扩到最终半径 + 圈内淡红填充，内侧持续涌出两道细波纹，
+   * 最终半径处一圈虚线标出召唤范围；临近完成时整体加速闪烁。
+   */
+  private drawScreamTell(e: Enemy, alpha: number): void {
+    const scream = e.def.scream;
+    if (!scream) return;
+    const ctx = this.ctx;
+    const charge = e.screamCharge;
+    const R = scream.ringRadius * charge;
+    const blink = 0.75 + 0.25 * Math.sin(e.age * (14 + charge * 26));
+    ctx.globalCompositeOperation = 'lighter';
+    drawGlow(ctx, SCREAM_COLOR, e.x, e.y, Math.max(e.radius * 3, R * 0.9), 0.35 * charge * alpha);
+    ctx.globalCompositeOperation = 'source-over';
+
+    ctx.fillStyle = rgba(SCREAM_COLOR, 0.1 * blink);
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, R, 0, TAU);
+    ctx.fill();
+
+    // 内侧涌出的细波纹：周期 0.5s，从中心扩到当前主波纹
+    ctx.strokeStyle = rgba(SCREAM_COLOR, 0.5);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let i = 0; i < 2; i++) {
+      const q = (e.age * 2 + i * 0.5) % 1;
+      ctx.moveTo(e.x + R * q, e.y);
+      ctx.arc(e.x, e.y, R * q, 0, TAU);
+    }
+    ctx.stroke();
+
+    // 主波纹
+    ctx.strokeStyle = rgba('#ffd0c8', 0.9 * blink);
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, R, 0, TAU);
+    ctx.stroke();
+    ctx.strokeStyle = rgba(SCREAM_COLOR, 0.85 * blink);
+    ctx.lineWidth = 6;
+    ctx.globalAlpha = alpha * 0.5;
+    ctx.stroke();
+    ctx.globalAlpha = alpha;
+
+    // 最终半径虚线
+    ctx.setLineDash([10, 8]);
+    ctx.strokeStyle = rgba(SCREAM_COLOR, 0.45);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, scream.ringRadius, e.age * 0.8, e.age * 0.8 + TAU);
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
 
   private drawProjectile(p: Projectile): void {

@@ -76,6 +76,7 @@ export class HUD {
     this.drawPassives(ctx, world);
     this.drawTimer(ctx, world, w);
     this.drawStormCountdown(ctx, world, w);
+    this.drawChapter(ctx, world, w);
     this.drawIntensityMeter(ctx, world, w, dt);
     this.drawEventStatus(ctx, world, w);
     this.drawKills(ctx, world, w);
@@ -105,6 +106,14 @@ export class HUD {
       shadow: true,
       alpha: storm.shrinking ? 0.65 + 0.35 * Math.abs(Math.sin(world.time * 6)) : 1,
     });
+  }
+
+  /** 计时器左侧：当前章节（「第 N 章」小标签 + 章节短字，章节色），与右侧烬环倒计时对称 */
+  private drawChapter(ctx: CanvasRenderingContext2D, world: World, w: number): void {
+    const ch = world.chapters;
+    const x = w / 2 - 62;
+    drawText(ctx, `第 ${Math.max(0, ch.index) + 1} 章`, x, 45, { ...LABEL, size: 10, spacing: 0.3, align: 'right', color: TOKENS.steel });
+    drawText(ctx, ch.current.short, x, 60, { size: 12, weight: 600, align: 'right', color: ch.current.color, shadow: true });
   }
 
   /**
@@ -361,8 +370,10 @@ export class HUD {
    */
   private drawEventStatus(ctx: CanvasRenderingContext2D, world: World, w: number): void {
     const ev = world.events;
-    if (ev.banner) {
-      this.drawEventBanner(ctx, ev.banner, w);
+    // 事件横幅优先；章节横幅复用同一样式，在没有事件横幅时显示
+    const banner = ev.banner ?? world.chapters.banner;
+    if (banner) {
+      this.drawEventBanner(ctx, banner, w);
       return;
     }
     let y = EVENT_BANNER_Y;

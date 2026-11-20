@@ -4,11 +4,13 @@ import {
   Enemy,
   ENEMY_DEFS,
   HEAL_BEAM_COLOR,
+  SCREAM_COLOR,
   VAMPIRIC_HEAL_RATIO,
   type BroodProfile,
   type EliteAffix,
   type EnemyDef,
   type PuddleProfile,
+  type ScreamProfile,
 } from '../entities/Enemy';
 import { EnemyBullet } from '../entities/EnemyBullet';
 import { Gem } from '../entities/Gem';
@@ -22,6 +24,7 @@ import { ParticleSystem } from '../render/Particles';
 import type { SoundFx } from '../systems/Audio';
 import { damageEnemy, emitShards, killEnemy, tickBurn } from '../systems/Combat';
 import { computeRunCredits, type BaseLevels } from '../systems/BaseTree';
+import { ChapterTracker } from '../systems/Chapters';
 import { EventDirector } from '../systems/Events';
 import { computeMutationModifiers, creditMultiplier, type MutationId, type MutationModifiers } from '../systems/Mutations';
 import { Spawner, waveParams } from '../systems/Spawner';
@@ -114,6 +117,8 @@ export class World {
   readonly spawner = new Spawner();
   /** 波次事件（血月潮 / 精英突袭 / 补给空投 / 军械挑战） */
   readonly events = new EventDirector();
+  /** 章节进度（每 5 分钟一章，升级池按章主推加权） */
+  readonly chapters = new ChapterTracker();
   /** 风暴收缩圈（烬环）：收缩节拍受异变影响，在构造函数中创建 */
   readonly storm: Storm;
   /** 本局启用的异变（只影响本局，不写存档） */
@@ -363,6 +368,7 @@ export class World {
     this.storm.update(dt, this);
     this.spawner.update(dt, this);
     this.events.update(dt, this);
+    this.chapters.update(dt, this);
     this.player.moveMul = this.puddleSlowAt(this.player.x, this.player.y);
     this.player.update(dt, move);
     this.updateRegen(dt);
@@ -455,6 +461,7 @@ export class World {
       if (e.def.bomb && e.fuse === 0) this.detonate(e);
       if (e.def.heal && !player.dead) this.updateHealer(e, dt);
       if (e.def.brood && !player.dead) this.updateBrood(e, e.def.brood, dt);
+      if (e.def.scream && !player.dead) this.updateScreamer(e, e.def.scream, dt);
 
       tickBurn(this, e, dt);
     }
@@ -524,6 +531,76 @@ export class World {
     if (e.nextHatch) this.layEggs(e, brood);
     else this.fireRing(e, brood);
     e.nextHatch = !e.nextHatch;
+  }
+
+  /**
+   * 尖叫者：冷却结束且进入射程后原地蓄力，蓄满召唤一圈余烬虫。
+   * 被霜牙冻住时喉咙发不出声：冷却好了也不开始蓄力；蓄力中被冻住则判定打断。
+   */
+  private updateScreamer(e: Enemy, scream: ScreamProfile, dt: number): void {
+    e.screamTimer -= dt;
+    switch (e.screamPhase) {
+      case 'idle': {
+        if (e.screamTimer > 0 || e.chilled) return;
+        const r = scream.triggerRange;
+        if (distSq(e.x, e.y, this.player.x, this.player.y) > r * r) return;
+        e.screamPhase = 'channel';
+        e.screamTimer = scream.channel;
+        this.audio.play('scream');
+        break;
+      }
+      case 'channel':
+        if (e.chilled) {
+          this.interruptScream(e);
+          return;
+        }
+        if (e.screamTimer <= 0) {
+          e.screamPhase = 'idle';
+          e.screamTimer = scream.cooldown;
+          this.screamSummon(e, scream);
+        }
+        break;
+      case 'stagger':
+        if (e.screamTimer <= 0) {
+          e.screamPhase = 'idle';
+          e.screamTimer = scream.cooldown;
+        }
+        break;
+    }
+  }
+
+  /** 打断尖叫：进入硬直（受伤加深），飘字「打断!」+ 白闪；只在蓄力中生效 */
+  interruptScream(e: Enemy): void {
+    const scream = e.def.scream;
+    if (!scream || e.screamPhase !== 'channel' || e.dead) return;
+    e.screamPhase = 'stagger';
+    e.screamTimer = scream.stagger;
+    e.flash = 0.22;
+    this.texts.add(e.x, e.y - e.radius - 14, '打断!', '#ffffff', 16);
+    this.particles.burst(e.x, e.y, '#ffffff', 10, 240, { life: 0.3, size: 1.8 });
+    this.particles.ring(e.x, e.y, SCREAM_COLOR, e.radius * 3, 0.3, 2.5);
+    this.audio.play('zap');
+  }
+
+  /** 尖叫完成：在自身周围一圈召唤普通余烬虫（计入敌人上限，不带分裂逻辑） */
+  private screamSummon(e: Enemy, scream: ScreamProfile): void {
+    const p = waveParams(Math.max(0, this.spawner.wave));
+    const count = randInt(scream.summonMin, scream.summonMax);
+    const r = e.radius + 26;
+    const offset = randRange(0, TAU);
+    for (let i = 0; i < count; i++) {
+      if (this.enemiesFull) break;
+      const a = offset + (i / count) * TAU;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const c = this.spawnEnemy(ENEMY_DEFS.swarmer, e.x + ca * r, e.y + sa * r, p.hpMul, p.speedMul);
+      c.vx = ca * 160;
+      c.vy = sa * 160;
+      c.age = 0.25;
+    }
+    this.particles.ring(e.x, e.y, SCREAM_COLOR, scream.ringRadius, 0.45, 4);
+    this.particles.burst(e.x, e.y, SCREAM_COLOR, 16, 320, { life: 0.45, size: 2 });
+    this.camera.shake(0.12);
   }
 
   /** 在自身周围的卵位产卵，卵计入敌人上限 */

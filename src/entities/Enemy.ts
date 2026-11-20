@@ -13,7 +13,8 @@ export type EnemyKind =
   | 'shieldbearer'
   | 'phantom'
   | 'slime'
-  | 'broodmother';
+  | 'broodmother'
+  | 'screamer';
 export type EnemyShape = 'triangle' | 'hexagon' | 'diamond' | 'star' | 'blade' | 'pod';
 
 /** 冲刺参数：不同敌人可以有不同的蓄力/冲刺节奏 */
@@ -91,6 +92,32 @@ export interface PuddleProfile {
   readonly slowMul: number;
 }
 
+/**
+ * 尖叫型：靠近到 triggerRange 内停下蓄力尖叫，蓄满后在身边召唤一圈余烬虫。
+ * 蓄力期间可被打断（单次重伤 / 击退 / 霜牙减速），打断后硬直易伤，再冷却后重试。
+ */
+export interface ScreamProfile {
+  /** 与玩家保持的距离区间 [近, 远]：远端即蓄力触发距离 */
+  readonly keepMin: number;
+  readonly triggerRange: number;
+  /** 蓄力通道时长（秒） */
+  readonly channel: number;
+  /** 蓄力预警波纹的最大半径 */
+  readonly ringRadius: number;
+  /** 尖叫完成时召唤的余烬虫数量区间（受 maxEnemies 约束） */
+  readonly summonMin: number;
+  readonly summonMax: number;
+  /** 打断阈值：单次伤害（结算后）≥ 该值 */
+  readonly interruptDamage: number;
+  /** 打断阈值：单次有效击退速度（已乘击退抗性）≥ 该值 */
+  readonly interruptKnockback: number;
+  /** 打断后的硬直时长与硬直期间的受伤倍率 */
+  readonly stagger: number;
+  readonly staggerDamageMul: number;
+  /** 尖叫完成 / 硬直结束后，到下次可蓄力的冷却（秒） */
+  readonly cooldown: number;
+}
+
 /** 母巢型 Boss：孵卵 / 弹幕环两个技能轮替 */
 export interface BroodProfile {
   /** 两次技能之间的间隔（秒） */
@@ -141,6 +168,9 @@ export interface EnemyDef {
   readonly phase?: PhaseProfile;
   readonly puddle?: PuddleProfile;
   readonly brood?: BroodProfile;
+  readonly scream?: ScreamProfile;
+  /** 零散刷怪的解锁时间（秒，v0.6 起新敌种在此登记；旧敌种仍走 Spawner 的波次公式） */
+  readonly unlockTime?: number;
   /** Boss 级：血条走 HUD、不参与精英词缀 */
   readonly isBoss?: boolean;
 }
@@ -414,6 +444,40 @@ export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
       ringLife: 4.5,
     },
   },
+  screamer: {
+    kind: 'screamer',
+    name: '尖叫者',
+    hp: 30,
+    speed: 95,
+    radius: 13,
+    damage: 6,
+    // 与其他敌种一致：生命/移速在生成时乘波次倍率，经验按原值掉落（再乘血月潮等事件倍率）
+    xp: 4,
+    color: '#e0566a',
+    shape: 'blade',
+    knockbackResist: 0.2,
+    dropsChest: false,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 0.07,
+    // 第 4 分钟起进入零散刷怪（权重见 Spawner.waveParams，与荆棘炮同档）
+    unlockTime: 240,
+    scream: {
+      // 260px 内停下蓄力；贴得太近（<180px）先后撤
+      keepMin: 180,
+      triggerRange: 260,
+      channel: 1.5,
+      ringRadius: 220,
+      summonMin: 6,
+      summonMax: 8,
+      interruptDamage: 15,
+      // 环绕刃 / 新星 / 榴弹 / 烬狼能击退打断，余烬飞弹（90×0.8=72）不够
+      interruptKnockback: 90,
+      stagger: 2,
+      staggerDamageMul: 1.5,
+      cooldown: 6,
+    },
+  },
 };
 
 // ───────────────────────── 精英词缀 ─────────────────────────
@@ -484,6 +548,12 @@ export const BROOD_SHOT_COLOR = '#ff7a8c';
 /** 妨愈虫治疗光束/粒子颜色 */
 export const HEAL_BEAM_COLOR = '#7dffb0';
 
+/** 尖叫者被打断时的飘字/白闪颜色 */
+export const SCREAM_COLOR = '#ff3b4a';
+
+/** 尖叫阶段：待机（含冷却）→ 蓄力通道 → 完成召唤回到待机；蓄力被打断则进入硬直 */
+export type ScreamPhase = 'idle' | 'channel' | 'stagger';
+
 /** 冲刺阶段：待机 → 蓄力（减速+预警）→ 冲刺 */
 export type DashPhase = 'idle' | 'windup' | 'dash';
 
@@ -544,6 +614,10 @@ export class Enemy {
   skillTimer: number;
   nextHatch = true;
 
+  /** 尖叫者：当前阶段与阶段计时（idle 时为距可蓄力的冷却，channel / stagger 时为剩余时长） */
+  screamPhase: ScreamPhase = 'idle';
+  screamTimer: number;
+
   /** 灼烧：当前总 DPS（多次命中叠加，有上限）、剩余时长、跳伤计时、未结算的小数伤害 */
   burnDps = 0;
   burnTime = 0;
@@ -580,6 +654,8 @@ export class Enemy {
     this.healTimer = def.heal ? def.heal.interval * randRange(0.6, 1) : 0;
     this.phaseClock = def.phase ? randRange(0, def.phase.period) : 0;
     this.skillTimer = def.brood ? def.brood.interval : 0;
+    // 首次蓄力前留 1~2s 走位时间，避免一出屏就开叫
+    this.screamTimer = def.scream ? randRange(1, 2) : 0;
     this.dashTimer = def.dashInterval * randRange(0.6, 1);
     this.summonTimer = def.summonInterval;
     this.dashProfile = def.dash ?? DEFAULT_DASH;
@@ -607,6 +683,18 @@ export class Enemy {
   get casting(): boolean {
     const brood = this.def.brood;
     return brood !== undefined && this.skillTimer < brood.tell;
+  }
+
+  /** 尖叫蓄力进度 0~1（非蓄力中为 0），绘制预警波纹与张嘴幅度用 */
+  get screamCharge(): number {
+    const scream = this.def.scream;
+    if (!scream || this.screamPhase !== 'channel') return 0;
+    return 1 - Math.max(0, this.screamTimer) / scream.channel;
+  }
+
+  /** 尖叫者硬直中（受伤 ×staggerDamageMul） */
+  get staggered(): boolean {
+    return this.screamPhase === 'stagger';
   }
 
   get burning(): boolean {
@@ -678,6 +766,24 @@ export class Enemy {
       }
     }
 
+    const scream = this.def.scream;
+    if (scream) {
+      if (this.screamPhase !== 'idle') {
+        // 蓄力与硬直期间原地不动（击退照常生效）
+        speed = 0;
+      } else if (dist < scream.keepMin) {
+        dirX = -dirX;
+        dirY = -dirY;
+      } else if (dist <= scream.triggerRange) {
+        // 冷却中在射程内缓慢横移，冷却结束由 World 开始蓄力
+        const tx = -dirY * this.strafeDir;
+        const ty = dirX * this.strafeDir;
+        dirX = tx;
+        dirY = ty;
+        speed *= STRAFE_SPEED_MUL;
+      }
+    }
+
     if (this.def.dashInterval > 0) {
       const dash = this.dashProfile;
       switch (this.dashPhase) {
@@ -720,7 +826,9 @@ export class Enemy {
     this.vx *= decay;
     this.vy *= decay;
     // 远程型始终面朝玩家（而非移动方向）
-    this.angle = keep ? Math.atan2(dy, dx) : Math.atan2(dirY, dirX);
+    // 尖叫者进入射程 / 蓄力 / 硬直时同样面朝玩家
+    const faceTarget = keep !== undefined || (scream !== undefined && (this.screamPhase !== 'idle' || dist <= scream.triggerRange));
+    this.angle = faceTarget ? Math.atan2(dy, dx) : Math.atan2(dirY, dirX);
   }
 
   get isBoss(): boolean {

@@ -262,6 +262,7 @@ const HEAD_X: Readonly<Record<EnemyKind, number>> = {
   phantom: 0.5,
   slime: 0.6,
   broodmother: 0.62,
+  screamer: 0.55,
 };
 
 /** 变体角刺：头顶一对前弯角 + 中央冠刺，烘焙进变体的静态层 */
@@ -854,6 +855,86 @@ function paintBroodHead(g: CanvasRenderingContext2D, color: string, r: number): 
 
 // ───────────────────────── 敌人：分发 + 变体 ─────────────────────────
 
+/** 尖叫者静态层（身体）：细长分节躯干 + 肋纹 + 背脊小刺 + 颈部喉囊轮廓 */
+function paintScreamerBody(g: CanvasRenderingContext2D, color: string, r: number): void {
+  g.fillStyle = mix(color, TOKENS.ink, SHADE_T);
+  g.strokeStyle = color;
+  g.lineWidth = 1.4;
+  g.beginPath();
+  g.moveTo(-1.7 * r, 0);
+  g.quadraticCurveTo(-1.1 * r, -0.26 * r, -0.3 * r, -0.3 * r);
+  g.quadraticCurveTo(0.15 * r, -0.3 * r, 0.35 * r, -0.2 * r);
+  g.lineTo(0.35 * r, 0.2 * r);
+  g.quadraticCurveTo(0.15 * r, 0.3 * r, -0.3 * r, 0.3 * r);
+  g.quadraticCurveTo(-1.1 * r, 0.26 * r, -1.7 * r, 0);
+  g.closePath();
+  g.fill();
+  g.stroke();
+  // 肋纹：分节感
+  g.strokeStyle = rgba(color, 0.5);
+  g.lineWidth = 1;
+  g.beginPath();
+  for (const x of [-1.25, -0.9, -0.55, -0.2]) {
+    const hw = (x < -1 ? 0.18 : 0.26) * r;
+    g.moveTo(x * r - 0.06 * r, -hw);
+    g.quadraticCurveTo(x * r + 0.08 * r, 0, x * r - 0.06 * r, hw);
+  }
+  g.stroke();
+  // 背脊小刺（沿中线两侧交错）
+  g.fillStyle = mix(color, HOT_WHITE, 0.35);
+  g.beginPath();
+  for (let i = 0; i < 4; i++) {
+    const x = (-1.35 + i * 0.35) * r;
+    const side = i % 2 === 0 ? -1 : 1;
+    g.moveTo(x - 0.08 * r, side * 0.22 * r);
+    g.lineTo(x - 0.2 * r, side * 0.42 * r);
+    g.lineTo(x + 0.06 * r, side * 0.24 * r);
+    g.closePath();
+  }
+  g.fill();
+  // 喉囊：颈部一圈浅色薄膜（蓄力时由动态层在此叠辉光）
+  g.strokeStyle = mix(color, '#ffb08a', 0.5);
+  g.lineWidth = 1.1;
+  g.beginPath();
+  g.ellipse(0.12 * r, 0, 0.16 * r, 0.24 * r, 0, 0, TAU);
+  g.stroke();
+}
+
+/** 尖叫者静态层（头颅）：后脑勺颅骨 + 两侧眼窝 + 颅顶骨缝，下颌铰点藏在颅骨下 */
+function paintScreamerHead(g: CanvasRenderingContext2D, color: string, r: number): void {
+  g.fillStyle = mix(color, TOKENS.ink, 0.6);
+  g.strokeStyle = color;
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.moveTo(0.25 * r, -0.2 * r);
+  g.quadraticCurveTo(0.3 * r, -0.62 * r, 0.62 * r, -0.5 * r);
+  g.quadraticCurveTo(0.82 * r, -0.38 * r, 0.72 * r, -0.16 * r);
+  g.lineTo(0.72 * r, 0.16 * r);
+  g.quadraticCurveTo(0.82 * r, 0.38 * r, 0.62 * r, 0.5 * r);
+  g.quadraticCurveTo(0.3 * r, 0.62 * r, 0.25 * r, 0.2 * r);
+  g.closePath();
+  g.fill();
+  g.stroke();
+  // 颅顶骨缝
+  g.strokeStyle = rgba(color, 0.55);
+  g.lineWidth = 0.9;
+  g.beginPath();
+  g.moveTo(0.32 * r, 0);
+  g.lineTo(0.58 * r, 0);
+  g.stroke();
+  // 眼窝：两侧深坑 + 余烬瞳点
+  g.fillStyle = TOKENS.ink;
+  g.beginPath();
+  g.arc(0.56 * r, -0.3 * r, 0.11 * r, 0, TAU);
+  g.arc(0.56 * r, 0.3 * r, 0.11 * r, 0, TAU);
+  g.fill();
+  g.fillStyle = PALETTE.emberHot;
+  g.beginPath();
+  g.arc(0.58 * r, -0.3 * r, 0.045 * r, 0, TAU);
+  g.arc(0.58 * r, 0.3 * r, 0.045 * r, 0, TAU);
+  g.fill();
+}
+
 /**
  * 按种类分发到专用造型；调用方已设置好出生淡入的 globalAlpha。
  * 带 visualVariant 的敌人先画光环，再整体按变体倍率放大。
@@ -918,6 +999,10 @@ export function drawCreature(ctx: CanvasRenderingContext2D, e: Enemy): void {
       break;
     case 'broodmother':
       drawBroodmother(ctx, e);
+      break;
+    case 'screamer':
+      ctx.rotate(e.angle);
+      drawScreamer(ctx, e);
       break;
   }
   ctx.restore();
@@ -1694,6 +1779,138 @@ function drawBroodmother(ctx: CanvasRenderingContext2D, e: Enemy): void {
 }
 
 const EGG_COLOR = ENEMY_DEFS.broodmother.color;
+
+/** 尖叫者下颌铰点（单位 r）与颌长 */
+const JAW_HINGE_X = 0.42;
+const JAW_LEN = 1.05;
+/** 喉部/口腔辉光色 */
+const THROAT_GLOW = '#ff6a3a';
+
+/**
+ * 把颌局部坐标 (u 沿颌向前, v 向外) 变换到身体坐标，side = -1 上颌 / 1 下颌。
+ * 用手算旋转把上下颌合进同一条 path，避免两次 save/rotate。
+ */
+function jawPt(ctx: CanvasRenderingContext2D, r: number, side: number, ca: number, sa: number, u: number, v: number, move: boolean): void {
+  const lx = u * r;
+  const ly = v * r * side;
+  const x = JAW_HINGE_X * r + lx * ca - ly * sa * side;
+  const y = lx * sa * side + ly * ca;
+  if (move) ctx.moveTo(x, y);
+  else ctx.lineTo(x, y);
+}
+
+/**
+ * 尖叫者：细长分节身 + 4 条高跷细腿 + 甩动的鞭尾 + 巨大的上下双颌。
+ * 平时颌小幅开合呼吸；蓄力时颌随进度张到近 100°、整头高频震颤、口腔与喉囊橙红炽亮；
+ * 被打断硬直时下颌脱力半张、头部低垂摇晃，头顶绕一圈眩晕火星。
+ */
+function drawScreamer(ctx: CanvasRenderingContext2D, e: Enemy): void {
+  const r = e.def.radius;
+  const color = e.def.color;
+  const flash = e.flash > 0;
+  const charge = e.screamCharge;
+  const stagger = e.staggered;
+  const gait = e.age * 14;
+  const breathe = Math.sin(e.age * 3.4);
+  // 颌半张角：待机 0.12±0.06 / 蓄力 0.25→0.85 / 硬直脱力 0.38
+  const gape = stagger ? 0.38 + Math.sin(e.age * 5) * 0.04 : charge > 0 ? 0.25 + charge * 0.6 : 0.12 + breathe * 0.06;
+  const ca = Math.cos(gape);
+  const sa = Math.sin(gape);
+
+  // 高跷细腿：前后两对，对角同步迈步；蓄力/硬直时站定
+  const still = charge > 0 || stagger;
+  ctx.strokeStyle = flash ? WHITE : rgba(color, 0.8);
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  for (const side of [-1, 1]) {
+    for (const [hx, fx] of [[-0.1, 0.15], [-0.85, -1.05]] as const) {
+      const swing = still ? 0 : Math.sin(gait + (side > 0 ? 0 : Math.PI) + hx * 3) * 0.22 * r;
+      ctx.moveTo(hx * r, side * 0.22 * r);
+      ctx.lineTo((hx - 0.05) * r + swing * 0.5, side * 0.62 * r);
+      ctx.lineTo(fx * r + swing, side * 0.95 * r);
+    }
+  }
+  ctx.stroke();
+
+  // 鞭尾：两段贝塞尔甩动，蓄力时绷直颤抖
+  const whip = still ? Math.sin(e.age * 40) * 0.05 * r : Math.sin(e.age * 7) * 0.35 * r;
+  ctx.strokeStyle = flash ? WHITE : color;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(-1.6 * r, 0);
+  ctx.bezierCurveTo(-1.95 * r, whip, -2.15 * r, -whip, -2.5 * r, whip * 0.6);
+  ctx.stroke();
+
+  // 蓄力时整头震颤；硬直时头部低垂摇晃（作用于身体 + 头颅 + 颌）
+  ctx.save();
+  if (charge > 0) ctx.translate(Math.sin(e.age * 63) * 0.05 * r * charge, Math.cos(e.age * 71) * 0.05 * r * charge);
+  if (stagger) ctx.rotate(Math.sin(e.age * 4) * 0.12);
+  const swell = 1 + charge * 0.08;
+  blitLayer(ctx, bodyLayer(e, 'screamer', 1.75 * r, paintScreamerBody, false), flash, 1, (1 + breathe * 0.04) * swell);
+
+  // 口腔：上下颌之间的暗红楔形，张得越大越深
+  if (!flash) {
+    ctx.fillStyle = mix('#5a0d14', THROAT_GLOW, charge * 0.6);
+    ctx.beginPath();
+    jawPt(ctx, r, -1, ca, sa, 0, 0, true);
+    jawPt(ctx, r, -1, ca, sa, JAW_LEN * 0.9, 0.05, false);
+    jawPt(ctx, r, 1, ca, sa, JAW_LEN * 0.9, 0.05, false);
+    ctx.closePath();
+    ctx.fill();
+    // 喉部 + 口腔辉光：平时暗暗地透光，蓄力时炽亮扩大
+    glow(ctx, THROAT_GLOW, 0.15 * r, 0, r * (0.6 + charge * 0.9), 0.25 + charge * 0.75);
+    if (charge > 0) glow(ctx, THROAT_GLOW, (JAW_HINGE_X + 0.45) * r, 0, r * (0.8 + charge * 1.8), charge);
+  }
+
+  // 上下颌：同一条 path，外缘弧形、内缘平直，铰点在颅骨下
+  ctx.fillStyle = flash ? WHITE : mix(color, TOKENS.ink, 0.45);
+  ctx.strokeStyle = flash ? WHITE : color;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  for (const side of [-1, 1]) {
+    jawPt(ctx, r, side, ca, sa, -0.05, 0.02, true);
+    jawPt(ctx, r, side, ca, sa, 0.35, 0.34, false);
+    jawPt(ctx, r, side, ca, sa, 0.8, 0.26, false);
+    jawPt(ctx, r, side, ca, sa, JAW_LEN, 0.04, false);
+    jawPt(ctx, r, side, ca, sa, JAW_LEN * 0.92, -0.04, false);
+    jawPt(ctx, r, side, ca, sa, 0.1, -0.03, false);
+    ctx.closePath();
+  }
+  ctx.fill();
+  ctx.stroke();
+
+  // 獠牙：沿两颌内缘的骨白尖齿
+  ctx.fillStyle = flash ? WHITE : HOT_WHITE;
+  ctx.beginPath();
+  for (const side of [-1, 1]) {
+    for (const u of [0.35, 0.6, 0.85]) {
+      jawPt(ctx, r, side, ca, sa, u - 0.07, -0.02, true);
+      jawPt(ctx, r, side, ca, sa, u, -0.2 - (u > 0.8 ? 0.06 : 0), false);
+      jawPt(ctx, r, side, ca, sa, u + 0.07, -0.02, false);
+      ctx.closePath();
+    }
+  }
+  ctx.fill();
+
+  // 变体角刺烘焙在头颅层（盖在颌之上才看得见）
+  blitLayer(ctx, bodyLayer(e, 'screamer.head', 0.9 * r, paintScreamerHead), flash, swell, swell);
+  ctx.restore();
+
+  // 硬直：头顶一圈公转的眩晕火星
+  if (stagger && !flash) {
+    const orbit = e.age * 6;
+    ctx.fillStyle = HOT_WHITE;
+    ctx.beginPath();
+    for (let i = 0; i < 3; i++) {
+      const a = orbit + (i / 3) * TAU;
+      const x = 0.5 * r + Math.cos(a) * 0.7 * r;
+      const y = Math.sin(a) * 0.7 * r;
+      ctx.moveTo(x + 0.1 * r, y);
+      ctx.arc(x, y, 0.1 * r, 0, TAU);
+    }
+    ctx.fill();
+  }
+}
 
 /**
  * 烬之母的卵（世界坐标绘制）：卵壳 + 胚胎暗影 + 辉光；

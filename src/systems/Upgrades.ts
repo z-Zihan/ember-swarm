@@ -2,6 +2,7 @@ import type { World } from '../game/World';
 import { PALETTE } from '../render/color';
 import { EVOLUTIONS, MAX_WEAPON_SLOTS, WEAPON_DEFS, WEAPON_IDS, type EvolutionDef } from '../weapons/registry';
 import { MAX_WEAPON_LEVEL, type WeaponId } from '../weapons/Weapon';
+import { FEATURED_NEW_MUL, FEATURED_PASSIVE_MUL, FEATURED_UPGRADE_MUL, isFeaturedWeapon } from './Chapters';
 import { PASSIVE_DEFS, PASSIVE_IDS, PASSIVE_MAX_LEVEL, type PassiveId } from './Passives';
 
 /** 升级卡图标类型（由 UI 根据它绘制几何图标） */
@@ -43,10 +44,14 @@ interface PoolEntry {
   boost?: () => UpgradeOption;
 }
 
-/** 构建当前可选的全部升级项（带权重）：未满级武器 + 未满级被动 */
+/**
+ * 构建当前可选的全部升级项（带权重）：未满级武器 + 未满级被动。
+ * 章节主推只乘在权重上（升级 ×3 / 新武器 ×2 / 被动 ×1.5），不增删任何选项。
+ */
 function buildPool(world: World): PoolEntry[] {
   const pool: PoolEntry[] = [];
   const player = world.player;
+  const chapter = world.chapters.current;
 
   for (const id of WEAPON_IDS) {
     const def = WEAPON_DEFS[id];
@@ -56,7 +61,7 @@ function buildPool(world: World): PoolEntry[] {
       const lv = owned.level;
       const next = lv + 1;
       pool.push({
-        weight: WEIGHT_WEAPON_UPGRADE,
+        weight: WEIGHT_WEAPON_UPGRADE * (isFeaturedWeapon(chapter, id) ? FEATURED_UPGRADE_MUL : 1),
         boost: lv + BOOST_LEVELS <= MAX_WEAPON_LEVEL ? () => boostWeaponOption(id, lv) : undefined,
         value: {
           key: `weapon:${id}`,
@@ -71,7 +76,7 @@ function buildPool(world: World): PoolEntry[] {
       });
     } else if (!world.ownsWeaponLine(id) && world.weapons.length < MAX_WEAPON_SLOTS) {
       pool.push({
-        weight: WEIGHT_WEAPON_NEW,
+        weight: WEIGHT_WEAPON_NEW * (isFeaturedWeapon(chapter, id) ? FEATURED_NEW_MUL : 1),
         value: {
           key: `weapon:${id}`,
           kind: 'weapon',
@@ -92,7 +97,8 @@ function buildPool(world: World): PoolEntry[] {
     const lv = player.passiveLevels[id];
     if (lv >= PASSIVE_MAX_LEVEL || (lv === 0 && slotsFull)) continue;
     pool.push({
-      weight: lv === 0 ? WEIGHT_PASSIVE_NEW : WEIGHT_PASSIVE_UPGRADE,
+      weight:
+        (lv === 0 ? WEIGHT_PASSIVE_NEW : WEIGHT_PASSIVE_UPGRADE) * (chapter.passives.includes(id) ? FEATURED_PASSIVE_MUL : 1),
       value: passiveOption(id, lv),
       boost: lv + BOOST_LEVELS <= PASSIVE_MAX_LEVEL ? () => boostPassiveOption(id, lv) : undefined,
     });

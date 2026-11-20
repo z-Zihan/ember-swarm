@@ -201,8 +201,10 @@ export class EventDirector {
     c.kills = Math.min(c.goal, world.kills - c.startKills);
     if (c.kills >= c.goal) {
       this.challenge = null;
-      world.challengeBoostRemaining += ARMORY_BOOST_COUNT;
-      this.showBanner('军械挑战完成', `接下来 ${ARMORY_BOOST_COUNT} 次升级必含 1 张强化金卡`, PALETTE.gold, ARMORY_RESULT_DURATION);
+      // 章节稀有度小加权：第 3 章起奖励次数 +1（金卡注入逻辑本身不变）
+      const count = ARMORY_BOOST_COUNT + world.chapters.current.armoryBonus;
+      world.challengeBoostRemaining += count;
+      this.showBanner('军械挑战完成', `接下来 ${count} 次升级必含 1 张强化金卡`, PALETTE.gold, ARMORY_RESULT_DURATION);
       world.audio.play('chest');
       const p = world.player;
       world.particles.ring(p.x, p.y, PALETTE.gold, 160, 0.6, 4);
