@@ -123,7 +123,8 @@ export class MutationScreen {
   draw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
     this.layout(w, h);
     const fade = clamp(this.time / 0.3, 0, 1);
-    const narrow = w < 640;
+    // narrow = 紧凑布局（竖屏手机或横屏手机），与 layout 的 this.vertical 一致
+    const narrow = this.vertical;
 
     // 底图：暗色战场概念图 + 压暗 + 暗角（与升级界面一致）
     const img = loadImage(ASSET.levelup);
@@ -146,8 +147,13 @@ export class MutationScreen {
     const left = first?.x ?? w / 2 - 200;
     const right = last ? last.x + last.w : w / 2 + 200;
     const top = first?.y ?? h / 2;
-    const tw = drawTag(ctx, '异变协议', left, top - 100, { size: 12, alpha: fade });
-    drawText(ctx, '出发前 · 可选 0~3 项', left + tw + 12, top - 100, {
+    // 窄屏（竖屏手机 / 横屏手机）：标题区上提，避免卡片顶部被挤出屏幕
+    const headerTop = narrow && top < 110;
+    const tagY = headerTop ? top - 76 : top - 100;
+    const titleY = headerTop ? top - 44 : narrow ? top - 62 : top - 54;
+    const ruleY = headerTop ? top - 20 : top - 24;
+    const tw = drawTag(ctx, '异变协议', left, tagY, { size: 12, alpha: fade });
+    drawText(ctx, '出发前 · 可选 0~3 项', left + tw + 12, tagY, {
       size: 12,
       weight: 600,
       spacing: 0.26,
@@ -159,7 +165,7 @@ export class MutationScreen {
     const mul = creditMultiplier(this.selected);
     const mulColor = this.chosen.size > 0 ? TOKENS.signal : TOKENS.boneDim;
     if (narrow) {
-      drawText(ctx, `信用点倍率 ×${mul.toFixed(2)}`, right, top - 100, { size: 12, weight: 600, mono: true, align: 'right', color: mulColor, alpha: fade });
+      drawText(ctx, `信用点倍率 ×${mul.toFixed(2)}`, right, tagY, { size: 12, weight: 600, mono: true, align: 'right', color: mulColor, alpha: fade });
     } else {
       drawText(ctx, `×${mul.toFixed(2)}`, right, top - 54, {
         size: 26,
@@ -172,7 +178,7 @@ export class MutationScreen {
       });
       drawText(ctx, '信用点倍率', right - 96, top - 54, { size: 11, weight: 600, spacing: 0.26, align: 'right', color: TOKENS.steel, alpha: fade });
     }
-    drawText(ctx, '选择本局异变', left - 2, narrow ? top - 62 : top - 54, {
+    drawText(ctx, '选择本局异变', left - 2, titleY, {
       size: narrow ? 32 : 40,
       weight: 900,
       spacing: 0.16,
@@ -183,13 +189,14 @@ export class MutationScreen {
       glow: 'rgba(0,0,0,0.5)',
       glowBlur: 18,
     });
-    drawRule(ctx, left, top - 24, right - left, rgba(TOKENS.bone, 0.22), fade);
+    drawRule(ctx, left, ruleY, right - left, rgba(TOKENS.bone, 0.22), fade);
     ctx.save();
     ctx.globalAlpha = fade;
     ctx.fillStyle = TOKENS.signal;
-    ctx.fillRect(left, top - 25, 80, 3);
+    ctx.fillRect(left, ruleY - 1, 80, 3);
     ctx.restore();
-    drawKeyRow(ctx, narrow ? [] : KEY_HINTS, right, top - 100, { size: 11, weight: 600, spacing: 0.2, align: 'right', color: TOKENS.steel, alpha: fade });
+    // 触屏设备（含横屏手机）一律不显示键盘提示行
+    drawKeyRow(ctx, narrow || this.touch ? [] : KEY_HINTS, right, top - 100, { size: 11, weight: 600, spacing: 0.2, align: 'right', color: TOKENS.steel, alpha: fade });
 
     this.offer.forEach((id, i) => {
       const r = this.rects[i];
@@ -403,8 +410,9 @@ export class MutationScreen {
    */
   private layout(w: number, h: number): void {
     const n = Math.max(1, this.offer.length);
-    this.vertical = w < 640;
-    if (this.vertical) {
+    // 竖排（左图标右文字）卡片：竖屏手机按宽度判断，横屏手机按高度判断（一行三张放不下完整卡片）
+    this.vertical = w < 640 || h < 520;
+    if (w < 640) {
       const gap = 12;
       const side = 12;
       const cw = w - side * 2;
@@ -416,6 +424,17 @@ export class MutationScreen {
       const y0 = Math.max(headerH, (h - total - BUTTON_GAP - BUTTON_H - 20) / 2 + 16);
       this.rects = this.offer.map((_, i) => ({ x: side, y: y0 + i * (ch + gap), w: cw, h: ch }));
       this.button = { x: (w - bw) / 2, y: y0 + total + BUTTON_GAP, w: bw, h: BUTTON_H };
+      return;
+    }
+    if (h < 520) {
+      // 横屏手机：一行三张紧凑卡片（高 150），标题区压到 96px，出发按钮与合约行放在卡片下方
+      const gap = 12;
+      const side = 12;
+      const cw = (w - side * 2 - gap * (n - 1)) / n;
+      const ch = Math.max(120, Math.min(150, h - 96 - (24 + BUTTON_H + 30) - 8));
+      const bw = Math.min(BUTTON_W, w - 40);
+      this.rects = this.offer.map((_, i) => ({ x: side + i * (cw + gap), y: 96, w: cw, h: ch }));
+      this.button = { x: (w - bw) / 2, y: 96 + ch + 16, w: bw, h: BUTTON_H };
       return;
     }
     const cw = Math.min(CARD_W, (w - 80 - CARD_GAP * (n - 1)) / n);

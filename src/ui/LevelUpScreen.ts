@@ -182,7 +182,7 @@ export class LevelUpScreen {
       if (r) this.drawCard(ctx, opt, r, i);
     });
 
-    drawKeyRow(ctx, w >= 640 ? KEY_HINTS : [], right, top - 54, { size: 11, weight: 600, spacing: 0.2, align: 'right', color: TOKENS.steel, alpha: fade });
+    drawKeyRow(ctx, w >= 640 && !this.touch ? KEY_HINTS : [], right, top - 54, { size: 11, weight: 600, spacing: 0.2, align: 'right', color: TOKENS.steel, alpha: fade });
   }
 
   private drawCard(ctx: CanvasRenderingContext2D, opt: UpgradeOption, r: Rect, i: number): void {

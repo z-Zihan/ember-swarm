@@ -187,12 +187,14 @@ export class TitleScreen {
     const bars = clamp(h * 0.055, 14, 52);
     const left = Math.max(24, w * 0.055);
     const titleSize = Math.round(clamp(Math.min(w * 0.11, h * 0.17), 48, 148));
+    // 横屏手机（矮屏）：各层间距压缩，保证版本角标不被顶边裁掉
+    const compact = h < 520;
     const noteY = h - bars - clamp(h * 0.05, 18, 56);
     const menuY = noteY - 26 - (MENU_H * MENU_COUNT + MENU_GAP * (MENU_COUNT - 1));
-    const premiseY = menuY - 30;
-    const subY = premiseY - 50;
-    const titleY = subY - titleSize * 0.22 - titleSize * 0.42;
-    const eyebrowY = titleY - titleSize * 0.5 - 18;
+    const premiseY = menuY - (compact ? 22 : 30);
+    const subY = premiseY - (compact ? 36 : 50);
+    const titleY = compact ? subY - titleSize * 0.55 : subY - titleSize * 0.22 - titleSize * 0.42;
+    const eyebrowY = titleY - titleSize * 0.5 - (compact ? 10 : 18);
     return { left, bars, titleSize, eyebrowY, titleY, subY, premiseY, menuY, noteY };
   }
 
