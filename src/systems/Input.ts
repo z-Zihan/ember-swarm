@@ -58,6 +58,10 @@ export class Input {
 
   /** 虚拟摇杆状态 */
   private joyId: number | null = null;
+  /** 触屏点按：按下时记录位置与时间，抬起时若仍在同一处且未超时才算一次点击（避免一次点按被当成两次） */
+  private tapDown: { id: number; x: number; y: number; t: number } | null = null;
+  private readonly TAP_MAX_MS = 400;
+  private readonly TAP_SLOP = 14;
   private readonly joyOrigin: Vec2 = { x: 0, y: 0 };
   private readonly joyPoint: Vec2 = { x: 0, y: 0 };
   private readonly joyVec: Vec2 = { x: 0, y: 0 };
@@ -97,8 +101,8 @@ export class Input {
         this.isTouch = true;
         e.preventDefault();
         this.updatePointer(e);
-        this.click = { x: this.mouse.x, y: this.mouse.y };
         this.fireGesture();
+        this.tapDown = { id: e.pointerId, x: this.mouse.x, y: this.mouse.y, t: performance.now() };
         const r = target.getBoundingClientRect();
         if (this.joyId === null && e.clientX - r.left < r.width * JOY_ZONE) {
           this.joyId = e.pointerId;
@@ -144,11 +148,23 @@ export class Input {
       { passive: false },
     );
     const end = (e: PointerEvent): void => {
-      if (e.pointerId !== this.joyId) return;
-      this.releaseJoystick();
+      if (e.pointerId === this.joyId) this.releaseJoystick();
+      // 触屏点按在「抬起」时确认：和按下同一触点、位移小、未超时才算一次点击
+      const tap = this.tapDown;
+      if (tap && tap.id === e.pointerId) {
+        this.tapDown = null;
+        this.updatePointer(e);
+        const moved = Math.hypot(this.mouse.x - tap.x, this.mouse.y - tap.y);
+        if (moved <= this.TAP_SLOP && performance.now() - tap.t <= this.TAP_MAX_MS) {
+          this.click = { x: tap.x, y: tap.y };
+        }
+      }
     };
     target.addEventListener('pointerup', end);
-    target.addEventListener('pointercancel', end);
+    target.addEventListener('pointercancel', (e) => {
+      if (e.pointerId === this.tapDown?.id) this.tapDown = null;
+      if (e.pointerId === this.joyId) this.releaseJoystick();
+    });
   }
 
   /** 首次用户交互时回调（浏览器要求手势后才能播放音频） */

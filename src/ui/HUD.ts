@@ -11,7 +11,7 @@ import { WEAPON_DEFS } from '../weapons/registry';
 import { MAX_WEAPON_LEVEL } from '../weapons/Weapon';
 import { drawMutationIcon, drawUpgradeIcon } from './icons';
 import { drawIconArt } from './iconArt';
-import { drawRule, drawTag, drawText, measureText, wrapText, type TextStyle } from './widgets';
+import { drawRule, drawTag, drawText, measureText, setFontScale, wrapText, type TextStyle } from './widgets';
 
 const PAD = 20;
 /** 血条分段数（每段 5%） */
@@ -76,6 +76,36 @@ export class HUD {
   /** overlay 为 true 时有菜单盖在上面，隐藏无线电字幕避免穿帮 */
   draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, dt: number, overlay = false, input?: Input): void {
     const p = world.player;
+    // 手机（触屏或窄屏）：游戏内 HUD 文字整体缩小一档，少挡视野；菜单/卡片不受影响
+    const prevScale = 1;
+    setFontScale(this.textScale);
+    try {
+      this.drawInner(ctx, world, w, h, dt, overlay, input, p);
+    } finally {
+      setFontScale(prevScale);
+    }
+  }
+
+  /** HUD 文字缩放：手机 0.82，桌面 1（按视口宽度判断，与 renderer.zoom 的口径一致） */
+  private get textScale(): number {
+    return Math.min(this.lastW ?? 9999, this.lastH ?? 9999) < 720 ? 0.82 : 1;
+  }
+
+  private lastW = 0;
+  private lastH = 0;
+
+  private drawInner(
+    ctx: CanvasRenderingContext2D,
+    world: World,
+    w: number,
+    h: number,
+    dt: number,
+    overlay: boolean,
+    input: Input | undefined,
+    p: World['player'],
+  ): void {
+    this.lastW = w;
+    this.lastH = h;
     const hpRatio = clamp(p.hp / p.maxHp, 0, 1);
     this.displayHp += (hpRatio - this.displayHp) * Math.min(1, dt * 20);
     this.lagHp = this.lagHp > this.displayHp ? Math.max(this.displayHp, this.lagHp - dt * 0.6) : this.displayHp;
