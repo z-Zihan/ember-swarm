@@ -20,6 +20,7 @@ import { weaponDefOf } from '../weapons/registry';
 import type { BulletShape, BulletVisual } from './bulletLook';
 import { polygonPath } from './shapes';
 import { buildLayer, getLayer, type LayerSprite } from './spriteCache';
+import { drawSummonSprite } from './summonSprites';
 
 /** 被霜牙减速的敌人叠加的冷色调 */
 const CHILL_TINT = '#9fdcff';
@@ -331,6 +332,7 @@ export class Renderer {
     if (!world.player.dead) {
       this.drawPlayer(world.player);
       this.drawWeaponDrones(world);
+      this.drawSkillMinions(world);
     }
     // 敌方子弹画在玩家之上，保证始终可见
     ctx.globalCompositeOperation = 'lighter';
@@ -690,6 +692,32 @@ export class Renderer {
       ctx.fill();
       ctx.restore();
       drawWeaponModel(ctx, key, x, y, 26, 0.95, weaponDefOf(world.weapons[i]?.id ?? 'missile').color);
+    }
+  }
+
+  /**
+   * v1.2.0：技能僚机 / 试用执照的临时僚机。skill.passive.minions 原来只有命中特效，没有任何绘制，场上完全看不见；
+   * 有 public/summons/drone.webp 时画精灵，否则画一个矢量小僚机（不让它继续隐身）。
+   */
+  private drawSkillMinions(world: World): void {
+    const ctx = this.ctx;
+    const minions = world.skill.passive.minions;
+    if (minions.length === 0) return;
+    const bob = Math.sin(world.time * 6) * 1.5;
+    for (let i = 0; i < minions.length; i++) {
+      const m = minions[i];
+      if (!m || !this.visible(m.x, m.y, 24)) continue;
+      const fade = Math.min(1, m.life / 0.5);
+      const y = m.y + bob + (i % 2) * 1.5;
+      ctx.save();
+      ctx.globalAlpha = fade * 0.35;
+      ctx.fillStyle = '#000';
+      ctx.beginPath();
+      ctx.ellipse(m.x, m.y + 13, 8, 2.6, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+      if (drawSummonSprite(ctx, 'drone', m.x, y, 30, m.facing ?? 0, fade)) continue;
+      drawDroneFallback(ctx, m.x, y, m.facing ?? 0, m.color, fade);
     }
   }
 
@@ -1418,4 +1446,49 @@ export class Renderer {
     ctx.lineTo(x + w / 2, y - h / 6);
     ctx.stroke();
   }
+}
+
+/** 机械僚机的矢量替身（summons/drone.webp 没加载好时用）：青铜六边机身 + 琥珀单眼 + 两侧旋翼，机头朝 angle */
+function drawDroneFallback(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, color: string, alpha: number): void {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  const s = 19;
+  ctx.lineJoin = 'round';
+  // 旋翼
+  ctx.fillStyle = '#3a3d44';
+  ctx.beginPath();
+  ctx.ellipse(-s * 0.25, -s * 0.75, s * 0.42, s * 0.2, 0, 0, TAU);
+  ctx.ellipse(-s * 0.25, s * 0.75, s * 0.42, s * 0.2, 0, 0, TAU);
+  ctx.fill();
+  // 机身（亮青铜，场上隔着虫群也要认得出）
+  ctx.fillStyle = '#a8844f';
+  ctx.beginPath();
+  ctx.moveTo(s, 0);
+  ctx.lineTo(s * 0.3, -s * 0.5);
+  ctx.lineTo(-s * 0.8, -s * 0.5);
+  ctx.lineTo(-s * 0.8, s * 0.5);
+  ctx.lineTo(s * 0.3, s * 0.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  // 亮面 + 琥珀单眼 + 尾灯
+  ctx.fillStyle = 'rgba(255,236,190,0.45)';
+  ctx.fillRect(-s * 0.6, -s * 0.42, s * 0.8, s * 0.2);
+  ctx.fillStyle = '#ffcf7a';
+  ctx.beginPath();
+  ctx.arc(s * 0.3, 0, s * 0.3, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = '#fff6dc';
+  ctx.beginPath();
+  ctx.arc(s * 0.36, -s * 0.06, s * 0.1, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(-s * 0.7, 0, s * 0.16, 0, TAU);
+  ctx.fill();
+  ctx.restore();
 }

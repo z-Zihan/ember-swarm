@@ -5,7 +5,7 @@ import type { World } from '../game/World';
 import { PALETTE } from '../render/color';
 import { ALL_WEAPON_IDS, EVOLUTIONS, MAX_WEAPON_SLOTS, RARITY_WEIGHT, weaponDefOf, weaponPrefMul, weaponRarity, type EvolutionDef } from '../weapons/registry';
 import type { BuildPref } from './BuildPrefs';
-import { ITEM_DEFS, itemLevelDesc, type ItemDef } from './Items';
+import { ITEM_DEFS, itemHash, itemLevelDesc, type ItemDef } from './Items';
 import { MAX_WEAPON_LEVEL, type WeaponId } from '../weapons/Weapon';
 import { FEATURED_NEW_MUL, FEATURED_PASSIVE_MUL, FEATURED_UPGRADE_MUL, isFeaturedWeapon } from './Chapters';
 import { PASSIVE_DEFS, PASSIVE_IDS, passiveMaxLevel, type PassiveId } from './Passives';
@@ -28,6 +28,8 @@ export interface UpgradeOption {
   readonly description: string;
   readonly color: string;
   readonly icon: UpgradeIcon;
+  /** v1.2.0：奖励卡的物件图 key（public/items/<key>.webp，见 rewardArtOf）；缺省 = 没有图，走 icon 的线框 */
+  readonly art?: string;
   apply(world: World): void;
   /** v1.0：稀有度（1-5），缺省 1 */
   readonly rarity?: 1 | 2 | 3 | 4 | 5;
@@ -572,6 +574,38 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   return result.slice(0, count + extra.length);
 }
 
+/**
+ * 奖励卡的物件图 key（v1.2.0，原来 51 张奖励卡都是同一个方框线稿）：
+ * - 消耗品 → public/items/consumable-1..8.webp、挑战卡 → challenge-1..8.webp，按 id 哈希选；名字与某张图明显对应的走 REWARD_ART_OVERRIDE；
+ * - 30 个被动道具 → 复用道具类别图（ITEM_CATEGORY 那一套），按 op 指定。
+ */
+const REWARD_ART_OVERRIDE: Readonly<Record<string, string>> = {
+  U01: 'consumable-2', // 重签券：票券
+  U03: 'consumable-1', // 停摆砂：沙漏
+  U05: 'consumable-4', // 磁潮罐：罐子
+  U06: 'consumable-3', // 烫瓷药贴：药铁盒
+  U07: 'consumable-8', // 替换轴承：轴承牌
+  U08: 'consumable-7', // 黑玻雨伞：伞
+  U09: 'consumable-5', // 行军糖：糖块
+  U11: 'consumable-6', // 回声火柴：火柴盒
+};
+
+const REWARD_PASSIVE_ART: Readonly<Partial<Record<RewardDef['op'], string>>> = {
+  refundCooldownOnReturn: 'cooldown', zoneEchoAfterWalk: 'zone', bossFirstHitCap: 'armor', soloWeaponReplay: 'damage',
+  leaveChillTrail: 'chill', pickupStreakBonus: 'pickup', shieldBreakStun: 'knock', zoneGrantsShield: 'zone',
+  magnetEveryFifth: 'pickup', chargeKeepOnInterrupt: 'cooldown', firstStatusDouble: 'burn', storeConsumable: 'pickup',
+  eliteHotCoin: 'credit', beamGrace: 'burn', reversePhase: 'speed', steadyTightenSpread: 'proj', backwardRangeUp: 'proj',
+  armorShatter: 'thorns', blockAfterCalm: 'armor', expiredMineToXp: 'xp', skillSummonAttack: 'summonAtk',
+  healOverflowToShield: 'heal', skipWeaponReroll: 'cooldown', pinnedCard: 'xp', skillEcho: 'cooldown',
+  novaSingleRefund: 'damage', staticApron: 'burn', lowHpOrbitTighten: 'melee', surviveLethal: 'hp', primeEcho: 'damage',
+};
+
+export function rewardArtOf(r: RewardDef): string {
+  if (r.kind === 'pact') return `challenge-${1 + (itemHash(r.id) % 8)}`;
+  if (r.kind === 'supply') return REWARD_ART_OVERRIDE[r.id] ?? `consumable-${1 + (itemHash(r.id) % 8)}`;
+  return REWARD_PASSIVE_ART[r.op] ?? 'damage';
+}
+
 /** 奖励 → 升级卡 */
 function rewardOption(r: RewardDef, slot: 'A' | 'B' | 'C'): UpgradeOption {
   const kind: UpgradeKind = r.kind === 'passive' ? 'passive' : r.kind === 'supply' ? 'supply' : 'pact';
@@ -583,6 +617,7 @@ function rewardOption(r: RewardDef, slot: 'A' | 'B' | 'C'): UpgradeOption {
     description: r.copy,
     color: RARITY_COLOR[r.rarity],
     icon: 'supply',
+    art: rewardArtOf(r),
     rarity: r.rarity,
     slot,
     apply: (w) => applyReward(r, w),

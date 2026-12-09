@@ -2,10 +2,12 @@
  * 武器 3D 精灵（v1.0.5）：
  * - public/wmodels/<母模>.webp：36 个 Hyper3D 低模渲染的单体图标（12 原型 × 3），局内作为环绕主角的浮游炮
  * - public/weapons/<weaponId>.webp：每把武器按自身颜色着色的专属图标（150 目录 + 10 手写 + 2 进化），用于卡片 / HUD
+ *   weapons-v12 的 400 把没有专属图，走 drawComposedWeapon（母模 × 配色 × 配件）。
  * 母模按原型分配：目录武器 id 形如 g_<archetype>_<nn>，第 n 把用第 (n-1)%3 个母模；手写 10 把手工指定。
  */
+import type { WeaponId } from '../weapons/Weapon';
 import { loadImage } from './assets';
-import { CATALOG_SPRITE_IDS } from '../weapons/registry';
+import { CATALOG_SPRITE_IDS, weaponDefOf } from '../weapons/registry';
 
 const base = import.meta.env.BASE_URL;
 
@@ -52,7 +54,7 @@ export function drawWeaponSprite(ctx: CanvasRenderingContext2D, id: string, cx: 
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.drawImage(model, cx - r, cy - r, size, size);
+    drawComposedWeapon(ctx, id, model, cx, cy, size);
     return true;
   }
   const img = loadImage(`${base}weapons/${id}.webp`);
@@ -70,6 +72,117 @@ export function drawWeaponSprite(ctx: CanvasRenderingContext2D, id: string, cx: 
   ctx.drawImage(img, cx - r, cy - r, size, size);
   ctx.restore();
   return true;
+}
+
+const TINT_MAX = 240;
+const tintCache = new Map<string, HTMLCanvasElement>();
+
+/** 母模按武器自身配色着色（'color' 混合：只换色相与饱和度，保留模型的明暗）；同一母模 + 颜色只算一次 */
+function tintedModel(model: HTMLImageElement, color: string): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const key = `${model.src}|${color}`;
+  let c = tintCache.get(key);
+  if (!c) {
+    if (tintCache.size >= TINT_MAX) tintCache.clear();
+    c = document.createElement('canvas');
+    c.width = model.naturalWidth;
+    c.height = model.naturalHeight;
+    const g = c.getContext('2d');
+    if (!g) return null;
+    g.drawImage(model, 0, 0);
+    g.globalCompositeOperation = 'color';
+    g.globalAlpha = 0.9;
+    g.fillStyle = color;
+    g.fillRect(0, 0, c.width, c.height);
+    // 混合模式在透明底上等同直接覆盖：着色后用模型本身当遮罩，把四角的透明通道还原回去
+    g.globalCompositeOperation = 'destination-in';
+    g.globalAlpha = 1;
+    g.drawImage(model, 0, 0);
+    tintCache.set(key, c);
+  }
+  return c;
+}
+
+/**
+ * v1.2.0（子涵：「很多武器没有生成图片」）：weapons-v12 的 400 把没有专属图，原来同一原型内只是母模 3 选 1，
+ * 图标大量重复。这里按「archetype + id」组合出差异：母模 × 武器配色 × 附加小配件（瞄具 / 弹鼓 / 炮管 / 护木，由 id 哈希选）。
+ */
+function drawComposedWeapon(ctx: CanvasRenderingContext2D, id: string, model: HTMLImageElement, cx: number, cy: number, size: number): void {
+  const tinted = tintedModel(model, weaponDefOf(id as WeaponId).color) ?? model;
+  ctx.drawImage(tinted, cx - size / 2, cy - size / 2, size, size);
+  // FNV-1a：用 id 选配件，同一把武器每次画出来都一样
+  let h = 0x811c9dc5;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  const u = size / 128;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(u, u);
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+  switch (h % 4) {
+    case 0: { // 瞄具：顶部的小望远镜 + 琥珀镜片
+      ctx.translate(0, -25);
+      ctx.fillStyle = '#2b2e34';
+      ctx.beginPath();
+      ctx.roundRect(-15, -5, 30, 10, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffcf7a';
+      ctx.beginPath();
+      ctx.arc(12, 0, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4a4f57';
+      ctx.fillRect(-3, 5, 6, 6);
+      break;
+    }
+    case 1: { // 弹鼓：下部的圆鼓 + 铆钉
+      ctx.translate(2, 24);
+      ctx.fillStyle = '#3a332c';
+      ctx.beginPath();
+      ctx.arc(0, 0, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#8a6a43';
+      ctx.beginPath();
+      ctx.arc(0, 0, 7, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#c9b07a';
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * 9, Math.sin(a) * 9, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+    case 2: { // 加长炮管：右前方的炮管 + 炮口环
+      ctx.translate(30, 6);
+      ctx.fillStyle = '#23262b';
+      ctx.beginPath();
+      ctx.roundRect(-11, -4, 24, 8, 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#8a6a43';
+      ctx.fillRect(9, -5, 4, 10);
+      break;
+    }
+    default: { // 护木：中下部的木质护木 + 两道箍
+      ctx.translate(-6, 16);
+      ctx.fillStyle = '#6b4a2b';
+      ctx.beginPath();
+      ctx.roundRect(-14, -5.5, 28, 11, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#2b2e34';
+      ctx.fillRect(-7, -5.5, 3, 11);
+      ctx.fillRect(5, -5.5, 3, 11);
+    }
+  }
+  ctx.restore();
 }
 
 /** 画母模（局内浮游炮用，不裁圆）；模型图没加载好时画一个矢量替身，不让浮游炮凭空消失 */
