@@ -28,6 +28,8 @@ export interface RunSummary {
   contract?: { id: ContractId; done: boolean; bonus: number };
   /** 本局主角 */
   characterId?: string;
+  /** S8 临终礼炮清除的敌人数（每只 +4 信用点已计入本局） */
+  lastStandKills?: number;
 }
 
 const PAD = 20;
@@ -277,6 +279,7 @@ export class GameOverScreen {
       if (sub.bossesKilled > 0) parts.push(`Boss ${sub.bossesKilled}×${'70'}`);
       if (s.creditMul !== 1) parts.push(`异变 ×${s.creditMul.toFixed(2)}`);
       if (s.contract?.done) parts.push(`合约 +${s.contract.bonus}`);
+      if (s.lastStandKills) parts.push(`临终礼炮 ${s.lastStandKills} 只 +${s.lastStandKills * 4}`);
       if (won && (s.evacMul ?? 1) > 1) parts.push(`撤离 ×${s.evacMul}`);
       if (parts.length) drawText(ctx, parts.join(' · '), ix + iw - 14, y + 20, { size: 10, weight: 500, spacing: 0.08, align: 'right', color: TOKENS.signal, alpha: a * 0.9 });
       // 保底补足：让玩家知道"失败也有收入"

@@ -1,7 +1,7 @@
 {
   "name": "ember-swarm",
   "private": true,
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Ember Swarm（余烬虫群）—— 吸血鬼幸存者-like 原型",
   "type": "module",
   "scripts": {

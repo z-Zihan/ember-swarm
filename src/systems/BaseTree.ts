@@ -53,7 +53,7 @@ export const NEW_BASE_NODES: readonly NewNode[] = [
   { id: 'S5', branch: 'S', name: '遮风墙', max: 2, b: 320, prereq: [['S3']], effect: (r) => `Boss 登场时在身后立一块挡弹板，持续 ${3 + r} 秒` },
   { id: 'S6', branch: 'S', name: '热水袋', max: 3, b: 140, prereq: [['S3']], effect: (r) => `宝箱额外回复 ${2 * r} 生命` },
   { id: 'S7', branch: 'S', name: '纸壳替身', max: 2, b: 450, prereq: [['S4']], effect: (r) => `每 90 秒内的第一次受击留下假人，吸引普通敌 ${1 + r} 秒` },
-  { id: 'S8', branch: 'S', name: '临终礼炮', max: 1, b: 500, prereq: [['S6']], effect: () => `真正倒下时释放余烬花，清除周围 100 内的普通敌（不计收益，结算页记数）` },
+  { id: 'S8', branch: 'S', name: '临终礼炮', max: 1, b: 500, prereq: [['S6']], effect: () => `真正倒下时释放余烬花，清除周围 100 内的普通敌，每只 +4 信用点（计入结算）` },
   { id: 'S9', branch: 'S', name: '门内担架', max: 1, b: 2200, prereq: [['S7'], ['S8']], effect: () => `每局一次：致命伤改为剩 15 生命并保护 2 秒（替身工牌优先消耗）` },
   // ── E 经济 ──
   { id: 'E1', branch: 'E', name: '口袋账册', max: 3, b: 120, effect: (r) => `每击败一种不同的 Boss 额外记 ${6 * r} 信用点` },
@@ -61,13 +61,13 @@ export const NEW_BASE_NODES: readonly NewNode[] = [
   { id: 'E3', branch: 'E', name: '分拣盘', max: 3, b: 180, prereq: [['E1']], effect: (r) => `每 20 枚击杀经验里的最后一枚 +${r}` },
   { id: 'E4', branch: 'E', name: '旧物置换', max: 3, b: 240, prereq: [['E2']], effect: (r) => `每局第一次放逐返 ${15 * r} 信用点` },
   { id: 'E5', branch: 'E', name: '加餐票', max: 1, b: 360, prereq: [['E3']], effect: () => `每 4 次升级送一碗热汤：回复 6 生命` },
-  { id: 'E6', branch: 'E', name: '合约公章', max: 2, b: 300, prereq: [['E4']], effect: (r) => `每达成一项地图合约追加 ${10 * r} 信用点（每局最多三项）` },
+  { id: 'E6', branch: 'E', name: '合约公章', max: 2, b: 300, prereq: [['E4']], effect: (r) => `每局达成地图合约时追加 ${10 * r} 信用点` },
   { id: 'E7', branch: 'E', name: '体面撤离', max: 1, b: 650, prereq: [['E5'], ['slots']], effect: () => `中章胜利额外得 80 信用点（继续远征也保留）` },
   { id: 'E8', branch: 'E', name: '周转金', max: 1, b: 1000, prereq: [['E6'], ['E7']], effect: () => `每天第一场有效结算额外送 100 信用点` },
   // ── T 技工 ──
   { id: 'T1', branch: 'T', name: '随身扳手', max: 3, b: 100, effect: (r) => `僚机攻击间隔 -${pct(0.04 * r)}` },
   { id: 'T2', branch: 'T', name: '备用导轨', max: 3, b: 140, prereq: [['T1']], effect: (r) => `僚机移速 +${pct(0.08 * r)}` },
-  { id: 'T3', branch: 'T', name: '缓存晶片', max: 3, b: 180, prereq: [['T1']], effect: (r) => `主动技能开局已充能 ${pct(0.2 * r)}` },
+  { id: 'T3', branch: 'T', name: '缓存晶片', max: 3, b: 180, prereq: [['T1']], effect: (r) => `主动技能开局已充能 ${pct(0.4 + 0.2 * r)}` },
   { id: 'T4', branch: 'T', name: '双头插座', max: 2, b: 240, prereq: [['T2']], effect: (r) => `僚机每第 4 次攻击附带灼烧（强度 ${pct(0.15 * r)}）` },
   { id: 'T5', branch: 'T', name: '维修蜂巢', max: 3, b: 260, prereq: [['T3']], effect: (r) => `Boss 倒下后放出维修蜂，4 秒内共回复 ${4 * r} 生命` },
   { id: 'T6', branch: 'T', name: '校验灯', max: 2, b: 300, prereq: [['T4']], effect: (r) => `精英出现即被标记 ${3 * r} 秒，首次命中 +20%` },
@@ -88,7 +88,7 @@ export const NEW_BASE_NODES: readonly NewNode[] = [
   { id: 'L3', branch: 'L', name: '不空手', max: 1, b: 240, prereq: [['L1']], effect: () => `每局第一个宝箱额外回复 18 生命` },
   { id: 'L4', branch: 'L', name: '好预兆', max: 1, b: 350, prereq: [['L2']], effect: () => `每局第 3 次升级，惊喜位最低稀有` },
   { id: 'L5', branch: 'L', name: '偏心骰', max: 3, b: 250, prereq: [['L3']], effect: (r) => `稀有以上武器在候选里出现的权重 +${pct(0.25 * r)}` },
-  { id: 'L6', branch: 'L', name: '换色油', max: 1, b: 300, prereq: [['L3'], ['chest']], effect: () => `每局第一次击败精英掉一枚幸运币（+12 信用点）` },
+  { id: 'L6', branch: 'L', name: '换色油', max: 1, b: 300, prereq: [['L3'], ['chest']], effect: () => `每局第一次击败精英掉一枚幸运币（+45 信用点）` },
   { id: 'L7', branch: 'L', name: '留门票', max: 2, b: 430, prereq: [['L4']], effect: (r) => `本局没用过重掷且为有效局：结算 +${25 * r} 信用点` },
   { id: 'L8', branch: 'L', name: '幸运橱窗', max: 1, b: 2000, prereq: [['L5'], ['L7']], effect: () => `每局第 8 次升级，惊喜位给一把可用的传说武器；没有则给金色票根` },
 ];

@@ -260,7 +260,7 @@ export class World {
   gateHealUsed = false;
   banishCount = 0;
   stretcherUsed = false;
-  /** S8 临终礼炮清除数（结算页显示，不计收益） */
+  /** S8 临终礼炮清除数（结算页显示；每只 +4 信用点计入结算） */
   lastStandKills = 0;
   /** F7 试射票：临时试用武器（不占格） */
   trialWeapon: { id: WeaponId; left: number } | null = null;
@@ -1481,7 +1481,7 @@ export class World {
 
   private onPlayerDeath(): void {
     const { player } = this;
-    // S8 临终礼炮：清除周围 100 内的普通敌（不掉落、不计收益）
+    // S8 临终礼炮：清除周围 100 内的普通敌（不掉落经验），每只 +4 信用点计入结算（它是 S9 的必经前置，不能只是摆设）
     if (this.base('S8') > 0) {
       let n = 0;
       for (const e of this.enemiesNear(player.x, player.y, 100, this.scratch)) {
@@ -1491,6 +1491,8 @@ export class World {
       }
       this.lastStandKills = n;
       if (n > 0) {
+        this.baseBonus += n * 4;
+        this.texts.add(player.x, player.y - 40, `临终礼炮 ${n} 只 · +${n * 4}`, PALETTE.gold, 13);
         this.particles.ring(player.x, player.y, PALETTE.emberHot, 100, 0.6, 8);
         this.particles.burst(player.x, player.y, PALETTE.emberHot, 40, 420, { life: 0.8, size: 3 });
       }

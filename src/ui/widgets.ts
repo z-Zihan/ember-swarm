@@ -264,6 +264,31 @@ export function drawEmberButton(
 }
 
 /** 1px 水平细线 */
+/** 武器稀有度（目录字符串）→ 五档色（与 Rewards.RARITY_COLOR 同一套） */
+export const RARITY_HEX: Readonly<Record<string, string>> = { common: '#B9B5AC', uncommon: '#8BCAA1', rare: '#93BFFF', epic: '#C9A6F1', legendary: '#FFD878' };
+
+/** 斜切角槽位框（v1.0.6）：深底 + 1px 描边，左上角切掉一个小三角；不铺满底色时传 fill=null */
+export function drawSlotFrame(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, stroke: string, fill: string | null, cut = 6): void {
+  const X = Math.round(x);
+  const Y = Math.round(y);
+  // 描边落在半像素上：1px 线正好压满一个物理像素，不发虚（DPR≥2 时更明显）
+  const o = 0.5;
+  ctx.beginPath();
+  ctx.moveTo(X + cut + o, Y + o);
+  ctx.lineTo(X + w - o, Y + o);
+  ctx.lineTo(X + w - o, Y + h - o);
+  ctx.lineTo(X + o, Y + h - o);
+  ctx.lineTo(X + o, Y + cut + o);
+  ctx.closePath();
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
 export function drawRule(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, color = rgba(TOKENS.bone, 0.2), alpha = 1): void {
   ctx.save();
   ctx.globalAlpha = alpha;

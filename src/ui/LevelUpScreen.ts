@@ -39,6 +39,9 @@ interface Quality {
   color: string;
 }
 
+/** 稀有度 I～V（与 RARITY_NAME 一起显示） */
+const ROMAN: Readonly<Record<number, string>> = { 1: 'I', 2: 'II', 3: 'III', 4: 'IV', 5: 'V' };
+
 /** 由升级项推导品质（纯展示用）：进化 / 强化金卡 > 新武器 > 武器强化 > 被动 > 恢复 */
 function qualityOf(opt: UpgradeOption): Quality {
   switch (opt.kind) {
@@ -51,7 +54,8 @@ function qualityOf(opt: UpgradeOption): Quality {
     case 'weapon':
       return opt.tag === '新武器' ? { label: '新武器', color: TOKENS.signal } : { label: '武器强化', color: TOKENS.bone };
     case 'passive':
-      return opt.rarity ? { label: RARITY_NAME[opt.rarity], color: RARITY_COLOR[opt.rarity] } : { label: '被动', color: '#7fd8f0' };
+      // v1.0.6（Codex）：稀有标签带 I～V 缺口印章数字
+      return opt.rarity ? { label: `${RARITY_NAME[opt.rarity]} ${ROMAN[opt.rarity]}`, color: RARITY_COLOR[opt.rarity] } : { label: '被动', color: '#7fd8f0' };
     case 'supply':
       return { label: '补给', color: opt.color };
     case 'pact':
@@ -59,11 +63,17 @@ function qualityOf(opt: UpgradeOption): Quality {
   }
 }
 
-/** 把简介拆成「正文」与「协同提示」（若有） */
-function splitSynergy(description: string): { body: string; synergy: string | null } {
-  const i = description.indexOf(SYNERGY_MARK);
-  if (i < 0) return { body: description, synergy: null };
-  return { body: description.slice(0, i).trim(), synergy: description.slice(i + SYNERGY_MARK.length).trim() };
+/** 联动提示前缀（Upgrades.withSynergyHint 追加在简介末尾） */
+const LINK_MARK = '联动 → ';
+
+/** 把简介拆成「正文」「协同提示」「联动提示」（若有）；多条联动去掉重复前缀，用「 / 」连接 */
+function splitSynergy(description: string): { body: string; synergy: string | null; links: string | null } {
+  const li = description.indexOf(LINK_MARK);
+  const head = li >= 0 ? description.slice(0, li) : description;
+  const links = li >= 0 ? description.slice(li).split(' / ').map((s) => s.replace(LINK_MARK, '').trim()).join(' / ') : null;
+  const i = head.indexOf(SYNERGY_MARK);
+  if (i < 0) return { body: head.trim(), synergy: null, links };
+  return { body: head.slice(0, i).trim(), synergy: head.slice(i + SYNERGY_MARK.length).trim(), links };
 }
 
 /**
@@ -345,7 +355,7 @@ export class LevelUpScreen {
     const cw = Math.round(r.w);
     const ch = Math.round(r.h);
     const narrow = cw < CARD_W - 40 || ch < CARD_H - 40;
-    const { body, synergy } = splitSynergy(opt.description);
+    const { body, synergy, links } = splitSynergy(opt.description);
 
     // ── 底板：竖向渐变 + 选中时的品质色外发光 ──
     ctx.save();
@@ -496,9 +506,10 @@ export class LevelUpScreen {
     lines.slice(0, compact ? 4 : 5).forEach((line, li) => {
       drawText(ctx, line, tx, ruleY + (compact ? 18 : 22) + li * lh, { size: bodySize, align: 'left', color: TOKENS.boneDim, alpha });
     });
-    if (synergy) {
-      drawTag(ctx, `⚡ 协同 → ${synergy}`, tx, verticalCard ? y + ch - 24 : y + ch - 24, { size: 11, bg: '#ffe27a', alpha });
-    }
+    // 协同 / 联动提示：卡片底部各一枚标签（v1.0.6：联动提示不再挤在简介末尾）
+    let tagX = tx;
+    if (synergy) tagX += drawTag(ctx, `⚡ 协同 → ${synergy}`, tagX, y + ch - 24, { size: 11, bg: '#ffe27a', alpha }) + 6;
+    if (links && tagX < x + cw - 60) drawTag(ctx, `联动 → ${links}`, tagX, y + ch - 24, { size: 11, bg: TOKENS.signal, alpha });
   }
 
   /**
@@ -513,14 +524,18 @@ export class LevelUpScreen {
       const side = 12;
       const cw = w - side * 2;
       const confirmH = this.touch ? 64 : 0;
-      const ch = Math.min(160, (h - 118 - confirmH - 20 - gap * (n - 1)) / n);
+      // 底部重掷条（52 + 边距）触屏与非触屏都要留位：非触屏没有确认键，但重掷键仍在
+      const reserve = Math.max(confirmH, 64);
+      const ch = Math.min(160, (h - 118 - reserve - 20 - gap * (n - 1)) / n);
       const total = ch * n + gap * (n - 1);
-      const y0 = Math.max(112, (h - confirmH - total) / 2 + 8);
+      const y0 = Math.max(112, (h - reserve - total) / 2 + 8);
       this.rects = this.options.map((_, i) => ({ x: side, y: y0 + i * (ch + gap), w: cw, h: ch }));
       const hasReroll = this.canReroll();
       // 重掷放左下：右下角是技能键的区域，Input 会把那里的点按当成按技能而不是点击
-      this.confirmRect = this.touch ? { x: side + (hasReroll ? 104 : 0), y: h - confirmH - 12, w: hasReroll ? cw - 104 : cw, h: 52 } : null;
-      this.rerollRect = hasReroll ? { x: side, y: h - confirmH - 12, w: 96, h: 52 } : null;
+      // v1.0.6 修复：非触屏窄窗（confirmH=0）时原来把「底边」当成了顶边，整条按钮落到屏幕外
+      const barY = this.touch ? h - confirmH - 12 : h - 12 - 52;
+      this.confirmRect = this.touch ? { x: side + (hasReroll ? 104 : 0), y: barY, w: hasReroll ? cw - 104 : cw, h: 52 } : null;
+      this.rerollRect = hasReroll ? { x: side, y: barY, w: 96, h: 52 } : null;
       this.cornerRects = this.rects.map((r) => ({ x: r.x + r.w - 44, y: r.y + 6, w: 40, h: 36 }));
       return;
     }

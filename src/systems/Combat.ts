@@ -187,11 +187,11 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
     onEnemyKilled(world, enemy, true);
     world.onBossKilled(enemy.def.kind); // T5 维修蜂 / E1 记账
   }
-  // L6 换色油：每局第一次击败精英掉幸运币（+12 信用点，不吃倍率）
+  // L6 换色油：每局第一次击败精英掉幸运币（+45 信用点，不吃倍率；300 的进价约 7 局回本）
   if (!enemy.def.isBoss && (enemy.def.kind === 'elite' || enemy.affix) && !world.firstEliteKilled && world.base('L6') > 0) {
     world.firstEliteKilled = true;
-    world.baseBonus += 12;
-    world.texts.add(enemy.x, enemy.y - enemy.radius - 26, '幸运币 +12', '#ffd878', 13);
+    world.baseBonus += 45;
+    world.texts.add(enemy.x, enemy.y - enemy.radius - 26, '幸运币 +45', '#ffd878', 13);
   }
   // 红线账本：挑战期间每 15 杀记 12 信用点
   const rs = world.rewards;

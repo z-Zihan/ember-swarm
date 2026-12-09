@@ -1,4 +1,5 @@
 import { CharacterScreen } from './ui/CharacterScreen';
+import { CHARACTER_BY_ID } from './systems/Characters';
 import { SaveScreen } from './ui/SaveScreen';
 import { DEFAULT_CHARACTER_ID } from './systems/Characters';
 import { CONFIG } from './game/config';
@@ -162,6 +163,8 @@ class Game {
       case 'menu': {
         this.menuCamX += MENU_DRIFT.x * dt;
         this.menuCamY += MENU_DRIFT.y * dt;
+        this.title.heroId = this.runCharacter;
+        this.title.heroName = CHARACTER_BY_ID.get(this.runCharacter)?.name ?? '幸存者';
         const action = this.title.update(dt, input, w, h);
         if (action === 'start') this.openMutation();
         else if (action === 'base') this.openBase();
@@ -382,6 +385,8 @@ class Game {
     this.world = world;
     this.minFps = 999;
     this.hud.reset();
+    // 新开一局：章节背景从第 1 章直接显示，不要从上一局的章节交叉淡入
+    this.renderer.background.reset();
     this.audio.play('select');
     this.fsm.go('playing');
   }
@@ -409,6 +414,7 @@ class Game {
       evacMul: world.evacMul,
       contract: { id: world.contract.id, done: world.contract.done, bonus: world.contract.bonus },
       characterId: this.runCharacter,
+      lastStandKills: world.lastStandKills,
     });
     this.fsm.go('gameover');
   }

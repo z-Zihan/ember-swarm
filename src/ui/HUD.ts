@@ -8,11 +8,11 @@ import { BLOOD_MOON_COLOR, type ArmoryChallenge, type EventBanner } from '../sys
 import {mutationDefOf } from '../systems/Mutations';
 import { PASSIVE_DEFS, PASSIVE_IDS, PASSIVE_MAX_LEVEL } from '../systems/Passives';
 import { JOY_RADIUS, pauseButtonRect, skillButtonRect, type Input } from '../systems/Input';
-import { weaponDefOf } from '../weapons/registry';
+import { weaponDefOf, weaponRarity } from '../weapons/registry';
 import { MAX_WEAPON_LEVEL } from '../weapons/Weapon';
 import { drawMutationIcon, drawUpgradeIcon } from './icons';
 import { drawIconArt } from './iconArt';
-import { drawRule, drawTag, drawText, measureText, setFontScale, wrapText, type TextStyle } from './widgets';
+import { RARITY_HEX, drawRule, drawSlotFrame, drawTag, drawText, measureText, setFontScale, wrapText, type TextStyle } from './widgets';
 
 const PAD = 20;
 /** 手机（窄屏）HUD 的布局参数：更小的边距 / 槽位，暂停按钮放右上角 */
@@ -587,13 +587,8 @@ export class HUD {
     const ws = N_WEAPON_SLOT;
     world.weapons.forEach((wpn) => {
       const def = weaponDefOf(wpn.id);
-      ctx.fillStyle = rgba(TOKENS.ink, 0.6);
-      ctx.fillRect(ix, N_WEAPON_ROW_Y, ws, ws);
-      ctx.strokeStyle = wpn.evolved ? PALETTE.gold : rgba(TOKENS.bone, 0.24);
-      ctx.lineWidth = 1;
-      ctx.strokeRect(ix + 0.5, N_WEAPON_ROW_Y + 0.5, ws - 1, ws - 1);
-      ctx.fillStyle = def.color;
-      ctx.fillRect(ix, N_WEAPON_ROW_Y, ws, 2);
+      // v1.0.6：斜切角槽位，描边用稀有度色（进化 = 金）；3D 图标自带圆底，不再铺方格底
+      drawSlotFrame(ctx, ix, N_WEAPON_ROW_Y, ws, ws, wpn.evolved ? PALETTE.gold : RARITY_HEX[weaponRarity(wpn.id)] ?? rgba(TOKENS.bone, 0.3), rgba(TOKENS.ink, 0.35), 6);
       if (!drawIconArt(ctx, wpn.id, ix + ws / 2, N_WEAPON_ROW_Y + ws / 2 - 2, ws - 9)) drawUpgradeIcon(ctx, wpn.id, ix + ws / 2, N_WEAPON_ROW_Y + ws / 2 - 2, 8, def.color);
       for (let l = 0; l < MAX_WEAPON_LEVEL; l++) {
         ctx.fillStyle = wpn.evolved ? PALETTE.gold : l < wpn.level ? TOKENS.bone : rgba(TOKENS.bone, 0.18);
@@ -781,15 +776,8 @@ export class HUD {
     world.weapons.forEach((wpn, i) => {
       const def = weaponDefOf(wpn.id);
       const x = x0 + i * (size + 6);
-      ctx.fillStyle = rgba(TOKENS.ink, 0.6);
-      ctx.fillRect(x, y, size, size);
-      // 进化武器：金色描边 + 金色满格刻度
-      ctx.strokeStyle = wpn.evolved ? PALETTE.gold : rgba(TOKENS.bone, 0.24);
-      ctx.lineWidth = 1;
-      ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
-      // 顶部一道武器色短线，表明归属
-      ctx.fillStyle = def.color;
-      ctx.fillRect(x, y, size, 2);
+      // v1.0.6：斜切角槽位，描边用稀有度色（进化 = 金）；3D 图标自带圆底
+      drawSlotFrame(ctx, x, y, size, size, wpn.evolved ? PALETTE.gold : RARITY_HEX[weaponRarity(wpn.id)] ?? rgba(TOKENS.bone, 0.3), rgba(TOKENS.ink, 0.35), 7);
       if (!drawIconArt(ctx, wpn.id, x + size / 2, y + size / 2 - 2, size - 10)) drawUpgradeIcon(ctx, wpn.id, x + size / 2, y + size / 2 - 2, 9, def.color);
       for (let l = 0; l < MAX_WEAPON_LEVEL; l++) {
         ctx.fillStyle = wpn.evolved ? PALETTE.gold : l < wpn.level ? TOKENS.bone : rgba(TOKENS.bone, 0.18);

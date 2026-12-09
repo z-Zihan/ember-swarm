@@ -15,7 +15,7 @@ export type CharacterAction = 'back' | { kind: 'pick'; id: string };
 const SIDE = 14;
 
 export class CharacterScreen {
-  private selected = DEFAULT_CHARACTER_ID;
+  selected = DEFAULT_CHARACTER_ID;
   private time = 0;
   private cells: Rect[] = [];
   private startRect: Rect | null = null;

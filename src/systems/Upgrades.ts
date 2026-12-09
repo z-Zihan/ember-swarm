@@ -378,8 +378,8 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
     picks[1] = null;
     rs.pinned = null;
   }
-  // L4 好预兆：每局第 3 次升级，惊喜位最低稀有
-  if (world.levelUpCount + 1 === 3 && cPick && (cPick.rarity ?? 1) < 3) {
+  // L4 好预兆：每局第 3 次升级，惊喜位最低稀有（必须买了才生效；终审发现原来漏判 base('L4')）
+  if (world.base('L4') > 0 && world.levelUpCount + 1 === 3 && cPick && (cPick.rarity ?? 1) < 3) {
     const r3 = take([...supplies, ...newPassives].filter((r) => r.rarity >= 3));
     if (r3) {
       cPick = rewardOption(r3, 'C');

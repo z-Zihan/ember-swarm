@@ -26,7 +26,10 @@ export function biomeIndexAt(time: number): number {
 }
 
 /** 一块地面贴图覆盖的世界尺寸（镜像平铺，隐藏接缝） */
+/** 每块地面贴图的世界边长 */
 const BIOME_TILE = 1500;
+/** 只取源图左上这一比例的正方形：生图水印「Z.AI生成」在右下角（x≥0.81、y≥0.92），镜像平铺后会在每块瓦片四角各出现一次 */
+const BIOME_SRC_CROP = 0.78;
 
 function biomeSrc(idx: number): string {
   return `${import.meta.env.BASE_URL}biomes/${BIOMES[idx]?.file ?? 'b1'}.webp`;
@@ -62,6 +65,13 @@ export class Background {
   biome = 0;
   private fade = 1;
   private shownBiome = -1;
+
+  /** 新开一局时调用：忘掉上一局显示到的章节，避免从旧章节背景交叉淡入 */
+  reset(): void {
+    this.biome = 0;
+    this.fade = 1;
+    this.shownBiome = -1;
+  }
 
   /** 余烬密度（0~1）：手机 / 低帧率时降低，drawEmbers 按 stride 抽稀 */
   density = 1;
@@ -245,7 +255,7 @@ export class Background {
           ctx.translate((ix + 0.5) * BIOME_TILE, (iy + 0.5) * BIOME_TILE);
           // 奇数格镜像：贴图不是无缝的，镜像拼起来看不出接缝
           ctx.scale(ix & 1 ? -1 : 1, iy & 1 ? -1 : 1);
-          ctx.drawImage(img, -BIOME_TILE / 2, -BIOME_TILE / 2, BIOME_TILE, BIOME_TILE);
+          ctx.drawImage(img, 0, 0, img.naturalWidth * BIOME_SRC_CROP, img.naturalHeight * BIOME_SRC_CROP, -BIOME_TILE / 2, -BIOME_TILE / 2, BIOME_TILE, BIOME_TILE);
           ctx.restore();
         }
       }
