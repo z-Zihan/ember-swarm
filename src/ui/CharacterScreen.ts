@@ -4,6 +4,7 @@
  * 点一下 = 选中并看详情；点「出战」= 确认（触屏两段式，和选卡一致，避免误触）。
  */
 import { clamp, easeOutCubic } from '../game/math';
+import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/heroSprites';
 import type { Input } from '../systems/Input';
 import { CHARACTERS, CHARACTER_BY_ID, DEFAULT_CHARACTER_ID, describeMods, type CharacterSpec } from '../systems/Characters';
 import { drawEmberButton, drawRule, drawTag, drawText, measureText, wrapText, type Rect } from './widgets';
@@ -183,6 +184,15 @@ export class CharacterScreen {
       const pr = Math.min(r.w, r.h) * 0.2;
       ctx.save();
       ctx.translate(cx, cy);
+      // v1.0.5：3D 角色立绘（正面帧）；贴图未就绪时回退到「外圈 + 核心」圆点
+      if (heroSpriteReady(c.id)) {
+        ctx.fillStyle = rgba(c.color, sel ? 0.22 : 0.08);
+        ctx.beginPath();
+        ctx.arc(0, 0, pr * 2.05, 0, Math.PI * 2);
+        ctx.fill();
+        drawHeroSprite(ctx, c.id, 0, pr * 0.25, pr * 4.4, HERO_PORTRAIT_FRAME, 0);
+        ctx.restore();
+      } else {
       // 玩家配色的简化版：外圈 + 核心
       ctx.fillStyle = c.color;
       ctx.beginPath();
@@ -198,6 +208,7 @@ export class CharacterScreen {
       ctx.arc(0, 0, pr * 1.25, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
+      }
       // 名字
       drawText(ctx, c.name, r.x + r.w / 2, y + r.h - 16, { size: portrait ? 12 : 13, weight: 700, spacing: 0.1, align: 'center', color: sel ? TOKENS.bone : TOKENS.boneDim, alpha });
       ctx.restore();
@@ -251,7 +262,19 @@ export class CharacterScreen {
     ctx.restore();
     const pad = 14;
     const x = r.x + pad + 4;
-    const iw = r.w - pad * 2 - 4;
+    // 右侧留给角色立绘
+    const ps = r.w > 520 ? 150 : r.h > 150 ? 84 : 0;
+    const iw = r.w - pad * 2 - 4 - (ps > 0 ? ps + 6 : 0);
+    if (ps > 0 && heroSpriteReady(c.id)) {
+      ctx.save();
+      ctx.globalAlpha = fade * 0.9;
+      ctx.fillStyle = rgba(c.color, 0.1);
+      ctx.beginPath();
+      ctx.arc(r.x + r.w - pad - ps / 2, r.y + pad + ps / 2 - 2, ps / 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      drawHeroSprite(ctx, c.id, r.x + r.w - pad - ps / 2, r.y + pad + ps / 2 + 2, ps, HERO_PORTRAIT_FRAME, 0);
+    }
     let y = r.y + 18;
     // 名字 + 称号
     drawText(ctx, c.name, x, y, { size: portrait ? 20 : 24, weight: 900, spacing: 0.1, align: 'left', color: TOKENS.bone, alpha: fade });

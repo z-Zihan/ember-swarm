@@ -1,4 +1,5 @@
 import type { Chest } from '../entities/Chest';
+import { drawHeroSprite, heroFrameFor, heroSpriteReady } from './heroSprites';
 import { SCREAM_COLOR, type Enemy } from '../entities/Enemy';
 import type { EnemyBullet } from '../entities/EnemyBullet';
 import { GEM_COLORS, type Gem, type GemTier } from '../entities/Gem';
@@ -664,8 +665,22 @@ export class Renderer {
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = ash ? 0.3 : blink ? 0.35 : 1;
 
-    // 本体：兜帽斗篷剪影（含核心呼吸灯）
-    drawPlayerFigure(ctx, p, t);
+    // v1.0.5：主角 3D 精灵（按朝向选 8 向帧）；贴图未就绪时回退矢量小人
+    const bob = p.moving ? -Math.abs(Math.sin(t * 12)) * 1.6 : 0;
+    const heroId = p.character?.id ?? 'survivor';
+    if (heroSpriteReady(heroId)) {
+      ctx.save();
+      ctx.globalAlpha = ash ? 0.5 : 1;
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + 10, 10, 3.5, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+      drawHeroSprite(ctx, heroId, p.x, p.y - 5 + bob, 48, heroFrameFor(Math.atan2(p.facing.y, p.facing.x)), p.flash > 0 ? 0.6 : 0);
+    } else {
+      // 本体：兜帽斗篷剪影（含核心呼吸灯）
+      drawPlayerFigure(ctx, p, t);
+    }
 
     // 朝向指示（烬火喷射等武器依赖朝向，保留为淡色小箭头）
     const a = Math.atan2(p.facing.y, p.facing.x);
