@@ -6,13 +6,30 @@ import { clamp, easeOutCubic } from '../game/math';
 import { applyImport, downloadSave, loadRecords, pickAndImportSave, type ImportResult, type Records } from '../game/save';
 import { ACHIEVEMENTS, ACHIEVEMENT_GROUP_NAMES, type AchievementDef } from '../systems/Achievements';
 import type { Input } from '../systems/Input';
-import { backRectFor, drawBackButton, drawEmberButton, drawRule, drawText, fitTextStyle, measureText, MIN_TOUCH, TYPE, wrapText, type Rect } from './widgets';
+import {
+  backRectFor,
+  drawActionButton,
+  drawPageHeader,
+  drawPanel,
+  drawRule,
+  drawScreenBackdrop,
+  drawSegmentedTabs,
+  drawText,
+  fitTextStyle,
+  measureText,
+  MIN_TOUCH,
+  PAGE_SIDE,
+  TYPE,
+  wrapText,
+  type Rect,
+} from './widgets';
+import { ASSET } from '../render/assets';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 
 export type SaveAction = 'back';
 
-const SIDE = 16;
-const PAD = 20;
+const SIDE = PAGE_SIDE;
+const PAD = 18;
 type Tab = 'save' | 'achievements';
 
 export class SaveScreen {
@@ -117,85 +134,83 @@ export class SaveScreen {
   private panel: Rect = { x: 0, y: 0, w: 0, h: 0 };
 
   private layout(w: number, h: number): void {
-    const pw = Math.min(440, w - SIDE * 2);
-    // 成就页需要更高：面板从标题下方一直到屏幕底部
-    const top = 92;
-    // 面板不超出屏幕底边（Codex：矮屏下 listH 若按屏外底边算，末项永远滚不进来）
+    const pw = Math.min(480, w - SIDE * 2);
+    // 顶栏（返回 8..52，标题 74）下方起面板，避免贴死
+    const top = 102;
     const ph = Math.max(280, h - top - 16);
     this.panel = { x: (w - pw) / 2, y: top, w: pw, h: ph };
     const p = this.panel;
     this.backRect = backRectFor(w);
     const bw = (pw - PAD * 2 - 12) / 2;
-    // 导出 / 导入按钮：在「档案」行（p.y+148，字高 11）下方 14px 起，不盖住档案码与换机提示
-    const btnY = p.y + 174;
-    this.exportRect = { x: p.x + PAD, y: btnY, w: bw, h: 52 };
-    this.importRect = { x: p.x + PAD + bw + 12, y: btnY, w: bw, h: 52 };
-    this.confirmRect = { x: p.x + PAD, y: p.y + 300, w: bw, h: 52 };
-    this.cancelRect = { x: p.x + PAD + bw + 12, y: p.y + 300, w: bw, h: 52 };
-    // 标签页
+    // 导出 / 导入按钮：在「档案」行下方留足空隙，不盖住档案码与换机提示
+    const btnY = p.y + 178;
+    this.exportRect = { x: p.x + PAD, y: btnY, w: bw, h: 50 };
+    this.importRect = { x: p.x + PAD + bw + 12, y: btnY, w: bw, h: 50 };
+    const confirmY = Math.min(p.y + 306, p.y + p.h - 66);
+    this.confirmRect = { x: p.x + PAD, y: confirmY, w: bw, h: 50 };
+    this.cancelRect = { x: p.x + PAD + bw + 12, y: confirmY, w: bw, h: 50 };
+    // 分段页签：高度 MIN_TOUCH(44)
     const tw = (pw - PAD * 2 - 10) / 2;
     this.tabRects = [
-      // 标签按钮热区 44 高（视觉仍由 drawEmberButton 画满热区）
-      { x: p.x + PAD, y: p.y + 12, w: tw, h: MIN_TOUCH },
-      { x: p.x + PAD + tw + 10, y: p.y + 12, w: tw, h: MIN_TOUCH },
+      { x: p.x + PAD, y: p.y + 14, w: tw, h: MIN_TOUCH },
+      { x: p.x + PAD + tw + 10, y: p.y + 14, w: tw, h: MIN_TOUCH },
     ];
-    // 成就列表区域：标签按钮占 p.y+12~56，「已解锁」进度行在 68~82，列表从 88 起（原 70 起，进度行贴着标签按钮）
-    this.listTop = p.y + 88;
-    this.listH = Math.min(p.h, h - p.y) - 88 - 16;
-    const rowH = 64;
+    // 成就列表区域
+    this.listTop = p.y + 92;
+    this.listH = Math.max(100, Math.min(p.h, h - p.y) - 92 - 16);
+    const rowH = 66;
     this.contentH = ACHIEVEMENTS.length * rowH;
     this.scroll = clamp(this.scroll, 0, Math.max(0, this.contentH - this.listH));
     this.rows = ACHIEVEMENTS.map((_, i) => ({ x: p.x + PAD - 6, y: this.listTop + i * rowH - this.scroll, w: pw - PAD * 2 + 12, h: rowH - 6 }));
   }
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    this.layout(w, h);
     const fade = easeOutCubic(clamp(this.time / 0.25, 0, 1));
-    ctx.save();
-    ctx.globalAlpha = fade;
-    ctx.fillStyle = PALETTE.panel;
-    ctx.fillRect(0, 0, w, h);
-    ctx.restore();
+    drawScreenBackdrop(ctx, w, h, fade, ASSET.title);
     const p = this.panel;
-    // 面板
-    ctx.save();
-    ctx.globalAlpha = fade;
-    ctx.fillStyle = rgba(TOKENS.ink, 0.85);
-    ctx.fillRect(p.x, p.y, p.w, p.h);
-    ctx.strokeStyle = rgba(TOKENS.signal, 0.5);
-    ctx.lineWidth = 1;
-    ctx.strokeRect(p.x + 0.5, p.y + 0.5, p.w - 1, p.h - 1);
-    ctx.fillStyle = TOKENS.signal;
-    ctx.fillRect(p.x, p.y, p.w, 3);
-    ctx.restore();
+    // 主卡片面板（统一 0px 硬朗直角 + 顶 3px 信号条）
+    drawPanel(ctx, p, TOKENS.signal, fade, 0.9);
 
-    // 返回在左上角，眉标排在它右侧；标题在 66（返回按钮底边 50），面板仍从 92 起
-    const b = this.backRect;
-    if (b) drawBackButton(ctx, b, fade);
-    drawText(ctx, '第七避难所 · 档案', b ? b.x + b.w + 10 : SIDE, 22, { size: TYPE.note, weight: 600, spacing: 0.28, align: 'left', color: TOKENS.steel, alpha: fade });
-    drawText(ctx, this.tab === 'save' ? '仓库' : '成就', SIDE - 1, 66, { size: TYPE.title, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: fade });
-    // 标签
+    // 统一子页顶栏
+    drawPageHeader(ctx, w, {
+      title: this.tab === 'save' ? '仓库' : '成就',
+      tag: { text: '档案终端', color: TOKENS.steel },
+      eyebrow: '第七避难所',
+      backRect: this.backRect ?? backRectFor(w),
+      left: w < 640 ? SIDE : p.x,
+      right: w < 640 ? w - SIDE : p.x + p.w,
+      alpha: fade,
+    });
+
+    // 分段页签（不再复用主按钮样式）
     const rec = loadRecords();
     const unlockedCount = ACHIEVEMENTS.filter((a) => rec.achievements[a.id]).length;
-    const labels: readonly [string, string][] = [['存档', '导出 / 导入'], ['成就', `${unlockedCount} / ${ACHIEVEMENTS.length}`]];
-    this.tabRects.forEach((r, i) => {
-      const lab = labels[i] ?? ['存档', ''];
-      const on = (i === 0 && this.tab === 'save') || (i === 1 && this.tab === 'achievements');
-      drawEmberButton(ctx, r, on, fade, { cut: 8 });
-      drawText(ctx, lab[0], r.x + r.w / 2, r.y + r.h / 2 - 7, { size: 14, weight: 700, spacing: 0.14, align: 'center', color: on ? TOKENS.ink : TOKENS.bone, alpha: fade });
-      drawText(ctx, lab[1], r.x + r.w / 2, r.y + r.h / 2 + 10, { size: 10, mono: true, spacing: 0.06, align: 'center', color: on ? rgba(TOKENS.ink, 0.75) : TOKENS.steel, alpha: fade });
-    });
+    drawSegmentedTabs(
+      ctx,
+      this.tabRects,
+      [
+        { label: '存档', sub: '导出 / 导入', active: this.tab === 'save', accent: TOKENS.signal },
+        { label: '成就', sub: `${unlockedCount} / ${ACHIEVEMENTS.length}`, active: this.tab === 'achievements', accent: TOKENS.signal },
+      ],
+      fade,
+      { textSize: 14, subSize: TYPE.note },
+    );
 
     if (this.tab === 'achievements') this.drawAchievements(ctx, rec, fade);
     else this.drawSave(ctx, rec, fade);
 
-    // 提示
+    // 提示浮条
     if (this.message && this.time < this.message.until) {
       const a = Math.min(1, (this.message.until - this.time) / 0.4);
       const tw = measureText(ctx, this.message.text, { size: 13, weight: 600, spacing: 0.08 }) + 24;
       ctx.save();
-      ctx.globalAlpha = a * 0.9;
-      ctx.fillStyle = rgba(TOKENS.ink, 0.9);
+      ctx.globalAlpha = a * 0.94;
+      ctx.fillStyle = rgba(TOKENS.ink, 0.96);
       ctx.fillRect(p.x + (p.w - tw) / 2, p.y + p.h - 50, tw, 30);
+      ctx.strokeStyle = rgba(this.message.color, 0.7);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(Math.round(p.x + (p.w - tw) / 2) + 0.5, Math.round(p.y + p.h - 50) + 0.5, Math.round(tw) - 1, 29);
       ctx.restore();
       drawText(ctx, this.message.text, p.x + p.w / 2, p.y + p.h - 35, { size: 13, weight: 600, spacing: 0.08, align: 'center', color: this.message.color, alpha: a });
     }
@@ -203,50 +218,43 @@ export class SaveScreen {
 
   private drawSave(ctx: CanvasRenderingContext2D, rec: Records, fade: number): void {
     const p = this.panel;
-    let y = p.y + 72;
-    drawText(ctx, '信用点', p.x + PAD, y, { size: TYPE.note, weight: 600, spacing: 0.24, align: 'left', color: TOKENS.steel, alpha: fade });
-    drawText(ctx, rec.credits.toLocaleString('en-US'), p.x + PAD, y + 34, { size: 34, weight: 900, mono: true, spacing: 0.02, align: 'left', color: TOKENS.signal, alpha: fade });
+    let y = p.y + 76;
+    drawText(ctx, '信用点', p.x + PAD, y, { size: TYPE.note, weight: 600, spacing: 0.22, align: 'left', color: TOKENS.steel, alpha: fade });
+    drawText(ctx, rec.credits.toLocaleString('en-US'), p.x + PAD, y + 34, { size: 32, weight: 900, mono: true, spacing: 0.02, align: 'left', color: TOKENS.signal, alpha: fade });
     drawText(ctx, `共 ${rec.runs} 局 · 撤离 ${rec.evacs} 次`, p.x + p.w - PAD, y + 22, { size: TYPE.note, mono: true, align: 'right', color: TOKENS.boneDim, alpha: fade });
     y += 58;
     drawRule(ctx, p.x + PAD, y, p.w - PAD * 2, rgba(TOKENS.bone, 0.16), fade);
     y += 18;
     const short = this.profileId ? this.profileId.slice(0, 8).toUpperCase() : '—';
-    // 「档案码」与「换机提示」同排各靠一边：提示单行不换行，360 宽放不下时缩小字号，两段之间至少留 12px
     const idText = `档案 ${short}`;
     const hint = '换网址 / 换手机：旧站导出，新站导入';
-    const idW = measureText(ctx, idText, { size: 11, mono: true, spacing: 0.1 });
-    drawText(ctx, idText, p.x + PAD, y, { size: 11, mono: true, spacing: 0.1, align: 'left', color: TOKENS.steel, alpha: fade });
-    drawText(ctx, hint, p.x + p.w - PAD, y, fitTextStyle(ctx, hint, p.w - PAD * 2 - idW - 12, { size: 11, align: 'right', color: TOKENS.boneDim, alpha: fade }, 9.5));
+    const idW = measureText(ctx, idText, { size: TYPE.note, mono: true, spacing: 0.08 });
+    drawText(ctx, idText, p.x + PAD, y, { size: TYPE.note, mono: true, spacing: 0.08, align: 'left', color: TOKENS.steel, alpha: fade });
+    drawText(ctx, hint, p.x + p.w - PAD, y, fitTextStyle(ctx, hint, p.w - PAD * 2 - idW - 12, { size: TYPE.note, align: 'right', color: TOKENS.boneDim, alpha: fade }, 10.5));
 
     const er = this.exportRect;
     const ir = this.importRect;
     if (er && ir && !this.pending) {
-      drawEmberButton(ctx, er, true, fade, { cut: 10 });
-      drawText(ctx, '导出存档 .json', er.x + er.w / 2, er.y + er.h / 2 + 1, { size: 14, weight: 700, spacing: 0.14, align: 'center', color: TOKENS.ink, alpha: fade });
-      drawEmberButton(ctx, ir, false, fade, { cut: 10 });
-      drawText(ctx, '导入存档', ir.x + ir.w / 2, ir.y + ir.h / 2 + 1, { size: 14, weight: 700, spacing: 0.14, align: 'center', color: TOKENS.bone, alpha: fade });
-      // 说明文字从按钮下方 18px 起（按钮高 52）
+      drawActionButton(ctx, er, '导出存档 .json', 'primary', fade, { cut: 10, size: 14, spacing: 0.1 });
+      drawActionButton(ctx, ir, '导入存档', 'secondary', fade, { cut: 10, size: 14, spacing: 0.1 });
       const lines = wrapText(ctx, '存档保存在本机浏览器里，按网址隔离。换了网址或手机，信用点不会自动跟过来——先在旧网址导出，再到新网址导入。', p.w - PAD * 2, TYPE.body);
-      lines.slice(0, 4).forEach((line, i) => drawText(ctx, line, p.x + PAD, er.y + er.h + 18 + i * 18, { size: TYPE.body, align: 'left', color: TOKENS.boneDim, alpha: fade }));
+      lines.slice(0, 4).forEach((line, i) => drawText(ctx, line, p.x + PAD, er.y + er.h + 20 + i * 19, { size: TYPE.body, align: 'left', color: TOKENS.boneDim, alpha: fade }));
     }
     if (this.pending) {
       const r = this.pending;
-      ctx.save();
-      ctx.globalAlpha = fade * 0.9;
-      ctx.fillStyle = rgba(TOKENS.signal, 0.08);
-      ctx.fillRect(p.x + PAD - 6, p.y + 130, p.w - PAD * 2 + 12, 240);
-      ctx.restore();
-      drawText(ctx, '导入这份存档？', p.x + PAD, p.y + 160, { size: 18, weight: 800, spacing: 0.1, align: 'left', color: TOKENS.bone, alpha: fade });
-      drawText(ctx, `本机 ${r.before.toLocaleString('en-US')}  →  来档 ${r.after.toLocaleString('en-US')}`, p.x + PAD, p.y + 192, { size: 14, mono: true, align: 'left', color: TOKENS.signal, alpha: fade });
+      const boxTop = p.y + 136;
+      const boxH = Math.max(220, (this.confirmRect ? this.confirmRect.y + this.confirmRect.h + 14 - boxTop : 240));
+      drawPanel(ctx, { x: p.x + PAD - 6, y: boxTop, w: p.w - PAD * 2 + 12, h: boxH }, TOKENS.alarm, fade, 0.96);
+      drawText(ctx, '确认覆盖本机存档？', p.x + PAD, boxTop + 28, { size: TYPE.cardTitle, weight: 800, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: fade });
+      drawText(ctx, `本机 ${r.before.toLocaleString('en-US')}  →  来档 ${r.after.toLocaleString('en-US')}`, p.x + PAD, boxTop + 60, { size: 14, mono: true, align: 'left', color: TOKENS.signal, alpha: fade });
       const lines = wrapText(ctx, '将替换本机档案（不是相加）。导入前会自动备份当前档到「导入前备份」。', p.w - PAD * 2, 12);
-      lines.slice(0, 3).forEach((line, i) => drawText(ctx, line, p.x + PAD, p.y + 222 + i * 18, { size: 12, align: 'left', color: TOKENS.boneDim, alpha: fade }));
+      lines.slice(0, 3).forEach((line, i) => drawText(ctx, line, p.x + PAD, boxTop + 88 + i * 18, { size: 12, align: 'left', color: TOKENS.boneDim, alpha: fade }));
       const cr = this.confirmRect;
       const xr = this.cancelRect;
       if (cr && xr) {
-        drawEmberButton(ctx, cr, true, fade, { cut: 10 });
-        drawText(ctx, '替换并导入', cr.x + cr.w / 2, cr.y + cr.h / 2 + 1, { size: 14, weight: 700, spacing: 0.12, align: 'center', color: TOKENS.ink, alpha: fade });
-        drawEmberButton(ctx, xr, false, fade, { cut: 10 });
-        drawText(ctx, '取消', xr.x + xr.w / 2, xr.y + xr.h / 2 + 1, { size: 14, weight: 700, spacing: 0.12, align: 'center', color: TOKENS.bone, alpha: fade });
+        // 破坏性覆盖操作：使用警报红 danger 变体明确警示
+        drawActionButton(ctx, cr, '替换并导入', 'danger', fade, { cut: 10, size: 14, spacing: 0.1 });
+        drawActionButton(ctx, xr, '取消', 'secondary', fade, { cut: 10, size: 14, spacing: 0.1 });
       }
     }
   }
@@ -269,7 +277,7 @@ export class SaveScreen {
     ctx.fillStyle = TOKENS.signal;
     ctx.fillRect(barX, barY, barW * (done / total), 4);
     ctx.restore();
-    drawText(ctx, `已解锁 ${done} / ${total}`, p.x + PAD, barY - 8, { size: 11, weight: 600, spacing: 0.08, align: 'left', color: TOKENS.steel, alpha: fade });
+    drawText(ctx, `已解锁 ${done} / ${total}`, p.x + PAD, barY - 10, { size: TYPE.note, weight: 600, spacing: 0.08, align: 'left', color: TOKENS.steel, alpha: fade });
 
     // 列表（裁剪）
     ctx.save();
@@ -290,7 +298,7 @@ export class SaveScreen {
       const thumbH = Math.max(30, trackH * (this.listH / this.contentH));
       const ty = trackY + (this.scroll / (this.contentH - this.listH)) * (trackH - thumbH);
       ctx.save();
-      ctx.globalAlpha = fade * 0.35;
+      ctx.globalAlpha = fade * 0.4;
       ctx.fillStyle = TOKENS.bone;
       ctx.fillRect(p.x + p.w - 6, ty, 2, thumbH);
       ctx.restore();
@@ -299,35 +307,60 @@ export class SaveScreen {
 
   private drawAchievementRow(ctx: CanvasRenderingContext2D, a: AchievementDef, r: Rect, unlocked: boolean, fade: number): void {
     const y = r.y;
-    // 底色
+    // 底色 + 左侧 3px 色条（与全站卡片语言一致）
     ctx.save();
-    ctx.globalAlpha = fade * (unlocked ? 1 : 0.55);
-    ctx.fillStyle = unlocked ? rgba(TOKENS.signal, 0.08) : rgba(TOKENS.ink2, 0.9);
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = unlocked ? rgba(TOKENS.signal, 0.08) : rgba(TOKENS.ink2, 0.88);
     ctx.fillRect(r.x, y, r.w, r.h);
+    ctx.strokeStyle = unlocked ? rgba(TOKENS.signal, 0.32) : rgba(TOKENS.bone, 0.14);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(Math.round(r.x) + 0.5, Math.round(y) + 0.5, Math.round(r.w) - 1, Math.round(r.h) - 1);
+    ctx.fillStyle = unlocked ? TOKENS.signal : TOKENS.muted;
+    ctx.fillRect(r.x, y, 3, r.h);
     ctx.restore();
-    // 左侧徽标：已解锁 = 琥珀实心菱形；未解锁 = 空心
+
+    // 左侧徽标：已解锁 = 琥珀实心菱形；未解锁 = 固定灰空心
     const cx = r.x + 26;
     const cy = y + r.h / 2;
     ctx.save();
-    ctx.globalAlpha = fade * (unlocked ? 1 : 0.4);
+    ctx.globalAlpha = fade;
     ctx.fillStyle = unlocked ? TOKENS.signal : 'transparent';
-    ctx.strokeStyle = unlocked ? TOKENS.signal : TOKENS.steel;
+    ctx.strokeStyle = unlocked ? TOKENS.signal : TOKENS.muted;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(cx, cy - 12);
-    ctx.lineTo(cx + 12, cy);
-    ctx.lineTo(cx, cy + 12);
-    ctx.lineTo(cx - 12, cy);
+    ctx.moveTo(cx, cy - 10);
+    ctx.lineTo(cx + 10, cy);
+    ctx.lineTo(cx, cy + 10);
+    ctx.lineTo(cx - 10, cy);
     ctx.closePath();
     if (unlocked) ctx.fill();
     ctx.stroke();
     ctx.restore();
-    // 文字
-    const tx = r.x + 52;
-    drawText(ctx, a.name, tx, y + 24, { size: 14, weight: 700, spacing: 0.08, align: 'left', color: unlocked ? TOKENS.bone : TOKENS.boneDim, alpha: fade });
-    drawText(ctx, a.desc, tx, y + 44, { size: TYPE.body, align: 'left', color: TOKENS.steel, alpha: fade });
-    // 右侧：奖励 / 分组
-    drawText(ctx, `+${a.reward}`, r.x + r.w - 12, y + 24, { size: 12, weight: 700, mono: true, align: 'right', color: unlocked ? TOKENS.steel : TOKENS.signal, alpha: fade });
-    drawText(ctx, ACHIEVEMENT_GROUP_NAMES[a.group], r.x + r.w - 12, y + 44, { size: 10, spacing: 0.12, align: 'right', color: TOKENS.steel, alpha: fade * 0.8 });
+
+    // 先算右侧宽度，再限制左侧名称/描述宽度防撞
+    const rewardText = `+${a.reward}`;
+    const groupText = ACHIEVEMENT_GROUP_NAMES[a.group];
+    const rewardStyle = { size: 12, weight: 700, mono: true, align: 'right' as const, color: unlocked ? TOKENS.steel : TOKENS.signal, alpha: fade };
+    const groupStyle = { size: TYPE.note, spacing: 0.1, align: 'right' as const, color: unlocked ? TOKENS.steel : TOKENS.muted, alpha: fade };
+    const rightW = Math.max(measureText(ctx, rewardText, rewardStyle), measureText(ctx, groupText, groupStyle));
+    drawText(ctx, rewardText, r.x + r.w - 12, y + 22, rewardStyle);
+    drawText(ctx, groupText, r.x + r.w - 12, y + 43, groupStyle);
+
+    const tx = r.x + 48;
+    const leftMaxW = Math.max(80, r.x + r.w - 12 - rightW - 14 - tx);
+    drawText(ctx, a.name, tx, y + 22, fitTextStyle(ctx, a.name, leftMaxW, {
+      size: 14,
+      weight: 700,
+      spacing: 0.06,
+      align: 'left',
+      color: unlocked ? TOKENS.bone : TOKENS.muted,
+      alpha: fade,
+    }, 11.5));
+    drawText(ctx, a.desc, tx, y + 43, fitTextStyle(ctx, a.desc, leftMaxW, {
+      size: 12,
+      align: 'left',
+      color: unlocked ? TOKENS.boneDim : TOKENS.muted,
+      alpha: fade,
+    }, 10.5));
   }
 }

@@ -1,10 +1,31 @@
 import { clamp, easeOutCubic } from '../game/math';
 import type { Records } from '../game/save';
-import { PALETTE, rgba, TOKENS } from '../render/color';
+import { ASSET } from '../render/assets';
+import { rgba, TOKENS } from '../render/color';
 import { BASE_BRANCHES, BASE_NODE_DEFS, baseNodeMaxLevel, baseNodePrice, baseNodesOfBranch, basePrereqMissing, type BaseBranch, type BaseNodeId } from '../systems/BaseTree';
 import type { Input } from '../systems/Input';
 import { drawCreditIcon } from './icons';
-import { contains, dimScreen, drawKeyRow, drawPanel, drawTag, drawText, measureText, wrapText, type Rect } from './widgets';
+import {
+  backRectFor,
+  contains,
+  drawKeyRow,
+  drawPageHeader,
+  drawPanel,
+  drawScreenBackdrop,
+  drawSegmentedTabs,
+  drawTag,
+  drawText,
+  fitTextStyle,
+  isPressed,
+  measureText,
+  MIN_TOUCH,
+  PAGE_SIDE,
+  TAG_H,
+  tagSize,
+  TYPE,
+  wrapText,
+  type Rect,
+} from './widgets';
 
 /**
  * 基地改装屏动作：尝试升级某节点 / 返回标题。
@@ -199,42 +220,29 @@ export class BaseScreen {
     const maxScroll = Math.max(0, contentH - (this.listRect?.h ?? 0));
     this.scroll = clamp(this.scroll, 0, maxScroll);
 
-    if (this.narrow) {
-      ctx.save();
-      ctx.globalAlpha = fade;
-      ctx.fillStyle = PALETTE.panel;
-      ctx.fillRect(0, 0, w, h);
-      ctx.restore();
-      this.drawHeader(ctx, w, fade, records, true);
-    } else {
-      dimScreen(ctx, w, h, 0.6 * fade);
-      const { cx, cy, cw, ch } = this.panelRect;
-      drawPanel(ctx, { x: cx, y: cy, w: cw, h: ch }, TOKENS.signal, fade);
-      this.drawHeader(ctx, w, fade, records, false);
-    }
+    // 统一极暗底图，消除纯黑割裂
+    drawScreenBackdrop(ctx, w, h, fade, ASSET.title);
 
-    // 分支页签
-    BASE_BRANCHES.forEach((b, i) => {
-      const r = this.tabRects[i];
-      if (!r) return;
-      const on = b.id === this.branch;
-      const hot = this.hoverTab === i && !on;
-      ctx.save();
-      ctx.globalAlpha = fade;
-      ctx.fillStyle = on ? rgba(b.color, 0.22) : hot ? rgba(TOKENS.bone, 0.08) : 'rgba(0,0,0,0.18)';
-      ctx.fillRect(r.x, r.y, r.w, r.h);
-      if (on) {
-        ctx.fillStyle = b.color;
-        ctx.fillRect(r.x, r.y + r.h - 3, r.w, 3);
-      }
-      ctx.strokeStyle = on ? rgba(b.color, 0.7) : rgba(TOKENS.bone, 0.14);
-      ctx.lineWidth = 1;
-      ctx.strokeRect(Math.round(r.x) + 0.5, Math.round(r.y) + 0.5, Math.round(r.w) - 1, Math.round(r.h) - 1);
-      ctx.restore();
-      const nameSize = this.narrow ? 13 : this.short ? 12 : 15;
-      drawText(ctx, b.name, r.x + r.w / 2, r.y + (this.narrow || this.short ? r.h / 2 + 1 : r.h / 2 - 7), { size: nameSize, weight: 800, spacing: 0.12, align: 'center', color: on ? TOKENS.bone : rgba(TOKENS.bone, 0.72), alpha: fade });
-      if (!this.narrow && !this.short) drawText(ctx, b.sub, r.x + r.w / 2, r.y + r.h / 2 + 12, { size: 10, weight: 500, spacing: 0.06, align: 'center', color: on ? rgba(b.color, 0.95) : TOKENS.steel, alpha: fade });
-    });
+    if (!this.narrow) {
+      const { cx, cy, cw, ch } = this.panelRect;
+      drawPanel(ctx, { x: cx, y: cy, w: cw, h: ch }, TOKENS.signal, fade, 0.88);
+    }
+    this.drawHeader(ctx, w, fade, records, this.narrow);
+
+    // 统一分段页签（6 分支）
+    drawSegmentedTabs(
+      ctx,
+      this.tabRects,
+      BASE_BRANCHES.map((b, i) => ({
+        label: b.name,
+        sub: !this.narrow && !this.short ? b.sub : undefined,
+        active: b.id === this.branch,
+        accent: b.color,
+        hovered: this.hoverTab === i,
+      })),
+      fade,
+      { textSize: this.narrow ? 12 : this.short ? 12 : 14, subSize: TYPE.note },
+    );
 
     // 节点列表（裁剪到列表区域）
     const list = this.listRect;
@@ -266,43 +274,56 @@ export class BaseScreen {
     const label = { size: 12, weight: 500, spacing: 0.16, align: 'right', color: rgba(TOKENS.bone, 0.78), alpha: fade } as const;
     if (!this.touch) {
       const { cx, cy, cw, ch } = this.panelRect;
-      drawKeyRow(ctx, KEY_HINTS, cx + cw - 24, cy + ch - 22, label);
+      drawKeyRow(ctx, KEY_HINTS, cx + cw - 20, cy + ch - 18, label);
     } else {
-      drawText(ctx, '上下拖动查看 · 点按节点升级', w / 2, h - 14, { size: 10, weight: 500, spacing: 0.2, align: 'center', color: rgba(TOKENS.bone, 0.5), alpha: fade });
+      drawText(ctx, '上下拖动查看 · 点按节点升级', w / 2, h - 13, { size: TYPE.note, weight: 500, spacing: 0.14, align: 'center', color: TOKENS.steel, alpha: fade });
     }
   }
 
-  /** 标题区：角标 + 大标题 + 持有信用点（手机：右上角返回按钮） */
+  /** 统一子页顶栏：左上角 76×44 返回键 + 眉标 + 标题 + 持有信用点 */
   private drawHeader(ctx: CanvasRenderingContext2D, w: number, fade: number, records: Records, mobile: boolean): void {
-    const { cx, cy, cw } = this.panelRect;
-    const ix = mobile ? 14 : cx + 26;
-    const iw = mobile ? w - 28 : cw - 52;
-    let y = mobile ? 20 : cy + 34;
-    drawText(ctx, '第七避难所', ix, y, { size: 10, weight: 600, spacing: 0.28, align: 'left', color: TOKENS.steel, alpha: fade });
-    const titleSize = this.short ? 26 : mobile ? 30 : 40;
-    y += this.short ? 30 : mobile ? 34 : 44;
-    drawText(ctx, '基地改装', ix - 1, y, { size: titleSize, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: fade, shadow: true });
-    // 持有信用点
+    const left = mobile ? PAGE_SIDE : this.panelRect.cx;
+    const right = mobile ? w - PAGE_SIDE : this.panelRect.cx + this.panelRect.cw;
+    const titleY = this.short ? 64 : 74;
+    const back = this.backRect ?? backRectFor(w);
+
+    drawPageHeader(ctx, w, {
+      title: '基地改装',
+      tag: { text: '第七避难所', color: TOKENS.steel },
+      eyebrow: '永久强化终端',
+      backRect: back,
+      titleY,
+      left,
+      right,
+      alpha: fade,
+    });
+
+    // 持有信用点：对齐在标题行右端（不与左上返回键冲突）
     const creditText = records.credits.toLocaleString('en-US');
-    const creditSize = mobile ? 18 : 26;
-    const creditRight = mobile ? w - 14 - 72 : ix + iw;
+    const creditSize = mobile ? 20 : 24;
     const creditStyle = { size: creditSize, weight: 800, mono: true, align: 'right', color: TOKENS.signal, alpha: fade } as const;
-    drawText(ctx, creditText, creditRight, y, creditStyle);
-    drawCreditIcon(ctx, creditRight - measureText(ctx, creditText, creditStyle) - (mobile ? 12 : 16), y, mobile ? 7 : 9, TOKENS.signal, fade);
-    drawText(ctx, '持有信用点', creditRight, y - (mobile ? 26 : 30), { size: 10, weight: 600, spacing: 0.22, align: 'right', color: TOKENS.steel, alpha: fade });
-    drawText(ctx, '效果从下一局开始 · 前两次购买就能改变操作习惯', ix, y + 26, { size: 10, mono: true, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha: fade });
-    // 返回按钮（手机 / 短屏）
-    const b = this.backRect;
-    if (b) {
-      ctx.save();
-      ctx.globalAlpha = fade * 0.9;
-      ctx.fillStyle = rgba(TOKENS.bone, 0.08);
-      ctx.fillRect(b.x, b.y, b.w, b.h);
-      ctx.strokeStyle = rgba(TOKENS.bone, 0.3);
-      ctx.lineWidth = 1;
-      ctx.strokeRect(Math.round(b.x) + 0.5, Math.round(b.y) + 0.5, Math.round(b.w) - 1, Math.round(b.h) - 1);
-      ctx.restore();
-      drawText(ctx, '‹ 返回', b.x + b.w / 2, b.y + b.h / 2 + 1, { size: 12, weight: 700, spacing: 0.1, align: 'center', color: TOKENS.bone, alpha: fade });
+    drawText(ctx, creditText, right, titleY + 1, creditStyle);
+    const creditW = measureText(ctx, creditText, creditStyle);
+    drawCreditIcon(ctx, right - creditW - (mobile ? 13 : 16), titleY, mobile ? 7 : 8, TOKENS.signal, fade);
+    drawText(ctx, '持有信用点', right, back.y + back.h / 2, {
+      size: TYPE.note,
+      weight: 600,
+      spacing: 0.16,
+      align: 'right',
+      color: TOKENS.steel,
+      alpha: fade,
+    });
+
+    if (!this.short) {
+      const sub = '效果从下一局开始 · 前两次购买就能改变操作习惯';
+      drawText(ctx, sub, left, titleY + 24, fitTextStyle(ctx, sub, right - left, {
+        size: TYPE.note,
+        mono: true,
+        spacing: 0.04,
+        align: 'left',
+        color: TOKENS.steel,
+        alpha: fade,
+      }, 10.5));
     }
   }
 
@@ -316,67 +337,107 @@ export class BaseScreen {
     const fb = this.feedback[def.id];
     const fbK = fb ? fb.t / FEEDBACK_TIME : 0;
     const shake = fb && !fb.ok ? Math.sin(fb.t * 60) * 5 * fbK : 0;
+    const pressed = !locked && price !== null && isPressed(r);
     const x = Math.round(r.x + shake);
-    const y = Math.round(r.y);
+    const y = Math.round(r.y) + (pressed ? 1 : 0);
     const compact = this.narrow || this.short;
 
     ctx.save();
-    ctx.globalAlpha = alpha * (locked ? 0.78 : 1);
-    ctx.fillStyle = activeK > 0 ? rgba(def.color, 0.08 + 0.1 * activeK) : rgba(TOKENS.ink, 0.55);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = pressed
+      ? rgba(TOKENS.ink, 0.96)
+      : activeK > 0
+        ? rgba(def.color, 0.08 + 0.08 * activeK)
+        : locked
+          ? rgba(TOKENS.ink, 0.72)
+          : rgba(TOKENS.ink2, 0.85);
     ctx.fillRect(x, y, r.w, r.h);
     if (fb?.ok && fbK > 0) {
-      ctx.fillStyle = rgba(TOKENS.signal, 0.35 * fbK);
+      ctx.fillStyle = rgba(TOKENS.signal, 0.32 * fbK);
       ctx.fillRect(x, y, r.w, r.h);
     }
-    ctx.strokeStyle = fb && !fb.ok && fbK > 0 ? rgba(TOKENS.alarm, 0.4 + 0.6 * fbK) : activeK > 0 ? rgba(def.color, 0.9) : rgba(TOKENS.bone, 0.2);
+    ctx.strokeStyle = fb && !fb.ok && fbK > 0
+      ? rgba(TOKENS.alarm, 0.45 + 0.55 * fbK)
+      : activeK > 0
+        ? rgba(def.color, 0.85)
+        : rgba(TOKENS.bone, locked ? 0.14 : 0.2);
     ctx.lineWidth = 1;
     ctx.strokeRect(x + 0.5, y + 0.5, r.w - 1, r.h - 1);
-    ctx.fillStyle = def.color;
+    ctx.fillStyle = locked ? TOKENS.muted : def.color;
     ctx.fillRect(x, y, 3, r.h);
     ctx.restore();
 
     const lx = x + (compact ? 12 : 16);
     const rx = x + r.w - (compact ? 10 : 14);
-    const row1 = y + (this.short ? 15 : compact ? 16 : 17);
-    const nameSize = compact ? 13 : 15;
-    drawText(ctx, def.name, lx, row1, { size: nameSize, weight: 700, spacing: 0.08, align: 'left', color: locked ? rgba(TOKENS.bone, 0.6) : TOKENS.bone, alpha });
-    // 等级刻度
-    let px = lx + measureText(ctx, def.name, { size: nameSize, weight: 700, spacing: 0.08 }) + 10;
-    for (let l = 0; l < max; l++) {
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = l < lv ? def.color : rgba(TOKENS.bone, 0.16);
-      ctx.fillRect(px + l * (PIP + 3), row1 - PIP / 2, PIP, PIP);
-      ctx.restore();
-    }
-    px += max * (PIP + 3) + 4;
-    drawText(ctx, `${lv}/${max}`, px, row1, { size: 10, mono: true, align: 'left', color: TOKENS.boneDim, alpha });
-    // 右侧：价格 / 满级 / 锁
+    const row1 = y + (this.short ? 16 : compact ? 18 : 19);
+
+    // 先画右侧状态并记录宽度，确保左侧标题与刻度绝不撞右列
+    let rightW = 0;
     if (locked) {
-      drawTag(ctx, `🔒 ${missing.join(' ')}`, rx, row1, { size: 10, align: 'right', bg: TOKENS.alarm, alpha });
+      const lockText = missing.join(' ');
+      const opts = { size: TYPE.note, align: 'right' as const, bg: TOKENS.alarm, variant: 'outline' as const, h: TAG_H, icon: 'lock' as const, alpha };
+      rightW = tagSize(ctx, lockText, opts).w;
+      drawTag(ctx, lockText, rx, row1, opts);
     } else if (price === null) {
-      drawTag(ctx, '已满级', rx, row1, { size: 10, align: 'right', bg: TOKENS.steel, alpha });
+      const opts = { size: TYPE.note, align: 'right' as const, bg: TOKENS.steel, variant: 'outline' as const, h: TAG_H, alpha };
+      rightW = tagSize(ctx, '已满级', opts).w;
+      drawTag(ctx, '已满级', rx, row1, opts);
     } else {
       const denied = fb && !fb.ok && fbK > 0;
       const priceColor = denied || !affordable ? TOKENS.alarm : TOKENS.signal;
       const priceText = price.toLocaleString('en-US');
       const ps = { size: compact ? 13 : 15, weight: 800, mono: true, align: 'right', color: priceColor, alpha } as const;
+      const pw = measureText(ctx, priceText, ps);
       drawText(ctx, priceText, rx, row1, ps);
-      drawCreditIcon(ctx, rx - measureText(ctx, priceText, ps) - 10, row1, 5, priceColor, alpha);
+      drawCreditIcon(ctx, rx - pw - 10, row1, 5, priceColor, alpha);
+      rightW = pw + 18;
     }
-    // 第二行：效果（当前 → 下一级），窄屏换行最多两行
-    const es = { size: compact ? 10.5 : 11.5, align: 'left' as const, color: rgba(TOKENS.bone, 0.85), alpha };
+
+    const leftMaxX = rx - rightW - 10;
+    const lvText = `${lv}/${max}`;
+    const lvW = measureText(ctx, lvText, { size: TYPE.note, mono: true });
+    const pipsW = max * (PIP + 3);
+    const baseNameSize = compact ? 14 : 15;
+    const maxNameW = Math.max(56, leftMaxX - lx - pipsW - 10 - lvW - 6);
+    const nameStyle = fitTextStyle(
+      ctx,
+      def.name,
+      maxNameW,
+      { size: baseNameSize, weight: 700, spacing: 0.06, align: 'left', color: locked ? TOKENS.muted : TOKENS.bone, alpha },
+      11.5,
+    );
+    drawText(ctx, def.name, lx, row1, nameStyle);
+
+    // 等级刻度（防撞：仅在不超过右侧界限时绘制刻度与数字）
+    let px = lx + measureText(ctx, def.name, nameStyle) + 10;
+    if (px + pipsW <= leftMaxX) {
+      for (let l = 0; l < max; l++) {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = l < lv ? def.color : rgba(TOKENS.bone, 0.16);
+        ctx.fillRect(px + l * (PIP + 3), row1 - PIP / 2, PIP, PIP);
+        ctx.restore();
+      }
+      px += pipsW + 4;
+      if (px + lvW <= leftMaxX) {
+        drawText(ctx, lvText, px, row1, { size: TYPE.note, mono: true, align: 'left', color: locked ? TOKENS.muted : TOKENS.boneDim, alpha });
+      }
+    }
+
+    // 第二行：效果正文（≥12pt）
+    const es = { size: 12, align: 'left' as const, color: locked ? TOKENS.muted : TOKENS.boneDim, alpha };
     const availW = r.w - (compact ? 24 : 32);
     let text: string;
     if (price === null) text = def.effect(lv);
     else if (lv === 0) text = def.effect(1);
     else text = `${def.effect(lv)} → ${def.effect(lv + 1)}`;
     const lines = wrapText(ctx, text, availW, es.size).slice(0, compact ? 2 : 1);
-    lines.forEach((ln, i) => drawText(ctx, ln, lx, y + (this.short ? 32 : compact ? 34 : 40) + i * (compact ? 13 : 14), es));
+    lines.forEach((ln, i) => drawText(ctx, ln, lx, y + (this.short ? 35 : compact ? 37 : 40) + i * 15, es));
+
     // 失败原因
     if (fb && !fb.ok && fbK > 0) {
       const why = fb.reason ?? (price === null ? '已满级' : '信用点不足');
-      drawText(ctx, why, rx, y + r.h - (compact ? 9 : 12), { size: 10, weight: 700, spacing: 0.1, align: 'right', color: TOKENS.alarm, alpha: alpha * fbK });
+      drawText(ctx, why, rx, y + r.h - (compact ? 10 : 12), { size: TYPE.note, weight: 700, spacing: 0.08, align: 'right', color: TOKENS.alarm, alpha: alpha * fbK });
     }
   }
 
@@ -386,46 +447,45 @@ export class BaseScreen {
     this.narrow = w < 640;
     this.short = !this.narrow && h < 520;
     const nodes = this.nodes();
-    const n = nodes.length;
+    // 全端统一左上角 76×44 返回键
+    this.backRect = backRectFor(w);
+
     if (this.narrow) {
-      // 竖屏手机：整屏面板；顶部标题 92 + 页签 44；列表占余下空间，可拖动
-      const pad = 12;
-      const tabY = 96;
-      const tabH = 44;
+      const pad = PAGE_SIDE;
+      const tabY = 112;
+      const tabH = MIN_TOUCH;
       const tabW = (w - pad * 2 - 5 * 4) / 6;
       this.tabRects = BASE_BRANCHES.map((_, i) => ({ x: pad + i * (tabW + 4), y: tabY, w: tabW, h: tabH }));
-      const listY = tabY + tabH + 8;
-      const listH = h - listY - 28;
+      const listY = tabY + tabH + 10;
+      const listH = Math.max(120, h - listY - 26);
       this.listRect = { x: pad, y: listY, w: w - pad * 2, h: listH };
-      const rowH = 62;
+      const rowH = 66;
       const gap = 6;
       this.rects = nodes.map((_, i) => ({ x: pad, y: listY + i * (rowH + gap), w: w - pad * 2, h: rowH }));
-      this.backRect = { x: w - pad - 70, y: 16, w: 70, h: 32 };
       this.panelRect = { cx: pad, cy: 0, cw: w - pad * 2, ch: h };
       return;
     }
+
     const short = this.short;
-    const cw = Math.min(short ? 760 : 860, w - 24);
+    const cw = Math.min(short ? 760 : 880, w - 28);
     const cx = Math.round((w - cw) / 2);
-    const headH = short ? 62 : 124;
-    const ch = Math.min(h - 16, headH + (short ? 48 : 52) * n + (short ? 4 : 5) * (n - 1) + (short ? 16 : 40));
-    const cy = Math.round(Math.max(8, (h - ch) / 2));
+    const cy = short ? 86 : 112;
+    const ch = Math.max(240, h - cy - 16);
     this.panelRect = { cx, cy, cw, ch };
-    const pad = short ? 14 : 26;
+    const pad = short ? 14 : 22;
     const tabW = short ? 118 : 150;
-    const tabH = short ? 48 : 62;
+    const tabH = short ? MIN_TOUCH : 58;
     const tabX = cx + pad;
-    const tabY = cy + headH;
+    const tabY = cy + pad;
     const gapT = short ? 5 : 8;
     this.tabRects = BASE_BRANCHES.map((_, i) => ({ x: tabX, y: tabY + i * (tabH + gapT), w: tabW, h: tabH }));
     const listX = tabX + tabW + (short ? 10 : 18);
     const listY = tabY;
-    const listH = ch - headH - (short ? 12 : 44);
+    const listH = Math.max(120, ch - pad * 2 - (this.touch ? 0 : 22));
     const listW = cx + cw - pad - listX;
     this.listRect = { x: listX, y: listY, w: listW, h: listH };
-    const rowH = short ? 48 : 52;
-    const gap = short ? 4 : 5;
+    const rowH = short ? 52 : 56;
+    const gap = short ? 4 : 6;
     this.rects = nodes.map((_, i) => ({ x: listX, y: listY + i * (rowH + gap), w: listW, h: rowH }));
-    this.backRect = short ? { x: cx + cw - pad - 70, y: cy + 16, w: 70, h: 30 } : null;
   }
 }
