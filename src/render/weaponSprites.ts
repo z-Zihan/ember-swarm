@@ -1,8 +1,8 @@
 /**
  * 武器 3D 精灵（v1.0.5）：
  * - public/wmodels/<母模>.webp：36 个 Hyper3D 低模渲染的单体图标（12 原型 × 3），局内作为环绕主角的浮游炮
- * - public/weapons/<weaponId>.webp：每把武器按自身颜色着色的专属图标（156 目录 + 10 手写 + 2 进化 + 120 把 weapons-v12），用于卡片 / HUD
- *   weapons-v12 其余 280 把没有专属图，走 drawComposedWeapon（母模 × 配色 × 配件）。
+ * - public/weapons/<weaponId>.webp：每把武器按自身颜色着色的专属图标（156 目录 + 10 手写 + 2 进化 + 400 把 weapons-v12），用于卡片 / HUD
+ *   专属图没加载好时，weapons-v12 武器走 drawComposedWeapon（母模 × 配色 × 配件）顶上。
  * 母模按原型分配：目录武器 id 形如 g_<archetype>_<nn>，第 n 把用第 (n-1)%3 个母模；手写 10 把手工指定。
  */
 import type { WeaponId } from '../weapons/Weapon';

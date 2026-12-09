@@ -140,8 +140,8 @@ assignOrigins(ALL_CATALOG);
 /** 目录武器（全部 550 把）：id → 目录项 */
 export const CATALOG_MAP: ReadonlyMap<string, CatalogWeapon> = new Map(ALL_CATALOG.map((w) => [w.id, w]));
 /**
- * 有专属图标（public/weapons/<id>.webp）的目录武器 = v0.9 的 156 把 + weapons-v12 里已出图的 120 把（V12_SPRITE_IDS）。
- * 其余 280 把 v1.2 武器还没有出图，图标层回退到母模组合，不对每个 id 请求一张不存在的图。
+ * 有专属图标（public/weapons/<id>.webp）的目录武器 = v0.9 的 156 把 + weapons-v12 的全部 400 把（V12_SPRITE_IDS）。
+ * 专属图没加载好时，图标层回退到母模组合，不画空圈。
  */
 export const CATALOG_SPRITE_IDS: ReadonlySet<string> = new Set([...CATALOG_WEAPONS.map((w) => w.id), ...V12_SPRITE_IDS]);
 

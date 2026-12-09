@@ -12,6 +12,7 @@ import { weaponDefOf, weaponRarity } from '../weapons/registry';
 import { MAX_WEAPON_LEVEL } from '../weapons/Weapon';
 import { drawMutationIcon, drawUpgradeIcon } from './icons';
 import { drawIconArt } from './iconArt';
+import { drawSkillArt } from './skillArt';
 import { RARITY_HEX, drawRule, drawSlotFrame, drawTag, drawText, measureText, setFontScale, tagSize, wrapText, type TextStyle } from './widgets';
 
 const PAD = 20;
@@ -263,16 +264,18 @@ export class HUD {
       ctx.fill();
     }
     if (ready) {
-      // 图标：主角色的小人
-      ctx.fillStyle = world.character.color;
-      ctx.beginPath();
-      ctx.arc(cx, cy - 4, rad * 0.42, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = world.character.coreColor;
-      ctx.beginPath();
-      ctx.arc(cx, cy - 4, rad * 0.2, 0, Math.PI * 2);
-      ctx.fill();
-      drawText(ctx, '可用', cx, cy + rad * 0.58, { size: 9, weight: 800, spacing: 0.2, align: 'center', color: TOKENS.bone });
+      // 图标：有专属技能图（public/skills/<角色>.webp）就画图；没加载好时回落到主角色的小人
+      if (!drawSkillArt(ctx, world.character.id, cx, cy - 5, rad * 0.7)) {
+        ctx.fillStyle = world.character.color;
+        ctx.beginPath();
+        ctx.arc(cx, cy - 4, rad * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = world.character.coreColor;
+        ctx.beginPath();
+        ctx.arc(cx, cy - 4, rad * 0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      drawText(ctx, '可用', cx, cy + rad * 0.68, { size: 9, weight: 800, spacing: 0.2, align: 'center', color: TOKENS.bone });
     } else {
       // Codex：冷却时中央画整数秒
       drawText(ctx, String(Math.ceil(sk.state.cooldownLeft)), cx, cy, { size: 22, weight: 800, mono: true, align: 'center', color: TOKENS.bone });
