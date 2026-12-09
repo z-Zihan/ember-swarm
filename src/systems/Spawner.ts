@@ -128,6 +128,7 @@ function affixChance(time: number, table: AffixChanceTable): number {
 }
 
 import { BOSSES } from './Bosses';
+import { pactSpawnMul } from './Rewards';
 
 /** Boss 时间表对应的 Boss（与 CONFIG.waves.bossTimes 一一对应；超出时循环最后一个） */
 const BOSS_ORDER = BOSSES;
@@ -195,7 +196,7 @@ export class Spawner {
     this.intensity = damp(this.intensity, raw, INTENSITY_DAMP, dt);
 
     // 血月潮等事件只放大零散刷怪速率，总量仍受 maxEnemies 硬顶
-    this.trickle += p.rate * world.events.spawnRateMul * evacMul * dt * (world.difficulty.enemySpawnMul ?? 1);
+    this.trickle += p.rate * world.events.spawnRateMul * evacMul * dt * (world.difficulty.enemySpawnMul ?? 1) * pactSpawnMul(world);
     while (this.trickle >= 1) {
       this.trickle -= 1;
       // 满员时这一只本来就生成不了（spawnAtEdge 会直接返回），跳过种类/词缀抽取

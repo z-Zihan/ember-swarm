@@ -1,3 +1,5 @@
+import { linkHintFor } from './Links';
+import { ALL_REWARDS, PASSIVE_REWARDS, SUPPLY_REWARDS, PACT_REWARDS, RARITY_NAME, RARITY_COLOR, applyReward, type RewardDef } from './Rewards';
 import type { World } from '../game/World';
 
 import { PALETTE } from '../render/color';
@@ -9,9 +11,10 @@ import { synergiesUnlockedBy } from './Synergies';
 
 /** 升级卡图标类型（由 UI 根据它绘制几何图标） */
 export type UpgradeIcon = WeaponId | PassiveId | 'heal' | 'supply';
+/** v1.0：奖励道具的图标用 'supply'，颜色由稀有度决定 */
 
 /** 升级卡种类：决定品质角标与描边（boost = 军械挑战奖励的强化金卡） */
-export type UpgradeKind = 'weapon' | 'passive' | 'evolve' | 'boost' | 'heal';
+export type UpgradeKind = 'weapon' | 'passive' | 'evolve' | 'boost' | 'heal' | 'supply' | 'pact';
 
 export interface UpgradeOption {
   /** 唯一标识，用于抽卡去重 */
@@ -24,6 +27,10 @@ export interface UpgradeOption {
   readonly color: string;
   readonly icon: UpgradeIcon;
   apply(world: World): void;
+  /** v1.0：稀有度（1-5），缺省 1 */
+  readonly rarity?: 1 | 2 | 3 | 4 | 5;
+  /** v1.0：是否为惊喜位（C 桶） */
+  readonly slot?: 'A' | 'B' | 'C';
 }
 
 /** 抽卡权重：优先给已有武器升级，其次新武器，被动兜底 */
@@ -34,7 +41,11 @@ const WEIGHT_PASSIVE_UPGRADE = 1.6;
 /** 新武器卡：若拿到它能激活协同，在简介末尾追加提示（土豆兄弟式的"组合才有流派"） */
 function withSynergyHint(world: World, id: WeaponId, summary: string): string {
   const unlocks = synergiesUnlockedBy(world, id);
-  return unlocks.length > 0 ? `${summary}　⚡ 协同 → ${unlocks.map((s) => s.name).join(' / ')}` : summary;
+  const links = linkHintFor(id, world.weapons.map((w) => w.id));
+  const parts: string[] = [];
+  if (unlocks.length) parts.push(`⚡ 协同 → ${unlocks.map((s) => s.name).join(' / ')}`);
+  if (links.length) parts.push(links.join(' / '));
+  return parts.length ? `${summary}　${parts.join('　')}` : summary;
 }
 const WEIGHT_PASSIVE_NEW = 1.4;
 /** 满足进化条件时，每次升级出现进化卡的概率 */
@@ -264,25 +275,109 @@ function injectRarityBoost(world: World, result: UpgradeOption[], picks: (PoolEn
  */
 export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   const pool = buildPool(world);
-  const result: UpgradeOption[] = [];
-  const picks: (PoolEntry | null)[] = [];
-  while (result.length < count) {
-    const picked = drawOne(pool);
-    if (!picked) break;
-    result.push(picked.value);
-    picks.push(picked);
-  }
-  if (result.length < count) {
-    result.push(healOption());
-    picks.push(null);
-  }
-
   const evolutions = availableEvolutions(world);
+  // v1.0 三桶（Codex）：A 稳定成长 / B 规则变化 / C 惊喜位
+  const a: UpgradeOption[] = [];
+  const b: UpgradeOption[] = [];
+  const c: UpgradeOption[] = [];
+  const seen = new Set<string>();
+  const rs = world.rewards;
+  const weaponUps = pool.filter((e) => e.value.kind === 'weapon' && e.value.tag !== '新武器');
+  const weaponNew = pool.filter((e) => e.value.kind === 'weapon' && e.value.tag === '新武器');
+  const oldPassives = pool.filter((e) => e.value.kind === 'passive' && !e.value.key.startsWith('reward:'));
+
+  const take = <T,>(arr: T[]): T | null => (arr.length ? (arr.splice(Math.floor(Math.random() * arr.length), 1)[0] as T) : null);
+  const push = (bucket: UpgradeOption[], o: UpgradeOption | null) => {
+    if (!o || seen.has(o.key)) return false;
+    seen.add(o.key);
+    bucket.push(o);
+    return true;
+  };
+
+  // ── A：稳定成长（75% 已持有武器升级，25% 新武器；进化按概率替换）──
+  const wantNew = Math.random() < 0.25;
+  const aPick = wantNew ? take(weaponNew) ?? take(weaponUps) : take(weaponUps) ?? take(weaponNew);
+  if (aPick) push(a, { ...aPick.value, slot: 'A' });
   if (evolutions.length > 0 && Math.random() < EVOLVE_CHANCE) {
     const evo = evolutions[Math.floor(Math.random() * evolutions.length)] as EvolutionDef;
-    result[0] = evolveOption(evo);
-    picks[0] = null;
+    if (a.length) a[0] = { ...evolveOption(evo), slot: 'A' };
+    else push(a, { ...evolveOption(evo), slot: 'A' });
   }
-  injectRarityBoost(world, result, picks, pool);
-  return result;
+  if (!a.length) {
+    const p = take(oldPassives);
+    if (p) push(a, { ...p.value, slot: 'A' });
+  }
+
+  // ── B：规则变化（70% 被动 / 30% 补给）──
+  const availRewards = ALL_REWARDS.filter((r) => r.kind !== 'pact' && !rs.owned.has(r.id));
+  const newPassives = availRewards.filter((r) => r.kind === 'passive');
+  const supplies = availRewards.filter((r) => r.kind === 'supply');
+  if (Math.random() < 0.7) {
+    const r = take(newPassives) ?? take(supplies) ?? take(oldPassives);
+    if (r) push(b, 'value' in r ? { ...r.value, slot: 'B' } : rewardOption(r, 'B'));
+  } else {
+    const r = take(supplies) ?? take(newPassives) ?? take(oldPassives);
+    if (r) push(b, 'value' in r ? { ...r.value, slot: 'B' } : rewardOption(r, 'B'));
+  }
+
+  // ── C：惊喜位（35% 联动 / 25% 未见被动 / 20% 挑战 / 20% 高稀有补给）──
+  const ownedIds = world.weapons.map((w) => w.id);
+  const dir = Math.random();
+  let cPick: UpgradeOption | null = null;
+  if (dir < 0.35) {
+    // 能拼出联动的武器
+    const linkable = pool.filter((e) => e.value.kind === 'weapon' && linkHintFor(e.value.icon as WeaponId, ownedIds).length > 0);
+    const e = take(linkable) ?? take(weaponNew) ?? take(weaponUps);
+    if (e) cPick = { ...e.value, slot: 'C' };
+  } else if (dir < 0.6) {
+    const r = take(newPassives) ?? take(supplies);
+    if (r) cPick = rewardOption(r, 'C');
+  } else if (dir < 0.8) {
+    // 挑战卡：同时间最多一个；Boss 相关只在 Boss 存活时
+    if (!rs.pact) {
+      const pacts = PACT_REWARDS.filter((r) => r.op !== 'pactDuel' || !!world.boss);
+      const r = take(pacts);
+      if (r) cPick = rewardOption(r, 'C');
+    }
+  } else {
+    const hi = supplies.filter((r) => r.rarity >= 3);
+    const r = take(hi) ?? take(supplies) ?? take(newPassives);
+    if (r) cPick = rewardOption(r, 'C');
+  }
+  // 金色票根：惊喜位保证史诗+
+  if (rs.guaranteeHighNext && cPick) {
+    const cur = (cPick as { rarity?: number }).rarity ?? 1;
+    if (cur < 4) {
+      const hi = [...PASSIVE_REWARDS, ...SUPPLY_REWARDS].filter((r) => !rs.owned.has(r.id) && r.rarity >= 4);
+      const r = take(hi);
+      if (r) cPick = rewardOption(r, 'C');
+    }
+    rs.guaranteeHighNext = false;
+  }
+  if (!cPick) {
+    const r = take(supplies) ?? take(newPassives);
+    cPick = r ? rewardOption(r, 'C') : healOption();
+  }
+  push(c, cPick);
+
+  const result = [...a, ...b, ...c];
+  injectRarityBoost(world, result, result.map(() => null), pool);
+  return result.slice(0, count);
+}
+
+/** 奖励 → 升级卡 */
+function rewardOption(r: RewardDef, slot: 'A' | 'B' | 'C'): UpgradeOption {
+  const kind: UpgradeKind = r.kind === 'passive' ? 'passive' : r.kind === 'supply' ? 'supply' : 'pact';
+  return {
+    key: `reward:${r.id}`,
+    kind,
+    title: r.name,
+    tag: r.kind === 'pact' ? '挑战 · 有代价' : RARITY_NAME[r.rarity],
+    description: r.copy,
+    color: RARITY_COLOR[r.rarity],
+    icon: 'supply',
+    rarity: r.rarity,
+    slot,
+    apply: (w) => applyReward(r, w),
+  };
 }

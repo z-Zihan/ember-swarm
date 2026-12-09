@@ -6,6 +6,7 @@ import {
   type Enemy,
 } from '../entities/Enemy';
 import type { World } from '../game/World';
+import { pactDamageMul } from './Rewards';
 import { mix, PALETTE, TOKENS } from '../render/color';
 
 /**
@@ -73,7 +74,9 @@ export function damageEnemy(
   const mul = (blocked && enemy.def.shield ? enemy.def.shield.mul : 1) * armorMul(enemy);
   // 主角专属：对特定敌人伤害修正 + 被动的伤害乘区（行者静止/驭兽者多武器等）
   const skillMul = world.skill ? world.skill.damageMulAgainst(enemy) * world.skill.frameMods(world).damageMul : 1;
-  let dmg = baseDamage * world.player.mods.damageMul * mul * skillMul;
+  let dmg = baseDamage * world.player.mods.damageMul * mul * skillMul * pactDamageMul(world);
+  // 标记粉：首次命中 +50%
+  if ((enemy as Enemy & { marked?: number }).marked) { dmg *= 1 + ((enemy as Enemy & { markBonus?: number }).markBonus ?? 0.5); (enemy as Enemy & { marked?: number }).marked = 0; }
   // 暴击（角色 / 异变加成）
   const crit = (world.player.character?.mods.crit ?? 0) + (world.player.mods.critAdd ?? 0);
   if (crit > 0 && Math.random() < crit) {
@@ -161,6 +164,11 @@ export function tickBurn(world: World, enemy: Enemy, dt: number): void {
 export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
   if (world.skill) world.skill.onKill(world, enemy);
   if (enemy.def.isBoss) world.bossesKilled++;
+  // 红线账本：挑战期间每 15 杀记 12 信用点
+  const rs = world.rewards;
+  if (rs.pact?.def.op === 'pactRedLine') { rs.pactKills++; if (rs.pactKills % (rs.pact.def.args[2] ?? 15) === 0 && rs.pactCredits < (rs.pact.def.args[4] ?? 120)) rs.pactCredits += rs.pact.def.args[3] ?? 12; }
+  if (rs.pact?.def.op === 'pactOverdrive' || rs.pact?.def.op === 'pactDuel') rs.pactKills++;
+  if (world.rewardDischarge > 0) { world.rewardDischarge = 0; }
   if (enemy.dead) return;
   enemy.dead = true;
   enemy.clearBurn();

@@ -30,6 +30,10 @@ export class Player {
   /** Boss 冲击附加的减速（持续型，与场地减速分开） */
   slamSlowTime = 0;
   slamSlowMul = 1;
+  /** 临时盾（逆光布 / 空投）：先于生命扣减 */
+  shield = 0;
+  /** 格挡层数（屏息阀）：每层挡 6 点 */
+  block = 0;
   pickupRange: number = CONFIG.player.pickupRange;
   /** 本局异变的修正层（由 World 开局写入，玩家侧乘区在 recalcStats 中并入 mods） */
   mutation: MutationModifiers | null = null;
@@ -93,6 +97,17 @@ export class Player {
 
   /** 受到伤害；处于无敌帧时忽略并返回 false */
   takeDamage(amount: number): boolean {
+    if (this.shield > 0) {
+      const absorbed = Math.min(this.shield, amount);
+      this.shield -= absorbed;
+      amount -= absorbed;
+      if (amount <= 0) return false;
+    }
+    if (this.block > 0 && amount > 0) {
+      this.block--;
+      amount = Math.max(0, amount - 6);
+      if (amount <= 0) return false;
+    }
     if (this.dead || this.invuln > 0) return false;
     this.hp = Math.max(0, this.hp - amount);
     this.invuln = CONFIG.player.invulnTime;

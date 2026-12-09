@@ -457,10 +457,22 @@ export class GenericWeapon extends Weapon {
   private hit(world: World, e: Enemy, dmg: number, dx: number, dy: number, knock: number, has: (m: WeaponModifier) => boolean, baseDmg: number): void {
     const len = Math.hypot(dx, dy) || 1;
     damageEnemy(world, e, dmg, dx / len, dy / len, knock);
+    const wasChill = e.chillTime > 0;
     if (has('burn')) applyBurn(e, baseDmg * (this.spec.burnMul ?? 0.3));
     if (has('chill')) {
       e.chillTime = Math.max(e.chillTime, 1.2);
       e.chillMul = this.spec.chillMul ?? 0.6;
+    }
+    // 联动事件：看敌人身上的状态（不论哪把武器加的）
+    if (world.links) {
+      // 灼烧 + 冰缓 同存（本次命中后）
+      if (e.burning && e.chillTime > 0) world.links.fire('hitStatus', e, e.x, e.y);
+      // 刃击冰缓者
+      if (wasChill && (this.spec.archetype === 'boomerang' || this.spec.archetype === 'orbit')) world.links.fire('bladeChill', e, e.x, e.y);
+      // 带击退的命中打到冰缓者（"推入区域"的近似）
+      if (has('knock') && wasChill) world.links.fire('pushedIntoZone', e, e.x, e.y);
+      // 击杀冰缓者
+      if (e.dead && wasChill) world.links.fire('killWhileChilled', e, e.x, e.y);
     }
     if (has('lifesteal')) {
       const heal = dmg * (this.spec.lifesteal ?? 0.05);
@@ -689,21 +701,26 @@ interface Minion {
   tick: number;
 }
 
-/** 从 spec 生成 5 级数值描述（只列有变化的字段） */
+/**
+ * 从 spec 生成升级描述（Codex：玩家一眼看到"变了什么"，先说身份变化再列数值）。
+ * 五级曲线：I 就绪 / II 分叉 +k / III 快循环 射速 / IV 越界 射程 / V 完全展开 +k
+ */
 export function describeGeneric(spec: WeaponSpec, toLevel: number, fromLevel?: number): string {
   const st = spec.stats;
-  const used: string[] = [];
-  const push = (key: keyof GenericStats, label: string, unit = '', dec = 0) => {
-    const from = st[key][(fromLevel ?? toLevel - 1) - 1];
-    const to = st[key][toLevel - 1];
-    if (from === undefined || to === undefined || from === to) return;
-    used.push(`${label} ${from.toFixed(dec)}${unit}→${to.toFixed(dec)}${unit}`);
-  };
-  push('damage', '伤害');
-  push('cooldown', '冷却', 's', 2);
-  push('count', '数量');
-  if (spec.archetype === 'orbit' || spec.archetype === 'nova' || spec.archetype === 'aura' || spec.archetype === 'zone' || spec.archetype === 'lob' || spec.archetype === 'beam') push('area', spec.archetype === 'beam' ? '射程' : '半径');
-  else push('range', '射程');
-  if (spec.archetype === 'zone' || spec.archetype === 'summon') push('duration', '持续', 's', 1);
-  return used.join(' · ');
+  const from = fromLevel ?? toLevel - 1;
+  const n = (lv: number) => Math.round(st.count[Math.min(lv, st.count.length) - 1] ?? 1);
+  const cd = (lv: number) => st.cooldown[Math.min(lv, st.count.length - 1) - 1] ?? 1;
+  const sz = (lv: number) => st.range[Math.min(lv, st.range.length) - 1] ?? st.area[Math.min(lv, st.area.length) - 1] ?? 0;
+  const parts: string[] = [];
+  if (toLevel === 1) return '点火。主型已就绪。';
+  if (toLevel === 2) return `分叉：每轮多出 ${n(2) - n(1)} 个副体。`;
+  if (toLevel === 3) return `快循环：攻击间隔 ${cd(2).toFixed(2)}s → ${cd(3).toFixed(2)}s。`;
+  if (toLevel === 4) return `越界：作用距离 ${Math.round(sz(3))} → ${Math.round(sz(4))}。`;
+  if (toLevel === 5) return `完全展开：再增加 ${n(5) - n(4)} 个副体。`;
+  // 非标准跳级（强化金卡跨两级）：列数值
+  void from;
+  parts.push(`数量 ${n(from)}→${n(toLevel)}`);
+  if (cd(from) !== cd(toLevel)) parts.push(`间隔 ${cd(from).toFixed(2)}s→${cd(toLevel).toFixed(2)}s`);
+  if (sz(from) !== sz(toLevel)) parts.push(`距离 ${Math.round(sz(from))}→${Math.round(sz(toLevel))}`);
+  return parts.join(' · ');
 }

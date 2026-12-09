@@ -1,0 +1,208 @@
+/**
+ * 武器联动（v1.0，Codex 设计）：两把**不同 ID** 的武器各带一个标签凑对时激活一条特效。
+ * 与 Synergies（写死 ID 的乘区）互补：联动是"事件触发型"的小彩蛋——命中/拾取/护盾破时发生一次特效。
+ * 每局最多激活 3 条（按发现顺序），每条有内置 CD；联动伤害标记 origin=link，不再触发联动/掉落/暴击。
+ */
+import type { World } from '../game/World';
+import type { Enemy } from '../entities/Enemy';
+import { damageEnemy, applyBurn } from './Combat';
+import { WEAPON_DEFS, weaponDefOf } from '../weapons/registry';
+import { CATALOG_BY_ID } from '../weapons/catalog/weapons';
+import type { WeaponId } from '../weapons/Weapon';
+
+/** 联动标签：从武器的修饰 + 原型推导 */
+export type LinkTag = 'burn' | 'chill' | 'pierce' | 'knock' | 'lifesteal' | 'execute' | 'slowzone' | 'web' | 'boomerang' | 'beam' | 'summon' | 'zone' | 'orbit' | 'burst' | 'nova' | 'chain' | 'lob' | 'shield' | 'pickup';
+
+/** 一把武器的标签集合（修饰 + 原型各一） */
+export function tagsOf(id: WeaponId): LinkTag[] {
+  const out: LinkTag[] = [];
+  const c = CATALOG_BY_ID.get(id);
+  if (c) {
+    for (const m of c.modifiers) out.push(m as LinkTag);
+    out.push(c.archetype as LinkTag);
+    return out;
+  }
+  // 手写 10 把：按 id 手工标
+  const hand: Partial<Record<string, LinkTag[]>> = {
+    missile: ['pierce'],
+    orbit: ['orbit'],
+    nova: ['nova'],
+    arc: ['chain'],
+    flamethrower: ['burn', 'beam'],
+    grenade: ['lob', 'knock'],
+    boomerang: ['boomerang'],
+    frost: ['chill'],
+    wolf: ['summon'],
+    thorns: ['zone', 'shield'],
+  };
+  return hand[id] ?? [];
+}
+
+export interface LinkDef {
+  readonly id: string;
+  readonly name: string;
+  readonly a: LinkTag;
+  readonly b: LinkTag;
+  /** 触发时机 */
+  readonly on: 'hitStatus' | 'pierceSecond' | 'returnHit' | 'pushedIntoZone' | 'shieldAbsorb' | 'beamFocus' | 'summonFifth' | 'bladeChill' | 'poisonCharge' | 'killWhileChilled' | 'shieldBreak' | 'pickupNearStatus';
+  /** 内置 CD（秒） */
+  readonly cd: number;
+  readonly toast: string;
+  /** 效果（H = 两武器 Lv1 单次预算伤害均值） */
+  readonly run: (w: World, e: Enemy | null, H: number, x: number, y: number) => void;
+}
+
+/** 一把武器 Lv1 的单次预算伤害（目录武器取 damage[0]，手写取 10） */
+function hitBudget(id: WeaponId): number {
+  const c = CATALOG_BY_ID.get(id);
+  if (c) return c.stats.damage[0] ?? 10;
+  return 10;
+}
+
+/** 范围伤害（联动专用：origin 标记由 run 内部处理，这里只做范围） */
+function aoe(w: World, x: number, y: number, r: number, dmg: number, burn = false): void {
+  const scratch: Enemy[] = [];
+  for (const e of w.enemiesNear(x, y, r, scratch)) {
+    damageEnemy(w, e, dmg, e.x - x, e.y - y, 60);
+    if (burn) applyBurn(e, dmg * 0.3);
+  }
+  w.particles.ring(x, y, '#ffd878', r, 0.4, 4);
+}
+
+export const LINKS: readonly LinkDef[] = [
+  { id: 'steam', name: '白汽开锅', a: 'burn', b: 'chill', on: 'hitStatus', cd: 3, toast: '冰壳里有一团火。',
+    run: (w, e, H) => { if (e) aoe(w, e.x, e.y, 42, 1.2 * H, true); } },
+  { id: 'stringLights', name: '串灯', a: 'chain', b: 'pierce', on: 'pierceSecond', cd: 2, toast: '整条街都亮了。',
+    run: (w, e, H) => { if (!e) return; const t = w.nearestEnemies(e.x, e.y, 60, 1, [])[0]; if (t) damageEnemy(w, t, 0.8 * H, t.x - e.x, t.y - e.y, 30); } },
+  { id: 'receipt', name: '回执', a: 'boomerang', b: 'execute', on: 'returnHit', cd: 3, toast: '投递成功。',
+    run: (w, e, _H) => { if (!e) return; w.dropXp(e.x, e.y, 2); } },
+  { id: 'stepHere', name: '请踩这里', a: 'zone', b: 'knock', on: 'pushedIntoZone', cd: 3, toast: '退一步，正合适。',
+    run: (w, e, H) => { if (e) aoe(w, e.x, e.y, 64, H); } },
+  { id: 'satellite', name: '护星', a: 'orbit', b: 'shield', on: 'shieldAbsorb', cd: 5, toast: '盾外还有一圈天。',
+    run: (w) => { w.player.invuln = Math.max(w.player.invuln, 0.6); } },
+  { id: 'neon', name: '旧城霓虹', a: 'beam', b: 'pierce', on: 'beamFocus', cd: 3, toast: '光拐进了小巷。',
+    run: (w, e, H) => { if (!e) return; const t = w.nearestEnemies(e.x + 50, e.y, 50, 1, [])[0]; if (t) damageEnemy(w, t, H, 1, 0, 40); } },
+  { id: 'mech', name: '随队机修', a: 'summon', b: 'lifesteal', on: 'summonFifth', cd: 8, toast: '零件趁热用。',
+    run: (w) => { w.player.hp = Math.min(w.player.maxHp, w.player.hp + 3); } },
+  { id: 'frostSign', name: '冰上签名', a: 'boomerang', b: 'chill', on: 'bladeChill', cd: 3, toast: '别擦我的刀痕。',
+    run: (_w, e) => { if (!e) return; e.chillTime = Math.max(e.chillTime, 2); e.chillMul = Math.min(e.chillMul, 0.7); } },
+  { id: 'badNews', name: '坏消息', a: 'burn', b: 'zone', on: 'killWhileChilled', cd: 4, toast: '一份变三份。',
+    run: (w, e, H) => { if (!e) return; const ts = w.nearestEnemies(e.x, e.y, 120, 2, []); for (const t of ts) applyBurn(t, 0.5 * H); } },
+  { id: 'echo', name: '双心跳', a: 'nova', b: 'burst', on: 'hitStatus', cd: 5, toast: '还有一下。',
+    run: (w, e, H) => { if (e) aoe(w, e.x, e.y, 50, 0.8 * H); } },
+  { id: 'liveWire', name: '临时通电', a: 'chain', b: 'zone', on: 'pierceSecond', cd: 4, toast: '两端勿碰。',
+    run: (w, e, H) => { if (e) aoe(w, e.x, e.y, 70, 0.8 * H); } },
+  { id: 'bullseye', name: '红心验章', a: 'burst', b: 'execute', on: 'returnHit', cd: 3, toast: '三孔算一个章。',
+    run: (w, e, H) => { if (e) damageEnemy(w, e, 0.4 * H, 0, 0, 0); } },
+  { id: 'sweeper', name: '扫街卫星', a: 'orbit', b: 'pickup', on: 'pickupNearStatus', cd: 2, toast: '一粒也不浪费。',
+    run: (w, _e, _H, x, y) => { for (const g of w.gems) { if (Math.hypot(g.x - x, g.y - y) < 32) { g.x = x; g.y = y; } } } },
+  { id: 'lastStop', name: '末站检票', a: 'beam', b: 'pierce', on: 'beamFocus', cd: 4, toast: '请在黄线后停留。',
+    run: (_w, e) => { if (!e) return; e.chillTime = Math.max(e.chillTime, 2); e.chillMul = Math.min(e.chillMul, 0.55); } },
+  { id: 'shieldGift', name: '碎盾礼', a: 'boomerang', b: 'shield', on: 'shieldBreak', cd: 8, toast: '退场也有礼数。',
+    run: (w, _e, H, x, y) => aoe(w, x, y, 80, 1.5 * H) },
+  { id: 'poisonMed', name: '以毒换药', a: 'burn', b: 'pickup', on: 'pickupNearStatus', cd: 6, toast: '这滴归避难所。',
+    run: (w) => { w.player.hp = Math.min(w.player.maxHp, w.player.hp + 2); } },
+  { id: 'frostTrail', name: '冰上签名', a: 'chill', b: 'zone', on: 'bladeChill', cd: 3, toast: '别擦我的刀痕。',
+    run: (_w, e) => { if (!e) return; e.snareTime = Math.max(e.snareTime, 2); e.snareMul = Math.min(e.snareMul, 0.7); } },
+  { id: 'staticApron', name: '静电围裙', a: 'chain', b: 'pickup', on: 'pickupNearStatus', cd: 6, toast: '围裙上有电。',
+    run: (w, _e, H, x, y) => { const ts = w.nearestEnemies(x, y, 90, 3, []); for (const t of ts) damageEnemy(w, t, 0.5 * H, t.x - x, t.y - y, 20); } },
+  { id: 'screwLoose', name: '拆线', a: 'pierce', b: 'boomerang', on: 'returnHit', cd: 3, toast: '一拉就开。',
+    run: (w, e, H) => { if (!e) return; const ts = w.nearestEnemies(e.x, e.y, 60, 2, []); for (const t of ts) damageEnemy(w, t, 0.45 * H, t.x - e.x, t.y - e.y, 30); } },
+  { id: 'grounded', name: '糖壳焦了', a: 'burn', b: 'slowzone', on: 'pushedIntoZone', cd: 4, toast: '别闻，快走。',
+    run: (w, e, H) => { if (e) aoe(w, e.x, e.y, 60, 0.5 * H, true); } },
+];
+
+export interface ActiveLink {
+  readonly def: LinkDef;
+  readonly weapons: readonly [WeaponId, WeaponId];
+  readonly H: number;
+  cdLeft: number;
+}
+
+/** 每局最多激活的联动数 */
+export const MAX_LINKS = 3;
+
+/** 从当前武器栏计算激活的联动（保持发现顺序；超出上限的忽略） */
+export function computeLinks(weaponIds: readonly WeaponId[], prev: readonly ActiveLink[] = []): ActiveLink[] {
+  const out: ActiveLink[] = [];
+  const seen = new Set<string>();
+  // 先保留之前已激活的（顺序稳定）
+  for (const p of prev) {
+    if (weaponIds.includes(p.weapons[0]) && weaponIds.includes(p.weapons[1]) && !seen.has(p.def.id)) {
+      out.push(p);
+      seen.add(p.def.id);
+    }
+  }
+  if (out.length >= MAX_LINKS) return out.slice(0, MAX_LINKS);
+  for (const def of LINKS) {
+    if (seen.has(def.id)) continue;
+    let wa: WeaponId | null = null;
+    let wb: WeaponId | null = null;
+    for (const id of weaponIds) {
+      const t = tagsOf(id);
+      if (!wa && t.includes(def.a)) wa = id;
+      if (!wb && t.includes(def.b) && id !== wa) wb = id;
+    }
+    if (wa && wb) {
+      out.push({ def, weapons: [wa, wb], H: (hitBudget(wa) + hitBudget(wb)) / 2, cdLeft: 0 });
+      seen.add(def.id);
+      if (out.length >= MAX_LINKS) break;
+    }
+  }
+  return out;
+}
+
+/** 联动系统：持有激活列表，按事件分发 */
+export class LinkSystem {
+  active: ActiveLink[] = [];
+  private queue: { on: LinkDef['on']; e: Enemy | null; x: number; y: number }[] = [];
+
+  refresh(weaponIds: readonly WeaponId[]): ActiveLink[] {
+    const before = new Set(this.active.map((l) => l.def.id));
+    this.active = computeLinks(weaponIds, this.active);
+    return this.active.filter((l) => !before.has(l.def.id));
+  }
+
+  /** 武器/战斗代码在关键时刻调用；实际执行延后到 update（避免在遍历中改状态） */
+  fire(on: LinkDef['on'], e: Enemy | null, x: number, y: number): void {
+    if (this.active.length === 0) return;
+    this.queue.push({ on, e, x, y });
+  }
+
+  update(dt: number, world: World): { def: LinkDef } | null {
+    for (const l of this.active) l.cdLeft = Math.max(0, l.cdLeft - dt);
+    let fired: { def: LinkDef } | null = null;
+    for (const q of this.queue) {
+      for (const l of this.active) {
+        if (l.def.on !== q.on || l.cdLeft > 0) continue;
+        l.cdLeft = l.def.cd;
+        try {
+          l.def.run(world, q.e && !q.e.dead ? q.e : null, l.H, q.x, q.y);
+          fired = { def: l.def };
+        } catch {
+          // 联动特效不得影响主流程
+        }
+        break;
+      }
+    }
+    this.queue.length = 0;
+    return fired;
+  }
+}
+
+/** 升级卡提示：拿到这把武器可拼出哪些联动（已持有一半的） */
+export function linkHintFor(id: WeaponId, owned: readonly WeaponId[]): string[] {
+  const t = tagsOf(id);
+  const hints: string[] = [];
+  for (const def of LINKS) {
+    const hasA = owned.some((o) => o !== id && tagsOf(o).includes(def.a));
+    const hasB = owned.some((o) => o !== id && tagsOf(o).includes(def.b));
+    const meA = t.includes(def.a);
+    const meB = t.includes(def.b);
+    if ((meA && hasB) || (meB && hasA)) hints.push(`联动 → ${def.name}`);
+  }
+  return hints;
+}
+
+void WEAPON_DEFS;
+void weaponDefOf;

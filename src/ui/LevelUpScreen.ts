@@ -1,3 +1,4 @@
+import { RARITY_NAME, RARITY_COLOR } from '../systems/Rewards';
 import { clamp, easeOutCubic } from '../game/math';
 import { ASSET, drawCover, loadImage } from '../render/assets';
 import { PALETTE, rgba, TOKENS } from '../render/color';
@@ -49,7 +50,11 @@ function qualityOf(opt: UpgradeOption): Quality {
     case 'weapon':
       return opt.tag === '新武器' ? { label: '新武器', color: TOKENS.signal } : { label: '武器强化', color: TOKENS.bone };
     case 'passive':
-      return { label: '被动', color: '#7fd8f0' };
+      return opt.rarity ? { label: RARITY_NAME[opt.rarity], color: RARITY_COLOR[opt.rarity] } : { label: '被动', color: '#7fd8f0' };
+    case 'supply':
+      return { label: '补给', color: opt.color };
+    case 'pact':
+      return { label: '挑战', color: PALETTE.hp };
   }
 }
 

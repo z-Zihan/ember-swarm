@@ -1,3 +1,5 @@
+import { RewardState, updateRewards, pactHurtMul, rewardOnHurt } from '../systems/Rewards';
+import { LinkSystem, type LinkDef } from '../systems/Links';
 import { BossSystem } from '../systems/BossSystem';
 import { CHARACTER_BY_ID, DEFAULT_CHARACTER_ID, type CharacterSpec } from '../systems/Characters';
 import { SkillSystem } from '../systems/SkillSystem';
@@ -213,6 +215,20 @@ export class World {
   readonly skill: SkillSystem;
   /** Boss 阶段/技能时间轴（v0.9） */
   readonly bosses = new BossSystem();
+  /** 武器联动（v1.0） */
+  readonly links = new LinkSystem();
+  /** 升级奖励（v1.0：30 被动 + 消耗品 + 挑战） */
+  readonly rewards = new RewardState();
+  /** 消耗品/挑战的临时状态 */
+  timeStopLeft = 0;
+  airdropPending: { t: number; hp: number; xp: number; shield: number } | null = null;
+  banishPending = false;
+  /** 挡弹板 */
+  readonly walls: { x: number; y: number; w: number; life: number; max: number }[] = [];
+  /** 静电围裙放电请求（Combat 消费） */
+  rewardDischarge = 0;
+  /** 最近一次触发的联动（HUD 播报用，1 帧） */
+  lastLink: { def: LinkDef } | null = null;
 
   constructor(
     readonly audio: SoundFx,
@@ -296,6 +312,12 @@ export class World {
    */
   refreshSynergies(): void {
     const { player } = this;
+    // 联动：武器栏变化时刷新；新激活的播报
+    const newLinks = this.links.refresh(this.weapons.map((w) => w.id));
+    for (const l of newLinks) {
+      this.texts.add(player.x, player.y - 60, `联动 · ${l.def.name}`, '#ffd878', 16);
+      this.particles.ring(player.x, player.y, '#ffd878', 140, 0.5, 4);
+    }
     const before = new Set(player.synergies.map((s) => s.id));
     player.synergies = activeSynergies(this);
     player.recalcStats();
@@ -615,6 +637,16 @@ export class World {
     this.player.update(dt, move);
     this.skill.update(dt, this);
     this.bosses.update(dt, this);
+    updateRewards(dt, this);
+    if (this.timeStopLeft > 0) this.timeStopLeft = Math.max(0, this.timeStopLeft - dt);
+    for (const wall of this.walls) wall.life -= dt;
+    removeWhere(this.walls, (x) => x.life <= 0);
+    if (this.airdropPending) { this.airdropPending.t -= dt; if (this.airdropPending.t <= 0) { const a = this.airdropPending; this.player.hp = Math.min(this.player.maxHp, this.player.hp + a.hp); this.dropXp(this.player.x, this.player.y, a.xp); this.player.shield = Math.max(this.player.shield ?? 0, a.shield); this.airdropPending = null; this.particles.ring(this.player.x, this.player.y, PALETTE.gold, 120, 0.5, 5); } }
+    const fired = this.links.update(dt, this);
+    if (fired) {
+      this.lastLink = fired;
+      this.texts.add(this.player.x, this.player.y - 60, fired.def.toast, '#ffd878', 13);
+    }
     this.updateRegen(dt);
 
     this.rebuildGrid();
@@ -701,6 +733,16 @@ export class World {
   private updateEnemies(dt: number): void {
     const { player } = this;
     this.separateTick++;
+    // 停摆砂：普通敌完全静止（Boss 在 BossSystem 里减速 30%）
+    if (this.timeStopLeft > 0) {
+      for (const e of this.enemies) if (!e.def.isBoss) continue;
+      // 只推进 Boss 的 update
+      for (const e of this.enemies) {
+        if (e.dead || !e.def.isBoss) continue;
+        e.update(dt * 0.7, player.x, player.y);
+      }
+      return;
+    }
     for (const e of this.enemies) {
       if (e.dead) continue;
       // 匿踪（刺客技能）：敌人朝反方向追一个虚拟目标
@@ -1075,6 +1117,12 @@ export class World {
     amount = amount * (this.difficulty.enemyDamageMul ?? 1);
     // 撤离成功后的演出期间玩家已登机，不再受伤
     if (this.evacuated) return false;
+    amount *= pactHurtMul(this);
+    const rw = rewardOnHurt(this, amount);
+    if (rw !== null && rw <= 0) {
+      this.texts.add(player.x, player.y - 22, '格挡', PALETTE.gold, 13);
+      return false;
+    }
     // 主角被动：首次受击免疫 / 闪避 / 铁壁减伤（反伤在钩子里做）
     amount = this.skill.onHurt(this, amount);
     if (amount <= 0) {

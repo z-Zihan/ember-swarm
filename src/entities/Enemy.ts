@@ -928,6 +928,9 @@ export class Enemy {
    */
   chillMul = 1;
   chillTime = 0;
+  /** 标记粉：剩余秒数与加成（首次命中 +50% 后清零） */
+  marked = 0;
+  markBonus = 0.5;
   /** 击退抗性的实例级增量（异变「蜂群意志」）；结算时与 def.knockbackResist 相加后封顶 0.95 */
   knockResistAdd = 0;
   /** Boss 阶段移速倍率（BossSystem 写入；默认 1） */
@@ -1039,6 +1042,7 @@ export class Enemy {
     this.flash = Math.max(0, this.flash - dt);
     this.blockFlash = Math.max(0, this.blockFlash - dt);
     this.chillTime = Math.max(0, this.chillTime - dt);
+    if (this.marked > 0) this.marked = Math.max(0, this.marked - dt);
     this.snareTime = Math.max(0, this.snareTime - dt);
     // 自愈：受伤后 regenHold 秒内不回血，之后按比例缓慢回复
     if (this.def.regen) {

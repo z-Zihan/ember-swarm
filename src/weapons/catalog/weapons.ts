@@ -306,12 +306,21 @@ function build(): CatalogWeapon[] {
   for (const row of ALL) {
     const i = (perArch.get(row.archetype) ?? 0) + 1;
     perArch.set(row.archetype, i);
+    // v1.0 五级曲线统一（Codex）：II 加数量 → III 射速 ×0.76 → IV 射程 ×1.4 → V 再加数量
+    // 以设计稿的 Lv1 为锚：count/cd/size 从各自曲线改写为统一形状，再由预算反推伤害（DPS 曲线不变）
+    const n1 = Math.max(1, Math.round(row.cnt[0] ?? 1));
+    const k = Math.max(1, Math.ceil(n1 / 2));
+    const cnt = [n1, n1 + k, n1 + k, n1 + k, n1 + 2 * k];
+    const cd1 = row.cd[0] ?? 1;
+    const cd = [cd1, cd1, cd1 * 0.76, cd1 * 0.76, cd1 * 0.76];
+    const sz1 = row.size[0] ?? 100;
+    const size = [sz1, sz1, sz1, sz1 * 1.4, sz1 * 1.4];
     const stats = statsFromBudget({
       archetype: row.archetype,
       rarity: row.rarity,
-      cooldown: row.cd,
-      count: row.cnt,
-      size: row.size,
+      cooldown: cd,
+      count: cnt,
+      size,
       tick: row.tick,
       duration: row.duration,
       modifiers: row.mods,
