@@ -186,6 +186,73 @@ export function shortScale(w: number, h: number, virtualH: number): number {
   return Math.min(1, h / virtualH);
 }
 
+/** 余烬风按钮：渐变底 + 左侧斜切角 + 内侧静止火星 + 顶高光/底暗边；active 为琥珀实底，否则深色描边 */
+export function drawEmberButton(
+  ctx: CanvasRenderingContext2D,
+  r: Rect,
+  active: boolean,
+  alpha: number,
+  opts: { glow?: boolean; cut?: number } = {},
+): void {
+  const x = Math.round(r.x);
+  const y = Math.round(r.y);
+  const w = Math.round(r.w);
+  const h = Math.round(r.h);
+  const cut = opts.cut ?? 10;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  if (active) {
+    ctx.shadowColor = 'rgba(255,138,61,0.45)';
+    ctx.shadowBlur = 20;
+  }
+  // 斜切角路径：左上角切掉一个三角
+  ctx.beginPath();
+  ctx.moveTo(x + cut, y);
+  ctx.lineTo(x + w, y);
+  ctx.lineTo(x + w, y + h);
+  ctx.lineTo(x, y + h);
+  ctx.lineTo(x, y + cut);
+  ctx.closePath();
+  if (active) {
+    const grad = ctx.createLinearGradient(0, y, 0, y + h);
+    grad.addColorStop(0, '#ffc977');
+    grad.addColorStop(1, '#ff8a3d');
+    ctx.fillStyle = grad;
+  } else {
+    const grad = ctx.createLinearGradient(0, y, 0, y + h);
+    grad.addColorStop(0, rgba(TOKENS.ink2, 0.9));
+    grad.addColorStop(1, rgba(TOKENS.ink, 0.95));
+    ctx.fillStyle = grad;
+  }
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  // 顶部高光 / 底部暗边
+  ctx.fillStyle = active ? 'rgba(255,255,255,0.3)' : rgba(TOKENS.bone, 0.1);
+  ctx.fillRect(x + cut, y, w - cut, 1);
+  ctx.fillStyle = active ? 'rgba(0,0,0,0.25)' : rgba(TOKENS.bone, 0.08);
+  ctx.fillRect(x, y + h - 1, w, 1);
+  // 右侧内侧静止火星（3 颗，不闪）
+  ctx.fillStyle = active ? 'rgba(0,0,0,0.22)' : rgba(TOKENS.signal, 0.35);
+  for (const [ex, ey, er] of [[0.86, 0.3, 1.6], [0.92, 0.66, 1.2], [0.8, 0.78, 1]] as const) {
+    ctx.beginPath();
+    ctx.arc(x + w * ex, y + h * ey, er, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (!active) {
+    ctx.strokeStyle = rgba(TOKENS.bone, 0.34);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    // 左侧琥珀刻线（斜边内侧）
+    ctx.strokeStyle = rgba(TOKENS.signal, 0.7);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x + 2, y + cut + 2);
+    ctx.lineTo(x + 2, y + h - 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /** 1px 水平细线 */
 export function drawRule(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, color = rgba(TOKENS.bone, 0.2), alpha = 1): void {
   ctx.save();
@@ -355,43 +422,22 @@ export class MenuList<A extends string> {
       const y = Math.round(r.y);
       const w = Math.round(r.w);
       const h = Math.round(r.h);
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      if (active) {
-        // 选中：琥珀渐变实底 + 柔和外发光，文字换墨色
-        ctx.shadowColor = 'rgba(255,138,61,0.45)';
-        ctx.shadowBlur = 18;
-        const grad = ctx.createLinearGradient(0, y, 0, y + h);
-        grad.addColorStop(0, '#ffc977');
-        grad.addColorStop(1, '#ff8a3d');
-        ctx.fillStyle = grad;
-        ctx.fillRect(x, y, w, h);
-        ctx.shadowBlur = 0;
-        // 顶部一条更亮的高光线，做出厚度
-        ctx.fillStyle = 'rgba(255,255,255,0.28)';
-        ctx.fillRect(x, y, w, 1);
-      } else {
-        ctx.fillStyle = rgba(TOKENS.ink, 0.62);
-        ctx.fillRect(x, y, w, h);
-        ctx.strokeStyle = rgba(TOKENS.bone, 0.34);
-        ctx.lineWidth = 1;
-        ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
-        ctx.fillStyle = rgba(TOKENS.bone, 0.07);
-        ctx.fillRect(x + 1, y + 1, w - 2, 1);
-        // 左侧一小段琥珀刻线作为可点击的提示
-        ctx.fillStyle = rgba(TOKENS.signal, 0.55);
-        ctx.fillRect(x, y + h / 2 - 6, 3, 12);
-      }
-      ctx.restore();
-      // 选中项左侧的指示刻线
+      drawEmberButton(ctx, { x, y, w, h }, active, alpha, { cut: 9 });
+      // 选中项：琥珀底上画一个墨色「▶」出发符（替代原来的刻线）
       if (active) {
         ctx.save();
         ctx.globalAlpha = alpha;
         ctx.fillStyle = TOKENS.ink;
-        ctx.fillRect(x + 12, y + h / 2 - 1, 8, 2);
+        const ay = y + h / 2;
+        ctx.beginPath();
+        ctx.moveTo(x + 14, ay - 6);
+        ctx.lineTo(x + 22, ay);
+        ctx.lineTo(x + 14, ay + 6);
+        ctx.closePath();
+        ctx.fill();
         ctx.restore();
       }
-      drawText(ctx, item.label, x + 30, y + h / 2 + 1, {
+      drawText(ctx, item.label, x + 32, y + h / 2 + 1, {
         size: 15,
         weight: 700,
         spacing: 0.22,

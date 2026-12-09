@@ -235,9 +235,25 @@ export class LevelUpScreen {
     ctx.fillStyle = grad;
     ctx.fillRect(x, y, cw, ch);
     ctx.shadowBlur = 0;
+    // 左侧品质色光柱（横版卡：从图标方向渐隐），让卡片有余烬"能量"感而不是素色块
+    const beam = ctx.createLinearGradient(x, 0, x + Math.min(110, cw * 0.35), 0);
+    beam.addColorStop(0, rgba(q.color, active ? 0.22 : 0.12));
+    beam.addColorStop(1, rgba(q.color, 0));
+    ctx.fillStyle = beam;
+    ctx.fillRect(x, y, Math.min(110, cw * 0.35), ch);
+    // 右侧几颗静止小火星
+    ctx.fillStyle = rgba(q.color, active ? 0.45 : 0.25);
+    for (const [ex, ey, er] of [[0.82, 0.28, 1.8], [0.9, 0.6, 1.3], [0.74, 0.78, 1.1]] as const) {
+      ctx.beginPath();
+      ctx.arc(x + cw * ex, y + ch * ey, er, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.strokeStyle = active || golden ? q.color : rgba(TOKENS.bone, 0.22);
     ctx.lineWidth = active ? 1.5 : 1;
     ctx.strokeRect(x + 0.75, y + 0.75, cw - 1.5, ch - 1.5);
+    // 左侧竖色条（品质身份色）
+    ctx.fillStyle = q.color;
+    ctx.fillRect(x, y + 3, 3, ch - 3);
     if (golden) {
       // 进化卡 / 强化金卡：常驻金色双描边，外圈呼吸闪烁
       ctx.globalAlpha = alpha * (0.45 + 0.35 * Math.sin(this.time * 4));
@@ -281,9 +297,9 @@ export class LevelUpScreen {
     // 横版卡片（手机竖排）时图标放左侧、文字放右侧；竖版卡片时图标在上方居中
     const verticalCard = r.w > r.h * 1.25;
     const iy = verticalCard ? y + ch / 2 : y + (narrow ? 104 : 122);
-    const pr = verticalCard ? 44 : narrow ? 40 : 50;
-    const cx = verticalCard ? x + 20 + pr : x + cw / 2;
-    const tx = verticalCard ? x + 20 + pr * 2 + 18 : x + 18; // 文字区左边界
+    const pr = verticalCard ? (ch < 190 ? 36 : 44) : narrow ? 40 : 50;
+    const cx = verticalCard ? x + 18 + pr : x + cw / 2;
+    const tx = verticalCard ? x + 18 + pr * 2 + 14 : x + 18; // 文字区左边界
     const tw = verticalCard ? x + cw - 18 - tx : cw - 36; // 文字区宽度
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -303,20 +319,33 @@ export class LevelUpScreen {
     ctx.beginPath();
     ctx.arc(cx, iy, pr, 0, Math.PI * 2);
     ctx.stroke();
-    // 外圈虚线环随选中项缓慢旋转
-    ctx.strokeStyle = rgba(opt.color, active ? 0.5 : 0.2);
+    // 外圈六边形符文环缓慢旋转（与异变屏同一套语言），顶点带刻点
+    const hexR = pr + 7;
+    const spin = this.time * 0.35 + i * 0.6;
+    ctx.strokeStyle = rgba(opt.color, active ? 0.75 : 0.3);
     ctx.lineWidth = 1;
-    ctx.setLineDash([3, 6]);
-    ctx.lineDashOffset = -this.time * 12;
     ctx.beginPath();
-    ctx.arc(cx, iy, pr + 7, 0, Math.PI * 2);
+    for (let v = 0; v < 6; v++) {
+      const a0 = spin + (v / 6) * Math.PI * 2;
+      const px = cx + Math.cos(a0) * hexR;
+      const py = iy + Math.sin(a0) * hexR;
+      if (v === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
     ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.fillStyle = rgba(opt.color, active ? 0.9 : 0.4);
+    for (let v = 0; v < 6; v++) {
+      const a0 = spin + (v / 6) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a0) * hexR, iy + Math.sin(a0) * hexR, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
     if (!drawIconArt(ctx, opt.icon, cx, iy, pr * 1.7)) drawUpgradeIcon(ctx, opt.icon, cx, iy, narrow ? 24 : 30, opt.color);
     ctx.restore();
 
     // ── 标题 + 等级 / 形态标签 ──
-    const titleY = verticalCard ? y + 54 : y + (narrow ? 178 : 204);
+    const titleY = verticalCard ? (ch < 190 ? y + 44 : y + 54) : y + (narrow ? 178 : 204);
     drawText(ctx, opt.title, tx, titleY, {
       size: narrow ? 18 : 22,
       weight: 800,
@@ -339,10 +368,12 @@ export class LevelUpScreen {
     drawRule(ctx, tx, ruleY, tw, rgba(TOKENS.bone, 0.22), alpha);
 
     // ── 简介（协同提示单独做成底部胶囊）──
-    const lines = wrapSegments(ctx, body, tw, 13);
-    const lh = 20;
-    lines.slice(0, 5).forEach((line, li) => {
-      drawText(ctx, line, tx, ruleY + 22 + li * lh, { size: 13, align: 'left', color: TOKENS.boneDim, alpha });
+    const compact = verticalCard && ch < 190;
+    const bodySize = compact ? 12 : 13;
+    const lines = wrapSegments(ctx, body, tw, bodySize);
+    const lh = compact ? 17 : 20;
+    lines.slice(0, compact ? 4 : 5).forEach((line, li) => {
+      drawText(ctx, line, tx, ruleY + (compact ? 18 : 22) + li * lh, { size: bodySize, align: 'left', color: TOKENS.boneDim, alpha });
     });
     if (synergy) {
       drawTag(ctx, `⚡ 协同 → ${synergy}`, tx, verticalCard ? y + ch - 24 : y + ch - 24, { size: 11, bg: '#ffe27a', alpha });
@@ -356,12 +387,13 @@ export class LevelUpScreen {
   private layout(w: number, h: number): void {
     const n = Math.max(1, this.options.length);
     if (w < 640) {
-      const gap = 12;
+      // 手机竖排：卡片高度上限 176（原来 232，三张卡几乎占满全屏，看不到游戏画面）
+      const gap = 10;
       const side = 12;
       const cw = w - side * 2;
-      const ch = Math.min(232, (h - 124 - 30 - gap * (n - 1)) / n);
+      const ch = Math.min(176, (h - 124 - 30 - gap * (n - 1)) / n);
       const total = ch * n + gap * (n - 1);
-      const y0 = Math.max(124, (h - total) / 2 + 20);
+      const y0 = Math.max(118, (h - total) / 2 + 16);
       this.rects = this.options.map((_, i) => ({ x: side, y: y0 + i * (ch + gap), w: cw, h: ch }));
       return;
     }

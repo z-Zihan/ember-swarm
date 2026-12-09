@@ -7,7 +7,7 @@ import type { Input } from '../systems/Input';
 import { CREDIT_BONUS_PER_MUTATION, creditMultiplier, MUTATION_DEFS, type MutationId } from '../systems/Mutations';
 import { drawMutationIcon } from './icons';
 import { drawIconArt } from './iconArt';
-import { contains, dimScreen, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, wrapText, type Rect } from './widgets';
+import { contains, dimScreen, drawEmberButton, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, wrapText, type Rect } from './widgets';
 
 export type MutationAction = 'start' | 'back';
 
@@ -64,7 +64,8 @@ export class MutationScreen {
     this.offer = offer;
     this.contract = contract;
     this.chosen.clear();
-    this.focus = offer.length;
+    // 触屏：初始不预焦点任何项（避免入场时卡片上浮/切换高亮看起来在闪）
+    this.focus = this.touch ? -1 : offer.length;
     this.lastCard = 0;
     this.time = 0;
   }
@@ -76,7 +77,9 @@ export class MutationScreen {
 
   update(dt: number, input: Input, w: number, h: number): MutationAction | null {
     this.time += dt;
+    const wasTouch = this.touch;
     this.touch = !input.showKeyHints;
+    if (this.touch && !wasTouch && this.focus === this.offer.length && this.time < INPUT_DELAY) this.focus = -1;
     this.layout(w, h);
     if (this.time < INPUT_DELAY) {
       input.consumeClick();
@@ -91,8 +94,8 @@ export class MutationScreen {
       if (i >= 0) this.setFocus(i);
       else if (contains(this.button, input.mouse)) this.focus = n;
     }
-    if (input.pressedAny('ArrowLeft', 'KeyA')) this.setFocus((this.focus - 1 + slots) % slots);
-    if (input.pressedAny('ArrowRight', 'KeyD')) this.setFocus((this.focus + 1) % slots);
+    if (input.pressedAny('ArrowLeft', 'KeyA')) this.setFocus(this.focus < 0 ? n - 1 : (this.focus - 1 + slots) % slots);
+    if (input.pressedAny('ArrowRight', 'KeyD')) this.setFocus(this.focus < 0 ? 0 : (this.focus + 1) % slots);
     if (input.pressedAny('ArrowDown', 'KeyS')) this.focus = n;
     if (input.pressedAny('ArrowUp', 'KeyW') && this.focus === n && n > 0) this.focus = this.lastCard;
 
@@ -103,7 +106,7 @@ export class MutationScreen {
         this.toggle(i);
       }
     }
-    if (input.pressedAny('Enter', 'Space', 'NumpadEnter')) {
+    if (this.focus >= 0 && input.pressedAny('Enter', 'Space', 'NumpadEnter')) {
       if (this.focus >= n) return 'start';
       this.toggle(this.focus);
     }
@@ -249,41 +252,71 @@ export class MutationScreen {
     const def = MUTATION_DEFS[id];
     const k = easeOutCubic(clamp(local / 0.35, 0, 1));
     const alpha = clamp(local / 0.2, 0, 1);
-    const active = i === this.focus && this.time >= INPUT_DELAY;
+    const active = i === this.focus && this.time >= INPUT_DELAY && !(this.touch && this.focus < 0);
     const on = this.chosen.has(id);
     const accent = on ? TOKENS.signal : def.color;
     const x = Math.round(r.x);
-    const y = Math.round(r.y + (1 - k) * 24 - (active ? 6 : 0));
+    // 触屏：焦点卡片不再上浮（手指点选时上浮会显得在跳）
+    const y = Math.round(r.y + (1 - k) * 24 - (active && !this.touch ? 6 : 0));
     const cw = Math.round(r.w);
     const ch = Math.round(r.h);
     const narrow = this.vertical;
     const pr = narrow ? 38 : 46;
     const cx = narrow ? x + 22 + pr : x + cw / 2;
     const iy = narrow ? y + ch / 2 : y + 108;
-    const tx = narrow ? x + 22 + pr * 2 + 16 : x + 18;
-    const tw = narrow ? x + cw - 18 - tx : cw - 36;
+    const tx = narrow ? x + 22 + pr * 2 + 8 : x + 18;
+    const tw = narrow ? x + cw - 16 - tx : cw - 36;
 
     ctx.save();
     ctx.globalAlpha = alpha;
-    if (active) {
-      ctx.shadowColor = rgba(accent, 0.55);
-      ctx.shadowBlur = 28;
+    // ── 卡片底：深色 + 左侧异变色光柱渐隐（余烬协议的"能量条"感）──
+    if (active || on) {
+      ctx.shadowColor = rgba(accent, on ? 0.6 : 0.45);
+      ctx.shadowBlur = on ? 26 : 18;
     }
     const grad = ctx.createLinearGradient(0, y, 0, y + ch);
-    grad.addColorStop(0, rgba(TOKENS.ink2, 0.97));
-    grad.addColorStop(1, rgba(TOKENS.ink, 0.97));
+    grad.addColorStop(0, rgba(TOKENS.ink2, 0.98));
+    grad.addColorStop(1, rgba(TOKENS.ink, 0.98));
     ctx.fillStyle = grad;
     ctx.fillRect(x, y, cw, ch);
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = on || active ? accent : rgba(TOKENS.bone, 0.22);
+    // 左侧光柱：从异变色渐隐到透明，宽 ~70px
+    const beam = ctx.createLinearGradient(x, 0, x + Math.min(90, cw * 0.3), 0);
+    beam.addColorStop(0, rgba(accent, on ? 0.32 : active ? 0.22 : 0.13));
+    beam.addColorStop(1, rgba(accent, 0));
+    ctx.fillStyle = beam;
+    ctx.fillRect(x, y, Math.min(90, cw * 0.3), ch);
+    // 右下角淡淡的余烬纹理点（几颗小火星，静止，不闪）
+    ctx.fillStyle = rgba(accent, on ? 0.5 : 0.28);
+    const embers: readonly (readonly [number, number, number])[] = [
+      [0.78, 0.3, 2],
+      [0.86, 0.62, 1.5],
+      [0.7, 0.8, 1.2],
+      [0.92, 0.42, 1.2],
+    ];
+    for (const [ex, ey, er] of embers) {
+      ctx.beginPath();
+      ctx.arc(x + cw * ex, y + ch * ey, er, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // 边框：已启用 = 琥珀 2px；焦点 = 异变色 1.5px；其它 = 细线
+    ctx.strokeStyle = on ? TOKENS.signal : active ? accent : rgba(TOKENS.bone, 0.22);
     ctx.lineWidth = on ? 2 : active ? 1.5 : 1;
     ctx.strokeRect(x + 0.75, y + 0.75, cw - 1.5, ch - 1.5);
+    // 顶部能量条：左实右虚（已启用时整条琥珀）
     const barGrad = ctx.createLinearGradient(x, 0, x + cw, 0);
-    barGrad.addColorStop(0, accent);
-    barGrad.addColorStop(1, rgba(accent, 0.15));
+    barGrad.addColorStop(0, on ? TOKENS.signal : accent);
+    barGrad.addColorStop(on ? 1 : 0.55, on ? rgba(TOKENS.signal, 0.8) : rgba(accent, 0.1));
     ctx.fillStyle = barGrad;
-    ctx.fillRect(x, y, cw, 4);
+    ctx.fillRect(x, y, cw, 3);
+    // 左侧竖色条（异变身份色）
+    ctx.fillStyle = on ? TOKENS.signal : accent;
+    ctx.fillRect(x, y + 3, 4, ch - 3);
+    // 底部一条细线做"厚度"
+    ctx.fillStyle = rgba(TOKENS.bone, on ? 0.12 : 0.06);
+    ctx.fillRect(x + 1, y + ch - 1, cw - 2, 1);
     if (active) {
+      // 焦点：四角取景框
       const L = 14;
       const o = -7;
       ctx.fillStyle = accent;
@@ -296,6 +329,27 @@ export class MutationScreen {
         ctx.fillRect(sx > 0 ? ccx : ccx - L, sy > 0 ? ccy : ccy - 2, L, 2);
         ctx.fillRect(sx > 0 ? ccx : ccx - 2, sy > 0 ? ccy : ccy - L, 2, L);
       }
+    }
+    if (on) {
+      // 已启用：右上角琥珀勾标
+      const bx = x + cw - 26;
+      const by = y + 14;
+      ctx.fillStyle = TOKENS.signal;
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + 12, by);
+      ctx.lineTo(bx + 12, by + 12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = TOKENS.ink;
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bx + 3, by + 6);
+      ctx.lineTo(bx + 5.5, by + 8.5);
+      ctx.lineTo(bx + 9.5, by + 3.5);
+      ctx.stroke();
     }
     ctx.restore();
 
@@ -321,21 +375,34 @@ export class MutationScreen {
     ctx.beginPath();
     ctx.arc(cx, iy, pr, 0, Math.PI * 2);
     ctx.stroke();
-    // 已启用：外圈实线光环；焦点：旋转虚线环
+    // 外圈：六边形符文环（缓慢旋转，焦点/启用时更亮）；已启用再叠一圈琥珀实环
     ctx.lineWidth = 1;
+    const hexR = pr + 7;
+    const spin = this.time * 0.35;
+    ctx.strokeStyle = on ? rgba(TOKENS.signal, 0.85) : rgba(def.color, active ? 0.75 : 0.4);
+    ctx.beginPath();
+    for (let v = 0; v < 6; v++) {
+      const a0 = spin + (v / 6) * Math.PI * 2;
+      const px = cx + Math.cos(a0) * hexR;
+      const py = iy + Math.sin(a0) * hexR;
+      if (v === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    // 六个顶点的小刻点
+    ctx.fillStyle = on ? TOKENS.signal : rgba(def.color, active ? 0.9 : 0.5);
+    for (let v = 0; v < 6; v++) {
+      const a0 = spin + (v / 6) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a0) * hexR, iy + Math.sin(a0) * hexR, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
     if (on) {
-      ctx.strokeStyle = rgba(TOKENS.signal, 0.6);
+      ctx.strokeStyle = rgba(TOKENS.signal, 0.35);
       ctx.beginPath();
-      ctx.arc(cx, iy, pr + 6, 0, Math.PI * 2);
+      ctx.arc(cx, iy, pr + 12, 0, Math.PI * 2);
       ctx.stroke();
-    } else if (active) {
-      ctx.strokeStyle = rgba(def.color, 0.5);
-      ctx.setLineDash([3, 6]);
-      ctx.lineDashOffset = -this.time * 12;
-      ctx.beginPath();
-      ctx.arc(cx, iy, pr + 7, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
     }
     if (!drawIconArt(ctx, id, cx, iy, pr * 1.7)) drawMutationIcon(ctx, id, cx, iy, narrow ? 22 : 26, def.color);
     ctx.restore();
@@ -352,17 +419,32 @@ export class MutationScreen {
     });
     const ruleY = titleY + 22;
     drawRule(ctx, tx, ruleY, tw, rgba(TOKENS.bone, 0.22), alpha);
-    const lines = wrapText(ctx, def.description, tw, 13);
-    const lh = narrow ? 18 : 20;
+    // 窄卡：描述 12 号字、最多 3 行（13 号时「15% / 25%」这类长串会把 % 折到下一行）
+    const descSize = narrow ? 12 : 13;
+    const lines = wrapText(ctx, def.description, tw, descSize);
+    const lh = narrow ? 17 : 20;
     lines.slice(0, narrow ? 2 : 4).forEach((line, li) => {
-      drawText(ctx, line, tx, ruleY + 20 + li * lh, { size: 13, align: 'left', color: TOKENS.boneDim, alpha });
+      drawText(ctx, line, tx, ruleY + 20 + li * lh, { size: descSize, align: 'left', color: TOKENS.boneDim, alpha });
     });
-    drawText(ctx, `信用点 +${Math.round(CREDIT_BONUS_PER_MUTATION * 100)}%`, narrow ? x + cw - 18 : x + 18, narrow ? y + 22 : y + ch - 20, {
-      size: 11,
-      weight: 600,
-      spacing: 0.16,
+    // 信用点奖励：琥珀描边小胶囊（右上下方，避开勾标）
+    const creditText = `信用点 +${Math.round(CREDIT_BONUS_PER_MUTATION * 100)}%`;
+    // 窄卡：信用点胶囊放卡片底部右侧（避开标题行；横屏一行三卡时标题会顶到右边）
+    const creditX = narrow ? x + cw - 14 : x + 18;
+    const creditY = narrow ? y + ch - 16 : y + ch - 20;
+    const ctw = measureText(ctx, creditText, { size: 10, weight: 700, spacing: 0.1, align: narrow ? 'right' : 'left' }) + 14;
+    const cl = narrow ? creditX - ctw : creditX;
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.9;
+    ctx.strokeStyle = on ? TOKENS.signal : rgba(TOKENS.bone, 0.3);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(Math.round(cl) + 0.5, Math.round(creditY - 9) + 0.5, Math.round(ctw), 18);
+    ctx.restore();
+    drawText(ctx, creditText, narrow ? creditX - 7 : creditX + 7, creditY, {
+      size: 10,
+      weight: 700,
+      spacing: 0.1,
       align: narrow ? 'right' : 'left',
-      color: on ? TOKENS.signal : TOKENS.steel,
+      color: on ? TOKENS.signal : TOKENS.boneDim,
       alpha,
     });
   }
@@ -375,25 +457,22 @@ export class MutationScreen {
     const y = Math.round(b.y);
     const n = this.chosen.size;
     const label = n === 0 ? '直接出发' : `携 ${n} 项异变出发`;
+    drawEmberButton(ctx, { x, y, w: b.w, h: b.h }, active, alpha, { cut: 12 });
+    // 文字前加一个「▶」出发符号（触屏上也保留，作为方向感）
+    const sym = active ? TOKENS.ink : TOKENS.signal;
     ctx.save();
     ctx.globalAlpha = alpha;
-    if (active) {
-      ctx.shadowColor = rgba(TOKENS.signal, 0.5);
-      ctx.shadowBlur = 22;
-    }
-    ctx.fillStyle = active ? TOKENS.signal : rgba(TOKENS.ink, 0.7);
-    ctx.fillRect(x, y, b.w, b.h);
-    ctx.shadowBlur = 0;
-    if (!active) {
-      ctx.strokeStyle = rgba(TOKENS.bone, 0.42);
-      ctx.lineWidth = 1;
-      ctx.strokeRect(x + 0.5, y + 0.5, b.w - 1, b.h - 1);
-    } else if (!narrow) {
-      ctx.fillStyle = TOKENS.ink;
-      ctx.fillRect(x + 12, y + b.h / 2 - 1, 8, 2);
-    }
+    ctx.fillStyle = sym;
+    const sx = narrow ? x + b.w / 2 - measureText(ctx, label, { size: 16, weight: 700, spacing: 0.22 }) / 2 - 16 : x + 22;
+    const sy = y + b.h / 2;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - 6);
+    ctx.lineTo(sx + 8, sy);
+    ctx.lineTo(sx, sy + 6);
+    ctx.closePath();
+    ctx.fill();
     ctx.restore();
-    drawText(ctx, label, narrow ? x + b.w / 2 : x + 30, y + b.h / 2 + 1, {
+    drawText(ctx, label, narrow ? x + b.w / 2 + 6 : x + 38, y + b.h / 2 + 1, {
       size: 16,
       weight: 700,
       spacing: 0.22,

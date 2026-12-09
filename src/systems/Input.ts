@@ -65,6 +65,33 @@ export class Input {
   }
 
   /**
+   * 回到游戏进行中时调用：如果此刻有手指还按在屏幕上（比如确认选卡那一下没抬就滑走），
+   * 把这个触点直接转为摇杆起点，角色立刻能走，不用抬手再按一次。
+   */
+  resumeJoystickIfHeld(): void {
+    const tap = this.tapDown;
+    if (!tap || this.joyId !== null) return;
+    const r = this.target.getBoundingClientRect();
+    // 只在左半屏（摇杆区）起摇杆；其它区域的手指视为误触，不转
+    if (tap.x < 0 || tap.x > r.width * JOY_ZONE) return;
+    this.joyId = tap.id;
+    this.joyOrigin.x = tap.x;
+    this.joyOrigin.y = tap.y;
+    this.joyPoint.x = this.mouse.x;
+    this.joyPoint.y = this.mouse.y;
+    this.joyVec.x = 0;
+    this.joyVec.y = 0;
+    // 这个触点不再作为点击
+    this.tapDown = null;
+    this.click = null;
+    try {
+      this.target.setPointerCapture(tap.id);
+    } catch {
+      // 合成事件 / 不支持捕获时忽略
+    }
+  }
+
+  /**
    * 当前是否应该显示键盘提示。
    * - 桌面（从未触摸）：显示
    * - 触屏设备：只有最近 30s 内按过物理按键才显示（外接键盘场景），否则不显示

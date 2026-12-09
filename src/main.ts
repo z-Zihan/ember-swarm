@@ -114,8 +114,10 @@ class Game {
     setKeyHintsVisible(this.input.showKeyHints);
     // 触屏设备上键帽一律不画（手机浏览器会偶发 keydown，不能让它把 Esc/Enter 召回屏幕）
     setKeyHintsDeviceTouch(this.input.isTouch);
-    // 虚拟摇杆只在游戏进行中生效
-    this.input.joystickEnabled = this.fsm.state === 'playing';
+    // 虚拟摇杆只在游戏进行中生效；刚回到 playing 时把还按着的手指转成摇杆
+    const playing = this.fsm.state === 'playing';
+    if (playing && !this.input.joystickEnabled) this.input.resumeJoystickIfHeld();
+    this.input.joystickEnabled = playing;
     this.fsm.tick(dt);
     this.updateFps(dt);
 
