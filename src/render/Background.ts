@@ -30,6 +30,9 @@ export class Background {
   private lastCamY = 0;
   private time = 0;
 
+  /** 余烬密度（0~1）：手机 / 低帧率时降低，drawEmbers 按 stride 抽稀 */
+  density = 1;
+
   resize(w: number, h: number): void {
     const first = this.embers.length === 0;
     this.w = w;
@@ -111,8 +114,13 @@ export class Background {
   }
 
   drawEmbers(ctx: CanvasRenderingContext2D): void {
+    // 余烬是纯装饰却每帧 90 次 lighter 贴图——手机 GPU 的大头；按 density 抽稀（步长 = ceil(1/density)）
+    const stride = this.density >= 1 ? 1 : Math.ceil(1 / Math.max(0.1, this.density));
     ctx.globalCompositeOperation = 'lighter';
-    for (const e of this.embers) {
+    const n = this.embers.length;
+    for (let i = 0; i < n; i += stride) {
+      const e = this.embers[i];
+      if (!e) continue;
       const flicker = 0.55 + 0.45 * Math.sin(this.time * 3 + e.phase * 5);
       const color = e.z > 0.7 ? PALETTE.emberHot : PALETTE.ember;
       drawGlow(ctx, color, e.x, e.y, e.size * 4 * e.z + 2, 0.4 * flicker * e.z);

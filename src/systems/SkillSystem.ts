@@ -8,7 +8,7 @@ import { ENEMY_DEFS, type Enemy } from '../entities/Enemy';
 import { Projectile } from '../entities/Projectile';
 import type { World } from '../game/World';
 import type { CharacterSpec, PassiveKey } from './Characters';
-import { randRange } from '../game/math';
+import { randRange, removeWhere } from '../game/math';
 
 /** 技能运行时状态（每局一个） */
 export class SkillState {
@@ -119,7 +119,7 @@ export class SkillSystem {
         }
       }
     }
-    p.turrets = p.turrets.filter((t) => t.life > 0);
+    removeWhere(p.turrets, (t) => t.life <= 0);
 
     // 技能随从
     for (const m of p.minions) {
@@ -147,7 +147,7 @@ export class SkillSystem {
         }
       }
     }
-    p.minions = p.minions.filter((m) => m.life > 0);
+    removeWhere(p.minions, (m) => m.life <= 0);
 
     // 待爆（bomb / meteor）
     for (const b of p.pending) {
@@ -163,7 +163,7 @@ export class SkillSystem {
         b.t = 99;
       }
     }
-    p.pending = p.pending.filter((b) => b.t < 50);
+    removeWhere(p.pending, (b) => b.t >= 50);
 
     // 心静：周围敌人减速
     if (p.slowTimeLeft > 0) {

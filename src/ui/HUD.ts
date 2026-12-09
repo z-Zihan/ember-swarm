@@ -136,6 +136,7 @@ export class HUD {
     }
     this.drawCombo(ctx, world, w, h);
     this.drawMutations(ctx, world, w, h);
+    this.drawStormHint(ctx, world, w, h);
     this.drawChestPointers(ctx, world, w, h);
     if (world.evac) {
       this.drawEvacPointer(ctx, world, world.evac, w, h);
@@ -1001,6 +1002,64 @@ export class HUD {
   }
 
   /** 屏幕外宝箱 / 已落地补给箱的方位标记（参考 .h-wm：描边菱形 + 指向刻线） */
+  /**
+   * 烬环边界标注（v0.9.4）：玩家反馈开局看到一个大圆环以为是摇杆。
+   * 开局 10s 内 + 玩家靠近边界 160 世界单位内时，在环上离玩家最近的点旁写「安全区边界 · 出圈会灼烧」。
+   */
+  private drawStormHint(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): void {
+    const R = world.storm.radius;
+    const p = world.player;
+    const pd = Math.hypot(p.x, p.y);
+    if (pd >= R) return; // 已出圈，有灼烧提示
+    const near = R - pd < 160;
+    const early = world.time < 12;
+    if (!near && !early) return;
+    // 环上离玩家最近的点（玩家在圆心方向上的投影）
+    const nx = pd > 1 ? p.x / pd : 1;
+    const ny = pd > 1 ? p.y / pd : 0;
+    const ex = nx * R;
+    const ey = ny * R;
+    const rawX = (ex - world.camera.x) * world.viewZoom + w / 2;
+    const rawY = (ey - world.camera.y) * world.viewZoom + h / 2;
+    // 环在屏幕外（开局半径 2800）：标注贴到屏幕边缘（朝向环的方向），像宝箱指针一样
+    const offscreen = rawX < 40 || rawX > w - 40 || rawY < 120 || rawY > h - 60;
+    const sx = offscreen ? clamp(rawX, 48, w - 48) : rawX;
+    const sy = offscreen ? clamp(rawY, 150, h - 90) : rawY;
+    // 开局提示淡出；靠近时淡入
+    const fade = early ? clamp(Math.min(world.time / 0.6, (12 - world.time) / 1.5), 0, 1) : clamp((160 - (R - pd)) / 60, 0, 1);
+    const a = fade * 0.9;
+    ctx.save();
+    ctx.globalAlpha = a;
+    // 小三角指向环
+    ctx.fillStyle = PALETTE.emberHot;
+    const ang = Math.atan2(ey - p.y, ex - p.x);
+    ctx.translate(sx, sy);
+    ctx.rotate(ang);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-10, -5);
+    ctx.lineTo(-10, 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    const label = '安全区边界 · 出圈会灼烧';
+    const tw = measureText(ctx, label, { size: 11, weight: 600, spacing: 0.12 }) + 20;
+    // 文字放在环内侧（朝圆心方向退一段）
+    const inset = 14;
+    const tx = sx - Math.cos(ang) * inset;
+    const ty = sy - Math.sin(ang) * inset;
+    const bx = clamp(tx - tw / 2, 8, w - tw - 8);
+    const by = clamp(ty - 30, 120, h - 60);
+    ctx.save();
+    ctx.globalAlpha = a * 0.85;
+    ctx.fillStyle = rgba(TOKENS.ink, 0.8);
+    ctx.fillRect(bx, by, tw, 22);
+    ctx.fillStyle = PALETTE.emberHot;
+    ctx.fillRect(bx, by, 3, 22);
+    ctx.restore();
+    drawText(ctx, label, bx + tw / 2 + 1, by + 11, { size: 11, weight: 600, spacing: 0.12, align: 'center', color: TOKENS.bone, alpha: a });
+  }
+
   private drawChestPointers(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): void {
     const cam = world.camera;
     const crate = world.events.crate;

@@ -16,7 +16,7 @@
  * 修饰（modifiers）：burn / chill / knock / pierce / lifesteal / execute / slowzone / web
  */
 import type { World } from '../../game/World';
-import { randRange } from '../../game/math';
+import { randRange, removeWhere } from '../../game/math';
 import { damageEnemy, applyBurn } from '../../systems/Combat';
 import type { Enemy } from '../../entities/Enemy';
 import { Projectile } from '../../entities/Projectile';
@@ -111,21 +111,21 @@ export class GenericWeapon extends Weapon {
   private tickTimer = 0;
   private readonly scratch: Enemy[] = [];
   /** 召唤物 */
-  private minions: Minion[] = [];
+  private readonly minions: Minion[] = [];
   /** 环绕物 */
   private orbs = 0;
   /** orbit：每个敌人对每颗球的上次命中时间（每球独立冷却） */
   private readonly orbHit = new Map<Enemy, Map<number, number>>();
   /** 链式电弧的视觉（存 0.25s） */
-  private bolts: { x1: number; y1: number; x2: number; y2: number; t: number }[] = [];
+  private readonly bolts: { x1: number; y1: number; x2: number; y2: number; t: number }[] = [];
   /** 区域（zone 原型落在地上的圈，自己管理生命周期以便绘制） */
-  private zones: { x: number; y: number; r: number; life: number; max: number }[] = [];
-  private pulses: { x: number; y: number; r: number; max: number; t: number }[] = [];
-  private splinters: { x: number; y: number; vx: number; vy: number; life: number; dmg: number }[] = [];
+  private readonly zones: { x: number; y: number; r: number; life: number; max: number }[] = [];
+  private readonly pulses: { x: number; y: number; r: number; max: number; t: number }[] = [];
+  private readonly splinters: { x: number; y: number; vx: number; vy: number; life: number; dmg: number }[] = [];
   /** 抛掷物待爆队列（lob） */
-  private pendingBlast: { x: number; y: number; r: number; dmg: number; t: number; knock: number }[] = [];
+  private readonly pendingBlast: { x: number; y: number; r: number; dmg: number; t: number; knock: number }[] = [];
   /** 回旋镖回程队列（boomerang） */
-  private returns: { x: number; y: number; t: number; dmg: number }[] = [];
+  private readonly returns: { x: number; y: number; t: number; dmg: number }[] = [];
 
   constructor(readonly spec: WeaponSpec) {
     super();
@@ -171,7 +171,7 @@ export class GenericWeapon extends Weapon {
         b.t = -99;
       }
     }
-    this.pendingBlast = this.pendingBlast.filter((b) => b.t > -50);
+    removeWhere(this.pendingBlast, (b) => b.t <= -50);
     // 回旋镖回程：从最远点朝玩家飞回（高穿透）
     for (const r of this.returns) {
       r.t -= dt;
@@ -196,10 +196,10 @@ export class GenericWeapon extends Weapon {
         r.t = -99;
       }
     }
-    this.returns = this.returns.filter((r) => r.t > -50);
+    removeWhere(this.returns, (r) => r.t <= -50);
     // 视觉衰减
     for (const b of this.bolts) b.t -= dt;
-    this.bolts = this.bolts.filter((b) => b.t > 0);
+    removeWhere(this.bolts, (b) => b.t <= 0);
     for (const z of this.zones) {
       z.life -= dt;
       if (has('slowzone') || s.archetype === 'zone') {
@@ -215,9 +215,9 @@ export class GenericWeapon extends Weapon {
         }
       }
     }
-    this.zones = this.zones.filter((z) => z.life > 0);
+    removeWhere(this.zones, (z) => z.life <= 0);
     for (const pu of this.pulses) pu.t -= dt;
-    this.pulses = this.pulses.filter((pu) => pu.t > 0);
+    removeWhere(this.pulses, (pu) => pu.t <= 0);
     // 分裂弹
     for (const sp of this.splinters) {
       sp.life -= dt;
@@ -229,7 +229,7 @@ export class GenericWeapon extends Weapon {
         sp.life = 0;
       }
     }
-    this.splinters = this.splinters.filter((sp) => sp.life > 0);
+    removeWhere(this.splinters, (sp) => sp.life <= 0);
     // 召唤物
     for (const m of this.minions) {
       m.life -= dt;
@@ -256,7 +256,7 @@ export class GenericWeapon extends Weapon {
         }
       }
     }
-    this.minions = this.minions.filter((m) => m.life > 0);
+    removeWhere(this.minions, (m) => m.life <= 0);
 
     // 光环：每 tick 结算
     if (s.archetype === 'aura') {

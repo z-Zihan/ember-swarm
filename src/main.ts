@@ -62,6 +62,11 @@ class Game {
   private fps = 0;
   /** 本局（playing 状态）观测到的最低帧率，开新局时重置 */
   private minFps = 999;
+  /** 自适应画质：连续低帧率计数（每 0.5s 一次采样），超过阈值升一档；升档次数记给暂停屏 */
+  private lowFpsStreak = 0;
+  perfDrops = 0;
+  /** 手机（触屏）开局即降一档：余烬减半，GPU 压力直接砍一半 */
+  private perfSeeded = false;
   private fpsFrames = 0;
   private fpsTimer = 0;
   /** F3 性能打点：当帧子步数、模拟/渲染耗时的滑动平均（ms） */
@@ -414,7 +419,7 @@ class Game {
 
       if (state === 'levelup') this.levelUp.draw(ctx, w, h, world.player.level);
       else if (state === 'paused') {
-        this.pause.perf = { fps: this.fps, minFps: this.minFps === 999 ? this.fps : this.minFps };
+        this.pause.perf = { fps: this.fps, minFps: this.minFps === 999 ? this.fps : this.minFps, perfLevel: this.renderer.perfLevel };
         this.pause.draw(ctx, world, w, h);
       }
       else if (state === 'gameover') this.gameOver.draw(ctx, w, h);
@@ -432,7 +437,24 @@ class Game {
     if (this.fpsTimer >= 0.5) {
       this.fps = Math.round(this.fpsFrames / this.fpsTimer);
       // 只统计 playing 状态的帧率（升级/暂停/结算界面本来就不跑模拟，不算卡顿）
-      if (this.fsm.state === 'playing') this.minFps = Math.min(this.minFps, this.fps);
+      if (this.fsm.state === 'playing') {
+        this.minFps = Math.min(this.minFps, this.fps);
+        // 自适应：触屏开局先降一档；之后连续 4 次（2s）低于 45 再降，直到 perfLevel 2
+        if (!this.perfSeeded && this.input.isTouch) {
+          this.perfSeeded = true;
+          this.renderer.setPerfLevel(1);
+        }
+        if (this.fps < 45 && this.renderer.perfLevel < 2) {
+          this.lowFpsStreak++;
+          if (this.lowFpsStreak >= 4) {
+            this.lowFpsStreak = 0;
+            this.renderer.setPerfLevel(this.renderer.perfLevel + 1);
+            this.perfDrops++;
+          }
+        } else if (this.fps > 55) {
+          this.lowFpsStreak = 0;
+        }
+      }
       this.fpsFrames = 0;
       this.fpsTimer = 0;
     }

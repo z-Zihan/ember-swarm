@@ -7,7 +7,7 @@
 import { ENEMY_DEFS, type Enemy } from '../entities/Enemy';
 import { EnemyBullet } from '../entities/EnemyBullet';
 import type { World } from '../game/World';
-import { randRange, TAU } from '../game/math';
+import { randRange, removeWhere, TAU } from '../game/math';
 import { PALETTE } from '../render/color';
 import { BOSS_BY_KIND, type BossMove, type BossPhase, type BossSpec } from './Bosses';
 
@@ -19,9 +19,9 @@ interface Runtime {
   fired: Set<number>;
   cycleT: number;
   /** 待落的雨点 */
-  rain: { x: number; y: number; r: number; dmg: number; t: number }[];
+  readonly rain: { x: number; y: number; r: number; dmg: number; t: number }[];
   /** 连发环（storm） */
-  stormQueue: { count: number; speed: number; dmg: number; t: number }[];
+  readonly stormQueue: { count: number; speed: number; dmg: number; t: number }[];
   /** 阶段切换的无敌演出 */
   phaseShift: number;
 }
@@ -116,7 +116,7 @@ export class BossSystem {
         r.t = 99;
       }
     }
-    rt.rain = rt.rain.filter((r) => r.t < 50);
+    removeWhere(rt.rain, (r) => r.t >= 50);
     // 连发环（storm）
     for (const q of rt.stormQueue) {
       q.t -= dt;
@@ -125,7 +125,7 @@ export class BossSystem {
         q.t = 99;
       }
     }
-    rt.stormQueue = rt.stormQueue.filter((q) => q.t < 50);
+    removeWhere(rt.stormQueue, (q) => q.t >= 50);
   }
 
   private fire(rt: Runtime, move: BossMove, world: World): void {

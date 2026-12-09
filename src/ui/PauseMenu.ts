@@ -70,7 +70,7 @@ export class PauseMenu {
   }
 
   /** 性能信息（由 main 传入）：当前帧率 / 本局最低帧率，显示在暂停菜单里方便手机上排查卡顿 */
-  perf: { fps: number; minFps: number } | null = null;
+  perf: { fps: number; minFps: number; perfLevel?: number } | null = null;
 
   draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): void {
     dimScreen(ctx, w, h, 0.62);
@@ -123,7 +123,8 @@ export class PauseMenu {
     // 右侧：帧率（触屏没有 F3，这里是唯一的性能出口）
     if (this.perf) {
       const low = this.perf.minFps < 40;
-      drawText(ctx, `${this.perf.fps} FPS · 最低 ${this.perf.minFps}`, ix + iw, y, {
+      const lv = this.perf.perfLevel ?? 0;
+      drawText(ctx, `${this.perf.fps} FPS · 最低 ${this.perf.minFps}${lv > 0 ? ` · 画质${lv}` : ''}`, ix + iw, y, {
         size: 10,
         mono: true,
         spacing: 0.06,

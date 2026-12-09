@@ -104,6 +104,12 @@ export class Renderer {
    * HUD 与世界坐标换算时乘该值（见 World.viewZoom）。
    */
   zoom = 1;
+  /** 性能档：0 正常 / 1 降级（余烬减半、跳过部分氛围）/ 2 低（余烬 1/4、关暗角动画） */
+  perfLevel = 0;
+  setPerfLevel(level: number): void {
+    this.perfLevel = Math.max(0, Math.min(2, level));
+    this.background.density = [1, 0.5, 0.25][this.perfLevel] ?? 1;
+  }
 
   /** 当前可见的世界尺寸（世界单位，已计入缩放） */
   get worldW(): number {
@@ -166,7 +172,7 @@ export class Renderer {
 
   /** 世界之上、UI 之下的氛围层 */
   drawAtmosphere(): void {
-    this.background.drawEmbers(this.ctx);
+    if (this.perfLevel < 2) this.background.drawEmbers(this.ctx);
     this.background.drawVignette(this.ctx);
   }
 
