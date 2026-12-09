@@ -890,6 +890,8 @@ export class Enemy {
   readonly affix: AffixDef | undefined;
 
   /** 受击闪白计时 */
+  /** v1.2.0：持续伤害（区域/光环）的小数累计器，见 damageEnemy 的 fractional */
+  fracDmg = 0;
   flash = 0;
   /** 护盾格挡闪光计时（纯绘制） */
   blockFlash = 0;

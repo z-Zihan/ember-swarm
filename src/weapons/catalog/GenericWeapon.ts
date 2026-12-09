@@ -215,11 +215,10 @@ export class GenericWeapon extends Weapon {
         // 区域内持续伤害 + 减速
         const hit = world.enemiesNear(z.x, z.y, z.r, this.scratch);
         for (const e of hit) {
-          if (s.archetype === 'zone') this.hit(world, e, dmg * dt * 2, 0, 0, 0, has, dmg);
-          else if (has('burn') || has('chill')) this.hit(world, e, 0.001, 0, 0, 0, has, dmg);
-          else if (has('chill')) {
-            chillEnemy(world, e, 0.3, s.chillMul ?? 0.6);
-          }
+          if (s.archetype === 'zone') this.hit(world, e, dmg * dt * 2, 0, 0, 0, has, dmg, true);
+          // v1.2.0（CC 试玩）：原来「留下减速区域」的武器（只有 slowzone、没有 burn/chill）一个分支都进不去，区域内 0 帧减速
+          if (has('slowzone')) chillEnemy(world, e, 0.3, s.chillMul ?? 0.6);
+          if (s.archetype !== 'zone' && (has('burn') || has('chill'))) this.hit(world, e, 0.001, 0, 0, 0, has, dmg);
         }
       }
     }
@@ -288,11 +287,12 @@ export class GenericWeapon extends Weapon {
         }
         if (len < 30 && m.tick <= 0) {
           m.tick = 0.5;
-          this.hit(world, target, dmg, dx, dy, knock, has, dmg);
+          const sd = dmg * p.mods.summonDamageMul; // v1.2 道具：召唤物伤害（CC 试玩：合并时丢失，21 件道具无效）
+          this.hit(world, target, sd, dx, dy, knock, has, sd);
           // 溅射：以被击目标为圆心，附近其它敌人吃 SUMMON_SPLASH_MUL 倍伤害（单体 DPS 预算不变，成群时才有收益）
           const near = world.enemiesNear(target.x, target.y, SUMMON_SPLASH_RADIUS, this.scratch).slice();
           for (const e of near) {
-            if (e !== target) this.hit(world, e, dmg * SUMMON_SPLASH_MUL, e.x - target.x, e.y - target.y, knock * 0.5, has, dmg * SUMMON_SPLASH_MUL);
+            if (e !== target) this.hit(world, e, sd * SUMMON_SPLASH_MUL, e.x - target.x, e.y - target.y, knock * 0.5, has, sd * SUMMON_SPLASH_MUL);
           }
         }
       } else {
@@ -515,7 +515,7 @@ export class GenericWeapon extends Weapon {
     // v1.2.0：World.updateProjectiles 已按 p.damage 结算过一次伤害，这里只追加修饰（灼烧/冰缓/联动），
     // 不再重复打伤害——原来远程弹体每次命中实际结算 2 次，是召唤/工程「看起来弱」的根因之一
     return (world, e, _dmg, dx, dy) =>
-      this.hit(world, e, 0, dx, dy, this.spec.knock ?? 60, (m) => this.spec.modifiers.includes(m), baseDmg);
+      this.hit(world, e, 0, dx, dy, this.spec.knock ?? 60, (m) => this.spec.modifiers.includes(m), baseDmg, false, _dmg);
   }
 
   /** v1.0.8：本武器子弹的固定外观（形状/尾迹/颜色），按武器 id + 修饰解析一次 */
@@ -548,9 +548,9 @@ export class GenericWeapon extends Weapon {
   }
 
   /** 统一命中结算：伤害 + 修饰 */
-  private hit(world: World, e: Enemy, dmg: number, dx: number, dy: number, knock: number, has: (m: WeaponModifier) => boolean, baseDmg: number): void {
+  private hit(world: World, e: Enemy, dmg: number, dx: number, dy: number, knock: number, has: (m: WeaponModifier) => boolean, baseDmg: number, fractional = false, dealt = dmg): void {
     const len = Math.hypot(dx, dy) || 1;
-    if (dmg > 0) damageEnemy(world, e, dmg, dx / len, dy / len, knock, { weapon: this.id });
+    if (dmg > 0) damageEnemy(world, e, dmg, dx / len, dy / len, knock, { weapon: this.id, fractional });
     const wasChill = e.chillTime > 0;
     if (has('burn')) applyBurn(e, baseDmg * (this.spec.burnMul ?? 0.3), world);
     if (this.spec.archetype === 'beam') world.links.fire('beamFocus', e, e.x, e.y);
@@ -570,7 +570,8 @@ export class GenericWeapon extends Weapon {
       if (e.dead && wasChill) world.links.fire('killWhileChilled', e, e.x, e.y);
     }
     if (has('lifesteal')) {
-      const heal = dmg * (this.spec.lifesteal ?? 0.05);
+      // v1.2.0（CC 试玩）：弹体路径的 dmg=0（伤害已由 World 结算），吸血要按实际结算伤害 dealt 算
+      const heal = dealt * (this.spec.lifesteal ?? 0.05);
       world.player.hp = Math.min(world.player.maxHp, world.player.hp + heal);
     }
     if (has('execute') && !e.dead && e.hp > 0 && e.hp < e.maxHp * (this.spec.executeAt ?? 0.15) && !e.def.isBoss) {

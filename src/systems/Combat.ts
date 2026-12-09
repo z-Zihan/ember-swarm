@@ -73,7 +73,7 @@ export function damageEnemy(
   dirX: number,
   dirY: number,
   knockback: number,
-  opts?: { crit?: boolean; weapon?: WeaponId },
+  opts?: { crit?: boolean; weapon?: WeaponId; fractional?: boolean },
 ): void {
   // 虚化中的幻影免疫一切伤害
   if (enemy.dead || enemy.phased) return;
@@ -103,7 +103,15 @@ export function damageEnemy(
       dmg *= 2;
     }
   }
-  dmg = Math.max(1, Math.round(dmg));
+  if (opts?.fractional) {
+    // v1.2.0（CC 试玩）：区域/光环每帧伤害 <1 时被托底成 1，实际伤害是预算的 3~6 倍且随帧率变化；
+    // 按敌人累计小数，凑满 1 点才结算（击退为 0 的持续伤害路径使用）
+    enemy.fracDmg = (enemy.fracDmg ?? 0) + dmg;
+    const whole = Math.floor(enemy.fracDmg + 1e-9);
+    enemy.fracDmg -= whole;
+    if (whole <= 0) return;
+    dmg = whole;
+  } else dmg = Math.max(1, Math.round(dmg));
   enemy.hp -= dmg;
   const steal = (world.player.character?.id === 'vampire' ? 0.04 : 0) + (world.player.mods.lifestealAdd ?? 0);
   if (steal > 0) world.player.hp = Math.min(world.player.maxHp, world.player.hp + dmg * steal);

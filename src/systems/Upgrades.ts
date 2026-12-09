@@ -155,7 +155,8 @@ function buildPool(world: World): PoolEntry[] {
   for (const d of ITEM_DEFS) {
     const lv = player.items[d.id] ?? 0;
     if (lv >= d.max) continue;
-    const w = WEIGHT_ITEM * (RARITY_WEIGHT[ITEM_RARITY_NAME[d.rarity - 1] ?? 'common'] / RARITY_WEIGHT.common) * (prefNow !== 'free' && d.pref === prefNow ? 2 : 1);
+    // v1.2.0（CC 试玩：132 张道具卡里升级卡 0 次）：已持有道具的升级卡权重 ×6，否则 1/400 永远抽不到
+    const w = WEIGHT_ITEM * (RARITY_WEIGHT[ITEM_RARITY_NAME[d.rarity - 1] ?? 'common'] / RARITY_WEIGHT.common) * (prefNow !== 'free' && d.pref === prefNow ? 2 : 1) * (lv > 0 ? 6 : 1);
     pool.push({ value: itemOption(d, lv), weight: w, baseWeight: w });
   }
   // 被动栏位已满时只能升级已有被动（栏位上限受基地「扩容背包」影响）
