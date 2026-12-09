@@ -150,6 +150,7 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
     return;
   }
   world.kills++;
+  world.registerKill();
   // 合约「精英猎手」：普通精英与任意词缀精英都计入
   if (enemy.def.kind === 'elite' || enemy.affix) world.eliteKills++;
 

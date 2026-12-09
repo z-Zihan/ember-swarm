@@ -51,6 +51,8 @@ export class OrbitBlades extends Weapon {
   private readonly blades: Vec2[] = [];
   private readonly scratch: Enemy[] = [];
   private cleanupTimer = 0;
+  /** 范围乘区（协同「刃舞」），每帧从玩家乘区同步 */
+  private areaMul = 1;
 
   constructor(private readonly prime = false) {
     super();
@@ -63,7 +65,7 @@ export class OrbitBlades extends Weapon {
   }
 
   private get radius(): number {
-    return levelValue(ORBIT_STATS.radius, this.level) * (this.prime ? ORBIT_PRIME.radiusMul : 1);
+    return levelValue(ORBIT_STATS.radius, this.level) * (this.prime ? ORBIT_PRIME.radiusMul : 1) * this.areaMul;
   }
 
   private get spin(): number {
@@ -76,6 +78,8 @@ export class OrbitBlades extends Weapon {
 
   override update(dt: number, world: World): void {
     const player = world.player;
+    // 协同「刃舞」的范围乘区
+    this.areaMul = player.mods.areaMul;
     const count = this.count;
     const radius = this.radius;
     const bladeR = this.bladeRadius;

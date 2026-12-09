@@ -46,7 +46,7 @@ export class Thorns extends Weapon {
 
   override update(dt: number, world: World): void {
     const player = world.player;
-    const radius = levelValue(THORNS_STATS.radius, this.level);
+    const radius = levelValue(THORNS_STATS.radius, this.level) * player.mods.areaMul;
     this.angle = (this.angle + SPIN * dt) % TAU;
     this.pulse = Math.max(0, this.pulse - dt * 4);
 
@@ -76,7 +76,7 @@ export class Thorns extends Weapon {
   override draw(ctx: CanvasRenderingContext2D, world: World): void {
     const player = world.player;
     if (player.dead) return;
-    const radius = levelValue(THORNS_STATS.radius, this.level);
+    const radius = levelValue(THORNS_STATS.radius, this.level) * player.mods.areaMul;
     const { x, y } = player;
 
     // 底色：中心透明、边缘暗红的地面晕染（缓存渐变 + scale(radius)，强度走 globalAlpha）

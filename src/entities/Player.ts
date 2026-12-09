@@ -2,6 +2,7 @@ import { CONFIG, xpToNextLevel } from '../game/config';
 import type { Vec2 } from '../game/math';
 import type { BaseLevels } from '../systems/BaseTree';
 import type { MutationModifiers } from '../systems/Mutations';
+import type { SynergyDef } from '../systems/Synergies';
 import {
   computeModifiers,
   emptyPassiveLevels,
@@ -30,6 +31,8 @@ export class Player {
   mutation: MutationModifiers | null = null;
   /** 局外基地改装等级（由 World 开局写入，在 recalcStats 中并入 mods） */
   base: BaseLevels | null = null;
+  /** 当前激活的构筑协同（由 World 在武器变化时刷新，recalcStats 中并入 mods） */
+  synergies: readonly SynergyDef[] = [];
   /** 被动道具汇总出的属性修正（武器伤害/冷却等统一读这里） */
   mods: PlayerModifiers = computeModifiers(emptyPassiveLevels());
   /** 再生苔回复计时 */
@@ -136,7 +139,7 @@ export class Player {
   /** 根据被动等级重新计算所有派生属性 */
   recalcStats(): void {
     const base = CONFIG.player;
-    this.mods = computeModifiers(this.passiveLevels, this.mutation ?? undefined, this.base ?? undefined);
+    this.mods = computeModifiers(this.passiveLevels, this.mutation ?? undefined, this.base ?? undefined, this.synergies);
     this.speed = base.speed * this.mods.speedMul;
     this.pickupRange = base.pickupRange * this.mods.pickupMul;
   }

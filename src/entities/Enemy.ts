@@ -14,7 +14,11 @@ export type EnemyKind =
   | 'phantom'
   | 'slime'
   | 'broodmother'
-  | 'screamer';
+  | 'screamer'
+  // v0.7 新敌种：裂角兽（长距冲锋）/ 孕巢虫（边走边孵余烬虫）/ 焰魄（死亡裂成三枚焰屑）
+  | 'charger'
+  | 'carrier'
+  | 'wisp';
 export type EnemyShape = 'triangle' | 'hexagon' | 'diamond' | 'star' | 'blade' | 'pod';
 
 /** 冲刺参数：不同敌人可以有不同的蓄力/冲刺节奏 */
@@ -201,14 +205,32 @@ export const SPLITTER_MINI: EnemyDef = {
   killShake: 0.03,
 };
 
+/** 焰魄死亡后裂出的小焰屑：同 kind 派生，极快极脆，不再分裂 */
+export const WISP_MINI: EnemyDef = {
+  kind: 'wisp',
+  name: '焰屑',
+  hp: 5,
+  speed: 150,
+  radius: 6,
+  damage: 4,
+  xp: 1,
+  color: '#ffb25a',
+  shape: 'diamond',
+  knockbackResist: 0,
+  dropsChest: false,
+  dashInterval: 0,
+  summonInterval: 0,
+  killShake: 0.02,
+};
+
 export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
   swarmer: {
     kind: 'swarmer',
     name: '余烬虫',
-    hp: 8,
-    speed: 118,
+    hp: 7,
+    speed: 100,
     radius: 9,
-    damage: 6,
+    damage: 5,
     xp: 1,
     color: '#d2622a',
     shape: 'triangle',
@@ -221,7 +243,7 @@ export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
   brute: {
     kind: 'brute',
     name: '熔壳兽',
-    hp: 55,
+    hp: 46,
     speed: 52,
     radius: 18,
     damage: 14,
@@ -477,6 +499,60 @@ export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
       staggerDamageMul: 1.5,
       cooldown: 6,
     },
+  },
+  // ── v0.7 新敌种 ──
+  charger: {
+    kind: 'charger',
+    name: '裂角兽',
+    hp: 48,
+    speed: 58,
+    radius: 17,
+    damage: 16,
+    xp: 4,
+    color: '#f0a63a',
+    shape: 'hexagon',
+    knockbackResist: 0.5,
+    dropsChest: false,
+    // 长蓄力 + 长距离直线冲锋：预警明显，躲开很有成就感，撞到很痛
+    dashInterval: 4.5,
+    summonInterval: 0,
+    killShake: 0.12,
+    dash: { windup: 0.75, duration: 0.55, speedMul: 4.6, triggerRange: 380 },
+  },
+  carrier: {
+    kind: 'carrier',
+    name: '孕巢虫',
+    hp: 70,
+    speed: 42,
+    radius: 18,
+    damage: 8,
+    xp: 5,
+    color: '#9be07a',
+    shape: 'pod',
+    knockbackResist: 0.45,
+    dropsChest: false,
+    dashInterval: 0,
+    // 边爬边孵：每 5.5s 在身边放一圈余烬虫，优先击杀目标
+    summonInterval: 5.5,
+    killShake: 0.1,
+  },
+  wisp: {
+    kind: 'wisp',
+    name: '焰魄',
+    hp: 16,
+    speed: 128,
+    radius: 9,
+    damage: 7,
+    xp: 2,
+    color: '#ffd27a',
+    shape: 'diamond',
+    knockbackResist: 0.05,
+    dropsChest: false,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 0.05,
+    // 飘得快、一碰就碎，碎成三枚更快的焰屑：清群时的"爆米花"
+    split: { count: 3, child: WISP_MINI },
   },
 };
 
@@ -835,8 +911,8 @@ export class Enemy {
     return this.def.isBoss === true;
   }
 
-  /** 由死亡派生的小分裂体（不会二次分裂） */
+  /** 由死亡派生的小分裂体 / 小焰屑（不会二次分裂） */
   get isMini(): boolean {
-    return this.def === SPLITTER_MINI;
+    return this.def === SPLITTER_MINI || this.def === WISP_MINI;
   }
 }

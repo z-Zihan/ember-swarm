@@ -57,7 +57,7 @@ export class Nova extends Weapon {
         x: player.x,
         y: player.y,
         r: 0,
-        maxR: levelValue(NOVA_STATS.radius, this.level),
+        maxR: levelValue(NOVA_STATS.radius, this.level) * world.player.mods.areaMul,
         damage: levelValue(NOVA_STATS.damage, this.level),
         fade: FADE_TIME,
         hit: new Set(),

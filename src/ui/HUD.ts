@@ -6,6 +6,7 @@ import { EVAC_COLOR, type EvacBeacon } from '../systems/Evac';
 import { BLOOD_MOON_COLOR, type ArmoryChallenge, type EventBanner } from '../systems/Events';
 import { MUTATION_DEFS } from '../systems/Mutations';
 import { PASSIVE_DEFS, PASSIVE_IDS, PASSIVE_MAX_LEVEL } from '../systems/Passives';
+import { JOY_RADIUS, pauseButtonRect, type Input } from '../systems/Input';
 import { WEAPON_DEFS } from '../weapons/registry';
 import { MAX_WEAPON_LEVEL } from '../weapons/Weapon';
 import { drawMutationIcon, drawUpgradeIcon } from './icons';
@@ -72,7 +73,7 @@ export class HUD {
   private lowHpGrad: CanvasGradient | null = null;
 
   /** overlay 为 true 时有菜单盖在上面，隐藏无线电字幕避免穿帮 */
-  draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, dt: number, overlay = false): void {
+  draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, dt: number, overlay = false, input?: Input): void {
     const p = world.player;
     const hpRatio = clamp(p.hp / p.maxHp, 0, 1);
     this.displayHp += (hpRatio - this.displayHp) * Math.min(1, dt * 20);
@@ -83,6 +84,7 @@ export class HUD {
     this.drawVitals(ctx, world, hpRatio);
     this.drawWeapons(ctx, world);
     this.drawPassives(ctx, world);
+    this.drawSynergies(ctx, world);
     this.drawTimer(ctx, world, w);
     this.drawStormCountdown(ctx, world, w);
     this.drawContract(ctx, world, w);
@@ -90,6 +92,7 @@ export class HUD {
     this.drawIntensityMeter(ctx, world, w, dt);
     this.drawEventStatus(ctx, world, w);
     this.drawKills(ctx, world, w);
+    this.drawCombo(ctx, world, w, h);
     this.drawMutations(ctx, world, w);
     this.drawChestPointers(ctx, world, w, h);
     if (world.evac) {
@@ -99,6 +102,73 @@ export class HUD {
     if (world.boss && !world.boss.dead) this.drawBossBar(ctx, world, w, h);
     if (world.banner && !overlay) this.drawRadio(ctx, world.banner, w, h);
     if (!overlay) this.drawStormWarning(ctx, world, w, h);
+    // 触屏：虚拟摇杆 + 暂停按钮（暂停 / 升级等叠加层由各自的菜单处理输入）
+    if (input?.isTouch && !overlay) this.drawTouch(ctx, input, w, h);
+  }
+
+  /** 协同标签：被动栏下方一行彩色小标签，一眼看到当前激活的构筑 */
+  private drawSynergies(ctx: CanvasRenderingContext2D, world: World): void {
+    const list = world.player.synergies;
+    if (list.length === 0) return;
+    let x = PAD + 14;
+    const y = PASSIVE_ROW_Y + PASSIVE_SLOT + 14;
+    for (const s of list) {
+      x += drawTag(ctx, `协同 · ${s.name}`, x, y, { size: 10, bg: s.color, alpha: 0.92 }) + 6;
+    }
+  }
+
+  /** 连杀计数（爽感反馈）：屏幕中上方大号数字，新击杀时弹一下，窗口快结束前淡出 */
+  private drawCombo(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): void {
+    const n = world.combo;
+    if (n < 5) return;
+    const fade = Math.min(1, world.comboTimer / 0.6);
+    const pop = 1 + world.comboPop * 0.18;
+    const size = Math.round((22 + Math.min(14, n * 0.08)) * pop);
+    const y = 152;
+    ctx.save();
+    ctx.globalAlpha = fade;
+    drawText(ctx, `×${n}`, w / 2, y, { size, weight: 800, mono: true, color: PALETTE.emberHot, glow: PALETTE.emberHot, glowBlur: 18, shadow: true });
+    drawText(ctx, '连杀', w / 2, y + size * 0.72, { ...LABEL, size: 10, align: 'center', color: rgba(TOKENS.bone, 0.85) });
+    ctx.restore();
+    void h;
+  }
+
+  /** 触屏控件：左侧虚拟摇杆（按下时显示）+ 右上角暂停按钮 */
+  private drawTouch(ctx: CanvasRenderingContext2D, input: Input, w: number, h: number): void {
+    const joy = input.joystick;
+    if (joy) {
+      ctx.save();
+      ctx.globalAlpha = 0.28;
+      ctx.strokeStyle = TOKENS.bone;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(joy.ox, joy.oy, JOY_RADIUS, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 0.18;
+      ctx.fillStyle = TOKENS.bone;
+      ctx.beginPath();
+      ctx.arc(joy.ox, joy.oy, JOY_RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 0.75;
+      ctx.fillStyle = TOKENS.signal;
+      ctx.beginPath();
+      ctx.arc(joy.x, joy.y, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    const r = pauseButtonRect(w, h);
+    ctx.save();
+    ctx.fillStyle = rgba(TOKENS.ink, 0.6);
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.strokeStyle = rgba(TOKENS.bone, 0.3);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+    ctx.fillStyle = TOKENS.bone;
+    const cx = r.x + r.w / 2;
+    const cy = r.y + r.h / 2;
+    ctx.fillRect(cx - 7, cy - 8, 5, 16);
+    ctx.fillRect(cx + 2, cy - 8, 5, 16);
+    ctx.restore();
   }
 
   /** 计时器右侧：距下次烬环收缩的倒计时（收缩中 / 已稳定时切换文案） */
@@ -126,10 +196,16 @@ export class HUD {
   private drawContract(ctx: CanvasRenderingContext2D, world: World, w: number): void {
     const c = world.contract;
     const def = c.def;
-    const x = w / 2 + CONTRACT_X;
-    drawText(ctx, '合约', x, 45, { ...LABEL, size: 10, spacing: 0.3, color: c.done ? PALETTE.gold : TOKENS.steel });
     const progress = def.progress(world);
     const value = c.done ? `${def.name} · 达成` : c.failed ? `${def.name} · 失败` : progress ? `${def.name} ${progress}` : def.name;
+    // 窄屏（手机竖屏）：压成一行右对齐放在击杀数下方，避免与击杀数 / 暂停按钮挤在一起
+    if (w < 640) {
+      // 右侧给触屏暂停按钮留位
+      drawText(ctx, `合约 ${value}`, w - PAD - 58, 122, { ...LABEL, size: 10, spacing: 0.12, align: 'right', color: c.done ? PALETTE.gold : c.failed ? TOKENS.steel : TOKENS.bone });
+      return;
+    }
+    const x = w / 2 + CONTRACT_X;
+    drawText(ctx, '合约', x, 45, { ...LABEL, size: 10, spacing: 0.3, color: c.done ? PALETTE.gold : TOKENS.steel });
     drawText(ctx, value, x, 60, {
       size: 12,
       weight: 600,
@@ -217,6 +293,8 @@ export class HUD {
   /** 计时器左侧：当前章节（「第 N 章」小标签 + 章节短字，章节色），与右侧烬环倒计时对称 */
   private drawChapter(ctx: CanvasRenderingContext2D, world: World, w: number): void {
     const ch = world.chapters;
+    // 窄屏：章节名会压到血量数字，改为不常驻（章节切换仍有横幅播报）
+    if (w < 640) return;
     const x = w / 2 - 62;
     drawText(ctx, `第 ${Math.max(0, ch.index) + 1} 章`, x, 45, { ...LABEL, size: 10, spacing: 0.3, align: 'right', color: TOKENS.steel });
     drawText(ctx, ch.current.short, x, 60, { size: 12, weight: 600, align: 'right', color: ch.current.color, shadow: true });

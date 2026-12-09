@@ -33,6 +33,7 @@ import { computeMutationModifiers, creditMultiplier, type MutationId, type Mutat
 import { Spawner, waveParams } from '../systems/Spawner';
 import { SpatialHash } from '../systems/SpatialHash';
 import { Storm } from '../systems/Storm';
+import { activeSynergies } from '../systems/Synergies';
 import { baseWeaponOf, WEAPON_DEFS, type EvolutionDef } from '../weapons/registry';
 import type { Weapon, WeaponId } from '../weapons/Weapon';
 import { CONFIG } from './config';
@@ -57,6 +58,10 @@ const SEPARATION = 9;
 const DEATH_DURATION = 1.8;
 /** 单只 Boss 召唤的小怪数量 */
 const BOSS_SUMMON_COUNT = 10;
+/** 连杀窗口（秒）：这么久没新击杀就连杀清零 */
+const COMBO_WINDOW = 2.2;
+/** 连杀里程碑：到达时飘字 + 震屏 */
+const COMBO_MILESTONES: ReadonlySet<number> = new Set([10, 25, 50, 100, 150, 200, 300, 500]);
 /** 大额经验拆分成多颗宝石时，单颗的最大值 */
 const MAX_GEM_VALUE = 25;
 /** 敌方子弹颜色：白芯 + 酸绿光晕，与玩家投射物区分 */
@@ -120,6 +125,14 @@ export class World {
   readonly blasts: PendingBlast[] = [];
   readonly eggs: Egg[] = [];
   readonly weapons: Weapon[] = [];
+
+  /** 连杀计数（爽感反馈）：COMBO_WINDOW 秒内没有新击杀就清零 */
+  combo = 0;
+  comboTimer = 0;
+  /** 连杀数字的弹跳量（0~1，新击杀时置 1 后衰减） */
+  comboPop = 0;
+  /** 本局最高连杀（结算展示用） */
+  bestCombo = 0;
 
   readonly particles = new ParticleSystem(CONFIG.render.maxParticles);
   readonly texts = new FloatingTexts(CONFIG.render.maxFloatTexts);
@@ -242,6 +255,41 @@ export class World {
   addWeapon(id: WeaponId): void {
     if (this.ownsWeaponLine(id)) return;
     this.weapons.push(WEAPON_DEFS[id].create());
+    this.refreshSynergies();
+  }
+
+  /**
+   * 武器栏变化后刷新构筑协同：新激活的协同写进玩家乘区，并给出横幅 + 特效提示。
+   * 进化形态按基础武器归属，进化不会丢失已激活的协同。
+   */
+  refreshSynergies(): void {
+    const { player } = this;
+    const before = new Set(player.synergies.map((s) => s.id));
+    player.synergies = activeSynergies(this);
+    player.recalcStats();
+    for (const s of player.synergies) {
+      if (before.has(s.id)) continue;
+      this.texts.add(player.x, player.y - 46, `协同激活 · ${s.name}`, s.color, 18);
+      this.particles.ring(player.x, player.y, s.color, 160, 0.6, 4);
+      this.particles.burst(player.x, player.y, s.color, 24, 260, { life: 0.6, size: 2.2 });
+      this.announce('构筑协同', `${s.name}：${s.desc}`, s.color, 3.4, `协同 · ${s.name}`);
+      this.camera.shake(0.15);
+      this.audio.play('levelup');
+    }
+  }
+
+  /** 击杀登记：推进连杀计数，里程碑给出飘字 + 震屏 */
+  registerKill(): void {
+    this.combo++;
+    this.comboTimer = COMBO_WINDOW;
+    this.comboPop = 1;
+    if (this.combo > this.bestCombo) this.bestCombo = this.combo;
+    if (COMBO_MILESTONES.has(this.combo)) {
+      const { player } = this;
+      this.texts.add(player.x, player.y - 34, `连杀 ×${this.combo}`, PALETTE.emberHot, 20);
+      this.particles.ring(player.x, player.y, PALETTE.emberHot, 110, 0.4, 3);
+      this.camera.shake(0.08);
+    }
   }
 
   /** 进化：原武器原地替换为超形态（保持武器栏位置） */
@@ -249,6 +297,7 @@ export class World {
     const i = this.weapons.findIndex((w) => w.id === evo.from);
     if (i < 0) return;
     this.weapons[i] = WEAPON_DEFS[evo.to].create();
+    this.refreshSynergies();
     const { player } = this;
     const def = WEAPON_DEFS[evo.to];
     this.texts.add(player.x, player.y - 30, `进化 · ${def.name}`, PALETTE.gold, 20);
@@ -467,6 +516,12 @@ export class World {
   update(dt: number, move: Vec2): void {
     this.stepIndex++;
     this.camera.update(dt);
+    // 连杀窗口：超时未再击杀则清零；数字弹跳量衰减
+    if (this.comboTimer > 0) {
+      this.comboTimer -= dt;
+      if (this.comboTimer <= 0) this.combo = 0;
+    }
+    this.comboPop = Math.max(0, this.comboPop - dt * 3);
     // 粒子按相机视野剔除：视野外的粒子只计寿命、不推进运动
     const vw = this.viewW / 2 + PARTICLE_VIEW_MARGIN;
     const vh = this.viewH / 2 + PARTICLE_VIEW_MARGIN;
@@ -864,9 +919,11 @@ export class World {
   private summonAround(e: Enemy): void {
     const p = waveParams(Math.max(0, this.spawner.wave));
     const r = e.radius + 30;
-    for (let i = 0; i < BOSS_SUMMON_COUNT; i++) {
+    // Boss 放一圈 10 只；孕巢虫只放 3 只
+    const count = e.isBoss ? BOSS_SUMMON_COUNT : 3;
+    for (let i = 0; i < count; i++) {
       if (this.enemiesFull) break;
-      const a = (i / BOSS_SUMMON_COUNT) * TAU;
+      const a = (i / count) * TAU;
       this.spawnEnemy(ENEMY_DEFS.swarmer, e.x + Math.cos(a) * r, e.y + Math.sin(a) * r, p.hpMul, p.speedMul);
     }
     this.particles.ring(e.x, e.y, e.def.color, r * 2, 0.5, 4);

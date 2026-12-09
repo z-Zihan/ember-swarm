@@ -13,7 +13,8 @@ export const WOLF_STATS: StatTable<WolfStat> = {
   damage: [10, 12, 15, 18, 22],
   // 1 级 1 只，每 3 级 +1（上限 4，当前等级上限内最多 2 只）
   count: [1, 1, 1, 2, 2],
-  hp: [60, 70, 80, 95, 110],
+  // 生命加厚（v0.7）：幽狼不再被围 5 秒就倒，玩家能清楚看到它随行扑咬
+  hp: [90, 105, 125, 145, 170],
   bite: [0.8, 0.75, 0.7, 0.65, 0.6],
 };
 
@@ -26,16 +27,16 @@ export const WOLF_LABELS: Readonly<Record<WolfStat, StatLabel>> = {
 
 export const WOLF_COLOR = '#ff7a3d';
 
-/** 幽狼数量硬上限 */
-const MAX_WOLVES = 4;
+/** 幽狼数量硬上限（协同「领地」可额外 +1） */
+const MAX_WOLVES = 5;
 /** 锁敌范围：6 格 */
 const LOCK_RANGE = CONFIG.render.gridSize * 6;
 /** 离玩家超过该距离就放弃目标、跑回玩家身边 */
 const LEASH = LOCK_RANGE * 1.4;
 /** 离玩家过远（如玩家高速移动）直接传送回身边 */
 const TELEPORT = 900;
-/** 被打死后的重生时间 */
-const RESPAWN = 8;
+/** 被打死后的重生时间（v0.7 缩短，避免长时间"没有狼"） */
+const RESPAWN = 5;
 const RADIUS = 10;
 const CHASE_SPEED = 320;
 const ROAM_SPEED = 230;
@@ -46,9 +47,11 @@ const ROAM_SPIN = 0.9;
 const STEER = 8;
 const KNOCKBACK = 120;
 /** 受击后的无敌时间 */
-const INVULN = 0.5;
+const INVULN = 0.75;
 /** 扑咬时的前冲视觉时长 */
 const LUNGE_TIME = 0.16;
+/** 体型放大（v0.7）：在怪堆里一眼能认出来 */
+const BODY_SCALE = 1.25;
 
 interface Wolf {
   x: number;
@@ -81,7 +84,7 @@ export class SpiritWolf extends Weapon {
 
   override update(dt: number, world: World): void {
     const player = world.player;
-    const count = Math.min(MAX_WOLVES, levelValue(WOLF_STATS.count, this.level));
+    const count = Math.min(MAX_WOLVES, levelValue(WOLF_STATS.count, this.level) + world.player.mods.extraWolves);
     const maxHp = levelValue(WOLF_STATS.hp, this.level);
     while (this.wolves.length < count) this.wolves.push(this.spawn(world, maxHp));
 
@@ -221,7 +224,7 @@ export class SpiritWolf extends Weapon {
     w.invuln = 1;
     w.target = null;
     world.particles.burst(w.x, w.y, WOLF_COLOR, 12, 150, { life: 0.4, size: 1.6 });
-    world.particles.ring(w.x, w.y, WOLF_COLOR, 30, 0.3, 2);
+    world.particles.ring(w.x, w.y, WOLF_COLOR, 46, 0.4, 3);
   }
 
   override draw(ctx: CanvasRenderingContext2D): void {
@@ -230,15 +233,16 @@ export class SpiritWolf extends Weapon {
       if (w.dead) continue;
       // 无敌帧闪烁（复活/受击）
       const blink = w.invuln > 0 && Math.floor(w.invuln * 16) % 2 === 0;
-      const alpha = blink ? 0.4 : 0.78;
+      const alpha = blink ? 0.55 : 0.92;
       ctx.globalCompositeOperation = 'lighter';
-      drawGlow(ctx, WOLF_COLOR, w.x, w.y, RADIUS * 3.2, 0.55 * alpha);
+      drawGlow(ctx, WOLF_COLOR, w.x, w.y, RADIUS * 3.2 * BODY_SCALE, 0.7 * alpha);
       ctx.globalCompositeOperation = 'source-over';
 
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.translate(w.x, w.y);
       ctx.rotate(w.heading);
+      ctx.scale(BODY_SCALE, BODY_SCALE);
       // 扑咬时整体前冲
       if (w.lunge > 0) ctx.translate(Math.sin((w.lunge / LUNGE_TIME) * Math.PI) * 5, 0);
       drawWolfBody(ctx, w);

@@ -9,7 +9,7 @@ import { drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, MenuList
 export type TitleAction = 'start' | 'base';
 
 /** 版本角标 */
-const VERSION = 'v0.2';
+const VERSION = 'v0.7';
 
 const CONTROLS: readonly [string, string][] = [
   ['WASD / 方向键', '移动'],

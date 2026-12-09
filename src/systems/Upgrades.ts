@@ -4,6 +4,7 @@ import { EVOLUTIONS, MAX_WEAPON_SLOTS, WEAPON_DEFS, WEAPON_IDS, type EvolutionDe
 import { MAX_WEAPON_LEVEL, type WeaponId } from '../weapons/Weapon';
 import { FEATURED_NEW_MUL, FEATURED_PASSIVE_MUL, FEATURED_UPGRADE_MUL, isFeaturedWeapon } from './Chapters';
 import { PASSIVE_DEFS, PASSIVE_IDS, PASSIVE_MAX_LEVEL, type PassiveId } from './Passives';
+import { synergiesUnlockedBy } from './Synergies';
 
 /** 升级卡图标类型（由 UI 根据它绘制几何图标） */
 export type UpgradeIcon = WeaponId | PassiveId | 'heal' | 'supply';
@@ -28,6 +29,12 @@ export interface UpgradeOption {
 const WEIGHT_WEAPON_UPGRADE = 3;
 const WEIGHT_WEAPON_NEW = 2.5;
 const WEIGHT_PASSIVE_UPGRADE = 1.6;
+
+/** 新武器卡：若拿到它能激活协同，在简介末尾追加提示（土豆兄弟式的"组合才有流派"） */
+function withSynergyHint(world: World, id: WeaponId, summary: string): string {
+  const unlocks = synergiesUnlockedBy(world, id);
+  return unlocks.length > 0 ? `${summary}　⚡ 协同 → ${unlocks.map((s) => s.name).join(' / ')}` : summary;
+}
 const WEIGHT_PASSIVE_NEW = 1.4;
 /** 满足进化条件时，每次升级出现进化卡的概率 */
 const EVOLVE_CHANCE = 0.1;
@@ -82,7 +89,7 @@ function buildPool(world: World): PoolEntry[] {
           kind: 'weapon',
           title: def.name,
           tag: '新武器',
-          description: def.summary,
+          description: withSynergyHint(world, id, def.summary),
           color: def.color,
           icon: id,
           apply: (w) => w.addWeapon(id),

@@ -8,13 +8,33 @@ const MOVE_RIGHT = ['KeyD', 'ArrowRight'];
 /** 需要阻止浏览器默认行为的按键（页面滚动等） */
 const PREVENT_DEFAULT = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'F1', 'F2', 'F3']);
 
+/** 虚拟摇杆：触点起始点半径（px）与最大拖动半径 */
+export const JOY_RADIUS = 56;
+/** 摇杆死区（相对最大拖动半径） */
+const JOY_DEADZONE = 0.12;
+/** 屏幕左侧这一比例内的触点作为摇杆，其余区域视为点击 */
+const JOY_ZONE = 0.55;
+
+/** 摇杆当前状态（供 HUD 绘制）：起点 + 当前触点 */
+export interface JoystickState {
+  readonly ox: number;
+  readonly oy: number;
+  readonly x: number;
+  readonly y: number;
+}
+
 /**
- * 键鼠输入。
+ * 键鼠 + 触屏输入。
  * - isDown：持续按住
  * - pressed：本帧刚按下（每帧 endFrame 时清空）
+ * - 触屏：屏幕左侧按住拖动 = 虚拟摇杆（移动），其余区域点按 = 点击（菜单 / 暂停按钮）
  * 后续接手柄时，在这里统一抽象成"动作"即可，游戏逻辑不必改动。
  */
 export class Input {
+  /** 是否为触屏设备（手机 / 平板）：HUD 据此绘制摇杆与暂停按钮 */
+  readonly isTouch: boolean =
+    (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches) || (navigator.maxTouchPoints ?? 0) > 0;
+
   private readonly down = new Set<string>();
   private readonly pressed = new Set<string>();
   private click: Vec2 | null = null;
@@ -23,6 +43,12 @@ export class Input {
   mouseMoved = false;
   private gestureCallbacks: (() => void)[] = [];
   private readonly axis: Vec2 = { x: 0, y: 0 };
+
+  /** 虚拟摇杆状态 */
+  private joyId: number | null = null;
+  private readonly joyOrigin: Vec2 = { x: 0, y: 0 };
+  private readonly joyPoint: Vec2 = { x: 0, y: 0 };
+  private readonly joyVec: Vec2 = { x: 0, y: 0 };
 
   constructor(private readonly target: HTMLElement) {
     window.addEventListener('keydown', (e) => {
@@ -33,7 +59,10 @@ export class Input {
     });
     window.addEventListener('keyup', (e) => this.down.delete(e.code));
     // 窗口失焦时清空按键，避免"粘键"导致角色一直移动
-    window.addEventListener('blur', () => this.down.clear());
+    window.addEventListener('blur', () => {
+      this.down.clear();
+      this.releaseJoystick();
+    });
     target.addEventListener('mousemove', (e) => {
       this.updateMouse(e);
       this.mouseMoved = true;
@@ -45,6 +74,66 @@ export class Input {
       this.fireGesture();
     });
     target.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // 触屏：统一走 Pointer 事件（iOS 13+ / Android Chrome 均支持）
+    target.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e.pointerType === 'mouse') return;
+        e.preventDefault();
+        this.updatePointer(e);
+        this.click = { x: this.mouse.x, y: this.mouse.y };
+        this.fireGesture();
+        const r = target.getBoundingClientRect();
+        if (this.joyId === null && e.clientX - r.left < r.width * JOY_ZONE) {
+          this.joyId = e.pointerId;
+          this.joyOrigin.x = this.mouse.x;
+          this.joyOrigin.y = this.mouse.y;
+          this.joyPoint.x = this.mouse.x;
+          this.joyPoint.y = this.mouse.y;
+          this.joyVec.x = 0;
+          this.joyVec.y = 0;
+          try {
+            target.setPointerCapture(e.pointerId);
+          } catch {
+            // 某些浏览器在合成事件下不支持捕获，忽略
+          }
+        }
+      },
+      { passive: false },
+    );
+    target.addEventListener(
+      'pointermove',
+      (e) => {
+        if (e.pointerType === 'mouse' || e.pointerId !== this.joyId) return;
+        e.preventDefault();
+        this.updatePointer(e);
+        this.joyPoint.x = this.mouse.x;
+        this.joyPoint.y = this.mouse.y;
+        let dx = this.joyPoint.x - this.joyOrigin.x;
+        let dy = this.joyPoint.y - this.joyOrigin.y;
+        const len = Math.hypot(dx, dy);
+        if (len > JOY_RADIUS) {
+          dx = (dx / len) * JOY_RADIUS;
+          dy = (dy / len) * JOY_RADIUS;
+          this.joyPoint.x = this.joyOrigin.x + dx;
+          this.joyPoint.y = this.joyOrigin.y + dy;
+        }
+        const mag = Math.min(1, len / JOY_RADIUS);
+        // 死区内视为不动；超出死区后线性放大到 0~1（模拟量：轻推慢走、推满快跑）
+        const strength = mag < JOY_DEADZONE ? 0 : (mag - JOY_DEADZONE) / (1 - JOY_DEADZONE);
+        const norm = len > 0.0001 ? 1 / len : 0;
+        this.joyVec.x = dx * norm * strength;
+        this.joyVec.y = dy * norm * strength;
+      },
+      { passive: false },
+    );
+    const end = (e: PointerEvent): void => {
+      if (e.pointerId !== this.joyId) return;
+      this.releaseJoystick();
+    };
+    target.addEventListener('pointerup', end);
+    target.addEventListener('pointercancel', end);
   }
 
   /** 首次用户交互时回调（浏览器要求手势后才能播放音频） */
@@ -69,7 +158,14 @@ export class Input {
     return c;
   }
 
-  /** 归一化后的移动方向（斜向不会更快） */
+  /** 虚拟摇杆当前状态（未按下时为 null），供 HUD 绘制 */
+  get joystick(): JoystickState | null {
+    return this.joyId === null
+      ? null
+      : { ox: this.joyOrigin.x, oy: this.joyOrigin.y, x: this.joyPoint.x, y: this.joyPoint.y };
+  }
+
+  /** 归一化后的移动方向（斜向不会更快）；键盘优先，其次摇杆（摇杆为模拟量） */
   moveAxis(): Vec2 {
     let x = 0;
     let y = 0;
@@ -78,8 +174,16 @@ export class Input {
     if (MOVE_UP.some((k) => this.down.has(k))) y -= 1;
     if (MOVE_DOWN.some((k) => this.down.has(k))) y += 1;
     const len = Math.hypot(x, y);
-    this.axis.x = len > 0 ? x / len : 0;
-    this.axis.y = len > 0 ? y / len : 0;
+    if (len > 0) {
+      this.axis.x = x / len;
+      this.axis.y = y / len;
+    } else if (this.joyId !== null) {
+      this.axis.x = this.joyVec.x;
+      this.axis.y = this.joyVec.y;
+    } else {
+      this.axis.x = 0;
+      this.axis.y = 0;
+    }
     return this.axis;
   }
 
@@ -90,7 +194,19 @@ export class Input {
     this.mouseMoved = false;
   }
 
+  private releaseJoystick(): void {
+    this.joyId = null;
+    this.joyVec.x = 0;
+    this.joyVec.y = 0;
+  }
+
   private updateMouse(e: MouseEvent): void {
+    const r = this.target.getBoundingClientRect();
+    this.mouse.x = e.clientX - r.left;
+    this.mouse.y = e.clientY - r.top;
+  }
+
+  private updatePointer(e: PointerEvent): void {
     const r = this.target.getBoundingClientRect();
     this.mouse.x = e.clientX - r.left;
     this.mouse.y = e.clientY - r.top;
@@ -102,4 +218,11 @@ export class Input {
     this.gestureCallbacks = [];
     for (const fn of fns) fn();
   }
+}
+
+/** 触屏暂停按钮的位置（CSS 像素，右上角、击杀数下方，避免遮挡） */
+export const PAUSE_BTN = { size: 40, margin: 14, top: 118 } as const;
+
+export function pauseButtonRect(w: number, _h: number): { x: number; y: number; w: number; h: number } {
+  return { x: w - PAUSE_BTN.margin - PAUSE_BTN.size, y: PAUSE_BTN.top, w: PAUSE_BTN.size, h: PAUSE_BTN.size };
 }

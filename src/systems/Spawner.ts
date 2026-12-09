@@ -39,7 +39,7 @@ function effectiveRate(p: WaveParams, trickleMul: number): number {
 }
 
 /** 新型敌人开始出现的波次（0 起算）。需在 MAX_SPAWN_RATE 之前声明：后者在模块加载时即调用 waveParams */
-const NEW_KINDS_WAVE = 2;
+const NEW_KINDS_WAVE = 1;
 /** 尖叫者解锁波次（0 起算）：由 ENEMY_DEFS.screamer.unlockTime 换算，240s → 第 4 波（4:00 起）。同样需先于 MAX_SPAWN_RATE 声明 */
 const SCREAMER_WAVE = Math.floor((ENEMY_DEFS.screamer.unlockTime ?? 240) / CONFIG.waves.duration);
 
@@ -57,11 +57,14 @@ const MAX_SPAWN_RATE = effectiveRate(
 /** 尸潮强度的平滑系数（1/秒）：波次切换/血月潮开始时约 1 秒内过渡到位 */
 const INTENSITY_DAMP = 3;
 
-/** v0.4 新敌种：解锁波次（2 分钟起逐个解锁）与池内相对权重 */
+/** v0.4/v0.7 新敌种：解锁波次与池内相对权重（v0.7 起第 2 分钟就有新面孔，不再前两分钟只有余烬虫） */
 const NEW_KIND_TABLE: readonly { kind: EnemyKind; wave: number; weight: number }[] = [
-  { kind: 'splitter', wave: 2, weight: 1 },
-  { kind: 'slime', wave: 3, weight: 0.9 },
-  { kind: 'shieldbearer', wave: 4, weight: 0.7 },
+  { kind: 'splitter', wave: 1, weight: 1 },
+  { kind: 'wisp', wave: 2, weight: 0.9 },
+  { kind: 'slime', wave: 2, weight: 0.9 },
+  { kind: 'charger', wave: 2, weight: 0.9 },
+  { kind: 'shieldbearer', wave: 3, weight: 0.7 },
+  { kind: 'carrier', wave: 3, weight: 0.6 },
   // 妨愈虫偏少，避免满屏治疗拖时间
   { kind: 'healer', wave: 5, weight: 0.45 },
   { kind: 'phantom', wave: 6, weight: 0.8 },
@@ -82,18 +85,24 @@ function computeWaveParams(wave: number): WaveParams {
   const n = wave - NEW_KINDS_WAVE;
   const ns = wave - SCREAMER_WAVE;
   return {
-    rate: 1.3 + wave * 0.95,
+    // v0.7：开局压力下调（1.3 → 0.9/秒），之后每波仍 +0.95
+    rate: 0.9 + wave * 0.95,
     bruteWeight: wave === 0 ? 0 : Math.min(0.4, 0.12 + wave * 0.07),
-    mantisWeight: n < 0 ? 0 : Math.min(0.2, 0.08 + n * 0.03),
-    spitterWeight: n < 0 ? 0 : Math.min(0.12, 0.05 + n * 0.02),
-    bomberWeight: n < 0 ? 0 : Math.min(0.15, 0.06 + n * 0.025),
+    // 迅螳从第 1 分钟就少量出现：开局就有"会冲刺的怪"，不再是单调的余烬虫
+    mantisWeight: Math.min(0.2, 0.06 + wave * 0.025),
+    // 荆棘炮 / 自爆蛹从第 2 分钟（wave 1）进入
+    spitterWeight: wave < 1 ? 0 : Math.min(0.12, 0.05 + (wave - 1) * 0.02),
+    bomberWeight: wave < 1 ? 0 : Math.min(0.15, 0.06 + (wave - 1) * 0.025),
     // 与荆棘炮同档（起步 0.05、逐波 +0.02），封顶 0.1 给零散余烬虫留至少 3% 权重
     screamerWeight: ns < 0 ? 0 : Math.min(0.1, 0.05 + ns * 0.02),
-    newKindShare: n < 0 ? 0 : Math.min(0.24, 0.08 + n * 0.03),
-    groupInterval: Math.max(3.5, 9 - wave * 1.1),
-    groupSize: 6 + wave * 4,
+    newKindShare: n < 0 ? 0 : Math.min(0.26, 0.08 + n * 0.03),
+    // 成群冲锋：开局 12s 一次、每次 5 只，逐波加密加大
+    groupInterval: Math.max(3.5, 12 - wave * 1.3),
+    groupSize: 5 + wave * 4,
     eliteInterval: Math.max(15, 42 - wave * 5),
-    hpMul: 1 + wave * 0.45,
+    // 生命成长放缓（0.45 → 0.25/波）：基础飞弹 10 伤在前 2 分钟仍能一两发清掉小怪，
+    // 第 5 分钟 2.25×、第 10 分钟 3.75×，玩家靠升级与武器数量追上曲线，不再"打不死"
+    hpMul: 1 + wave * 0.25,
     speedMul: 1 + Math.min(wave * 0.04, 0.3),
   };
 }

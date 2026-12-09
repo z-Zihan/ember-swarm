@@ -1,4 +1,5 @@
 import { CONFIG } from '../game/config';
+import type { SynergyDef } from './Synergies';
 import { bigChestHealRatioAt, chestHealRatioAt, passiveSlotsAt, type BaseLevels } from './BaseTree';
 import type { MutationModifiers } from './Mutations';
 
@@ -112,6 +113,10 @@ export interface PlayerModifiers {
   /** 普通 / 大宝箱回血比例（基地「开箱技巧」） */
   readonly chestHealRatio: number;
   readonly bigChestHealRatio: number;
+  /** 范围乘区（新星 / 荆棘领域 / 环绕刃 / 榴弹），协同套装可放大 */
+  readonly areaMul: number;
+  /** 额外幽狼数（协同「领地」） */
+  readonly extraWolves: number;
 }
 
 /**
@@ -122,17 +127,30 @@ export function computeModifiers(
   lv: Readonly<PassiveLevels>,
   mutation?: Pick<MutationModifiers, 'playerDamageMul' | 'playerPickupMul'>,
   base?: Readonly<BaseLevels>,
+  synergies: readonly SynergyDef[] = [],
 ): PlayerModifiers {
+  let synDamage = 1;
+  let synCooldown = 1;
+  let synArea = 1;
+  let extraWolves = 0;
+  for (const s of synergies) {
+    synDamage *= s.damageMul ?? 1;
+    synCooldown *= s.cooldownMul ?? 1;
+    synArea *= s.areaMul ?? 1;
+    extraWolves += s.extraWolves ?? 0;
+  }
   return {
     speedMul: 1 + lv.swiftboots * SWIFT_STEP,
     damageMul:
-      (1 + lv.power * POWER_STEP) * (mutation?.playerDamageMul ?? 1) * (1 + (base?.damage ?? 0) * CONFIG.base.damage.step),
-    cooldownMul: cooldownMul(lv.cooldown),
+      (1 + lv.power * POWER_STEP) * (mutation?.playerDamageMul ?? 1) * (1 + (base?.damage ?? 0) * CONFIG.base.damage.step) * synDamage,
+    cooldownMul: cooldownMul(lv.cooldown) * synCooldown,
     pickupMul: (1 + lv.magnet * MAGNET_STEP) * (mutation?.playerPickupMul ?? 1),
     contactDamageMul: armorMul(lv.armor),
     regenPerTick: regenAmount(lv.regen),
     passiveSlots: passiveSlotsAt(base?.slots ?? 0),
     chestHealRatio: chestHealRatioAt(base?.chest ?? 0),
     bigChestHealRatio: bigChestHealRatioAt(base?.chest ?? 0),
+    areaMul: synArea,
+    extraWolves,
   };
 }

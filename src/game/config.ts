@@ -23,8 +23,8 @@ export const CONFIG = {
     maxHp: 100,
     speed: 165,
     pickupRange: 70,
-    /** 受击后的无敌时间 */
-    invulnTime: 0.5,
+    /** 受击后的无敌时间（v0.7 0.5 → 0.6：被围时多一口气） */
+    invulnTime: 0.6,
   },
 
   gem: {

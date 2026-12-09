@@ -6,7 +6,7 @@ import { TOKENS } from './render/color';
 import { Renderer } from './render/Renderer';
 import { layerCacheSize } from './render/spriteCache';
 import { SoundFx } from './systems/Audio';
-import { Input } from './systems/Input';
+import { Input, pauseButtonRect } from './systems/Input';
 import { rollContract, type ContractId } from './systems/Contracts';
 import { rollMutationOffer, type MutationId } from './systems/Mutations';
 import { rollUpgrades } from './systems/Upgrades';
@@ -67,6 +67,8 @@ class Game {
     this.input = new Input(canvas);
     this.input.onFirstGesture(() => this.audio.unlock());
     canvas.focus();
+    // 开发环境暴露实例，便于在浏览器控制台 / 自动化里复现问题（生产构建不含）
+    if (import.meta.env.DEV) (window as unknown as { __ember?: Game }).__ember = this;
 
     // 窗口失焦时自动暂停，避免切出去回来已经被围死
     window.addEventListener('blur', () => {
@@ -164,6 +166,17 @@ class Game {
         if (input.pressedAny('Escape') && !world.ended) {
           this.openPause();
           break;
+        }
+        // 触屏：右上角暂停按钮（其余触点在左侧形成摇杆，不作为点击）
+        if (input.isTouch && !world.ended) {
+          const c = input.consumeClick();
+          if (c) {
+            const r = pauseButtonRect(w, h);
+            if (c.x >= r.x && c.x <= r.x + r.w && c.y >= r.y && c.y <= r.y + r.h) {
+              this.openPause();
+              break;
+            }
+          }
         }
         this.simulate(world, dt);
         if (world.isOver) this.endRun(world);
@@ -318,7 +331,7 @@ class Game {
       renderer.drawBloodMoon(world.events.bloodMoonIntensity);
       renderer.drawStormEdge(world.storm.warn);
       // 暂停/升级时 HUD 的血条动画也随之冻结
-      this.hud.draw(ctx, world, w, h, state === 'playing' ? dt : 0, state !== 'playing');
+      this.hud.draw(ctx, world, w, h, state === 'playing' ? dt : 0, state !== 'playing', this.input);
 
       if (state === 'levelup') this.levelUp.draw(ctx, w, h, world.player.level);
       else if (state === 'paused') this.pause.draw(ctx, world, w, h);

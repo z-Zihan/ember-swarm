@@ -7,10 +7,11 @@ import { MAX_WEAPON_LEVEL, Weapon, type StatLabel, type StatTable, type WeaponId
 type MissileStat = 'damage' | 'count' | 'pierce' | 'cooldown';
 
 export const MISSILE_STATS: StatTable<MissileStat> = {
-  damage: [10, 12, 15, 18, 23],
+  // v0.7：开局手感——射速翻倍 + 自带穿透，前两分钟能一线打穿一排余烬虫
+  damage: [12, 14, 17, 21, 26],
   count: [1, 2, 2, 3, 4],
-  pierce: [1, 1, 2, 2, 3],
-  cooldown: [1.0, 0.9, 0.8, 0.7, 0.55],
+  pierce: [2, 2, 3, 3, 4],
+  cooldown: [0.55, 0.5, 0.45, 0.4, 0.32],
 };
 
 export const MISSILE_LABELS: Readonly<Record<MissileStat, StatLabel>> = {

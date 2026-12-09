@@ -292,6 +292,9 @@ const HEAD_X: Readonly<Record<EnemyKind, number>> = {
   slime: 0.6,
   broodmother: 0.62,
   screamer: 0.55,
+  charger: 0.86,
+  carrier: 0.4,
+  wisp: 0.5,
 };
 
 /** 变体角刺：头顶一对前弯角 + 中央冠刺，烘焙进变体的静态层 */
@@ -1032,6 +1035,19 @@ export function drawCreature(ctx: CanvasRenderingContext2D, e: Enemy): void {
     case 'screamer':
       ctx.rotate(e.angle);
       drawScreamer(ctx, e);
+      break;
+    // v0.7 新敌种复用现有体型：裂角兽 = 熔壳兽甲壳（琥珀色）、孕巢虫 = 分裂者囊体（黄绿）、焰魄 = 幻影菱体（亮金）
+    case 'charger':
+      ctx.rotate(e.angle);
+      drawBrute(ctx, e);
+      break;
+    case 'carrier':
+      ctx.rotate(e.angle);
+      drawSplitter(ctx, e);
+      break;
+    case 'wisp':
+      ctx.rotate(e.angle);
+      drawPhantom(ctx, e);
       break;
   }
   ctx.restore();
