@@ -5,7 +5,7 @@ import { PALETTE, rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
 import type { UpgradeOption } from '../systems/Upgrades';
 import { weaponRarity } from '../weapons/registry';
-import { itemIcon } from '../systems/Items';
+import { drawItemArt, itemIcon } from '../systems/Items';
 import { ITEM_KEY_PREFIX, isItemCard } from '../systems/Upgrades';
 import type { World } from '../game/World';
 import { drawUpgradeIcon } from './icons';
@@ -490,11 +490,13 @@ export class LevelUpScreen {
       ctx.fill();
     }
     if (isItemCard(opt)) {
-      // v1.2 道具图标：统一走 itemIcon（按稀有度配色 + 按 id 选形状；美术出图后只替换它的实现）
+      // v1.2 道具图标：统一走 itemIcon（优先类别物件图 + 稀有度角标，图没加载好时回退几何图标）
       ctx.save();
       ctx.translate(cx, iy);
       itemIcon(ctx, opt.icon.slice(ITEM_KEY_PREFIX.length), pr * 1.7);
       ctx.restore();
+    } else if (opt.art && drawItemArt(ctx, opt.art, cx, iy, pr * 1.7, opt.color, opt.rarity ?? 1)) {
+      // v1.2.0 奖励卡（消耗品 / 挑战卡 / 被动道具）：物件图 + 稀有度角标；没加载好时落到下面的线框
     } else if (!drawIconArt(ctx, opt.icon, cx, iy, pr * 1.7)) drawUpgradeIcon(ctx, opt.icon, cx, iy, narrow ? 24 : 30, opt.color);
     ctx.restore();
 

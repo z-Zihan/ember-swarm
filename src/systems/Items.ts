@@ -555,7 +555,7 @@ export function itemWorldEffects(b: ItemBonuses): Record<string, number> {
 // ───────────────────────── 图标 ─────────────────────────
 
 /** FNV-1a：用 id 选形状，保证同一道具每次画出来都一样、不同道具大概率不同 */
-function hashId(id: string): number {
+export function itemHash(id: string): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < id.length; i++) {
     h ^= id.charCodeAt(i);
@@ -565,14 +565,131 @@ function hashId(id: string): number {
 }
 
 /**
- * 道具图标：以 (0, 0) 为中心、外接直径约 size 的几何图标（调用方负责 translate 到卡片中心）。
- * 颜色按稀有度，外形的「底形 + 内纹」两层都由 id 哈希决定，保证不同道具长得不一样。
- * 这是占位实现：后续美术出图后只需替换这个函数，调用点（LevelUpScreen）不用动。
+ * 道具类别图（v1.2.0，子涵：「有个道具就是一个绿色的光圈 / 方框，很 low」）。
+ * 400 件道具不可能每件出一张图：按 effects 的首键归到 23 类，每类一张物件图 public/items/<key>.webp
+ * （暗色圆底、物件本身不带稀有度色）。同类道具靠「类别图 + 稀有度角标 + 名字」区分。
+ */
+const ITEM_CATEGORY_BY_KEY: Readonly<Record<ItemEffectKey, string>> = {
+  thornsMul: 'thorns',
+  playerSpeedMul: 'speed', dodgeAdd: 'speed',
+  playerCooldownMul: 'cooldown',
+  playerPickupMul: 'pickup',
+  playerHpMul: 'hp',
+  playerCritAdd: 'crit', critDamageMul: 'crit',
+  playerLifestealAdd: 'lifesteal',
+  playerArmorAdd: 'armor',
+  playerRegenAdd: 'heal', healMul: 'heal',
+  xpGainMul: 'xp',
+  creditMul: 'credit',
+  chestChanceMul: 'chest',
+  summonDamageMul: 'summonAtk',
+  summonCountAdd: 'summonCount', summonSpeedMul: 'summonCount',
+  turretDamageMul: 'turret', turretFireRateMul: 'turret',
+  meleeAreaMul: 'melee',
+  knockMul: 'knock', enemyKnockResistAdd: 'knock',
+  projSpeedMul: 'proj', projSizeMul: 'proj',
+  burnMul: 'burn',
+  chillMul: 'chill',
+  zoneAreaMul: 'zone',
+  hordeIntervalMul: 'horde', enemySpeedMul: 'horde', eliteChanceMul: 'horde',
+  playerDamageMul: 'damage',
+};
+
+/** 道具 → 类别图的 key（按 effects 首键；没有效果时归到 damage） */
+export function itemCategory(def: ItemDef): string {
+  const first = Object.keys(def.effects)[0] as ItemEffectKey | undefined;
+  return (first && ITEM_CATEGORY_BY_KEY[first]) || 'damage';
+}
+
+/** 全部类别图的 key（public/items/<key>.webp） */
+export const ITEM_CATEGORIES: readonly string[] = [...new Set(Object.values(ITEM_CATEGORY_BY_KEY))];
+
+const artCache = new Map<string, HTMLImageElement>();
+
+/** 类别图缓存（与 summonSprites 同一套做法：按需建 img，没解码完返回 null）。无 DOM 的测试环境直接返回 null */
+function itemArt(key: string): HTMLImageElement | null {
+  if (typeof document === 'undefined') return null;
+  let el = artCache.get(key);
+  if (!el) {
+    const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+    el = document.createElement('img');
+    el.decoding = 'async';
+    el.src = `${base}items/${key}.webp`;
+    artCache.set(key, el);
+  }
+  return el.complete && el.naturalWidth > 0 ? el : null;
+}
+
+/**
+ * 画「类别物件图 + 稀有度角标」，圆心 (cx, cy)、直径 size。返回 false = 图还没加载好，调用方回退到几何图标。
+ * 角标 = 稀有度色细环 + 右上角小方牌（牌内点数 = 稀有度），颜色不烘进图里。
+ */
+export function drawItemArt(ctx: CanvasRenderingContext2D, key: string, cx: number, cy: number, size: number, color: string, rarity: number): boolean {
+  const img = itemArt(key);
+  if (!img) return false;
+  ctx.drawImage(img, cx - size / 2, cy - size / 2, size, size);
+  drawRarityBadge(ctx, cx, cy, size / 2, color, rarity);
+  return true;
+}
+
+/** 稀有度角标：以 (cx, cy) 为圆心、r 为图标半径 */
+export function drawRarityBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string, rarity: number): void {
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = color;
+  ctx.globalAlpha = 0.85;
+  ctx.lineWidth = Math.max(1.2, r * 0.05);
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.95, 0, Math.PI * 2);
+  ctx.stroke();
+  // 右上角（-45°）小方牌
+  const a = -Math.PI / 4;
+  const side = r * 0.5;
+  ctx.globalAlpha = 1;
+  ctx.translate(cx + Math.cos(a) * r * 0.9, cy + Math.sin(a) * r * 0.9);
+  ctx.rotate(a + Math.PI / 4);
+  const h = side / 2;
+  const k = side * 0.22;
+  ctx.beginPath();
+  ctx.moveTo(-h + k, -h);
+  ctx.lineTo(h - k, -h);
+  ctx.quadraticCurveTo(h, -h, h, -h + k);
+  ctx.lineTo(h, h - k);
+  ctx.quadraticCurveTo(h, h, h - k, h);
+  ctx.lineTo(-h + k, h);
+  ctx.quadraticCurveTo(-h, h, -h, h - k);
+  ctx.lineTo(-h, -h + k);
+  ctx.quadraticCurveTo(-h, -h, -h + k, -h);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  // 牌内点数 = 稀有度（1~5）
+  const dots = Math.max(1, Math.min(5, Math.round(rarity)));
+  const pr = Math.max(0.9, side * 0.075);
+  const pitch = side * 0.17;
+  ctx.fillStyle = 'rgba(20,17,14,0.9)';
+  for (let i = 0; i < dots; i++) {
+    const row = i < 3 ? 0 : 1;
+    const col = i < 3 ? i : i - 3;
+    const n = row === 0 ? Math.min(3, dots) : dots - 3;
+    ctx.beginPath();
+    ctx.arc((col - (n - 1) / 2) * pitch, (row - (dots > 3 ? 0.5 : 0)) * pitch, pr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * 道具图标：以 (0, 0) 为中心、外接直径约 size（调用方负责 translate 到卡片中心）。
+ * v1.2.0：优先画类别物件图（public/items/<类别>.webp）并叠稀有度角标；图没加载好时回退到原来的几何图标
+ * （底形 + 内纹由 id 哈希决定，颜色按稀有度），保证卡片上永远不会是空的。
  */
 export function itemIcon(ctx: CanvasRenderingContext2D, id: string, size: number): void {
   const def = ITEM_BY_ID.get(id);
   const color = def?.color ?? ITEM_RARITY_COLOR[1];
-  const h = hashId(id);
+  const rarity = def?.rarity ?? 1;
+  if (def && drawItemArt(ctx, itemCategory(def), 0, 0, size, color, rarity)) return;
+  const h = itemHash(id);
   const s = size * 0.5;
   ctx.save();
   ctx.lineJoin = 'round';

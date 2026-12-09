@@ -483,7 +483,7 @@ export class GenericWeapon extends Weapon {
         const spd = (s.summonSpeed ?? 180) * p.mods.summonSpeedMul; // v1.2 道具：召唤物移速
         for (let i = 0; i < n; i++) {
           const a = (i / n) * Math.PI * 2;
-          this.minions.push({ x: p.x + Math.cos(a) * 30, y: p.y + Math.sin(a) * 30, life, speed: spd, tick: 0, sprite: SUMMON_SPRITE[s.name] });
+          this.minions.push({ x: p.x + Math.cos(a) * 30, y: p.y + Math.sin(a) * 30, life, speed: spd, tick: 0, sprite: summonSpriteOf(s.name) });
         }
         this.cooldown = cd;
         break;
@@ -800,6 +800,17 @@ const SUMMON_SPRITE: Readonly<Record<string, string>> = {
   '碎石傀儡': 'golem', '盾卫傀儡': 'golem', '烬王亲卫': 'golem',
   '食腐鸦': 'golem', '火蜥蜴': 'hound', '冰狐': 'hound', '蜂群': 'golem', '雷隼': 'golem', '血蝠': 'golem',
 };
+
+/** 名字里带这些字的召唤物按四足野兽处理（现有精灵只有猎犬 / 傀儡两种） */
+const SUMMON_BEAST_WORDS = /犬|狼|豺|狐|蜥|鹿|犀|蟾|象|貂|鼬/;
+
+/**
+ * v1.2.0：weapons-v12 的 39 把召唤武器不在 SUMMON_SPRITE 里，随从原来画成半径 7 的纯色圆点；
+ * 按名字关键词归到现有精灵（四足野兽 → 猎犬，其余 → 傀儡）。专属精灵（蜂群 / 雷隼 / 血蝠 / 食腐鸦等）待 Hyper3D 出图后在 SUMMON_SPRITE 补表。
+ */
+function summonSpriteOf(name: string): string {
+  return SUMMON_SPRITE[name] ?? (SUMMON_BEAST_WORDS.test(name) ? 'hound' : 'golem');
+}
 
 /** v1.2.0 召唤物索敌半径（原 300：走位时随从经常找不到目标而干跟着玩家） */
 const SUMMON_TARGET_RANGE = 400;

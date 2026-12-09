@@ -63,7 +63,7 @@ export class PassiveState {
   /** 炮塔 */
   turrets: { x: number; y: number; life: number; tick: number; dmg: number; color: string }[] = [];
   /** 技能召唤物（与武器的 summon 分开） */
-  minions: { x: number; y: number; life: number; tick: number; dmg: number; speed: number; color: string; swings?: number }[] = [];
+  minions: { x: number; y: number; life: number; tick: number; dmg: number; speed: number; color: string; swings?: number; facing?: number }[] = [];
   /** 待爆（bomb/meteor） */
   pending: { x: number; y: number; r: number; dmg: number; t: number; burn: boolean }[] = [];
   /** 圣盾：剩余无敌 */
@@ -145,6 +145,7 @@ export class SkillSystem {
         const len = Math.hypot(dx, dy) || 1;
         m.x += (dx / len) * mSpeed * dt;
         m.y += (dy / len) * mSpeed * dt;
+        m.facing = Math.atan2(dy, dx); // v1.2.0：僚机精灵朝向
         if (len < 16 && m.tick <= 0) {
           // T1 随身扳手：僚机攻击间隔 -4%×r
           m.tick = 0.4 * (1 - 0.04 * world.base('T1'));
@@ -162,6 +163,7 @@ export class SkillSystem {
         if (len > 50) {
           m.x += (dx / len) * mSpeed * dt;
           m.y += (dy / len) * mSpeed * dt;
+          m.facing = Math.atan2(dy, dx);
         }
       }
     }
