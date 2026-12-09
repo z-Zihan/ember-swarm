@@ -11,8 +11,8 @@ import { contains, dimScreen, drawKey, drawKeyRow, drawRule, drawTag, drawText, 
 const CARD_W = 300;
 const CARD_H = 396;
 const CARD_GAP = 24;
-/** 打开后短暂屏蔽输入，避免战斗中连按的按键误选卡片 */
-const INPUT_DELAY = 0.35;
+/** 打开后短暂屏蔽输入：覆盖卡片入场动画（~0.5s），手指从摇杆上抬起时不至于点到卡片 */
+const INPUT_DELAY = 0.6;
 /** 卡片依次入场的间隔 */
 const STAGGER = 0.07;
 /** 协同提示在简介中的分隔标记（与 Upgrades.withSynergyHint 约定一致） */
@@ -87,15 +87,20 @@ export class LevelUpScreen {
   /** 触屏设备：不画数字键帽（手机上没有 1/2/3 键） */
   private touch = false;
 
+  /** 触屏：第一次点卡片只选中（高亮），再点同一张才确认；记录已点选的那张 */
+  private tapped: UpgradeOption | null = null;
+
   open(options: UpgradeOption[]): void {
     this.options = options;
     this.selected = 0;
     this.time = 0;
+    this.tapped = null;
   }
 
   update(dt: number, input: Input, w: number, h: number): UpgradeOption | null {
     this.time += dt;
     this.touch = !input.showKeyHints;
+    this.confirmHint = Math.max(0, this.confirmHint - dt);
     this.layout(w, h);
     if (this.time < INPUT_DELAY) {
       input.consumeClick();
@@ -104,7 +109,7 @@ export class LevelUpScreen {
     const n = this.options.length;
     if (n === 0) return null;
 
-    if (input.mouseMoved) {
+    if (input.mouseMoved && !this.touch) {
       const i = this.rects.findIndex((r) => contains(r, input.mouse));
       if (i >= 0) this.selected = i;
     }
@@ -119,10 +124,24 @@ export class LevelUpScreen {
     const click = input.consumeClick();
     if (click) {
       const i = this.rects.findIndex((r) => contains(r, click));
-      if (i >= 0) return this.options[i] ?? null;
+      if (i < 0) return null;
+      const opt = this.options[i] ?? null;
+      if (!opt) return null;
+      // 触屏：第一次点只选中并高亮「再点一次确认」，第二次点同一张才生效
+      if (this.touch) {
+        if (this.tapped === opt) return opt;
+        this.tapped = opt;
+        this.selected = i;
+        this.confirmHint = 1.2;
+        return null;
+      }
+      return opt;
     }
     return null;
   }
+
+  /** 「再点一次确认」提示的剩余时间（触屏，第一次点中卡片后短暂显示） */
+  private confirmHint = 0;
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number, level: number): void {
     this.layout(w, h);
@@ -190,7 +209,7 @@ export class LevelUpScreen {
     if (local <= 0) return;
     const k = easeOutCubic(clamp(local / 0.35, 0, 1));
     const alpha = clamp(local / 0.2, 0, 1);
-    const active = i === this.selected && this.time >= INPUT_DELAY;
+    const active = i === this.selected && this.time >= INPUT_DELAY && !(this.touch && this.tapped === null);
     const q = qualityOf(opt);
     const evolve = opt.kind === 'evolve';
     // 进化卡与强化金卡共用金色描边视觉，靠角标文字（进化 / 强化）区分
@@ -252,6 +271,11 @@ export class LevelUpScreen {
     // ── 角标：左上品质，右上快捷键 ──
     drawTag(ctx, q.label, x + 16, y + 26, { size: 11, bg: q.color, alpha });
     if (!this.touch) drawKey(ctx, String(i + 1), x + cw - 16, y + 26, { align: 'right', alpha, size: 11 });
+    // 触屏：第一次点中后，右上角提示「再点一次确认」
+    if (this.touch && this.tapped === opt && this.confirmHint > 0) {
+      const ha = Math.min(1, this.confirmHint / 0.3) * alpha;
+      drawTag(ctx, '再点一次确认', x + cw - 16, y + 26, { size: 10, bg: q.color, align: 'right', alpha: ha });
+    }
 
     // ── 图标圆盘：品质色径向辉光 + 深色圆盘 + 细环 + 放大的几何图标 ──
     // 横版卡片（手机竖排）时图标放左侧、文字放右侧；竖版卡片时图标在上方居中

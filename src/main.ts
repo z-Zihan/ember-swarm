@@ -328,6 +328,8 @@ class Game {
 
   private openLevelUp(world: World): void {
     this.levelUp.open(rollUpgrades(world));
+    // 手指可能还按在摇杆上：作废这个触点，抬起时不被当成选卡
+    this.input.cancelPendingTouch();
     this.audio.play('levelup');
     this.fsm.go('levelup');
   }

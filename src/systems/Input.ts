@@ -46,6 +46,15 @@ export class Input {
   /** 是否允许虚拟摇杆（仅 playing 状态；菜单/暂停/结算时关闭，避免点按钮时误起摇杆） */
   joystickEnabled = true;
 
+  /**
+   * 新的界面打开时调用：作废正在进行的触点（手指还按在摇杆上时升级屏弹出，
+   * 之后抬起不应被当成本界面的点击），并丢弃本帧已排队的点击。
+   */
+  cancelPendingTouch(): void {
+    this.tapDown = null;
+    this.click = null;
+  }
+
   /** 当前是否应该显示键盘提示（触屏设备且本局没用过键盘 → 不显示） */
   get showKeyHints(): boolean {
     return !this.isTouch || this.keyboardUsed;
