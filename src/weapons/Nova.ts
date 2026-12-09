@@ -95,7 +95,7 @@ export class Nova extends Weapon {
           const dx = e.x - w.x;
           const dy = e.y - w.y;
           const d = Math.hypot(dx, dy) || 1;
-          damageEnemy(world, e, w.damage, dx / d, dy / d, KNOCKBACK);
+          damageEnemy(world, e, w.damage, dx / d, dy / d, KNOCKBACK, { weapon: this.id });
         }
       } else {
         if (!w.counted) {

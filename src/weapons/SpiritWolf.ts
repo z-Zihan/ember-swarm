@@ -172,7 +172,7 @@ export class SpiritWolf extends Weapon {
     const dy = t.y - w.y;
     const d = Math.hypot(dx, dy) || 1;
     w.heading = Math.atan2(dy, dx);
-    damageEnemy(world, t, levelValue(WOLF_STATS.damage, this.level), dx / d, dy / d, KNOCKBACK);
+    damageEnemy(world, t, levelValue(WOLF_STATS.damage, this.level), dx / d, dy / d, KNOCKBACK, { weapon: this.id });
     world.particles.burst(t.x - (dx / d) * t.radius, t.y - (dy / d) * t.radius, WOLF_COLOR, 5, 160, { life: 0.22, size: 1.5 });
   }
 

@@ -197,6 +197,7 @@ export class GenericWeapon extends Weapon {
             target: null,
             visual: this.bulletVisual(),
             onHit: this.onHit(r.dmg),
+            weapon: this.id,
           }),
         );
         r.t = -99;
@@ -236,6 +237,7 @@ export class GenericWeapon extends Weapon {
     }
     removeWhere(this.splinters, (sp) => sp.life <= 0);
     // 召唤物（v1.0.8：索敌缓存 0.25s；带 sprite 的画精灵图；炮台原地射击）
+    // v1.2.0：索敌半径 300 → SUMMON_TARGET_RANGE，攻击带小范围溅射（流派标志手感）
     for (const m of this.minions) {
       m.life -= dt;
       m.tick -= dt;
@@ -265,13 +267,14 @@ export class GenericWeapon extends Weapon {
                 target: null,
                 visual: this.bulletVisual(),
                 onHit: this.onHit(d),
+                weapon: this.id,
               }),
             );
           } else m.tick = 0.2;
         }
         continue;
       }
-      const target = this.minionTarget(world, m, 300, dt);
+      const target = this.minionTarget(world, m, SUMMON_TARGET_RANGE, dt);
       if (target) {
         const dx = target.x - m.x;
         const dy = target.y - m.y;
@@ -284,6 +287,11 @@ export class GenericWeapon extends Weapon {
         if (len < 30 && m.tick <= 0) {
           m.tick = 0.5;
           this.hit(world, target, dmg, dx, dy, knock, has, dmg);
+          // 溅射：以被击目标为圆心，附近其它敌人吃 SUMMON_SPLASH_MUL 倍伤害（单体 DPS 预算不变，成群时才有收益）
+          const near = world.enemiesNear(target.x, target.y, SUMMON_SPLASH_RADIUS, this.scratch).slice();
+          for (const e of near) {
+            if (e !== target) this.hit(world, e, dmg * SUMMON_SPLASH_MUL, e.x - target.x, e.y - target.y, knock * 0.5, has, dmg * SUMMON_SPLASH_MUL);
+          }
         }
       } else {
         // 没目标时跟随玩家
@@ -467,9 +475,11 @@ export class GenericWeapon extends Weapon {
         break;
       }
       case 'summon': {
+        // v1.2.0：存活时间不短于冷却（duration 5s / 冷却 6s 时原来有 1s 空窗，随从全体消失）
+        const life = Math.max(s.summonLife ?? dur, cd);
         for (let i = 0; i < cnt; i++) {
           const a = (i / cnt) * Math.PI * 2;
-          this.minions.push({ x: p.x + Math.cos(a) * 30, y: p.y + Math.sin(a) * 30, life: s.summonLife ?? dur, speed: s.summonSpeed ?? 180, tick: 0, sprite: SUMMON_SPRITE[s.name] });
+          this.minions.push({ x: p.x + Math.cos(a) * 30, y: p.y + Math.sin(a) * 30, life, speed: s.summonSpeed ?? 180, tick: 0, sprite: SUMMON_SPRITE[s.name] });
         }
         this.cooldown = cd;
         break;
@@ -533,7 +543,7 @@ export class GenericWeapon extends Weapon {
   /** 统一命中结算：伤害 + 修饰 */
   private hit(world: World, e: Enemy, dmg: number, dx: number, dy: number, knock: number, has: (m: WeaponModifier) => boolean, baseDmg: number): void {
     const len = Math.hypot(dx, dy) || 1;
-    damageEnemy(world, e, dmg, dx / len, dy / len, knock);
+    damageEnemy(world, e, dmg, dx / len, dy / len, knock, { weapon: this.id });
     const wasChill = e.chillTime > 0;
     if (has('burn')) applyBurn(e, baseDmg * (this.spec.burnMul ?? 0.3), world);
     if (this.spec.archetype === 'beam') world.links.fire('beamFocus', e, e.x, e.y);
@@ -593,6 +603,7 @@ export class GenericWeapon extends Weapon {
         target: null,
         visual: this.bulletVisual(),
         onHit: this.onHit(dmg),
+        weapon: this.id,
       }),
     );
     void has;
@@ -618,6 +629,7 @@ export class GenericWeapon extends Weapon {
         target,
         visual: this.bulletVisual(),
         onHit: this.onHit(dmg),
+        weapon: this.id,
       }),
     );
   }
@@ -648,6 +660,7 @@ export class GenericWeapon extends Weapon {
       target: null,
       visual: this.bulletVisual(),
       onHit: this.onHit(dmg),
+      weapon: this.id,
     });
     world.projectiles.push(proj);
     // 回程：去程结束时从最远点反向飞回
@@ -783,6 +796,12 @@ const SUMMON_SPRITE: Readonly<Record<string, string>> = {
   '碎石傀儡': 'golem', '盾卫傀儡': 'golem', '烬王亲卫': 'golem',
   '食腐鸦': 'golem', '火蜥蜴': 'hound', '冰狐': 'hound', '蜂群': 'golem', '雷隼': 'golem', '血蝠': 'golem',
 };
+
+/** v1.2.0 召唤物索敌半径（原 300：走位时随从经常找不到目标而干跟着玩家） */
+const SUMMON_TARGET_RANGE = 400;
+/** v1.2.0 召唤物攻击溅射半径与溅射伤害倍率 */
+const SUMMON_SPLASH_RADIUS = 46;
+const SUMMON_SPLASH_MUL = 0.5;
 
 interface Minion {
   x: number;

@@ -87,7 +87,7 @@ export class Flamethrower extends Weapon {
         if (f.hit.has(e)) continue;
         f.hit.add(e);
         const s = Math.hypot(f.vx, f.vy) || 1;
-        damageEnemy(world, e, f.damage, f.vx / s, f.vy / s, KNOCKBACK);
+        damageEnemy(world, e, f.damage, f.vx / s, f.vy / s, KNOCKBACK, { weapon: this.id });
         applyBurn(e, f.damage, world);
       }
     }

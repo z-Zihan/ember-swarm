@@ -112,7 +112,7 @@ export class Boomerang extends Weapon {
           world.links.fire('returnHit', e, r.x, r.y);
         }
         // F5 磨边台：回旋镖伤害 +6%×r
-        damageEnemy(world, e, damage * (1 + 0.06 * world.base('F5')), r.dirX, r.dirY, KNOCKBACK);
+        damageEnemy(world, e, damage * (1 + 0.06 * world.base('F5')), r.dirX, r.dirY, KNOCKBACK, { weapon: this.id });
       }
 
       r.trail -= dt;

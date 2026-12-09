@@ -73,7 +73,7 @@ export class Thorns extends Weapon {
       if (sparks++ < MAX_SPARKS) {
         world.particles.burst(e.x, e.y + e.radius * 0.6, '#ff7a3d', 3, 90, { life: 0.22, size: 1.3 });
       }
-      damageEnemy(world, e, damage, 0, 0, KNOCKBACK);
+      damageEnemy(world, e, damage, 0, 0, KNOCKBACK, { weapon: this.id });
     }
   }
 

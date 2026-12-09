@@ -67,15 +67,17 @@ export class MutationScreen {
   private prefRects: Rect[] = [];
   private prefHintY = 0;
 
-  open(offer: MutationId[], contract: ContractId | null = null): void {
+  open(offer: MutationId[], contract: ContractId | null = null, defaultPref?: BuildPref): void {
     this.offer = offer;
     this.contract = contract;
+    // v1.2.0：默认选中角色的擅长流派（调用方传入；玩家仍可点标签改）
+    if (defaultPref) this.buildPref = defaultPref;
     this.chosen.clear();
     // 触屏：初始不预焦点任何项（避免入场时卡片上浮/切换高亮看起来在闪）
     this.focus = this.touch ? -1 : offer.length;
     this.lastCard = 0;
     this.time = 0;
-    // 偏好保留上次选择（玩家通常连续几局用同一套打法）
+    // 偏好：默认 = 本次出战角色的擅长流派（v1.2.0，见 open 的 defaultPref）；未传时保留上次选择
   }
 
   /** 已启用的异变（按展示顺序） */
