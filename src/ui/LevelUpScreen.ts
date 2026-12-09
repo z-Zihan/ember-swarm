@@ -406,7 +406,7 @@ export class LevelUpScreen {
     }
     // 封条提示
     if (this.cornerMode() === 'banish') {
-      drawText(ctx, '封条：点一张卡右上角的「封」放逐它（本局不再出现）', w / 2, (this.rects[0]?.y ?? h / 2) - 8, { size: 12, weight: 600, spacing: 0.08, align: 'center', color: PALETTE.hp, alpha: fade });
+      drawText(ctx, '封条：点一张卡右上角的「封」放逐它（这班不再出现）', w / 2, (this.rects[0]?.y ?? h / 2) - 8, { size: 12, weight: 600, spacing: 0.08, align: 'center', color: PALETTE.hp, alpha: fade });
     }
   }
 
@@ -560,7 +560,10 @@ export class LevelUpScreen {
     ctx.restore();
 
     // ── 标题 + 等级 / 形态标签 ──
-    const titleY = verticalCard ? (ch < 190 ? y + 44 : y + 54) : y + (narrow ? 178 : 204);
+    // v1.3 武器卡的出处角标（「烬土 · 哨站班组打的」）比原来的「稀有 II」宽，右缘伸进标题区时，标题及其下各行整体下移 10px，不让角标压住名字
+    const tagRight = x + 16 + tagW + (q.extra ? measureText(ctx, q.extra, { size: 11, weight: 800, spacing: 0.06, mono: false, align: 'left' }) + 11 + 6 : 0);
+    const wideTag = verticalCard && tagRight > tx - 4;
+    const titleY = (verticalCard ? (ch < 190 ? y + 44 : y + 54) : y + (narrow ? 178 : 204)) + (wideTag ? 10 : 0);
     drawText(ctx, opt.title, tx, titleY, {
       size: TYPE.cardTitle,
       weight: 800,
@@ -588,7 +591,7 @@ export class LevelUpScreen {
     const lines = wrapSegments(ctx, body, tw, bodySize);
     const lh = compact ? 18 : 20;
     // v1.3 道具卡底部要多一行「出处 · 受益」，竖排矮卡里简介最多留 3 行，不压到底部那一行
-    const maxLines = isItemCard(opt) && compact ? 3 : compact ? 4 : 5;
+    const maxLines = isItemCard(opt) && compact ? 3 : compact ? (wideTag ? 3 : 4) : 5;
     // v1.3 道具卡预选（手指点选 / 高亮）时，底行上面多给一行来历（flavor）；放不下时简介少显示一行，不压底行
     const flavor = active ? (text.item?.flavor ?? '') : '';
     const flavorY = flavor ? y + ch - 24 - lh : Number.POSITIVE_INFINITY;

@@ -186,7 +186,7 @@ export class PauseMenu {
     y += 10;
 
     // 本局异变：彩色方点 + 名称，一行排开
-    y = this.section(ctx, '本局异变', ix, y, iw);
+    y = this.section(ctx, '本班异变', ix, y, iw);
     if (world.mutations.length === 0) {
       drawText(ctx, '无', ix, y + rowH / 2, { size: 12, align: 'left', color: TOKENS.boneDim });
     }
@@ -204,7 +204,7 @@ export class PauseMenu {
     y += 10;
 
     // 本局合约：名称 + 目标（左），进度 / 达成状态（右）
-    y = this.section(ctx, '本局合约', ix, y, iw);
+    y = this.section(ctx, '本班合约', ix, y, iw);
     const contract = world.contract;
     const cdef = contract.def;
     ctx.fillStyle = PALETTE.gold;

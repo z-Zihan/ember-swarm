@@ -242,9 +242,10 @@ export class LevelScreen {
       // v1.3 关名下三行：这条街坏在哪（story.brief）→ 规则（缩小一号，保留）→ 底部标签行。
       // 可用宽度 = 卡片右内边线（右留 12px）− 文字起点；放不下时自动缩小字号，绝不溢出
       const textRight = r.x + r.w - 12;
-      const storyText = open ? lv.story.brief : '通关上一关解锁';
+      // 未解锁的关也照常显示「这条街坏在哪」（后面几幕的故事要能提前读到），只把规则行换成解锁提示
+      const storyText = lv.story.brief;
       drawText(ctx, storyText, tx, r.y + 40, fitTextStyle(ctx, storyText, textRight - tx, { size: TYPE.body, align: 'left', color: open ? TOKENS.boneDim : TOKENS.steel, alpha: fade }, 9.5));
-      const ruleText = lv.rule;
+      const ruleText = open ? lv.rule : '通关上一关解锁';
       drawText(ctx, ruleText, tx, r.y + 56, fitTextStyle(ctx, ruleText, textRight - tx, { size: 11, align: 'left', color: TOKENS.steel, alpha: fade }, 8.5));
       // 卡片底部一行：推荐标签与「3:00 · 1 Boss」在同一条中线上，标签右侧留 10px 再排时长
       const by = r.y + r.h - 13;
