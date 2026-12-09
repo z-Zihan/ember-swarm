@@ -8,7 +8,7 @@ import { clamp } from '../game/math';
 import type { Input } from '../systems/Input';
 import { ACT_NAMES, DIFFICULTIES, LEVELS, difficultyOf, type DifficultyTier } from '../systems/Levels';
 import { BUILD_PREF_BY_ID } from '../systems/BuildPrefs';
-import { contains, dimScreen, drawEmberButton, drawTag, drawText, type Rect } from './widgets';
+import { contains, dimScreen, drawEmberButton, drawTag, drawText, fitTextStyle, type Rect } from './widgets';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 import { ASSET, drawCover, loadImage } from '../render/assets';
 
@@ -16,6 +16,8 @@ export type LevelAction = 'back' | { kind: 'start'; level: number; tier: Difficu
 
 const INPUT_DELAY = 0.25;
 const ROW_H = 92;
+/** 矮屏（如 360×780）放不下 5 张标准行高时，行高最多收缩到这个值（再矮卡片里的三行字会挤） */
+const MIN_ROW_H = 80;
 const PAD = 14;
 const PER_ACT = 5;
 
@@ -106,20 +108,26 @@ export class LevelScreen {
   }
 
   private listTop = 0;
+  /** 底部难度区顶边（竖屏），「xx · 难度」标题画在它上方 */
+  private footY = 0;
 
   private layout(w: number, h: number): void {
     const portrait = w < 640;
     const side = PAD;
     this.backRect = { x: w - side - 50, y: 14, w: 50, h: 40 };
-    const footH = portrait ? 214 : 0;
-    const actY = portrait ? 104 : 92;
+    const footH = portrait ? 206 : 0;
+    const actY = portrait ? 106 : 92;
     const n = ACT_NAMES.length;
     const aw = (w - side * 2 - 6 * (n - 1)) / n;
     this.actRects = ACT_NAMES.map((_, i) => ({ x: side + i * (aw + 6), y: actY, w: aw, h: 30 }));
     this.listTop = actY + 40;
     const lw = portrait ? w - side * 2 : Math.min(w * 0.56, 520);
-    this.rows = LEVELS.slice(this.act * PER_ACT, this.act * PER_ACT + PER_ACT).map((_, i) => ({ x: side, y: this.listTop + i * ROW_H, w: lw, h: ROW_H - 8 }));
+    // 行高随屏幕高度收缩：5 张卡片必须整体落在底部「xx · 难度」标题上方（标题占 fy 上方 22px）
+    const footTop = h - footH + 10 - 22;
+    const rowH = portrait ? clamp(Math.floor((footTop - this.listTop) / PER_ACT), MIN_ROW_H, ROW_H) : ROW_H;
+    this.rows = LEVELS.slice(this.act * PER_ACT, this.act * PER_ACT + PER_ACT).map((_, i) => ({ x: side, y: this.listTop + i * rowH, w: lw, h: rowH - 8 }));
     const fy = h - footH + 10;
+    this.footY = fy;
     const tn = DIFFICULTIES.length;
     const tw = (w - side * 2 - 8 * (tn - 1)) / tn;
     this.tierRects = DIFFICULTIES.map((_, i) => ({ x: side + i * (tw + 8), y: fy, w: tw, h: 36 }));
@@ -147,11 +155,17 @@ export class LevelScreen {
     }
     dimScreen(ctx, w, h, fade * 0.7);
 
-    // 标题
-    drawTag(ctx, '战役', PAD, 30, { size: 11, bg: PALETTE.gold, color: TOKENS.ink, alpha: fade });
-    drawText(ctx, '选择关卡', PAD, portrait ? 74 : 72, { size: portrait ? 32 : 40, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: fade });
+    // 标题。竖屏纵向节奏：角标 26 → 标题 66 → 副标题 93 → 幕标签 106~136 → 卡片 144 起，
+    // 相邻两行的字之间留 8~10px，不再只有几像素
+    drawTag(ctx, '战役', PAD, portrait ? 26 : 30, { size: 11, bg: PALETTE.gold, color: TOKENS.ink, alpha: fade });
+    const titleY = portrait ? 66 : 72;
+    drawText(ctx, '选择关卡', PAD, titleY, { size: portrait ? 32 : 40, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: fade });
     const done = LEVELS.filter((lv) => (this.progress[lv.id] ?? 0) >= 1).length;
-    if (portrait) drawText(ctx, `25 关 · 每关 3 分钟 · 已通关 ${done}/25 · 通关解锁下一关与更高难度`, PAD, 98, { size: 10, align: 'left', color: TOKENS.boneDim, alpha: fade });
+    if (portrait) {
+      // 副标题单行：放不下（小屏）时自动缩小字号，不换行、不出右边界
+      const sub = `25 关 · 每关 3 分钟 · 已通关 ${done}/25 · 通关解锁下一关与更高难度`;
+      drawText(ctx, sub, PAD, titleY + 27, fitTextStyle(ctx, sub, w - PAD * 2, { size: 10, align: 'left', color: TOKENS.boneDim, alpha: fade }));
+    }
     if (this.backRect) {
       const b = this.backRect;
       ctx.strokeStyle = rgba(TOKENS.bone, Math.min(1, 0.3 * fade));
@@ -174,7 +188,9 @@ export class LevelScreen {
       ctx.lineWidth = on ? 1.5 : 1;
       ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
       ctx.restore();
-      drawText(ctx, open ? `${i + 1} ${name}` : `${i + 1} 🔒`, r.x + r.w / 2, r.y + r.h / 2 + 1, { size: 12, weight: on ? 800 : 600, align: 'center', color: on ? (first?.color ?? TOKENS.bone) : open ? TOKENS.bone : TOKENS.steel, alpha: fade });
+      // 5 个幕标签在 360 宽下每个只有 61px：文字按标签宽度自适应（两侧各留 6px），不溢出到相邻标签
+      const label = open ? `${i + 1} ${name}` : `${i + 1} 🔒`;
+      drawText(ctx, label, r.x + r.w / 2, r.y + r.h / 2 + 1, fitTextStyle(ctx, label, r.w - 12, { size: 12, weight: on ? 800 : 600, align: 'center', color: on ? (first?.color ?? TOKENS.bone) : open ? TOKENS.bone : TOKENS.steel, alpha: fade }, 9));
     });
 
     // 关卡卡
@@ -195,23 +211,35 @@ export class LevelScreen {
       ctx.fillStyle = lv.color;
       ctx.fillRect(r.x, r.y + 3, 3, r.h - 3);
       ctx.restore();
+      // 缩略图：最矮的卡片（行高收缩到 80）里也上下各留 8px
+      const th = Math.min(56, r.h - 16);
       const thumb = loadImage(`${import.meta.env.BASE_URL}biomes/b${lv.biome}.webp`);
       if (thumb && thumb.complete && thumb.naturalWidth > 0) {
         ctx.save();
         ctx.globalAlpha = fade * (open ? 0.9 : 0.6);
         const s = 0.78;
         const sw = thumb.naturalWidth * s;
-        ctx.drawImage(thumb, 0, 0, sw, sw, r.x + 8, r.y + 10, 56, 56);
+        ctx.drawImage(thumb, 0, 0, sw, sw, r.x + 8, r.y + (r.h - th) / 2, th, th);
         ctx.strokeStyle = rgba(TOKENS.bone, 0.25);
-        ctx.strokeRect(r.x + 8.5, r.y + 10.5, 55, 55);
+        ctx.strokeRect(r.x + 8.5, r.y + (r.h - th) / 2 + 0.5, th - 1, th - 1);
         ctx.restore();
       }
-      const tx = r.x + 74;
+      const tx = r.x + 18 + th;
       const pref = BUILD_PREF_BY_ID.get(lv.pref);
-      drawText(ctx, `${idx + 1}. ${lv.name}`, tx, r.y + 24, { size: 16, weight: 800, align: 'left', color: open ? TOKENS.bone : TOKENS.boneDim, alpha: fade });
-      drawText(ctx, open ? lv.rule : '通关上一关解锁', tx, r.y + 44, { size: 10, align: 'left', color: open ? TOKENS.boneDim : TOKENS.steel, alpha: fade });
-      if (pref) drawTag(ctx, `推荐 · ${pref.name}`, tx, r.y + r.h - 26, { size: 10, bg: rgba(pref.color, 0.25), color: pref.color, alpha: fade });
-      drawText(ctx, `3:00 · ${lv.bosses.length} Boss`, tx + 100, r.y + r.h - 16, { size: 9, align: 'left', color: TOKENS.steel, alpha: fade });
+      // 右侧留出三颗星（最左一颗的左缘再留 10px）
+      const textMaxW = r.x + r.w - 49 - 10 - tx;
+      const name = `${idx + 1}. ${lv.name}`;
+      drawText(ctx, name, tx, r.y + 23, fitTextStyle(ctx, name, textMaxW, { size: 16, weight: 800, align: 'left', color: open ? TOKENS.bone : TOKENS.boneDim, alpha: fade }));
+      // 规则：单行不换行。可用宽度 = 卡片右内边线（右留 12px）− 文字起点；
+      // 最长 24 个汉字在 360 宽下放不进 11px 时自动缩小字号（下限 9.5），绝不溢出
+      const ruleText = open ? lv.rule : '通关上一关解锁';
+      drawText(ctx, ruleText, tx, r.y + 42, fitTextStyle(ctx, ruleText, r.x + r.w - 12 - tx, { size: 11, align: 'left', color: open ? TOKENS.boneDim : TOKENS.steel, alpha: fade }, 9.5));
+      // 卡片底部一行：推荐标签与「3:00 · 1 Boss」在同一条中线上，标签右侧留 10px 再排时长
+      const by = r.y + r.h - 15;
+      let bx = tx;
+      if (pref) bx += drawTag(ctx, `推荐 · ${pref.name}`, tx, by, { size: 10, bg: rgba(pref.color, 0.25), color: pref.color, alpha: fade }) + 10;
+      const dur = `3:00 · ${lv.bosses.length} Boss`;
+      drawText(ctx, dur, bx, by + 0.5, fitTextStyle(ctx, dur, r.x + r.w - 12 - bx, { size: 10, align: 'left', color: TOKENS.steel, alpha: fade }, 8.5));
       // 进度：三颗星
       let sx = r.x + r.w - 16;
       for (let k = 2; k >= 0; k--) {
@@ -220,7 +248,7 @@ export class LevelScreen {
         ctx.globalAlpha = fade * (got ? 1 : 0.25);
         ctx.fillStyle = got ? difficultyOf(k as DifficultyTier).color : TOKENS.bone;
         ctx.beginPath();
-        ctx.arc(sx, r.y + 20, 5, 0, Math.PI * 2);
+        ctx.arc(sx, r.y + 23, 5, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
         sx -= 14;
@@ -231,7 +259,8 @@ export class LevelScreen {
     const lv = LEVELS[this.selected];
     const d = difficultyOf(this.tier);
     if (lv && portrait) {
-      const y0 = (this.tierRects[0]?.y ?? 0) - 10;
+      // 「xx · 难度」标题：字底与下方难度按钮之间留 8px
+      const y0 = this.footY - 13;
       drawText(ctx, `${this.selected + 1}. ${lv.name} · 难度`, PAD, y0, { size: 11, weight: 700, spacing: 0.1, align: 'left', color: d.color, alpha: fade });
       drawText(ctx, `信用点 ×${d.creditMul.toFixed(1)}`, w - PAD, y0, { size: 10, align: 'right', color: TOKENS.boneDim, alpha: fade });
     }
