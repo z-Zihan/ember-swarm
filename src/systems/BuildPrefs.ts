@@ -7,7 +7,11 @@
  *    已持有武器的升级卡、进化、联动、补给不受影响（保证不会因为偏好而拿不到关键进化）；
  *  - 不替换角色初始武器（角色身份由自带武器 + 被动 + 技能构成，替换会和基地 F3/F4/F8/F9 打架）；
  *  - 本系 ×2、其它 ×1（不惩罚非本系），不承诺「三张里必有本系」。
+ *
+ * v1.2.0 角色擅长流派（affinity）：每个角色按初始武器的原型/定位定一个 BuildPref（见 Characters.ts），影响两件事：
+ *  ① 异变屏的流派标签默认选中它（玩家仍可改）；② 用本系武器时伤害 +10%（Combat.damageEnemy 里乘 AFFINITY_DAMAGE_MUL）。
  */
+import { CATALOG_BY_ID } from '../weapons/catalog/weapons';
 
 export type BuildTag = 'melee' | 'ranged' | 'summon' | 'element' | 'engineer';
 
@@ -55,8 +59,38 @@ const ARCH_TAGS: Readonly<Record<string, readonly BuildTag[]>> = {
  * 有元素修饰（灼烧/冰缓）的武器也算「元素」；召唤原型的武器同时算「召唤」。
  */
 export function buildWeightMul(archetype: string, mods: readonly string[], pref: BuildPref): number {
-  if (pref === 'free') return 1;
-  const tags = new Set<BuildTag>(ARCH_TAGS[archetype] ?? []);
-  if (mods.includes('burn') || mods.includes('chill')) tags.add('element');
-  return tags.has(pref) ? 2 : 1;
+  return hasBuildTag(archetype, mods, pref) ? 2 : 1;
+}
+
+/** 武器是否属于某流派（本系）：按原型标签 + 元素修饰判断；free 不算任何武器的本系 */
+export function hasBuildTag(archetype: string, mods: readonly string[], pref: BuildPref): boolean {
+  if (pref === 'free') return false;
+  const tags = ARCH_TAGS[archetype] ?? [];
+  if (tags.includes(pref)) return true;
+  return (pref === 'element') && (mods.includes('burn') || mods.includes('chill'));
+}
+
+/** 旧版手写武器的原型映射（与 Upgrades.ts 的 LEGACY_ARCH 同表；进化形态归到基础原型） */
+const LEGACY_ARCH: Readonly<Record<string, readonly [string, readonly string[]]>> = {
+  missile: ['missile', []], missile_prime: ['missile', []],
+  orbit: ['orbit', []], orbit_prime: ['orbit', []],
+  boomerang: ['boomerang', []], nova: ['nova', []], arc: ['chain', []],
+  frost: ['bolt', ['chill']], flamethrower: ['beam', ['burn']], grenade: ['lob', ['burn']],
+  thorns: ['aura', []], wolf: ['summon', []],
+};
+
+/** 武器 id → [原型, 修饰]（目录武器读目录表，手写武器查上表） */
+function weaponArchOf(id: string): readonly [string, readonly string[]] {
+  const c = CATALOG_BY_ID.get(id);
+  return c ? [c.archetype, c.modifiers] : (LEGACY_ARCH[id] ?? ['', []]);
+}
+
+/** 角色使用擅长流派的武器时，该武器造成的伤害 × 此值 */
+export const AFFINITY_DAMAGE_MUL = 1.1;
+
+/** 武器 id 是否属于角色的擅长流派（free 角色对任何武器都不加成） */
+export function isAffinityWeapon(pref: BuildPref, weaponId: string | undefined): boolean {
+  if (!weaponId || pref === 'free') return false;
+  const [arch, mods] = weaponArchOf(weaponId);
+  return hasBuildTag(arch, mods, pref);
 }

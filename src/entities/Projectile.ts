@@ -1,6 +1,7 @@
 import { clamp, wrapAngle } from '../game/math';
 import type { Enemy } from './Enemy';
 import type { BulletVisual } from '../render/bulletLook';
+import type { WeaponId } from '../weapons/Weapon';
 
 export interface ProjectileInit {
   x: number;
@@ -19,6 +20,8 @@ export interface ProjectileInit {
   target: Enemy | null;
   /** 命中回调（目录武器用它附加灼烧/冰缓/吸血/处决等修饰） */
   onHit?: (world: import('../game/World').World, enemy: Enemy, dmg: number, dx: number, dy: number) => void;
+  /** v1.2.0：发射它的武器 id（角色擅长流派加成要知道伤害来自哪把武器） */
+  weapon?: WeaponId;
   /** v1.0.8：子弹外观（形状/拖尾/拉伸/自转），缺省 null = 旧画法 */
   visual?: BulletVisual | null;
 }
@@ -45,6 +48,8 @@ export class Projectile {
   readonly knockback: number;
   target: Enemy | null;
   readonly onHit?: (world: import('../game/World').World, enemy: Enemy, dmg: number, dx: number, dy: number) => void;
+  /** v1.2.0 发射它的武器 id（缺省 = 手写武器/技能等不参与流派加成的来源） */
+  readonly weapon?: WeaponId;
   /** 已命中过的敌人，防止同一发对同一目标重复结算 */
   readonly hitSet = new Set<Enemy>();
   dead = false;
@@ -67,6 +72,7 @@ export class Projectile {
     this.knockback = init.knockback;
     this.target = init.target;
     this.onHit = init.onHit;
+    this.weapon = init.weapon;
     this.visual = init.visual ?? null;
   }
 

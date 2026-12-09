@@ -9,6 +9,8 @@ import type { World } from '../game/World';
 import { onEnemyKilled } from './PassiveHooks';
 import { endPact } from './Rewards';
 import { pactDamageMul } from './Rewards';
+import type { WeaponId } from '../weapons/Weapon';
+import { AFFINITY_DAMAGE_MUL, isAffinityWeapon } from './BuildPrefs';
 import { mix, PALETTE, TOKENS } from '../render/color';
 import { EVAC_COLOR } from './Evac';
 import { LEVEL_EVAC_HOLD } from './Levels';
@@ -71,15 +73,17 @@ export function damageEnemy(
   dirX: number,
   dirY: number,
   knockback: number,
-  opts?: { crit?: boolean },
+  opts?: { crit?: boolean; weapon?: WeaponId },
 ): void {
   // 虚化中的幻影免疫一切伤害
   if (enemy.dead || enemy.phased) return;
   const blocked = shieldBlocks(world, enemy, dirX, dirY);
   const mul = (blocked && enemy.def.shield ? enemy.def.shield.mul : 1) * armorMul(enemy);
+  // v1.2.0 角色擅长流派：造成伤害的武器属于角色 affinity 时 ×1.1（召唤物/炮台/光环/区域的伤害都带武器 id，同样生效）
+  const affinityMul = opts?.weapon && isAffinityWeapon(world.character.affinity, opts.weapon) ? AFFINITY_DAMAGE_MUL : 1;
   // 主角专属：对特定敌人伤害修正 + 被动的伤害乘区（行者静止/驭兽者多武器等）
   const skillMul = world.skill ? world.skill.damageMulAgainst(enemy) * world.skill.frameMods(world).damageMul : 1;
-  let dmg = baseDamage * world.player.mods.damageMul * mul * skillMul * pactDamageMul(world) * world.baseOpeningDamageMul;
+  let dmg = baseDamage * affinityMul * world.player.mods.damageMul * mul * skillMul * pactDamageMul(world) * world.baseOpeningDamageMul;
   // 标记粉：首次命中 +50%
   if ((enemy as Enemy & { marked?: number }).marked) { dmg *= 1 + ((enemy as Enemy & { markBonus?: number }).markBonus ?? 0.5); (enemy as Enemy & { marked?: number }).marked = 0; }
   // 蜂蜡保险 P03：每场 Boss 首次受伤封顶为 4

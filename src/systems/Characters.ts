@@ -3,9 +3,12 @@
  * 每个角色 = 主题色 / 初始武器 / 属性修正 / 专属被动 / 主动技能（有冷却）。
  * 主动技能由通用效果原语组合（见 active 字段），World 的 SkillSystem 统一执行。
  *
+ * 流派（v1.2.0）：每个角色带 affinity（擅长流派），异变屏默认选中它、用本系武器伤害 +10%；初始武器都属于该流派。
+ *
  * 平衡：每个角色的属性修正总和为 0（有强就有弱），技能强度按冷却长度分级：
  *   8s 轻技能 / 15s 中技能 / 25s 重技能 / 40s 终极技能。
  */
+import type { BuildPref } from './BuildPrefs';
 import type { WeaponId } from '../weapons/Weapon';
 
 export type SkillKind =
@@ -53,6 +56,11 @@ export interface CharacterSpec {
   readonly desc: string;
   /** 初始武器（替代默认的余烬飞弹） */
   readonly startWeapon: WeaponId;
+  /**
+   * 擅长流派（v1.2.0）：按初始武器的原型与角色定位指定。① 异变屏流派标签默认选中它；
+   * ② 用该流派的武器时伤害 +10%（BuildPrefs.AFFINITY_DAMAGE_MUL）；free = 均衡，两者都不触发。
+   */
+  readonly affinity: BuildPref;
   /** 属性修正（倍率；1 为无变化） */
   readonly mods: {
     readonly hp?: number;
@@ -120,6 +128,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'survivor', name: '幸存者', title: '无名的持灯人', color: C.ember, coreColor: '#fff1c9',
     desc: '均衡的开局角色，没有短板。击杀回血让续航更稳。',
     startWeapon: 'missile',
+    affinity: 'free',
     mods: {},
     passive: '击杀敌人回复 1 点生命', passiveKey: 'killHeal',
     skill: { kind: 'nova', name: '余烬爆发', desc: '以自身为中心释放冲击波，伤害并击退周围敌人', cooldown: 12, power: 1.4, power2: 150 },
@@ -128,6 +137,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'scout', name: '斥候', title: '跑得比风快', color: C.cyan, coreColor: '#eafffb',
     desc: '移速与拾取范围拉满，血量偏低。闪现让她永远抓不住。',
     startWeapon: 'g_bolt_01',
+    affinity: 'ranged',
     mods: { speed: 1.2, pickup: 1.4, hp: 0.8, damage: 0.9 },
     passive: '闪现命中敌人时附加灼烧', passiveKey: 'burnTouch',
     skill: { kind: 'blink', name: '疾影闪现', desc: '向移动方向闪现一段距离', cooldown: 6, power: 180 },
@@ -136,6 +146,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'bulwark', name: '壁垒', title: '移动的城墙', color: C.steel, coreColor: '#f2f5f8',
     desc: '极高生命与护甲，伤害和移速偏低。适合站在怪堆里硬扛。',
     startWeapon: 'g_nova_01',
+    affinity: 'melee',
     mods: { hp: 1.5, armor: 0.7, speed: 0.85, damage: 0.85, cooldown: 1.1 },
     passive: '受击时反伤 20%', passiveKey: 'thorn',
     skill: { kind: 'fortify', name: '铁壁', desc: '6 秒内受伤减免 60% 并反伤', cooldown: 20, power: 0.6, duration: 6 },
@@ -144,6 +155,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'pyro', name: '纵火者', title: '把一切点着', color: C.crimson, coreColor: '#ffd6c9',
     desc: '所有攻击附带灼烧，自身脆弱。火焰是她的盾。',
     startWeapon: 'g_beam_01',
+    affinity: 'element',
     mods: { damage: 1.15, hp: 0.75, cooldown: 0.9 },
     passive: '对灼烧中的敌人伤害 +25%', passiveKey: 'none',
     skill: { kind: 'meteor', name: '火雨', desc: '在周围落下 6 颗火陨石', cooldown: 18, power: 1.6, power2: 6 },
@@ -152,6 +164,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'frostwitch', name: '霜巫', title: '寒冷是她的话', color: C.ice, coreColor: '#ffffff',
     desc: '攻击附带冰缓，控场型。冻结技能是团队的救场。',
     startWeapon: 'g_missile_05',
+    affinity: 'element',
     mods: { cooldown: 1.1, damage: 0.95, speed: 0.95 },
     passive: '冰缓中的敌人受到伤害 +15%', passiveKey: 'none',
     skill: { kind: 'freeze', name: '极寒', desc: '冻结周围敌人 3 秒', cooldown: 22, power: 3, power2: 220 },
@@ -160,6 +173,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'volt', name: '雷役', title: '乌云的仆人', color: C.volt, coreColor: '#f0eaff',
     desc: '链式闪电开局，技能是超强版。脆皮但清屏快。',
     startWeapon: 'g_chain_01',
+    affinity: 'element',
     mods: { damage: 1.1, hp: 0.85 },
     passive: '每 5 次击杀释放一次小电弧', passiveKey: 'critChain',
     skill: { kind: 'chain', name: '天罚', desc: '闪电在敌人间跳跃 12 次', cooldown: 16, power: 1.8, power2: 12 },
@@ -168,6 +182,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'vampire', name: '血裔', title: '靠别人的血活着', color: C.blood, coreColor: '#ffe0e4',
     desc: '吸血是唯一的续航。生命越低越危险也越强。',
     startWeapon: 'g_orbit_10',
+    affinity: 'melee',
     mods: { hp: 0.7, damage: 1.2, crit: 0.1 },
     passive: '获得 4% 吸血', passiveKey: 'none',
     skill: { kind: 'heal', name: '血祭', desc: '对周围敌人造成伤害并按伤害回血', cooldown: 14, power: 1.2, power2: 140 },
@@ -176,6 +191,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'engineer', name: '工匠', title: '会走路的军火库', color: C.amber, coreColor: '#fff4dc',
     desc: '炮塔与手雷。技能放下炮塔，自己绕圈跑。',
     startWeapon: 'g_lob_05',
+    affinity: 'engineer',
     mods: { cooldown: 1.15, speed: 0.9, damage: 1.05 },
     passive: '武器越多伤害越高（每把 +8%）', passiveKey: 'weaponDiversity',
     skill: { kind: 'turret', name: '哨戒炮', desc: '放置一座自动炮塔，持续 12 秒', cooldown: 25, power: 1.0, power2: 12 },
@@ -184,6 +200,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'beast', name: '驭兽者', title: '狼群的朋友', color: C.toxi, coreColor: '#eaffd9',
     desc: '召唤随从替她打。本体脆，但随从很多。',
     startWeapon: 'g_summon_01',
+    affinity: 'summon',
     mods: { hp: 0.8, damage: 0.9, cooldown: 1.1 },
     passive: '随从攻击附带灼烧', passiveKey: 'none',
     skill: { kind: 'summon', name: '群狼', desc: '召唤 4 只狼，持续 10 秒', cooldown: 20, power: 1.0, power2: 4 },
@@ -192,6 +209,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'duelist', name: '决斗者', title: '一击必杀', color: C.gold, coreColor: '#fff9e6',
     desc: '暴击极高，攻速慢。处决技能收割残血。',
     startWeapon: 'g_boomerang_11',
+    affinity: 'melee',
     mods: { crit: 0.25, damage: 1.2, cooldown: 1.3, hp: 0.9 },
     passive: '暴击时有 20% 概率再打一次', passiveKey: 'critChain',
     skill: { kind: 'execute', name: '斩首', desc: '处决周围生命低于 25% 的敌人（Boss 除外）', cooldown: 20, power: 0.25, power2: 200 },
@@ -200,6 +218,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'alchemist', name: '炼金师', title: '瓶子里什么都有', color: C.lime, coreColor: '#f3ffe0',
     desc: '区域毒伤开局。技能是聚怪 + 爆炸，清屏组合。',
     startWeapon: 'g_zone_04',
+    affinity: 'element',
     mods: { damage: 1.0, cooldown: 0.95, pickup: 1.1 },
     passive: '宝箱回血效果翻倍', passiveKey: 'chestDouble',
     skill: { kind: 'pull', name: '引力瓶', desc: '把周围敌人吸到一点', cooldown: 16, power: 0.8, power2: 260 },
@@ -208,6 +227,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'monk', name: '行者', title: '静如处子', color: C.bone, coreColor: '#ffffff',
     desc: '站着不动时伤害极高。技能是时间减缓，让她安心输出。',
     startWeapon: 'g_aura_01',
+    affinity: 'engineer',
     mods: { damage: 1.1, speed: 0.9 },
     passive: '静止 1 秒后伤害 +40%', passiveKey: 'steady',
     skill: { kind: 'slowTime', name: '心静', desc: '周围敌人减速 70%，持续 4 秒', cooldown: 22, power: 0.3, power2: 260, duration: 4 },
@@ -216,6 +236,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'reaper', name: '收割者', title: '低语着带走他们', color: C.shadow, coreColor: '#e6e0ff',
     desc: '对精英和 Boss 伤害极高。清小怪慢，但 Boss 见了发抖。',
     startWeapon: 'g_boomerang_03',
+    affinity: 'melee',
     mods: { damage: 1.05, xp: 0.9 },
     passive: '对精英/Boss 伤害 +35%', passiveKey: 'bossBane',
     skill: { kind: 'bomb', name: '噬灵', desc: '1 秒后大范围爆炸', cooldown: 24, power: 2.5, power2: 220 },
@@ -224,6 +245,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'bard', name: '诗人', title: '用噪音杀人', color: C.rose, coreColor: '#fff0f6',
     desc: '范围与弹幕型。技能让所有武器范围翻倍。',
     startWeapon: 'g_burst_01',
+    affinity: 'ranged',
     mods: { cooldown: 0.9, damage: 0.9, pickup: 1.2 },
     passive: '击杀后 2 秒内移速 +30%', passiveKey: 'killSpeed',
     skill: { kind: 'rally', name: '战歌', desc: '6 秒内所有武器范围 +50%', cooldown: 20, power: 0.5, duration: 6 },
@@ -232,6 +254,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'assassin', name: '刺客', title: '你没看见我', color: C.smoke, coreColor: '#e9edf2',
     desc: '闪避 + 瞬移。脆皮，但几乎打不到她。',
     startWeapon: 'g_bolt_09',
+    affinity: 'ranged',
     mods: { hp: 0.7, speed: 1.15, crit: 0.15 },
     passive: '15% 概率闪避攻击', passiveKey: 'dodge',
     skill: { kind: 'vanish', name: '匿踪', desc: '3 秒内敌人不再索敌', cooldown: 18, duration: 3, power: 3 },
@@ -240,6 +263,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'knight', name: '骑士', title: '荣誉即生命', color: C.sun, coreColor: '#fffbe6',
     desc: '护甲与生命，冲刺技能冲进怪堆。稳扎稳打。',
     startWeapon: 'g_orbit_01',
+    affinity: 'melee',
     mods: { hp: 1.25, armor: 0.85, speed: 0.95 },
     passive: '每波首次受击无效', passiveKey: 'firstHit',
     skill: { kind: 'dash', name: '冲锋', desc: '向朝向冲锋，路径上的敌人受伤', cooldown: 10, power: 200, power2: 1.2 },
@@ -248,6 +272,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'witchdoctor', name: '巫医', title: '灵魂的搬运工', color: C.mint, coreColor: '#e8fff3',
     desc: '召唤 + 回血。技能是诅咒：敌人受伤更重。',
     startWeapon: 'g_summon_04',
+    affinity: 'summon',
     mods: { hp: 1.1, damage: 0.95, xp: 1.1 },
     passive: '击杀叠加本局回血（每 20 杀 +0.2/s）', passiveKey: 'regenKill',
     skill: { kind: 'frenzy', name: '狂怒', desc: '5 秒内攻速 +80%、移速 +40%', cooldown: 28, power: 0.45, duration: 5, power2: 0.4 },
@@ -256,6 +281,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'gunslinger', name: '枪手', title: '六发，六个', color: C.violet, coreColor: '#f6efff',
     desc: '远程弹幕开局。技能是弹幕齐射。',
     startWeapon: 'g_burst_06',
+    affinity: 'ranged',
     mods: { damage: 1.05, cooldown: 0.95, hp: 0.9 },
     passive: '对远处敌人伤害 +20%', passiveKey: 'none',
     skill: { kind: 'barrage', name: '万弹齐发', desc: '向四周喷射 24 发弹幕', cooldown: 14, power: 1.0, power2: 24 },
@@ -264,6 +290,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'saint', name: '圣者', title: '光不灭', color: C.gold, coreColor: '#fff8dc',
     desc: '高生命高护甲。技能是圣盾：无敌 + 回复。',
     startWeapon: 'g_aura_05',
+    affinity: 'engineer',
     mods: { hp: 1.3, armor: 0.8, damage: 0.8, speed: 0.9 },
     passive: '每局自动复活一次（50% 血量）', passiveKey: 'reviveOnce',
     skill: { kind: 'shield', name: '圣盾', desc: '4 秒无敌并持续回血', cooldown: 30, power: 4, duration: 4 },
@@ -272,6 +299,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     id: 'trickster', name: '诡术师', title: '镜子里的那个', color: C.void, coreColor: '#e8e2ff',
     desc: '反弹 + 闪现。靠怪自己的子弹杀怪。',
     startWeapon: 'g_missile_09',
+    affinity: 'ranged',
     mods: { speed: 1.1, hp: 0.85, cooldown: 1.05 },
     passive: '信用点 +20%', passiveKey: 'greedy',
     skill: { kind: 'reflect', name: '镜面', desc: '5 秒内反弹敌方投射物', cooldown: 24, power: 5, duration: 5 },

@@ -212,12 +212,12 @@ const summon: Row[] = [
 // ───────────────────────── turret（炮台）6 ─────────────────────────
 // v1.0.8：定点炮台——落在玩家前方，生存期内自动射击最近敌人（不跟随）
 const turret: Row[] = [
-  { name: '哨戒铆钉枪', archetype: 'turret', rarity: 'common', mods: [], cd: LIN(3.2, 3.2), cnt: CNT_UP(1), size: LIN(240, 260), speed: 520, radius: 4, duration: LIN(6, 7), summonSpeed: 0 },
-  { name: '余烬哨塔', archetype: 'turret', rarity: 'uncommon', mods: ['burn'], cd: LIN(3.4, 3.4), cnt: CNT_UP(1), size: LIN(250, 270), speed: 520, radius: 4, duration: LIN(6.5, 7.5), burnMul: 0.3, summonSpeed: 0 },
-  { name: '霜钉炮台', archetype: 'turret', rarity: 'uncommon', mods: ['chill'], cd: LIN(3.0, 3.0), cnt: CNT_UP(1), size: LIN(240, 260), speed: 540, radius: 4, duration: LIN(6, 7), chillMul: 0.6, summonSpeed: 0 },
-  { name: '双管哨戒', archetype: 'turret', rarity: 'rare', mods: [], cd: LIN(3.6, 3.6), cnt: CNT(1, 2), size: LIN(260, 280), speed: 540, radius: 4, duration: LIN(7, 8), summonSpeed: 0 },
-  { name: '雷矛炮台', archetype: 'turret', rarity: 'epic', mods: ['knock', 'pierce'], cd: LIN(3.4, 3.4), cnt: CNT(1, 2), size: LIN(280, 300), speed: 560, radius: 5, duration: LIN(7, 8), knock: 110, summonSpeed: 0 },
-  { name: '烬王堡垒', archetype: 'turret', rarity: 'legendary', mods: ['burn', 'execute'], cd: LIN(3.8, 3.8), cnt: CNT(1, 3), size: LIN(300, 320), speed: 560, radius: 5, duration: LIN(8, 9), burnMul: 0.4, executeAt: 0.12, summonSpeed: 0 },
+  { name: '哨戒铆钉枪', archetype: 'turret', rarity: 'common', mods: [], cd: LIN(3.2, 3.2), cnt: CNT_UP(1), size: LIN(280, 300), speed: 520, radius: 4, duration: LIN(6, 7), summonSpeed: 0 },
+  { name: '余烬哨塔', archetype: 'turret', rarity: 'uncommon', mods: ['burn'], cd: LIN(3.4, 3.4), cnt: CNT_UP(1), size: LIN(290, 310), speed: 520, radius: 4, duration: LIN(6.5, 7.5), burnMul: 0.3, summonSpeed: 0 },
+  { name: '霜钉炮台', archetype: 'turret', rarity: 'uncommon', mods: ['chill'], cd: LIN(3.0, 3.0), cnt: CNT_UP(1), size: LIN(280, 300), speed: 540, radius: 4, duration: LIN(6, 7), chillMul: 0.6, summonSpeed: 0 },
+  { name: '双管哨戒', archetype: 'turret', rarity: 'rare', mods: [], cd: LIN(3.6, 3.6), cnt: CNT(1, 2), size: LIN(300, 320), speed: 540, radius: 4, duration: LIN(7, 8), summonSpeed: 0 },
+  { name: '雷矛炮台', archetype: 'turret', rarity: 'epic', mods: ['knock', 'pierce'], cd: LIN(3.4, 3.4), cnt: CNT(1, 2), size: LIN(320, 340), speed: 560, radius: 5, duration: LIN(7, 8), knock: 110, summonSpeed: 0 },
+  { name: '烬王堡垒', archetype: 'turret', rarity: 'legendary', mods: ['burn', 'execute'], cd: LIN(3.8, 3.8), cnt: CNT(1, 3), size: LIN(340, 360), speed: 560, radius: 5, duration: LIN(8, 9), burnMul: 0.4, executeAt: 0.12, summonSpeed: 0 },
 ];
 
 // ───────────────────────── aura（光环）12 ─────────────────────────

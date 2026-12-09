@@ -408,7 +408,8 @@ class Game {
 
   private openMutation(): void {
     this.runContract = rollContract();
-    this.mutation.open(rollMutationOffer(), this.runContract);
+    // v1.2.0：异变屏流派标签默认选中该角色的擅长流派
+    this.mutation.open(rollMutationOffer(), this.runContract, CHARACTER_BY_ID.get(this.runCharacter)?.affinity ?? 'free');
     this.mutation.runLabel = `第 ${this.runLevel + 1} 关 · ${levelAt(this.runLevel).name} · ${difficultyOf(this.runTier).name}`;
     this.audio.play('select');
     this.fsm.go('mutation');

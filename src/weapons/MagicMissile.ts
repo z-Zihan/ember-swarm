@@ -132,6 +132,7 @@ export class MagicMissile extends Weapon {
           knockback: KNOCKBACK,
           target: this.targets[i % this.targets.length] ?? null,
           visual: resolveBulletLook(MISSILE_PRIME_COLOR, 'missile', []),
+          weapon: this.id,
         }),
       );
     }
@@ -162,6 +163,7 @@ export class MagicMissile extends Weapon {
         knockback: KNOCKBACK,
         target,
         visual: resolveBulletLook(MISSILE_COLOR, 'missile', []),
+        weapon: this.id,
       }),
     );
     world.particles.burst(player.x, player.y, MISSILE_COLOR, 3, 140, { life: 0.2, size: 1.5 });

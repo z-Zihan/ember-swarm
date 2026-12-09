@@ -82,7 +82,7 @@ export class Frost extends Weapon {
         if (s.hit.has(e)) continue;
         if (!hitsSpike(s, e)) continue;
         s.hit.add(e);
-        damageEnemy(world, e, damage, s.dirX, s.dirY, KNOCKBACK);
+        damageEnemy(world, e, damage, s.dirX, s.dirY, KNOCKBACK, { weapon: this.id });
         chillEnemy(world, e, FROST_SLOW_TIME, FROST_SLOW_MUL);
         world.particles.burst(e.x, e.y, FROST_COLOR, 5, 160, { kind: 'shard', life: 0.35, size: 2, drag: 4 });
         world.particles.burst(e.x, e.y, '#e6f6ff', 3, 90, { kind: 'dot', life: 0.3, size: 1.4, drag: 3 });

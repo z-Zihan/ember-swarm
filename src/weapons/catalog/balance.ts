@@ -3,7 +3,8 @@
  *
  * 原则：同一稀有度下，所有武器的「理论 DPS × 命中系数」落在同一带宽内，差异来自手感（射程/范围/控制/修饰），
  * 而不是数值碾压。命中系数按原型估算：aura/nova/beam 这类必然命中的系数 1.0；bolt/missile 这类可能落空的 0.8~0.9；
- * orbit/summon 这类需要贴近的 0.75。控制型（chill/knock/web）DPS 预算打 8 折。
+ * orbit 这类需要贴近的 0.75；召唤物按「常驻 + 贴身攻击」计 1.0（v1.2.0：随从存活时间不再短于冷却，
+ * 不再有整段空窗；走位损耗由 GenericWeapon 的索敌半径/溅射补）。控制型（chill/knock/web）DPS 预算打 8 折。
  *
  * 基准：Lv1 单体 DPS ≈ 14，Lv5 ≈ 40（与手写的余烬飞弹 12 伤 / 0.55s ≈ 22 的瞬时 + 空窗综合后接近）。
  * 稀有度：common 1.0 / uncommon 1.12 / rare 1.25 / epic 1.4 / legendary 1.6。
@@ -51,7 +52,8 @@ export function dpsOf(arch: string, perHit: number, cnt: number, cd: number, dur
     case 'zone':
       return (perHit * 2 * dur) / cd; // 持续伤害（无落地）
     case 'summon':
-      return (perHit * cnt * 0.7) / 0.5;
+      // v1.2.0：随从存活 ≥ 冷却（常驻），每 0.5s 贴身打 1 次，不再乘 0.7 的贴身折扣
+      return (perHit * cnt) / 0.5;
     case 'turret':
       // 每 cd 秒放 1 座炮台，每座生存 dur 秒、每 0.9s 一发（0.9× 伤害）
       // 场上最多 min(cnt, dur/cd) 座同时存在，每座每 0.9s 一发（0.9× 伤害）

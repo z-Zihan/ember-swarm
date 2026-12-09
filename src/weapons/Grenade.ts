@@ -110,7 +110,7 @@ export class Grenade extends Weapon {
       const dx = e.x - s.tx;
       const dy = e.y - s.ty;
       const d = Math.hypot(dx, dy) || 1;
-      damageEnemy(world, e, damage, dx / d, dy / d, KNOCKBACK);
+      damageEnemy(world, e, damage, dx / d, dy / d, KNOCKBACK, { weapon: this.id });
     }
     world.camera.shake(0.12);
     world.audio.play('boom');

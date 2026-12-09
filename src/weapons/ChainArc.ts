@@ -78,7 +78,7 @@ export class ChainArc extends Weapon {
       const d = Math.hypot(dx, dy) || 1;
       fromX = target.x;
       fromY = target.y;
-      damageEnemy(world, target, damage, dx / d, dy / d, KNOCKBACK);
+      damageEnemy(world, target, damage, dx / d, dy / d, KNOCKBACK, { weapon: this.id });
       world.particles.burst(fromX, fromY, ARC_COLOR, 4, 180, { life: 0.18, size: 1.4 });
       target = world.findNearestEnemy(fromX, fromY, JUMP_RANGE, this.chained);
     }

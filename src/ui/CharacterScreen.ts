@@ -8,6 +8,7 @@ import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/
 import type { Input } from '../systems/Input';
 import { CHARACTERS, CHARACTER_BY_ID, DEFAULT_CHARACTER_ID, describeMods, type CharacterSpec } from '../systems/Characters';
 import { drawEmberButton, drawRule, drawTag, drawText, measureText, wrapText, type Rect } from './widgets';
+import { AFFINITY_DAMAGE_MUL, BUILD_PREF_BY_ID } from '../systems/BuildPrefs';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 
 export type CharacterAction = 'back' | { kind: 'pick'; id: string };
@@ -292,6 +293,16 @@ export class CharacterScreen {
       drawText(ctx, line, x, y, { size: 12, align: 'left', color: TOKENS.boneDim, alpha: fade });
     }
     y += 14;
+    // v1.2.0 擅长流派：异变屏默认选中它，用本系武器伤害 +10%
+    const pref = BUILD_PREF_BY_ID.get(c.affinity);
+    if (pref) {
+      const tagW = drawTag(ctx, '擅长', x, y, { size: 10, bg: pref.color, alpha: fade });
+      drawText(ctx, pref.name, x + tagW + 6, y, { size: 12, weight: 700, spacing: 0.1, align: 'left', color: pref.color, alpha: fade });
+      if (c.affinity !== 'free') {
+        drawText(ctx, `本系武器伤害 +${Math.round((AFFINITY_DAMAGE_MUL - 1) * 100)}%`, x + tagW + 6 + measureText(ctx, pref.name, { size: 12, weight: 700, spacing: 0.1 }) + 10, y, { size: 11, align: 'left', color: TOKENS.boneDim, alpha: fade });
+      }
+      y += 22;
+    }
     drawRule(ctx, x, y, iw, rgba(TOKENS.bone, 0.2), fade);
     // 属性
     y += 16;

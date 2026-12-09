@@ -125,7 +125,7 @@ export class OrbitBlades extends Weapon {
           e.vx += (dx / d) * this.pushForce * 9;
           e.vy += (dy / d) * this.pushForce * 9;
         }
-        damageEnemy(world, e, damage * this.edgeMul, dx / d, dy / d, KNOCKBACK);
+        damageEnemy(world, e, damage * this.edgeMul, dx / d, dy / d, KNOCKBACK, { weapon: this.id });
       }
     }
 

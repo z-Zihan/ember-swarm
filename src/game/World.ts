@@ -494,6 +494,8 @@ export class World {
     this.storm = new Storm(CONFIG.storm.shrinkInterval * (this.difficulty.stormShrinkMul ?? 1));
     this.character = CHARACTER_BY_ID.get(characterId) ?? CHARACTER_BY_ID.get(DEFAULT_CHARACTER_ID)!;
     this.skill = new SkillSystem(this.character);
+    // v1.2.0 流派偏好默认 = 角色擅长流派（异变屏可改，main.startRun 会用玩家选择覆盖）
+    this.buildPref = this.character.affinity;
     this.player.mutation = this.difficulty;
     this.player.character = this.character;
     // 基地改装等级在开局时快照，局内不再变化
@@ -1348,7 +1350,7 @@ export class World {
         p.hitSet.add(e);
         // pierceSecond 联动：穿透到第二个敌人
         if (p.pierce === 0) this.links.fire('pierceSecond', e, p.x, p.y);
-        damageEnemy(this, e, p.damage * (p.dmgMul ?? 1), p.vx / p.speed, p.vy / p.speed, p.knockback, { crit: p.crit });
+        damageEnemy(this, e, p.damage * (p.dmgMul ?? 1), p.vx / p.speed, p.vy / p.speed, p.knockback, { crit: p.crit, weapon: p.weapon });
         if (p.onHit) p.onHit(this, e, p.damage, p.vx / p.speed, p.vy / p.speed);
         p.pierce--;
         if (p.target === e) p.target = null;
