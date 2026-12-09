@@ -68,6 +68,9 @@ export class PauseMenu {
     return pad + headH + 34 + world.weapons.length * rowH + 10 + 24 + statRows * rowH + 10 + 24 + rowH + 10 + 24 + rowH + 24 + menuH * 2 + MENU_GAP + pad;
   }
 
+  /** 性能信息（由 main 传入）：当前帧率 / 本局最低帧率，显示在暂停菜单里方便手机上排查卡顿 */
+  perf: { fps: number; minFps: number } | null = null;
+
   draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): void {
     dimScreen(ctx, w, h, 0.62);
     const k = this.scaleFor(world, w, h);
@@ -116,6 +119,17 @@ export class PauseMenu {
       align: 'left',
       color: TOKENS.steel,
     });
+    // 右侧：帧率（触屏没有 F3，这里是唯一的性能出口）
+    if (this.perf) {
+      const low = this.perf.minFps < 40;
+      drawText(ctx, `${this.perf.fps} FPS · 最低 ${this.perf.minFps}`, ix + iw, y, {
+        size: 10,
+        mono: true,
+        spacing: 0.06,
+        align: 'right',
+        color: low ? PALETTE.hp : TOKENS.steel,
+      });
+    }
     y += 28;
 
     // 武器

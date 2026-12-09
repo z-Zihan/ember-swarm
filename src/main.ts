@@ -55,6 +55,8 @@ class Game {
   private showDebug = false;
   /** FPS 统计（每 0.5 秒刷新一次显示值） */
   private fps = 0;
+  /** 本局（playing 状态）观测到的最低帧率，开新局时重置 */
+  private minFps = 999;
   private fpsFrames = 0;
   private fpsTimer = 0;
   /** F3 性能打点：当帧子步数、模拟/渲染耗时的滑动平均（ms） */
@@ -262,7 +264,7 @@ class Game {
   private simulate(world: World, dt: number): void {
     const t0 = performance.now();
     this.syncView(world);
-    const steps = Math.max(1, Math.ceil(dt / CONFIG.maxSubstep - CONFIG.substepSlack));
+    const steps = Math.min(CONFIG.maxSubsteps, Math.max(1, Math.ceil(dt / CONFIG.maxSubstep - CONFIG.substepSlack)));
     const sub = dt / steps;
     const move = this.input.moveAxis();
     let ran = 0;
@@ -296,6 +298,7 @@ class Game {
     world.camera.snap(world.player.x, world.player.y);
     this.syncView(world);
     this.world = world;
+    this.minFps = 999;
     this.hud.reset();
     this.audio.play('select');
     this.fsm.go('playing');
@@ -374,7 +377,10 @@ class Game {
       this.hud.draw(ctx, world, w, h, state === 'playing' ? dt : 0, state !== 'playing', this.input);
 
       if (state === 'levelup') this.levelUp.draw(ctx, w, h, world.player.level);
-      else if (state === 'paused') this.pause.draw(ctx, world, w, h);
+      else if (state === 'paused') {
+        this.pause.perf = { fps: this.fps, minFps: this.minFps === 999 ? this.fps : this.minFps };
+        this.pause.draw(ctx, world, w, h);
+      }
       else if (state === 'gameover') this.gameOver.draw(ctx, w, h);
     }
 
@@ -389,6 +395,8 @@ class Game {
     this.fpsTimer += dt;
     if (this.fpsTimer >= 0.5) {
       this.fps = Math.round(this.fpsFrames / this.fpsTimer);
+      // 只统计 playing 状态的帧率（升级/暂停/结算界面本来就不跑模拟，不算卡顿）
+      if (this.fsm.state === 'playing') this.minFps = Math.min(this.minFps, this.fps);
       this.fpsFrames = 0;
       this.fpsTimer = 0;
     }
