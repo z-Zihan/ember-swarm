@@ -73,6 +73,8 @@ export function damageEnemy(
   const mul = (blocked && enemy.def.shield ? enemy.def.shield.mul : 1) * armorMul(enemy);
   const dmg = Math.max(1, Math.round(baseDamage * world.player.mods.damageMul * mul));
   enemy.hp -= dmg;
+  // 自愈型：受伤后进入压制期，期间不回血
+  if (enemy.def.regen) enemy.regenHold = enemy.def.regen.delay;
   enemy.flash = 0.1;
 
   const k = knockback * (1 - enemy.def.knockbackResist);

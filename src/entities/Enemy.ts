@@ -18,7 +18,12 @@ export type EnemyKind =
   // v0.7 新敌种：裂角兽（长距冲锋）/ 孕巢虫（边走边孵余烬虫）/ 焰魄（死亡裂成三枚焰屑）
   | 'charger'
   | 'carrier'
-  | 'wisp';
+  | 'wisp'
+  // v0.7.1 新敌种：织网者（边走边布减速蛛网）/ 哨戒晶（爬到射程内锚定开火）/ 跃虫（高频短跳）/ 再生蛹（掉血后自愈）
+  | 'weaver'
+  | 'sentry'
+  | 'leaper'
+  | 'regen';
 export type EnemyShape = 'triangle' | 'hexagon' | 'diamond' | 'star' | 'blade' | 'pod';
 
 /** 冲刺参数：不同敌人可以有不同的蓄力/冲刺节奏 */
@@ -94,6 +99,25 @@ export interface PuddleProfile {
   readonly duration: number;
   /** 玩家在水洼内的移速倍率 */
   readonly slowMul: number;
+  /** true = 蛛网外观（织网者），缺省为冰蛞蝓的冰水洼 */
+  readonly web?: boolean;
+}
+
+/** 锚定：哨戒晶爬到该距离内就停下不再移动（击退照常生效），原地开火 */
+export interface AnchorProfile {
+  readonly range: number;
+}
+
+/** 拖痕：每隔 interval 秒在脚下留一个水洼（织网者的蛛网） */
+export interface TrailProfile {
+  readonly interval: number;
+  readonly puddle: PuddleProfile;
+}
+
+/** 自愈：受伤后 delay 秒内不回，之后每秒回复最大生命的 ratio */
+export interface RegenProfile {
+  readonly ratio: number;
+  readonly delay: number;
 }
 
 /**
@@ -173,6 +197,9 @@ export interface EnemyDef {
   readonly puddle?: PuddleProfile;
   readonly brood?: BroodProfile;
   readonly scream?: ScreamProfile;
+  readonly anchor?: AnchorProfile;
+  readonly trail?: TrailProfile;
+  readonly regen?: RegenProfile;
   /** 零散刷怪的解锁时间（秒，v0.6 起新敌种在此登记；旧敌种仍走 Spawner 的波次公式） */
   readonly unlockTime?: number;
   /** Boss 级：血条走 HUD、不参与精英词缀 */
@@ -554,6 +581,88 @@ export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
     // 飘得快、一碰就碎，碎成三枚更快的焰屑：清群时的"爆米花"
     split: { count: 3, child: WISP_MINI },
   },
+  // ── v0.7.1 新敌种 ──
+  leaper: {
+    kind: 'leaper',
+    name: '跃虫',
+    hp: 20,
+    speed: 112,
+    radius: 11,
+    damage: 9,
+    xp: 2,
+    color: '#ff6f91',
+    shape: 'blade',
+    knockbackResist: 0.1,
+    dropsChest: false,
+    // 高频短跳：蓄力很短、跳得很快，像蝗虫一样一波波扑过来
+    dashInterval: 2,
+    summonInterval: 0,
+    killShake: 0.05,
+    dash: { windup: 0.32, duration: 0.26, speedMul: 5.2, triggerRange: 320 },
+  },
+  weaver: {
+    kind: 'weaver',
+    name: '织网者',
+    hp: 30,
+    speed: 88,
+    radius: 13,
+    damage: 7,
+    xp: 3,
+    color: '#c9a7ff',
+    shape: 'star',
+    knockbackResist: 0.15,
+    dropsChest: false,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 0.06,
+    // 边走边铺蛛网：玩家踩到减速，逼你绕路走位
+    trail: { interval: 1.6, puddle: { radius: 46, duration: 3.5, slowMul: 0.7, web: true } },
+  },
+  sentry: {
+    kind: 'sentry',
+    name: '哨戒晶',
+    hp: 60,
+    speed: 46,
+    radius: 15,
+    damage: 6,
+    xp: 4,
+    color: '#7fb4ff',
+    shape: 'hexagon',
+    knockbackResist: 0.85,
+    dropsChest: false,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 0.1,
+    // 爬进射程后锚定，远程点射：优先拆掉的远程威胁
+    anchor: { range: 380 },
+    ranged: {
+      keepMin: 0,
+      keepMax: 0,
+      fireInterval: 2.6,
+      fireRange: 560,
+      shotDamage: 12,
+      shotSpeed: 300,
+      shotLife: 2.5,
+    },
+  },
+  regen: {
+    kind: 'regen',
+    name: '再生蛹',
+    hp: 44,
+    speed: 60,
+    radius: 14,
+    damage: 8,
+    xp: 3,
+    color: '#e07bff',
+    shape: 'pod',
+    knockbackResist: 0.3,
+    dropsChest: false,
+    dashInterval: 0,
+       summonInterval: 0,
+    killShake: 0.07,
+    // 受伤 1.5s 后每秒回 8% 最大生命：拖字诀打不死，要集火
+    regen: { ratio: 0.08, delay: 1.5 },
+  },
 };
 
 // ───────────────────────── 精英词缀 ─────────────────────────
@@ -670,6 +779,10 @@ export class Enemy {
   dashDirY = 0;
   summonTimer: number;
   readonly dashProfile: DashProfile;
+  /** 织网者的布网计时（World 侧结算，见 def.trail） */
+  trailTimer = 0;
+  /** 自愈被压制的剩余时间：受伤时置为 regen.delay，归零后开始回血 */
+  regenHold = 0;
 
   /** 远程型射击计时 */
   fireTimer: number;
@@ -736,6 +849,7 @@ export class Enemy {
     this.summonTimer = def.summonInterval;
     this.dashProfile = def.dash ?? DEFAULT_DASH;
     this.fireTimer = def.ranged ? def.ranged.fireInterval * randRange(0.5, 1) : 0;
+    this.trailTimer = def.trail ? def.trail.interval * randRange(0.5, 1) : 0;
     this.visualVariant = a ? a.variant : def.kind === 'elite' ? ELITE_VARIANT : undefined;
   }
 
@@ -805,6 +919,11 @@ export class Enemy {
     this.blockFlash = Math.max(0, this.blockFlash - dt);
     this.chillTime = Math.max(0, this.chillTime - dt);
     this.snareTime = Math.max(0, this.snareTime - dt);
+    // 自愈：受伤后 regenHold 秒内不回血，之后按比例缓慢回复
+    if (this.def.regen) {
+      this.regenHold = Math.max(0, this.regenHold - dt);
+      if (this.regenHold <= 0 && this.hp < this.maxHp) this.hp = Math.min(this.maxHp, this.hp + this.maxHp * this.def.regen.ratio * dt);
+    }
 
     const dx = targetX - this.x;
     const dy = targetY - this.y;
@@ -859,6 +978,9 @@ export class Enemy {
         speed *= STRAFE_SPEED_MUL;
       }
     }
+
+    // 锚定型（哨戒晶）：进入锚定距离后不再自主移动，原地开火（击退照常）
+    if (this.def.anchor && dist < this.def.anchor.range) speed = 0;
 
     if (this.def.dashInterval > 0) {
       const dash = this.dashProfile;

@@ -74,7 +74,7 @@ export const PALETTE = {
   emberHot: TOKENS.signal,
   hp: TOKENS.alarm,
   /** 经验：琥珀信号色（进度条语言与参考一致） */
-  xp: TOKENS.signal,
+  xp: '#4dff9a',
   gold: TOKENS.signalHot,
   boss: TOKENS.alarm,
   /** 回复：低饱和鼠尾草绿，只在治疗飘字/卡片上出现 */

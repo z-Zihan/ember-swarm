@@ -85,6 +85,8 @@ export interface Puddle {
   y: number;
   readonly radius: number;
   readonly slowMul: number;
+  /** 蛛网外观（织网者）；false 为冰水洼 */
+  readonly web: boolean;
   life: number;
   readonly maxLife: number;
 }
@@ -387,6 +389,7 @@ export class World {
       y,
       radius: puddle.radius,
       slowMul: puddle.slowMul,
+      web: puddle.web === true,
       life: puddle.duration,
       maxLife: puddle.duration,
     });
@@ -668,6 +671,16 @@ export class World {
         if (e.summonTimer <= 0) {
           e.summonTimer = e.def.summonInterval;
           this.summonAround(e);
+        }
+      }
+
+      // 织网者：每隔一段时间在脚下留一张蛛网（减速水洼）
+      const trail = e.def.trail;
+      if (trail && !player.dead) {
+        e.trailTimer -= dt;
+        if (e.trailTimer <= 0) {
+          e.trailTimer = trail.interval;
+          this.addPuddle(e.x, e.y, trail.puddle);
         }
       }
 

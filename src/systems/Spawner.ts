@@ -39,7 +39,7 @@ function effectiveRate(p: WaveParams, trickleMul: number): number {
 }
 
 /** 新型敌人开始出现的波次（0 起算）。需在 MAX_SPAWN_RATE 之前声明：后者在模块加载时即调用 waveParams */
-const NEW_KINDS_WAVE = 1;
+const NEW_KINDS_WAVE = 0;
 /** 尖叫者解锁波次（0 起算）：由 ENEMY_DEFS.screamer.unlockTime 换算，240s → 第 4 波（4:00 起）。同样需先于 MAX_SPAWN_RATE 声明 */
 const SCREAMER_WAVE = Math.floor((ENEMY_DEFS.screamer.unlockTime ?? 240) / CONFIG.waves.duration);
 
@@ -57,14 +57,18 @@ const MAX_SPAWN_RATE = effectiveRate(
 /** 尸潮强度的平滑系数（1/秒）：波次切换/血月潮开始时约 1 秒内过渡到位 */
 const INTENSITY_DAMP = 3;
 
-/** v0.4/v0.7 新敌种：解锁波次与池内相对权重（v0.7 起第 2 分钟就有新面孔，不再前两分钟只有余烬虫） */
+/** v0.4/v0.7 新敌种：解锁波次与池内相对权重（v0.7.1 起第 1 分钟就有新面孔，前 4 分钟凑齐 10+ 种） */
 const NEW_KIND_TABLE: readonly { kind: EnemyKind; wave: number; weight: number }[] = [
+  { kind: 'wisp', wave: 0, weight: 0.6 },
+  { kind: 'leaper', wave: 0, weight: 0.5 },
   { kind: 'splitter', wave: 1, weight: 1 },
-  { kind: 'wisp', wave: 2, weight: 0.9 },
   { kind: 'slime', wave: 2, weight: 0.9 },
   { kind: 'charger', wave: 2, weight: 0.9 },
+  { kind: 'weaver', wave: 2, weight: 0.6 },
   { kind: 'shieldbearer', wave: 3, weight: 0.7 },
   { kind: 'carrier', wave: 3, weight: 0.6 },
+  { kind: 'sentry', wave: 3, weight: 0.55 },
+  { kind: 'regen', wave: 3, weight: 0.5 },
   // 妨愈虫偏少，避免满屏治疗拖时间
   { kind: 'healer', wave: 5, weight: 0.45 },
   { kind: 'phantom', wave: 6, weight: 0.8 },
@@ -95,7 +99,7 @@ function computeWaveParams(wave: number): WaveParams {
     bomberWeight: wave < 1 ? 0 : Math.min(0.15, 0.06 + (wave - 1) * 0.025),
     // 与荆棘炮同档（起步 0.05、逐波 +0.02），封顶 0.1 给零散余烬虫留至少 3% 权重
     screamerWeight: ns < 0 ? 0 : Math.min(0.1, 0.05 + ns * 0.02),
-    newKindShare: n < 0 ? 0 : Math.min(0.26, 0.08 + n * 0.03),
+    newKindShare: n < 0 ? 0 : Math.min(0.3, 0.08 + n * 0.035),
     // 成群冲锋：开局 12s 一次、每次 5 只，逐波加密加大
     groupInterval: Math.max(3.5, 12 - wave * 1.3),
     groupSize: 5 + wave * 4,

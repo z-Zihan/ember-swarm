@@ -1,8 +1,9 @@
 import { CONFIG } from '../game/config';
 import { randRange, TAU } from '../game/math';
 
-/** 宝石档位颜色：冷灰（小）/ 琥珀（中）/ 白炽（大），越值钱越"热" */
-export const GEM_COLORS = ['#9fb3bd', '#ffb347', '#fff1c9'] as const;
+/** 宝石档位颜色：薄荷绿（小）/ 天蓝（中）/ 金（大）。v0.7 前小宝石是冷灰色，在暗底上像白色噪点，玩家反馈看不见；
+ * 改成高饱和绿后在橙红色的虫群与灰白粒子之间一眼可辨，经验条也同色 */
+export const GEM_COLORS = ['#4dff9a', '#4fc3ff', '#ffd84d'] as const;
 export type GemTier = 0 | 1 | 2;
 
 /** 经验宝石 */
@@ -33,7 +34,7 @@ export class Gem {
   }
 
   get radius(): number {
-    return 4 + this.tier * 1.5;
+    return 5 + this.tier * 1.6;
   }
 
   get color(): string {

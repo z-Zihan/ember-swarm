@@ -1,18 +1,18 @@
-import { clamp, formatTime, TAU } from '../game/math';
+import { clamp, formatTime } from '../game/math';
 import type { Records } from '../game/save';
-import { ENEMY_DEFS } from '../entities/Enemy';
+import { ASSET, drawCover, loadImage } from '../render/assets';
 import { rgba, TOKENS } from '../render/color';
-import { polygonPath, starPath } from '../render/shapes';
 import type { Input } from '../systems/Input';
 import { drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, MenuList, type TextStyle } from './widgets';
 
 export type TitleAction = 'start' | 'base';
 
 /** 版本角标 */
-const VERSION = 'v0.7';
+const VERSION = 'v0.7.1';
 
 const CONTROLS: readonly [string, string][] = [
   ['WASD / 方向键', '移动'],
+  ['触屏左半屏拖动', '移动（手机 / 平板）'],
   ['自动', '武器会自动攻击附近的敌人'],
   ['1 / 2 / 3 或 点击', '升级时选择强化'],
   ['B', '标题画面进入基地改装'],
@@ -98,7 +98,7 @@ export class TitleScreen {
     // 入场：黑边先滑入，文字随后淡入
     const intro = clamp((this.time - 0.15) / 0.8, 0, 1);
 
-    this.drawDecor(ctx, w, h);
+    this.drawKeyArt(ctx, w, h, intro);
     this.drawScrim(ctx, w, h);
     this.drawBars(ctx, w, h, L.bars);
 
@@ -152,12 +152,19 @@ export class TitleScreen {
     this.menu.draw(ctx, this.time, intro);
 
     // 等宽注脚：战绩或基础操作
+    const narrow = w < 640;
     const credits = `信用点 ${records.credits.toLocaleString('en-US')}`;
     const note =
       records.runs > 0
-        ? `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills} · 共 ${records.runs} 局 · ${credits}`
+        ? narrow
+          ? `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills} · ${credits}`
+          : `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills} · 共 ${records.runs} 局 · ${credits}`
         : 'WASD 移动 · 武器自动攻击 · M 静音';
     drawText(ctx, note, L.left, L.noteY, { size: 11, mono: true, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha: intro });
+    // 美术来源标注（概念图由 AI 生成，右下角保留生成标识）；窄屏放不下则省略
+    if (!narrow) {
+      drawText(ctx, '概念美术 · AI 生成', w - Math.max(24, w * 0.045), L.noteY, { size: 10, mono: true, spacing: 0.08, align: 'right', color: TOKENS.steel, alpha: intro * 0.8 });
+    }
 
     if (w >= 1000 && h >= 560) this.drawLegend(ctx, w, h - L.bars - 28, intro * (1 - this.helpK));
     if (this.helpK > 0) this.drawHelp(ctx, w, h, L.bars);
@@ -207,33 +214,19 @@ export class TitleScreen {
     LEGEND.forEach((row, ri) => drawKeyRow(ctx, row, right, bottom - (LEGEND.length - 1 - ri) * 28, label));
   }
 
-  /** 场景装饰：右侧缓慢环绕的虫群剪影 + 巨大的烬王星形轮廓 */
-  private drawDecor(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    const t = this.time;
-    const cx = w * 0.68;
-    const cy = h * 0.44;
-    const defs = [ENEMY_DEFS.swarmer, ENEMY_DEFS.brute, ENEMY_DEFS.elite, ENEMY_DEFS.swarmer, ENEMY_DEFS.brute, ENEMY_DEFS.swarmer];
-    defs.forEach((def, i) => {
-      const a = t * 0.15 + (i / defs.length) * TAU;
-      const r = Math.min(w, h) * 0.38;
-      const x = cx + Math.cos(a) * r;
-      const y = cy + Math.sin(a) * r * 0.55;
-      ctx.strokeStyle = rgba(def.color, 0.32);
-      ctx.lineWidth = 1.5;
-      if (def.shape === 'hexagon') polygonPath(ctx, x, y, def.radius * 1.5, 6, t);
-      else if (def.shape === 'diamond') polygonPath(ctx, x, y, def.radius * 1.5, 4, a);
-      else polygonPath(ctx, x, y, def.radius * 1.5, 3, a + Math.PI);
-      ctx.stroke();
-    });
-    ctx.strokeStyle = rgba(ENEMY_DEFS.boss.color, 0.1);
-    ctx.lineWidth = 1.5;
-    starPath(ctx, cx, cy, Math.min(w, h) * 0.3, Math.min(w, h) * 0.17, 7, t * 0.05);
-    ctx.stroke();
-    ctx.strokeStyle = rgba(TOKENS.bone, 0.05);
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(cx, cy, Math.min(w, h) * 0.34, 0, TAU);
-    ctx.stroke();
+  /**
+   * 主视觉：Seedream 生成的概念图（幸存者 + 火狼面对虫群），cover 铺满 + 极缓的呼吸推拉，
+   * 加载完成前为纯黑（与入场黑边衔接）。左侧文字区由 drawScrim 压暗保证可读。
+   */
+  private drawKeyArt(ctx: CanvasRenderingContext2D, w: number, h: number, intro: number): void {
+    const img = loadImage(ASSET.title);
+    if (!img) return;
+    const zoom = 1.05 + Math.sin(this.time * 0.06) * 0.015;
+    const panX = Math.sin(this.time * 0.09) * w * 0.008;
+    ctx.save();
+    ctx.globalAlpha = intro;
+    drawCover(ctx, img, w, h, zoom, panX, 0);
+    ctx.restore();
   }
 
   /** 操作说明：右侧滑入的细线面板（参考 .panel） */

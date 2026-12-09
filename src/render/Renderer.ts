@@ -22,6 +22,8 @@ const CHILL_TINT = '#9fdcff';
 const CULL_MARGIN = 80;
 /** 冰蛞蝓水洼主色 */
 const PUDDLE_COLOR = '#7fd8f0';
+/** 织网者蛛网的颜色（与敌种主色一致） */
+const WEB_COLOR = '#c9a7ff';
 /** 幻影完全虚化时的不透明度 */
 const PHANTOM_ALPHA = 0.28;
 /** 血月 vignette 边缘最大不透明度 */
@@ -52,14 +54,27 @@ function gemSprite(tier: GemTier, r: number): LayerSprite {
   const key = GEM_KEYS[tier];
   return (
     getLayer(key) ??
-    buildLayer(key, r + 1.5, (g) => {
+    buildLayer(key, r + 2, (g) => {
+      // 晶体：主体 + 亮面（上半）+ 暗面（下半）+ 白色核心，放大后仍像一颗宝石而不是色块
       polygonPath(g, 0, 0, r, 4, Math.PI / 2);
       g.fillStyle = GEM_COLORS[tier];
       g.fill();
+      g.save();
+      g.clip();
+      g.fillStyle = 'rgba(255,255,255,0.45)';
+      g.fillRect(-r, -r, r * 2, r);
+      g.fillStyle = 'rgba(0,0,0,0.22)';
+      g.fillRect(-r, r * 0.45, r * 2, r);
+      g.restore();
+      polygonPath(g, 0, 0, r, 4, Math.PI / 2);
       g.strokeStyle = GEM_STROKE;
-      g.lineWidth = 1;
+      g.lineWidth = 1.2;
       g.lineJoin = 'miter';
       g.stroke();
+      g.fillStyle = '#ffffff';
+      g.beginPath();
+      g.arc(0, -r * 0.25, Math.max(1, r * 0.22), 0, Math.PI * 2);
+      g.fill();
     })
   );
 }
@@ -97,6 +112,8 @@ export class Renderer {
   private stormEdgeH = 0;
   /** 水洼晕染渐变缓存：单位圆坐标系下建一次，绘制时 translate + scale(r) 适配，强度走 globalAlpha */
   private puddleGrad: CanvasGradient | null = null;
+  /** 蛛网水洼的径向渐变（与冰水洼分开缓存） */
+  private puddleGradWeb: CanvasGradient | null = null;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -499,8 +516,10 @@ export class Renderer {
     const ctx = this.ctx;
     const bob = Math.sin(g.age * 5 + g.x * 0.05) * 1.5;
     const r = g.radius;
+    // 呼吸辉光：周期性变亮，让远处的宝石也会"闪"
+    const pulse = 0.75 + 0.25 * Math.sin(g.age * 4 + g.y * 0.03);
     ctx.globalCompositeOperation = 'lighter';
-    drawGlow(ctx, g.color, g.x, g.y + bob, r * 3, 0.6);
+    drawGlow(ctx, g.color, g.x, g.y + bob, r * 3.6 * pulse, 0.85);
     ctx.globalCompositeOperation = 'source-over';
     const sprite = gemSprite(g.tier, r);
     const half = sprite.half;
@@ -574,22 +593,50 @@ export class Renderer {
     const ctx = this.ctx;
     const k = Math.min(1, pd.life / 0.6, (pd.maxLife - pd.life) / 0.2 + 0.2);
     const r = pd.radius;
-    if (!this.puddleGrad) {
-      const grad = ctx.createRadialGradient(0, 0, 0.2, 0, 0, 1);
-      grad.addColorStop(0, rgba(PUDDLE_COLOR, 0.1));
-      grad.addColorStop(0.8, rgba(PUDDLE_COLOR, 0.2));
-      grad.addColorStop(1, rgba(PUDDLE_COLOR, 0));
-      this.puddleGrad = grad;
+    const col = pd.web ? WEB_COLOR : PUDDLE_COLOR;
+    let grad = pd.web ? this.puddleGradWeb : this.puddleGrad;
+    if (!grad) {
+      const g0 = ctx.createRadialGradient(0, 0, 0.2, 0, 0, 1);
+      g0.addColorStop(0, rgba(col, pd.web ? 0.16 : 0.1));
+      g0.addColorStop(0.8, rgba(col, pd.web ? 0.26 : 0.2));
+      g0.addColorStop(1, rgba(col, 0));
+      grad = g0;
+      if (pd.web) this.puddleGradWeb = g0;
+      else this.puddleGrad = g0;
     }
     ctx.save();
     ctx.translate(pd.x, pd.y);
     ctx.scale(r, r);
     ctx.globalAlpha *= k;
-    ctx.fillStyle = this.puddleGrad;
+    ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.ellipse(0, 0, 1, 0.86, 0, 0, TAU);
     ctx.fill();
     ctx.restore();
+    if (pd.web) {
+      // 蛛网：8 根辐条 + 两圈同心网，随时间轻微抖动
+      const wob = this.time * 0.8;
+      ctx.strokeStyle = rgba(col, 0.55 * k);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TAU + wob * 0.05;
+        ctx.moveTo(pd.x, pd.y);
+        ctx.lineTo(pd.x + Math.cos(a) * r * 0.95, pd.y + Math.sin(a) * r * 0.95 * 0.86);
+      }
+      for (const rr of [0.45, 0.8]) {
+        for (let i = 0; i <= 16; i++) {
+          const a = (i / 16) * TAU;
+          const sag = 1 - 0.05 * Math.abs(Math.sin(a * 4));
+          const x = pd.x + Math.cos(a) * r * rr * sag;
+          const y = pd.y + Math.sin(a) * r * rr * sag * 0.86;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+      }
+      ctx.stroke();
+      return;
+    }
     // 冰晶边：不规则波浪描边
     const wob = this.time * 1.5;
     ctx.strokeStyle = rgba('#e6f6ff', 0.35 * k);

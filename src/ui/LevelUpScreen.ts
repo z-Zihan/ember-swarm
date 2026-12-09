@@ -1,17 +1,21 @@
 import { clamp, easeOutCubic } from '../game/math';
+import { ASSET, drawCover, loadImage } from '../render/assets';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
 import type { UpgradeOption } from '../systems/Upgrades';
 import { drawUpgradeIcon } from './icons';
-import { contains, dimScreen, drawKey, drawKeyRow, drawRule, drawTag, drawText, wrapText, type Rect } from './widgets';
+import { contains, dimScreen, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, wrapText, type Rect } from './widgets';
 
-const CARD_W = 228;
-const CARD_H = 300;
-const CARD_GAP = 20;
+/** 卡片基准尺寸（1280×800 下）；窄屏按可用宽度缩窄，矮屏按高度压缩 */
+const CARD_W = 300;
+const CARD_H = 396;
+const CARD_GAP = 24;
 /** 打开后短暂屏蔽输入，避免战斗中连按的按键误选卡片 */
 const INPUT_DELAY = 0.35;
 /** 卡片依次入场的间隔 */
 const STAGGER = 0.07;
+/** 协同提示在简介中的分隔标记（与 Upgrades.withSynergyHint 约定一致） */
+const SYNERGY_MARK = '⚡ 协同 → ';
 
 const PICK_KEYS: readonly (readonly string[])[] = [
   ['Digit1', 'Numpad1'],
@@ -44,11 +48,36 @@ function qualityOf(opt: UpgradeOption): Quality {
     case 'weapon':
       return opt.tag === '新武器' ? { label: '新武器', color: TOKENS.signal } : { label: '武器强化', color: TOKENS.bone };
     case 'passive':
-      return { label: '被动', color: TOKENS.steel };
+      return { label: '被动', color: '#7fd8f0' };
   }
 }
 
-/** 升级选卡界面：1/2/3、←→ + Enter 或鼠标点击选择 */
+/** 把简介拆成「正文」与「协同提示」（若有） */
+function splitSynergy(description: string): { body: string; synergy: string | null } {
+  const i = description.indexOf(SYNERGY_MARK);
+  if (i < 0) return { body: description, synergy: null };
+  return { body: description.slice(0, i).trim(), synergy: description.slice(i + SYNERGY_MARK.length).trim() };
+}
+
+/**
+ * 简介「按 · 分段、每段一行」（土豆兄弟式的属性行），避免逐字换行把 0.55s→0.50s 这类数值切开；
+ * 单段仍超宽时才退回逐字换行。
+ */
+function wrapSegments(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, size: number): string[] {
+  const out: string[] = [];
+  for (const seg of text.split(' · ')) {
+    const s = seg.trim();
+    if (!s) continue;
+    if (measureText(ctx, s, { size }) <= maxWidth) out.push(s);
+    else out.push(...wrapText(ctx, s, maxWidth, size));
+  }
+  return out;
+}
+
+/**
+ * 升级选卡界面（v0.7.1 重做）：AI 概念图底 + 大卡片（图标辉光圆盘 / 品质色描边 / 选中取景框）、
+ * 1/2/3、←→ + Enter 或点击选择。
+ */
 export class LevelUpScreen {
   private options: UpgradeOption[] = [];
   private rects: Rect[] = [];
@@ -94,17 +123,31 @@ export class LevelUpScreen {
   draw(ctx: CanvasRenderingContext2D, w: number, h: number, level: number): void {
     this.layout(w, h);
     const t = this.time;
-    const fade = clamp(t / 0.25, 0, 1);
-    dimScreen(ctx, w, h, fade * 0.66);
+    const fade = clamp(t / 0.3, 0, 1);
 
-    // 标题区（参考 .m-eyebrow + .m-h）：角标行 → 大字 → 细线 + 琥珀短条
+    // 底图：暗色战场概念图（cover）+ 压暗 + 四周暗角
+    const img = loadImage(ASSET.levelup);
+    if (img) {
+      ctx.save();
+      ctx.globalAlpha = fade * 0.7;
+      drawCover(ctx, img, w, h, 1.04);
+      ctx.restore();
+    }
+    dimScreen(ctx, w, h, fade * 0.62);
+    const vg = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.max(w, h) * 0.75);
+    vg.addColorStop(0, 'rgba(6,8,10,0)');
+    vg.addColorStop(1, `rgba(6,8,10,${0.55 * fade})`);
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, w, h);
+
+    // 标题区：角标行 → 大字 → 细线 + 琥珀短条
     const first = this.rects[0];
     const last = this.rects[this.rects.length - 1];
     const left = first?.x ?? w / 2 - 200;
     const right = last ? last.x + last.w : w / 2 + 200;
     const top = first?.y ?? h / 2;
-    const tw = drawTag(ctx, `LV ${level}`, left, top - 92, { size: 12, mono: true, alpha: fade });
-    drawText(ctx, '幸存者等级提升', left + tw + 12, top - 92, {
+    const tw = drawTag(ctx, `LV ${level}`, left, top - 100, { size: 12, mono: true, alpha: fade });
+    drawText(ctx, '幸存者等级提升', left + tw + 12, top - 100, {
       size: 12,
       weight: 600,
       spacing: 0.26,
@@ -112,20 +155,22 @@ export class LevelUpScreen {
       color: TOKENS.boneDim,
       alpha: fade,
     });
-    drawText(ctx, '选择强化', left - 2, top - 50, {
-      size: 38,
+    drawText(ctx, '选择强化', left - 2, top - 54, {
+      size: 40,
       weight: 900,
       spacing: 0.16,
       align: 'left',
       color: TOKENS.bone,
       alpha: fade,
       shadow: true,
+      glow: 'rgba(0,0,0,0.5)',
+      glowBlur: 18,
     });
-    drawRule(ctx, left, top - 22, right - left, rgba(TOKENS.bone, 0.2), fade);
+    drawRule(ctx, left, top - 24, right - left, rgba(TOKENS.bone, 0.22), fade);
     ctx.save();
     ctx.globalAlpha = fade;
     ctx.fillStyle = TOKENS.signal;
-    ctx.fillRect(left, top - 23, 72, 3);
+    ctx.fillRect(left, top - 25, 80, 3);
     ctx.restore();
 
     this.options.forEach((opt, i) => {
@@ -133,7 +178,7 @@ export class LevelUpScreen {
       if (r) this.drawCard(ctx, opt, r, i);
     });
 
-    drawKeyRow(ctx, KEY_HINTS, right, top - 50, { size: 11, weight: 600, spacing: 0.2, align: 'right', color: TOKENS.steel, alpha: fade });
+    drawKeyRow(ctx, w >= 640 ? KEY_HINTS : [], right, top - 54, { size: 11, weight: 600, spacing: 0.2, align: 'right', color: TOKENS.steel, alpha: fade });
   }
 
   private drawCard(ctx: CanvasRenderingContext2D, opt: UpgradeOption, r: Rect, i: number): void {
@@ -148,32 +193,45 @@ export class LevelUpScreen {
     const golden = evolve || opt.kind === 'boost';
     // 自下而上滑入；选中项再抬起一点
     const x = Math.round(r.x);
-    const y = Math.round(r.y + (1 - k) * 24 - (active ? 6 : 0));
+    const y = Math.round(r.y + (1 - k) * 28 - (active ? 8 : 0));
     const cw = Math.round(r.w);
     const ch = Math.round(r.h);
+    const narrow = cw < CARD_W - 40 || ch < CARD_H - 40;
+    const { body, synergy } = splitSynergy(opt.description);
 
+    // ── 底板：竖向渐变 + 选中时的品质色外发光 ──
     ctx.save();
     ctx.globalAlpha = alpha;
-    // 底板 + 细线框（选中时换成品质色）
-    ctx.fillStyle = active ? rgba(TOKENS.ink2, 0.96) : rgba(TOKENS.ink, 0.9);
+    if (active) {
+      ctx.shadowColor = rgba(q.color, 0.55);
+      ctx.shadowBlur = 28;
+    }
+    const grad = ctx.createLinearGradient(0, y, 0, y + ch);
+    grad.addColorStop(0, rgba(TOKENS.ink2, 0.97));
+    grad.addColorStop(1, rgba(TOKENS.ink, 0.97));
+    ctx.fillStyle = grad;
     ctx.fillRect(x, y, cw, ch);
-    ctx.strokeStyle = active || golden ? q.color : rgba(TOKENS.bone, 0.2);
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = active || golden ? q.color : rgba(TOKENS.bone, 0.22);
+    ctx.lineWidth = active ? 1.5 : 1;
+    ctx.strokeRect(x + 0.75, y + 0.75, cw - 1.5, ch - 1.5);
     if (golden) {
       // 进化卡 / 强化金卡：常驻金色双描边，外圈呼吸闪烁
       ctx.globalAlpha = alpha * (0.45 + 0.35 * Math.sin(this.time * 4));
       ctx.lineWidth = 2;
-      ctx.strokeRect(x - 2, y - 2, cw + 4, ch + 4);
+      ctx.strokeRect(x - 3, y - 3, cw + 6, ch + 6);
       ctx.globalAlpha = alpha;
     }
     // 顶部品质色条
-    ctx.fillStyle = q.color;
-    ctx.fillRect(x, y, cw, 3);
+    const barGrad = ctx.createLinearGradient(x, 0, x + cw, 0);
+    barGrad.addColorStop(0, q.color);
+    barGrad.addColorStop(1, rgba(q.color, 0.15));
+    ctx.fillStyle = barGrad;
+    ctx.fillRect(x, y, cw, 4);
     // 选中时四角加取景框
     if (active) {
-      const L = 10;
-      const o = -5;
+      const L = 14;
+      const o = -7;
       ctx.fillStyle = q.color;
       for (const [cx, cy, sx, sy] of [
         [x + o, y + o, 1, 1],
@@ -181,64 +239,111 @@ export class LevelUpScreen {
         [x + o, y + ch - o, 1, -1],
         [x + cw - o, y + ch - o, -1, -1],
       ] as const) {
-        ctx.fillRect(sx > 0 ? cx : cx - L, sy > 0 ? cy : cy - 1.5, L, 1.5);
-        ctx.fillRect(sx > 0 ? cx : cx - 1.5, sy > 0 ? cy : cy - L, 1.5, L);
+        ctx.fillRect(sx > 0 ? cx : cx - L, sy > 0 ? cy : cy - 2, L, 2);
+        ctx.fillRect(sx > 0 ? cx : cx - 2, sy > 0 ? cy : cy - L, 2, L);
       }
     }
     ctx.restore();
 
-    // 角标：左上品质，右上快捷键
-    drawTag(ctx, q.label, x + 14, y + 24, { size: 11, bg: q.color, alpha });
-    drawKey(ctx, String(i + 1), x + cw - 14, y + 24, { align: 'right', alpha, size: 11 });
+    // ── 角标：左上品质，右上快捷键 ──
+    drawTag(ctx, q.label, x + 16, y + 26, { size: 11, bg: q.color, alpha });
+    drawKey(ctx, String(i + 1), x + cw - 16, y + 26, { align: 'right', alpha, size: 11 });
 
-    // 图标：菱形细线框内的几何图标
-    const iy = y + 96;
+    // ── 图标圆盘：品质色径向辉光 + 深色圆盘 + 细环 + 放大的几何图标 ──
+    // 横版卡片（手机竖排）时图标放左侧、文字放右侧；竖版卡片时图标在上方居中
+    const verticalCard = r.w > r.h * 1.25;
+    const iy = verticalCard ? y + ch / 2 : y + (narrow ? 104 : 122);
+    const pr = verticalCard ? 44 : narrow ? 40 : 50;
+    const cx = verticalCard ? x + 20 + pr : x + cw / 2;
+    const tx = verticalCard ? x + 20 + pr * 2 + 18 : x + 18; // 文字区左边界
+    const tw = verticalCard ? x + cw - 18 - tx : cw - 36; // 文字区宽度
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.translate(x + cw / 2, iy);
-    ctx.rotate(Math.PI / 4);
-    ctx.strokeStyle = rgba(opt.color, active ? 0.7 : 0.35);
+    const glowGrad = ctx.createRadialGradient(cx, iy, 4, cx, iy, pr * 2.2);
+    const gA = active ? 0.75 : 0.4;
+    glowGrad.addColorStop(0, rgba(opt.color, gA));
+    glowGrad.addColorStop(0.45, rgba(opt.color, gA * 0.35));
+    glowGrad.addColorStop(1, rgba(opt.color, 0));
+    ctx.fillStyle = glowGrad;
+    ctx.fillRect(cx - pr * 2.2, iy - pr * 2.2, pr * 4.4, pr * 4.4);
+    ctx.fillStyle = rgba(TOKENS.ink, 0.85);
+    ctx.beginPath();
+    ctx.arc(cx, iy, pr, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = rgba(opt.color, active ? 0.9 : 0.5);
+    ctx.lineWidth = active ? 2 : 1.2;
+    ctx.beginPath();
+    ctx.arc(cx, iy, pr, 0, Math.PI * 2);
+    ctx.stroke();
+    // 外圈虚线环随选中项缓慢旋转
+    ctx.strokeStyle = rgba(opt.color, active ? 0.5 : 0.2);
     ctx.lineWidth = 1;
-    ctx.strokeRect(-30, -30, 60, 60);
-    ctx.restore();
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    drawUpgradeIcon(ctx, opt.icon, x + cw / 2, iy, 22, opt.color);
+    ctx.setLineDash([3, 6]);
+    ctx.lineDashOffset = -this.time * 12;
+    ctx.beginPath();
+    ctx.arc(cx, iy, pr + 7, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    drawUpgradeIcon(ctx, opt.icon, cx, iy, narrow ? 24 : 30, opt.color);
     ctx.restore();
 
-    // 标题 + 等级变化
-    drawText(ctx, opt.title, x + 18, y + 166, {
-      size: 20,
-      weight: 700,
-      spacing: 0.12,
+    // ── 标题 + 等级 / 形态标签 ──
+    const titleY = verticalCard ? y + 54 : y + (narrow ? 178 : 204);
+    drawText(ctx, opt.title, tx, titleY, {
+      size: narrow ? 18 : 22,
+      weight: 800,
+      spacing: 0.1,
       align: 'left',
       color: TOKENS.bone,
       alpha,
+      shadow: true,
     });
     if (opt.tag.startsWith('Lv')) {
-      drawText(ctx, opt.tag.toUpperCase(), x + cw - 18, y + 167, { size: 11, mono: true, align: 'right', color: q.color, alpha });
+      drawText(ctx, opt.tag.toUpperCase(), x + cw - 18, titleY + 1, { size: 11, mono: true, align: 'right', color: q.color, alpha });
       if (!evolve && golden) {
-        drawText(ctx, '★ 双倍强化 ★', x + cw / 2, y + 145, { size: 10, weight: 700, spacing: 0.3, color: q.color, alpha });
+        drawText(ctx, '★ 双倍强化 ★', verticalCard ? x + cw - 18 : x + cw / 2, verticalCard ? titleY + 2 : titleY - 20, { size: 10, weight: 700, spacing: 0.3, color: q.color, alpha, align: verticalCard ? 'right' : 'center' });
       }
     } else if (evolve) {
-      drawText(ctx, '超形态', x + cw - 18, y + 167, { size: 11, weight: 700, spacing: 0.2, align: 'right', color: q.color, alpha });
-      drawText(ctx, '★ 武器觉醒 ★', x + cw / 2, y + 145, { size: 10, weight: 700, spacing: 0.3, color: q.color, alpha });
+      drawText(ctx, '超形态', x + cw - 18, titleY + 1, { size: 11, weight: 700, spacing: 0.2, align: 'right', color: q.color, alpha });
+      drawText(ctx, '★ 武器觉醒 ★', verticalCard ? x + cw - 18 : x + cw / 2, verticalCard ? titleY - 22 : titleY - 20, { size: 10, weight: 700, spacing: 0.3, color: q.color, alpha, align: verticalCard ? 'right' : 'center' });
     }
-    drawRule(ctx, x + 18, y + 186, cw - 36, rgba(TOKENS.bone, 0.2), alpha);
+    const ruleY = titleY + 22;
+    drawRule(ctx, tx, ruleY, tw, rgba(TOKENS.bone, 0.22), alpha);
 
-    const lines = wrapText(ctx, opt.description, cw - 36, 13);
-    lines.forEach((line, li) => {
-      drawText(ctx, line, x + 18, y + 206 + li * 21, { size: 13, align: 'left', color: TOKENS.boneDim, alpha });
+    // ── 简介（协同提示单独做成底部胶囊）──
+    const lines = wrapSegments(ctx, body, tw, 13);
+    const lh = 20;
+    lines.slice(0, 5).forEach((line, li) => {
+      drawText(ctx, line, tx, ruleY + 22 + li * lh, { size: 13, align: 'left', color: TOKENS.boneDim, alpha });
     });
+    if (synergy) {
+      drawTag(ctx, `⚡ 协同 → ${synergy}`, tx, verticalCard ? y + ch - 24 : y + ch - 24, { size: 11, bg: '#ffe27a', alpha });
+    }
   }
 
-  /** 卡片横向居中排列，窄屏时等比缩窄 */
+  /**
+   * 卡片排列：宽屏横向居中（窄屏按宽度缩窄）；手机竖屏（w < 640）改为竖排全宽卡片，
+   * 每张「左图标右文字」，高度按剩余空间均分，保证中文描述不挤成 5 行。
+   */
   private layout(w: number, h: number): void {
-    const n = this.options.length;
-    const cw = Math.min(CARD_W, (w - 40 - CARD_GAP * (n - 1)) / Math.max(1, n));
+    const n = Math.max(1, this.options.length);
+    if (w < 640) {
+      const gap = 12;
+      const side = 12;
+      const cw = w - side * 2;
+      const ch = Math.min(232, (h - 124 - 30 - gap * (n - 1)) / n);
+      const total = ch * n + gap * (n - 1);
+      const y0 = Math.max(124, (h - total) / 2 + 20);
+      this.rects = this.options.map((_, i) => ({ x: side, y: y0 + i * (ch + gap), w: cw, h: ch }));
+      return;
+    }
+    const sidePad = 40;
+    const cw = Math.min(CARD_W, (w - sidePad * 2 - CARD_GAP * (n - 1)) / n);
+    // 顶部 130 给标题区，底部留 36；矮屏时卡片高度按剩余空间收缩
+    const ch = Math.min(CARD_H, Math.max(260, h - 130 - 36));
     const total = cw * n + CARD_GAP * (n - 1);
     const x0 = (w - total) / 2;
-    const y = Math.max(140, (h - CARD_H) / 2 + 30);
-    this.rects = this.options.map((_, i) => ({ x: x0 + i * (cw + CARD_GAP), y, w: cw, h: CARD_H }));
+    const y = Math.max(124, (h - ch) / 2 + 26);
+    this.rects = this.options.map((_, i) => ({ x: x0 + i * (cw + CARD_GAP), y, w: cw, h: ch }));
   }
 }
