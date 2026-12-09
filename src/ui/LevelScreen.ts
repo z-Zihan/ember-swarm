@@ -1,13 +1,14 @@
 /**
- * 关卡选择屏（v1.1.0，子涵：「在哪里选择关卡」）：5 关卡片 + 每关 3 档难度。
- * 竖屏：上方关卡列表（可滚动，一关一行）、下方难度三选一 + 出征按钮。
+ * 关卡选择屏（v1.1.1，子涵：「25 关，每关 3 分钟，每一关都仔细设计」）：
+ * 顶部 5 个幕标签（每幕 5 关）→ 当前幕的 5 张关卡卡（地图缩略 / 名称 / 规则 / 推荐流派 / 三颗星）
+ * → 底部难度三选一 + 出征 + 改装基地。竖屏 390×844 优先。
  * 解锁规则：通关上一关（任意难度）解锁下一关；通关 N 档解锁本关 N+1 档。
  */
 import { clamp } from '../game/math';
 import type { Input } from '../systems/Input';
-import { DIFFICULTIES, LEVELS, difficultyOf, type DifficultyTier } from '../systems/Levels';
+import { ACT_NAMES, DIFFICULTIES, LEVELS, difficultyOf, type DifficultyTier } from '../systems/Levels';
 import { BUILD_PREF_BY_ID } from '../systems/BuildPrefs';
-import { contains, dimScreen, drawEmberButton, drawRule, drawTag, drawText, type Rect } from './widgets';
+import { contains, dimScreen, drawEmberButton, drawTag, drawText, type Rect } from './widgets';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 import { ASSET, drawCover, loadImage } from '../render/assets';
 
@@ -16,39 +17,50 @@ export type LevelAction = 'back' | { kind: 'start'; level: number; tier: Difficu
 const INPUT_DELAY = 0.25;
 const ROW_H = 92;
 const PAD = 14;
+const PER_ACT = 5;
 
 export class LevelScreen {
   private time = 0;
   private selected = 0;
+  private act = 0;
   private tier: DifficultyTier = 0;
   private rows: Rect[] = [];
+  private actRects: Rect[] = [];
   private tierRects: Rect[] = [];
   private startRect: Rect | null = null;
   private baseRect: Rect | null = null;
   private backRect: Rect | null = null;
-  private scroll = 0;
-  private contentH = 0;
-  private listH = 0;
   private progress: Record<string, number> = {};
 
   open(current: number, progress: Record<string, number>): void {
     this.selected = clamp(current, 0, LEVELS.length - 1);
     this.progress = progress;
+    this.act = Math.floor(this.selected / PER_ACT);
     // 已通关的最高档默认选下一档（没通则普通）
-    const cleared = progress[LEVELS[this.selected]?.id ?? ''] ?? 0;
-    this.tier = (Math.min(2, cleared) as DifficultyTier);
+    this.tier = Math.min(2, progress[LEVELS[this.selected]?.id ?? ''] ?? 0) as DifficultyTier;
     this.time = 0;
-    this.scroll = 0;
   }
 
+  /** 第 i 关是否解锁（第 1 关永远解锁；之后要通关上一关） */
   private unlocked(i: number): boolean {
     if (i === 0) return true;
-    return (this.progress[LEVELS[i - 1]?.id ?? ''] ?? 0) >= 1;
+    const prev = LEVELS[i - 1];
+    return !!prev && (this.progress[prev.id] ?? 0) >= 1;
   }
 
   private tierUnlocked(i: number, t: DifficultyTier): boolean {
     const cleared = this.progress[LEVELS[i]?.id ?? ''] ?? 0;
     return t === 0 || cleared >= t;
+  }
+
+  private setAct(a: number): void {
+    this.act = clamp(a, 0, ACT_NAMES.length - 1);
+    const first = this.act * PER_ACT;
+    // 幕内默认选中：该幕第一关，或该幕里已解锁的最后一关
+    let pick = first;
+    for (let i = first; i < first + PER_ACT; i++) if (this.unlocked(i)) pick = i;
+    this.selected = pick;
+    this.tier = Math.min(2, this.progress[LEVELS[pick]?.id ?? ''] ?? 0) as DifficultyTier;
   }
 
   update(dt: number, input: Input, w: number, h: number): LevelAction | null {
@@ -59,15 +71,13 @@ export class LevelScreen {
       return null;
     }
     if (input.pressedAny('Escape', 'Backspace')) return 'back';
-    const maxScroll = Math.max(0, this.contentH - this.listH);
-    if (input.wheelY !== 0) this.scroll = clamp(this.scroll + input.wheelY * 0.6, 0, maxScroll);
-    if (input.dragDY !== 0) this.scroll = clamp(this.scroll - input.dragDY, 0, maxScroll);
-    this.layout(w, h);
-
-    if (input.pressedAny('ArrowDown', 'KeyS')) this.selected = Math.min(LEVELS.length - 1, this.selected + 1);
-    if (input.pressedAny('ArrowUp', 'KeyW')) this.selected = Math.max(0, this.selected - 1);
+    const within = this.selected % PER_ACT;
+    if (input.pressedAny('ArrowDown', 'KeyS') && within < PER_ACT - 1) this.selected += 1;
+    if (input.pressedAny('ArrowUp', 'KeyW') && within > 0) this.selected -= 1;
     if (input.pressedAny('ArrowRight', 'KeyD') && this.tierUnlocked(this.selected, (this.tier + 1) as DifficultyTier)) this.tier = (this.tier + 1) as DifficultyTier;
     if (input.pressedAny('ArrowLeft', 'KeyA') && this.tier > 0) this.tier = (this.tier - 1) as DifficultyTier;
+    if (input.pressedAny('Tab', 'PageDown')) this.setAct(this.act + 1);
+    if (input.pressedAny('PageUp')) this.setAct(this.act - 1);
     if (input.pressedAny('Enter', 'Space', 'NumpadEnter')) return { kind: 'start', level: this.selected, tier: this.tier };
 
     const click = input.consumeClick();
@@ -79,44 +89,48 @@ export class LevelScreen {
       const r = this.tierRects[i];
       if (r && contains(r, click) && this.tierUnlocked(this.selected, i as DifficultyTier)) this.tier = i as DifficultyTier;
     }
+    for (let i = 0; i < this.actRects.length; i++) {
+      const r = this.actRects[i];
+      if (r && contains(r, click) && this.unlocked(i * PER_ACT)) this.setAct(i);
+    }
     for (let i = 0; i < this.rows.length; i++) {
       const r = this.rows[i];
-      if (r && contains(r, click)) {
-        if (!this.unlocked(i)) return null;
-        this.selected = i;
-        const cleared = this.progress[LEVELS[i]?.id ?? ''] ?? 0;
-        this.tier = Math.min(2, cleared) as DifficultyTier;
-        return null;
-      }
+      if (!r || !contains(r, click)) continue;
+      const idx = this.act * PER_ACT + i;
+      if (!this.unlocked(idx)) return null;
+      this.selected = idx;
+      this.tier = Math.min(2, this.progress[LEVELS[idx]?.id ?? ''] ?? 0) as DifficultyTier;
+      return null;
     }
     return null;
   }
+
+  private listTop = 0;
 
   private layout(w: number, h: number): void {
     const portrait = w < 640;
     const side = PAD;
     this.backRect = { x: w - side - 50, y: 14, w: 50, h: 40 };
-    // 竖屏：列表在上（可滚动），下方固定难度行 + 出征 + 基地；横屏：列表左、详情右
     const footH = portrait ? 214 : 0;
-    const listTop = portrait ? 106 : 92;
-    this.listH = h - listTop - footH - 12;
-    this.contentH = LEVELS.length * ROW_H;
-    this.scroll = clamp(this.scroll, 0, Math.max(0, this.contentH - this.listH));
+    const actY = portrait ? 104 : 92;
+    const n = ACT_NAMES.length;
+    const aw = (w - side * 2 - 6 * (n - 1)) / n;
+    this.actRects = ACT_NAMES.map((_, i) => ({ x: side + i * (aw + 6), y: actY, w: aw, h: 30 }));
+    this.listTop = actY + 40;
     const lw = portrait ? w - side * 2 : Math.min(w * 0.56, 520);
-    this.rows = LEVELS.map((_, i) => ({ x: side, y: listTop + i * ROW_H - this.scroll, w: lw, h: ROW_H - 8 }));
+    this.rows = LEVELS.slice(this.act * PER_ACT, this.act * PER_ACT + PER_ACT).map((_, i) => ({ x: side, y: this.listTop + i * ROW_H, w: lw, h: ROW_H - 8 }));
     const fy = h - footH + 10;
-    const n = DIFFICULTIES.length;
-    const tw = (w - side * 2 - 8 * (n - 1)) / n;
+    const tn = DIFFICULTIES.length;
+    const tw = (w - side * 2 - 8 * (tn - 1)) / tn;
     this.tierRects = DIFFICULTIES.map((_, i) => ({ x: side + i * (tw + 8), y: fy, w: tw, h: 36 }));
     this.startRect = { x: side, y: fy + 48, w: w - side * 2, h: 50 };
     this.baseRect = { x: side, y: fy + 108, w: w - side * 2, h: 40 };
     if (!portrait) {
       const dx = side + lw + 16;
       const dw = w - dx - side;
-      this.tierRects = DIFFICULTIES.map((_, i) => ({ x: dx + i * (dw / n + 4), y: 220, w: dw / n - 8, h: 36 }));
+      this.tierRects = DIFFICULTIES.map((_, i) => ({ x: dx + i * (dw / tn + 4), y: 220, w: dw / tn - 8, h: 36 }));
       this.startRect = { x: dx, y: 270, w: dw, h: 50 };
       this.baseRect = { x: dx, y: 330, w: dw, h: 40 };
-      this.listH = h - listTop - 12;
     }
   }
 
@@ -136,8 +150,8 @@ export class LevelScreen {
     // 标题
     drawTag(ctx, '战役', PAD, 30, { size: 11, bg: PALETTE.gold, color: TOKENS.ink, alpha: fade });
     drawText(ctx, '选择关卡', PAD, portrait ? 74 : 72, { size: portrait ? 32 : 40, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: fade });
-    if (portrait) drawText(ctx, '通关解锁下一关 · 通关高难度解锁更高难度', PAD, 98, { size: 10, align: 'left', color: TOKENS.boneDim, alpha: fade });
-    // 返回
+    const done = LEVELS.filter((lv) => (this.progress[lv.id] ?? 0) >= 1).length;
+    if (portrait) drawText(ctx, `25 关 · 每关 3 分钟 · 已通关 ${done}/25 · 通关解锁下一关与更高难度`, PAD, 98, { size: 10, align: 'left', color: TOKENS.boneDim, alpha: fade });
     if (this.backRect) {
       const b = this.backRect;
       ctx.strokeStyle = rgba(TOKENS.bone, Math.min(1, 0.3 * fade));
@@ -145,16 +159,31 @@ export class LevelScreen {
       drawText(ctx, '‹ 返回', b.x + b.w / 2, b.y + b.h / 2 + 1, { size: 12, align: 'center', color: TOKENS.boneDim, alpha: fade });
     }
 
-    // 列表裁剪
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, portrait ? 106 : 92, w, this.listH);
-    ctx.clip();
-    LEVELS.forEach((lv, i) => {
+    // 幕标签
+    ACT_NAMES.forEach((name, i) => {
+      const r = this.actRects[i];
+      if (!r) return;
+      const on = i === this.act;
+      const open = this.unlocked(i * PER_ACT);
+      const first = LEVELS[i * PER_ACT];
+      ctx.save();
+      ctx.globalAlpha = fade * (open ? 1 : 0.45);
+      ctx.fillStyle = on ? rgba(first?.color ?? PALETTE.gold, 0.22) : rgba(TOKENS.ink, 0.6);
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.strokeStyle = on ? (first?.color ?? PALETTE.gold) : rgba(TOKENS.bone, 0.22);
+      ctx.lineWidth = on ? 1.5 : 1;
+      ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+      ctx.restore();
+      drawText(ctx, open ? `${i + 1} ${name}` : `${i + 1} 🔒`, r.x + r.w / 2, r.y + r.h / 2 + 1, { size: 12, weight: on ? 800 : 600, align: 'center', color: on ? (first?.color ?? TOKENS.bone) : open ? TOKENS.bone : TOKENS.steel, alpha: fade });
+    });
+
+    // 关卡卡
+    LEVELS.slice(this.act * PER_ACT, this.act * PER_ACT + PER_ACT).forEach((lv, i) => {
       const r = this.rows[i];
       if (!r) return;
-      const on = i === this.selected;
-      const open = this.unlocked(i);
+      const idx = this.act * PER_ACT + i;
+      const on = idx === this.selected;
+      const open = this.unlocked(idx);
       const cleared = this.progress[lv.id] ?? 0;
       ctx.save();
       ctx.globalAlpha = fade * (open ? 1 : 0.45);
@@ -166,23 +195,23 @@ export class LevelScreen {
       ctx.fillStyle = lv.color;
       ctx.fillRect(r.x, r.y + 3, 3, r.h - 3);
       ctx.restore();
-      // 地图缩略
       const thumb = loadImage(`${import.meta.env.BASE_URL}biomes/b${lv.biome}.webp`);
       if (thumb && thumb.complete && thumb.naturalWidth > 0) {
         ctx.save();
         ctx.globalAlpha = fade * (open ? 0.9 : 0.6);
         const s = 0.78;
         const sw = thumb.naturalWidth * s;
-        ctx.drawImage(thumb, 0, 0, sw, sw, r.x + 8, r.y + 8, 56, 56);
+        ctx.drawImage(thumb, 0, 0, sw, sw, r.x + 8, r.y + 10, 56, 56);
         ctx.strokeStyle = rgba(TOKENS.bone, 0.25);
-        ctx.strokeRect(r.x + 8.5, r.y + 8.5, 55, 55);
+        ctx.strokeRect(r.x + 8.5, r.y + 10.5, 55, 55);
         ctx.restore();
       }
       const tx = r.x + 74;
-      drawText(ctx, `${i + 1}. ${lv.name}`, tx, r.y + 26, { size: 16, weight: 800, color: open ? TOKENS.bone : TOKENS.boneDim, alpha: fade });
-      drawText(ctx, open ? lv.sub : '通关上一关解锁', tx, r.y + 46, { size: 11, color: open ? TOKENS.boneDim : TOKENS.steel, alpha: fade });
-      const prefName = BUILD_PREF_BY_ID.get(lv.pref)?.name ?? '';
-      drawTag(ctx, `推荐 · ${prefName}`, tx, r.y + r.h - 24, { size: 10, bg: rgba(BUILD_PREF_BY_ID.get(lv.pref)?.color ?? '#888', 0.25), color: BUILD_PREF_BY_ID.get(lv.pref)?.color ?? '#888', alpha: fade });
+      const pref = BUILD_PREF_BY_ID.get(lv.pref);
+      drawText(ctx, `${idx + 1}. ${lv.name}`, tx, r.y + 24, { size: 16, weight: 800, align: 'left', color: open ? TOKENS.bone : TOKENS.boneDim, alpha: fade });
+      drawText(ctx, open ? lv.rule : '通关上一关解锁', tx, r.y + 44, { size: 10, align: 'left', color: open ? TOKENS.boneDim : TOKENS.steel, alpha: fade });
+      if (pref) drawTag(ctx, `推荐 · ${pref.name}`, tx, r.y + r.h - 26, { size: 10, bg: rgba(pref.color, 0.25), color: pref.color, alpha: fade });
+      drawText(ctx, `3:00 · ${lv.bosses.length} Boss`, tx + 100, r.y + r.h - 16, { size: 9, align: 'left', color: TOKENS.steel, alpha: fade });
       // 进度：三颗星
       let sx = r.x + r.w - 16;
       for (let k = 2; k >= 0; k--) {
@@ -197,35 +226,35 @@ export class LevelScreen {
         sx -= 14;
       }
     });
-    ctx.restore();
 
     // 难度三选一
     const lv = LEVELS[this.selected];
-    if (lv) {
-      const d = difficultyOf(this.tier);
-      if (portrait) drawText(ctx, `${this.selected + 1}. ${lv.name} · 难度（通关解锁更高档，信用点 ×${d.creditMul.toFixed(1)}）`, PAD, (this.tierRects[0]?.y ?? 0) - 10, { size: 11, weight: 700, spacing: 0.1, align: 'left', color: d.color, alpha: fade });
+    const d = difficultyOf(this.tier);
+    if (lv && portrait) {
+      const y0 = (this.tierRects[0]?.y ?? 0) - 10;
+      drawText(ctx, `${this.selected + 1}. ${lv.name} · 难度`, PAD, y0, { size: 11, weight: 700, spacing: 0.1, align: 'left', color: d.color, alpha: fade });
+      drawText(ctx, `信用点 ×${d.creditMul.toFixed(1)}`, w - PAD, y0, { size: 10, align: 'right', color: TOKENS.boneDim, alpha: fade });
     }
     this.tierRects.forEach((r, i) => {
       if (!r) return;
-      const d = difficultyOf(i as DifficultyTier);
+      const dd = difficultyOf(i as DifficultyTier);
       const on = i === this.tier;
       const open = this.tierUnlocked(this.selected, i as DifficultyTier);
       ctx.save();
       ctx.globalAlpha = fade * (open ? 1 : 0.4);
       if (on) {
-        ctx.fillStyle = rgba(d.color, 0.2);
+        ctx.fillStyle = rgba(dd.color, 0.2);
         ctx.fillRect(r.x, r.y, r.w, r.h);
       }
-      ctx.strokeStyle = on ? d.color : rgba(TOKENS.bone, 0.3);
+      ctx.strokeStyle = on ? dd.color : rgba(TOKENS.bone, Math.min(1, 0.3));
       ctx.lineWidth = on ? 1.5 : 1;
       ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
       ctx.restore();
-      drawText(ctx, open ? d.name : `${d.name} 🔒`, r.x + r.w / 2, r.y + r.h / 2 + 1, { size: 13, weight: 700, align: 'center', color: open ? (on ? d.color : TOKENS.bone) : TOKENS.steel, alpha: fade });
+      drawText(ctx, open ? dd.name : `${dd.name} 🔒`, r.x + r.w / 2, r.y + r.h / 2 + 1, { size: 13, weight: 700, align: 'center', color: open ? (on ? dd.color : TOKENS.bone) : TOKENS.steel, alpha: fade });
     });
-    // 出征
     if (this.startRect) {
       drawEmberButton(ctx, this.startRect, true, fade, { cut: 12 });
-      const label = `出征 · ${lv?.name ?? ''} · ${difficultyOf(this.tier).name}`;
+      const label = `出征 · ${this.selected + 1}. ${lv?.name ?? ''} · ${d.name}`;
       drawText(ctx, label, this.startRect.x + this.startRect.w / 2, this.startRect.y + this.startRect.h / 2 + 1, { size: 15, weight: 800, spacing: 0.14, align: 'center', color: TOKENS.ink, alpha: fade });
     }
     if (this.baseRect) {
@@ -234,6 +263,5 @@ export class LevelScreen {
       ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
       drawText(ctx, '改装基地（花信用点）', b.x + b.w / 2, b.y + b.h / 2 + 1, { size: 12, align: 'center', color: TOKENS.boneDim, alpha: fade });
     }
-    drawRule(ctx, PAD, portrait ? 110 : 88, w - PAD * 2, rgba(TOKENS.bone, 0.2), fade);
   }
 }

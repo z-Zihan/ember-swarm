@@ -352,7 +352,7 @@ export class HUD {
       alpha: inside ? 1 : 0.6 + 0.4 * Math.abs(Math.sin(world.time * 5)),
       shadow: true,
     });
-    const hold = CONFIG.evac.holdTime;
+    const hold = evac.holdTime;
     drawText(ctx, `${Math.floor(evac.progress)} / ${hold}s`, x + bw, y - 12, {
       size: 11,
       mono: true,

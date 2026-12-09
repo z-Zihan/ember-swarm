@@ -449,7 +449,7 @@ class Game {
       world.time, world.kills, world.weapons.map((wpn) => wpn.id), world.runCredits, world.evacuated, world.bossesKilled,
       { weaponCount: owned.length, maxedWeapons: owned.filter((wpn) => wpn.isMaxed).length, evolvedThisRun: world.evolvedThisRun, damageTaken: world.damageTaken, characterId: this.runCharacter,
         // v1.1.0 通关：打掉本关 3 个 Boss（含第 15 分钟的通关 Boss）
-        levelClear: world.bossesKilled >= 3 ? { levelId: world.level.id, tier: world.difficultyTier } : undefined },
+        levelClear: world.bossesKilled >= world.level.bosses.length ? { levelId: world.level.id, tier: world.difficultyTier } : undefined },
     );
     this.records = submit.records;
     this.gameOver.open({
@@ -460,7 +460,7 @@ class Game {
       mutations: world.mutations,
       creditMul: world.creditMul,
       evacuated: world.evacuated,
-      levelCleared: world.bossesKilled >= 3,
+      levelCleared: world.bossesKilled >= world.level.bosses.length,
       levelName: world.level?.name,
       evacMul: world.evacMul,
       contract: { id: world.contract.id, done: world.contract.done, bonus: world.contract.bonus },

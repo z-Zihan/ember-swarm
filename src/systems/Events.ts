@@ -105,6 +105,13 @@ export class EventDirector {
   /** 血月潮剩余时间 */
   private bloodMoon = 0;
   private nextTime = EVENT_START;
+  private interval = EVENT_INTERVAL;
+
+  /** 关卡模式：3 分钟关从 1:00 起每 60 秒一次事件 */
+  configure(start: number, interval: number): void {
+    this.nextTime = start;
+    this.interval = interval;
+  }
   private last: WaveEventId | null = null;
   /** 精英突袭生成的精英（击杀时掉落加倍） */
   private readonly raiders = new WeakSet<Enemy>();
@@ -150,7 +157,7 @@ export class EventDirector {
     if (this.challenge) this.updateChallenge(dt, world, this.challenge);
 
     if (world.time >= this.nextTime) {
-      this.nextTime += EVENT_INTERVAL;
+      this.nextTime += this.interval;
       const options = EVENT_IDS.filter((id) => id !== this.last);
       const id = options[randInt(0, options.length - 1)] ?? 'supplyDrop';
       this.trigger(world, id);

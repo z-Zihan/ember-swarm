@@ -39,6 +39,7 @@ import { ChapterTracker } from '../systems/Chapters';
 import { ContractTracker, rollContract, type ContractId } from '../systems/Contracts';
 import { EVAC_COLOR, EvacBeacon } from '../systems/Evac';
 import { EventDirector } from '../systems/Events';
+import { LEVEL_EVAC_HOLD, LEVEL_EVENT_INTERVAL, LEVEL_EVENT_START, levelScaling } from '../systems/Levels';
 import { applyDifficultyTier, computeMutationModifiers, creditMultiplier, type MutationId, type MutationModifiers } from '../systems/Mutations';
 import { difficultyOf, levelAt, type DifficultyTier, type LevelDef } from '../systems/Levels';
 import { Spawner, waveParams } from '../systems/Spawner';
@@ -487,6 +488,9 @@ export class World {
     this.difficultyTier = run.difficultyTier ?? 0;
     this.contract = new ContractTracker(contract);
     this.difficulty = applyDifficultyTier(computeMutationModifiers(mutations), difficultyOf(this.difficultyTier).mods);
+    // v1.1.1：关卡规则修正（冲锋加速 / 厚甲 / 精英频发…）+ 关卡序号成长，都与难度档、异变叠乘
+    this.difficulty = applyDifficultyTier(applyDifficultyTier(this.difficulty, this.level.mods), levelScaling(this.levelIndex));
+    this.events.configure(LEVEL_EVENT_START, LEVEL_EVENT_INTERVAL);
     this.storm = new Storm(CONFIG.storm.shrinkInterval * (this.difficulty.stormShrinkMul ?? 1));
     this.character = CHARACTER_BY_ID.get(characterId) ?? CHARACTER_BY_ID.get(DEFAULT_CHARACTER_ID)!;
     this.skill = new SkillSystem(this.character);
@@ -499,7 +503,7 @@ export class World {
     // 异变「远程潮/铁雨」：把远程权重增量交给 Spawner
     this.spawner.rangedAdd = this.difficulty.rangedEnemyChanceAdd ?? 0;
     // 关卡难度档：远程混编增量、精英预警冲锋
-    this.spawner.rangedAdd += difficultyOf(this.difficultyTier).rangedMixAdd;
+    this.spawner.rangedAdd += difficultyOf(this.difficultyTier).rangedMixAdd + this.level.rangedMixAdd;
     this.spawner.eliteCharge = difficultyOf(this.difficultyTier).eliteCharge;
     this.spawner.level = this.level;
     // 关卡主推：替换章节主推（升级池只读 chapters.current）
@@ -964,11 +968,11 @@ export class World {
   deployEvac(x: number, y: number): boolean {
     if (this.evac || this.ended) return false;
     const pt = this.storm.clampInside({ x, y }, CONFIG.evac.radius);
-    const beacon = new EvacBeacon(pt.x, pt.y);
+    const beacon = new EvacBeacon(pt.x, pt.y, this.level ? LEVEL_EVAC_HOLD : CONFIG.evac.holdTime);
     this.evac = beacon;
     this.announce(
       '避难所 · 撤离频道',
-      `烬之母已歼灭 · 撤离信标已部署——坚守信标 ${CONFIG.evac.holdTime} 秒`,
+      `撤离信标已部署——坚守信标 ${beacon.holdTime} 秒`,
       EVAC_COLOR,
       6,
       '撤离信标已部署',

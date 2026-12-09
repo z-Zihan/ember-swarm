@@ -24,15 +24,17 @@ export class EvacBeacon {
   constructor(
     readonly x: number,
     readonly y: number,
+    /** 坚守时长（秒）：默认 60，关卡模式 10 */
+    readonly holdTime: number = E.holdTime,
   ) {}
 
   /** 坚守进度比例（0~1） */
   get ratio(): number {
-    return Math.min(1, this.progress / E.holdTime);
+    return Math.min(1, this.progress / this.holdTime);
   }
 
   get complete(): boolean {
-    return this.progress >= E.holdTime;
+    return this.progress >= this.holdTime;
   }
 
   update(dt: number, world: World): void {
@@ -40,6 +42,6 @@ export class EvacBeacon {
     const p = world.player;
     const r = this.radius;
     this.inside = !p.dead && distSq(p.x, p.y, this.x, this.y) <= r * r;
-    if (this.inside) this.progress = Math.min(E.holdTime, this.progress + dt);
+    if (this.inside) this.progress = Math.min(this.holdTime, this.progress + dt);
   }
 }

@@ -187,13 +187,13 @@ export class Spawner {
       else world.announce('避难所呼叫', `第 ${wave + 1} 波 · 虫群自${from}逼近`, PALETTE.emberHot, 4.2);
     }
 
-    const bossTimes = CONFIG.waves.bossTimes;
-    // v1.1.0 关卡模式：每关只有 3 个 Boss（5/10/15 分钟），之后不再刷
-    const bossCap = this.level ? Math.min(bossTimes.length, 3) : bossTimes.length;
+    // 关卡模式：Boss 时间表来自关卡（3 分钟关：1:45 关主，幕终关 1:00 + 2:00）
+    const bossTimes = this.level ? this.level.bossTimes : CONFIG.waves.bossTimes;
+    const bossCap = this.level ? this.level.bosses.length : bossTimes.length;
     while (this.bossIndex < bossCap && world.time >= (bossTimes[this.bossIndex] ?? Infinity)) {
       const lv = this.level;
       const spec = lv
-        ? (BOSS_ORDER[lv.bosses[Math.min(this.bossIndex, lv.bosses.length - 1)] ?? 0] ?? BOSS_ORDER[0])
+        ? (BOSS_ORDER[lv.bosses[this.bossIndex] ?? 0] ?? BOSS_ORDER[0])
         : (BOSS_ORDER[Math.min(this.bossIndex, BOSS_ORDER.length - 1)] ?? BOSS_ORDER[0]);
       this.bossIndex++;
       if (spec) this.spawnBoss(world, wave, spec.def.kind);
@@ -212,7 +212,7 @@ export class Spawner {
       // 满员时这一只本来就生成不了（spawnAtEdge 会直接返回），跳过种类/词缀抽取
       if (world.enemiesFull) continue;
       const kind = this.level
-        ? weightedPick<EnemyKind>(levelEnemyPool(this.level, world.time / 60))
+        ? weightedPick<EnemyKind>(levelEnemyPool(this.level, world.time))
         : Math.random() < p.newKindShare ? pickNewKind(wave) : weightedPick<EnemyKind>(this.kindWeights(wave, p));
       // 只有零散刷怪会升级为词缀精英（成群冲锋数量大，不参与）
       const affix = Math.random() < Math.min(0.35, affixChance(world.time, DEFAULT_AFFIX_CHANCE) * (world.difficulty.eliteChanceMul ?? 1)) ? AFFIX_IDS[randInt(0, AFFIX_IDS.length - 1)] : undefined;
@@ -259,10 +259,10 @@ export class Spawner {
 
   /** 下一个 Boss 的出现时间与名称（全部出场后为 null），供 HUD 倒计时 */
   get nextBoss(): { time: number; name: string } | null {
-    const time = CONFIG.waves.bossTimes[this.bossIndex];
     const lv = this.level;
-    if (lv && this.bossIndex >= 3) return null;
-    const spec = lv ? BOSS_ORDER[lv.bosses[Math.min(this.bossIndex, lv.bosses.length - 1)] ?? 0] : BOSS_ORDER[Math.min(this.bossIndex, BOSS_ORDER.length - 1)];
+    const time = lv ? lv.bossTimes[this.bossIndex] : CONFIG.waves.bossTimes[this.bossIndex];
+    if (lv && this.bossIndex >= lv.bosses.length) return null;
+    const spec = lv ? BOSS_ORDER[lv.bosses[this.bossIndex] ?? 0] : BOSS_ORDER[Math.min(this.bossIndex, BOSS_ORDER.length - 1)];
     return time === undefined || !spec ? null : { time, name: spec.def.name };
   }
 
@@ -273,7 +273,7 @@ export class Spawner {
   spawnRaider(world: World, angle: number, affix: EliteAffix): Enemy {
     const wave = Math.max(0, this.wave);
     const p = waveParams(wave);
-    const kinds = this.level ? levelEnemyPool(this.level, world.time / 60).map((k) => k.value) : unlockedKinds(wave);
+    const kinds = this.level ? levelEnemyPool(this.level, world.time).map((k) => k.value) : unlockedKinds(wave);
     const kind = kinds[randInt(0, kinds.length - 1)] ?? 'brute';
     const pt = this.edgePoint(world, angle, 0);
     // 噩梦：精英突袭带预警冲锋（蓄力更长、冲得更远，躲开有反馈）
