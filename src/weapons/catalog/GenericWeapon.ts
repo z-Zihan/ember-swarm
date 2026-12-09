@@ -114,6 +114,8 @@ export class GenericWeapon extends Weapon {
   private minions: Minion[] = [];
   /** 环绕物 */
   private orbs = 0;
+  /** orbit：每个敌人对每颗球的上次命中时间（每球独立冷却） */
+  private readonly orbHit = new Map<Enemy, Map<number, number>>();
   /** 链式电弧的视觉（存 0.25s） */
   private bolts: { x1: number; y1: number; x2: number; y2: number; t: number }[] = [];
   /** 区域（zone 原型落在地上的圈，自己管理生命周期以便绘制） */
@@ -138,6 +140,7 @@ export class GenericWeapon extends Weapon {
     this.splinters.length = 0;
     this.pendingBlast.length = 0;
     this.returns.length = 0;
+    this.orbHit.clear();
     this.queued = 0;
   }
 
@@ -187,6 +190,7 @@ export class GenericWeapon extends Weapon {
             color: s.color,
             knockback: 40,
             target: null,
+            onHit: this.onHit(r.dmg),
           }),
         );
         r.t = -99;
@@ -202,9 +206,12 @@ export class GenericWeapon extends Weapon {
         // 区域内持续伤害 + 减速
         const hit = world.enemiesNear(z.x, z.y, z.r, this.scratch);
         for (const e of hit) {
-          if (has('chill') || s.archetype === 'zone') e.chillTime = Math.max(e.chillTime, 0.3);
-          if (s.archetype === 'zone') damageEnemy(world, e, dmg * dt * 2, 0, 0, 0);
-          else if (has('burn')) applyBurn(e, dmg * (s.burnMul ?? 0.3));
+          if (s.archetype === 'zone') this.hit(world, e, dmg * dt * 2, 0, 0, 0, has, dmg);
+          else if (has('burn') || has('chill')) this.hit(world, e, 0.001, 0, 0, 0, has, dmg);
+          else if (has('chill')) {
+            e.chillTime = Math.max(e.chillTime, 0.3);
+            e.chillMul = Math.min(e.chillMul, s.chillMul ?? 0.6);
+          }
         }
       }
     }
@@ -257,11 +264,7 @@ export class GenericWeapon extends Weapon {
       if (this.tickTimer <= 0) {
         this.tickTimer = s.tick ?? 0.5;
         const hit = world.enemiesNear(p.x, p.y, area, this.scratch);
-        for (const e of hit) {
-          damageEnemy(world, e, dmg, e.x - p.x, e.y - p.y, has('knock') ? knock : 0);
-          if (has('burn')) applyBurn(e, dmg * (s.burnMul ?? 0.3));
-          if (has('chill')) e.chillTime = Math.max(e.chillTime, 0.6);
-        }
+        for (const e of hit) this.hit(world, e, dmg, e.x - p.x, e.y - p.y, knock, has, dmg);
       }
       return;
     }
@@ -277,11 +280,14 @@ export class GenericWeapon extends Weapon {
         const oy = p.y + Math.sin(a) * r;
         const hit = world.enemiesNear(ox, oy, (s.radius ?? 10) + 6, this.scratch);
         for (const e of hit) {
-          if ((e as Enemy & { _orbHit?: number })._orbHit !== undefined) {
-            const last = (e as Enemy & { _orbHit?: number })._orbHit ?? 0;
-            if (world.time - last < 0.35) continue;
+          let m = this.orbHit.get(e);
+          if (!m) {
+            m = new Map();
+            this.orbHit.set(e, m);
           }
-          (e as Enemy & { _orbHit?: number })._orbHit = world.time;
+          const last = m.get(i) ?? -99;
+          if (world.time - last < 0.35) continue;
+          m.set(i, world.time);
           this.hit(world, e, dmg, Math.cos(a), Math.sin(a), knock, has, dmg);
         }
       }
@@ -303,9 +309,7 @@ export class GenericWeapon extends Weapon {
           while (d > Math.PI) d -= Math.PI * 2;
           while (d < -Math.PI) d += Math.PI * 2;
           if (Math.abs(d) > half) continue;
-          damageEnemy(world, e, dmg, Math.cos(fa), Math.sin(fa), 8);
-          if (has('burn')) applyBurn(e, dmg * (s.burnMul ?? 0.5));
-          if (has('chill')) e.chillTime = Math.max(e.chillTime, 0.5);
+          this.hit(world, e, dmg, Math.cos(fa), Math.sin(fa), knock, has, dmg);
         }
       }
       return;
@@ -388,19 +392,24 @@ export class GenericWeapon extends Weapon {
       }
       case 'zone': {
         const t = this.nearest(world, p.x, p.y, range);
-        const tx = t ? t.x : p.x + p.facing.x * 120;
-        const ty = t ? t.y : p.y + p.facing.y * 120;
-        this.zones.push({ x: tx, y: ty, r: area, life: dur, max: dur });
+        const bx = t ? t.x : p.x + p.facing.x * 120;
+        const by = t ? t.y : p.y + p.facing.y * 120;
+        // count > 1：围绕落点环形偏移放多个圈
+        for (let i = 0; i < cnt; i++) {
+          const a = (i / cnt) * Math.PI * 2;
+          const off = cnt > 1 ? area * 0.8 : 0;
+          this.zones.push({ x: bx + Math.cos(a) * off, y: by + Math.sin(a) * off, r: area, life: dur, max: dur });
+        }
         this.cooldown = cd;
         break;
       }
       case 'lob': {
-        const t = this.nearest(world, p.x, p.y, range);
-        if (!t) {
+        const targets = world.nearestEnemies(p.x, p.y, range, cnt, this.scratch);
+        if (targets.length === 0) {
           this.cooldown = 0.1;
           return;
         }
-        this.fireLob(t.x, t.y, dmg, area, has, knock, dur);
+        for (const t of targets) this.fireLob(t.x, t.y, dmg, area, has, knock, dur);
         this.cooldown = cd;
         break;
       }
@@ -427,6 +436,11 @@ export class GenericWeapon extends Weapon {
       default:
         this.cooldown = cd;
     }
+  }
+
+  /** 弹体命中回调：统一走 hit()，保证 bolt/missile/burst/boomerang 的修饰生效 */
+  private onHit(baseDmg: number): NonNullable<Projectile['onHit']> {
+    return (world, e, dmg, dx, dy) => this.hit(world, e, dmg, dx, dy, this.spec.knock ?? 60, (m) => this.spec.modifiers.includes(m), baseDmg);
   }
 
   private nearest(world: World, x: number, y: number, r: number): Enemy | null {
@@ -465,6 +479,10 @@ export class GenericWeapon extends Weapon {
     if (has('slowzone') && e.dead) {
       this.zones.push({ x: e.x, y: e.y, r: 40, life: 2, max: 2 });
     }
+    if (has('web') && !e.dead) {
+      e.snareTime = Math.max(e.snareTime, 0.6);
+      e.snareMul = Math.min(e.snareMul, 0.5);
+    }
   }
 
   private fireBolt(world: World, angle: number, dmg: number, range: number, has: (m: WeaponModifier) => boolean, knock: number): void {
@@ -484,12 +502,10 @@ export class GenericWeapon extends Weapon {
         color: this.spec.color,
         knockback: knock,
         target: null,
+        onHit: this.onHit(dmg),
       }),
     );
-    if (has('burn') || has('chill')) {
-      // 弹体命中时需要再结算修饰：用一个小 trick——每帧对弹体附近敌人补修饰代价太高，
-      // 这里改为弹体本身的 damage 已含主要输出，修饰由 aura/zone 路径或击杀时的区域承担。
-    }
+    void has;
   }
 
   private fireMissile(world: World, target: Enemy, dmg: number, has: (m: WeaponModifier) => boolean, knock: number): void {
@@ -509,6 +525,7 @@ export class GenericWeapon extends Weapon {
         color: this.spec.color,
         knockback: knock,
         target,
+        onHit: this.onHit(dmg),
       }),
     );
   }
@@ -537,6 +554,7 @@ export class GenericWeapon extends Weapon {
       color: this.spec.color,
       knockback: knock,
       target: null,
+      onHit: this.onHit(dmg),
     });
     world.projectiles.push(proj);
     // 回程：去程结束时从最远点反向飞回

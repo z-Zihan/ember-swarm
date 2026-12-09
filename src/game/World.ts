@@ -19,7 +19,7 @@ import {
 import { EnemyBullet } from '../entities/EnemyBullet';
 import { Gem } from '../entities/Gem';
 import { Player } from '../entities/Player';
-import type { Projectile } from '../entities/Projectile';
+import { Projectile } from '../entities/Projectile';
 import { Camera } from '../render/Camera';
 import { CreatureFx } from '../render/creatureFx';
 import { prewarmCreatureLayers } from '../render/creatures';
@@ -226,6 +226,8 @@ export class World {
     this.player.base = base ? { ...base } : null;
     this.player.recalcStats();
     this.addWeapon(this.character.startWeapon);
+    // 异变「远程潮/铁雨」：把远程权重增量交给 Spawner
+    this.spawner.rangedAdd = this.difficulty.rangedEnemyChanceAdd ?? 0;
     // 开局预热全部敌种 × 变体的静态层贴图（全局一次），消除战斗中首次出现时的卡顿
     prewarmCreatureLayers();
   }
@@ -245,7 +247,8 @@ export class World {
    * 公式见 BaseTree.computeRunCredits
    */
   get runCredits(): number {
-    return computeRunCredits(this.player.totalXp, this.creditMul * (this.difficulty.creditMul ?? 1), this.time, this.contract.bonus, this.evacMul);
+    const greedy = this.character.passiveKey === 'greedy' ? 1.2 : 1;
+    return computeRunCredits(this.player.totalXp, this.creditMul * (this.difficulty.creditMul ?? 1) * greedy, this.time, this.contract.bonus, this.evacMul);
   }
 
   /** 撤离阶段刷怪强度倍率（信标部署后、撤离成功前为 1.5，Spawner 读取） */
@@ -585,7 +588,8 @@ export class World {
     // 异变「再生潮」：受伤的敌人每秒回复
     if (this.difficulty.enemyRegenAdd > 0) {
       const regen = this.difficulty.enemyRegenAdd;
-      for (const e of this.enemies) if (e.hp < e.maxHp && !e.dead) e.hp = Math.min(e.maxHp, e.hp + e.maxHp * regen * dt);
+      // Boss 免疫异变再生（否则百分比回血对 Boss 是 DPS 检查，后期数学上不可杀）
+      for (const e of this.enemies) if (e.hp < e.maxHp && !e.dead && !e.def.isBoss) e.hp = Math.min(e.maxHp, e.hp + e.maxHp * regen * dt);
     }
     this.time += dt;
     // 先推进烬环半径，本帧的刷怪/事件落点按最新边界钳制
@@ -597,6 +601,9 @@ export class World {
     // 主角被动的移速修正（击杀加速 / 狂怒 / 玻璃）
     const fm = this.skill.frameMods(this);
     this.player.moveMul *= fm.speedMul;
+    if (this.player.slamSlowTime > 0) this.player.moveMul *= this.player.slamSlowMul;
+    // 技能 buff 的冷却/范围乘区：并入 mods（武器每帧读 mods.cooldownMul / areaMul）
+    this.player.mods = { ...this.player.mods, cooldownMul: this.player.baseCooldownMul * fm.cooldownMul, areaMul: this.player.baseAreaMul * fm.areaMul };
     this.player.update(dt, move);
     this.skill.update(dt, this);
     this.bosses.update(dt, this);
@@ -687,7 +694,9 @@ export class World {
     const { player } = this;
     for (const e of this.enemies) {
       if (e.dead) continue;
-      e.update(dt, player.x, player.y);
+      // 匿踪（刺客技能）：敌人朝反方向追一个虚拟目标
+      if (this.skill.hidden) e.update(dt, player.x - (player.x - e.x) * 0.5, player.y - (player.y - e.y) * 0.5);
+      else e.update(dt, player.x, player.y);
 
       // 分离：把重叠的邻居推开，避免怪物挤成一个点；只移动自己，邻居会在它自己的回合处理
       for (const o of this.enemyGrid.query(e.x, e.y, e.radius, this.scratch)) {
@@ -994,6 +1003,7 @@ export class World {
         if (p.hitSet.has(e)) continue;
         p.hitSet.add(e);
         damageEnemy(this, e, p.damage, p.vx / p.speed, p.vy / p.speed, p.knockback);
+        if (p.onHit) p.onHit(this, e, p.damage, p.vx / p.speed, p.vy / p.speed);
         p.pierce--;
         if (p.target === e) p.target = null;
         if (p.pierce <= 0) {
@@ -1013,6 +1023,16 @@ export class World {
       if (b.dead) continue;
       const r = b.radius + player.radius;
       if (distSq(b.x, b.y, player.x, player.y) > r * r) continue;
+      // 镜面（诡术师）：子弹反弹回最近敌人
+      if (this.skill.passive.reflectLeft > 0) {
+        const t = this.nearestEnemies(b.x, b.y, 400, 1, this.scratch)[0];
+        if (t) {
+          this.projectiles.push(new Projectile({ x: b.x, y: b.y, angle: Math.atan2(t.y - b.y, t.x - b.x), speed: 520, damage: b.damage * 3, radius: 4, life: 1, pierce: 2, turnRate: 0, color: this.character.color, knockback: 80, target: null }));
+          b.dead = true;
+          this.particles.burst(b.x, b.y, this.character.color, 6, 160, { life: 0.25 });
+          continue;
+        }
+      }
       b.dead = true;
       if (!this.hurtPlayer(b.damage)) {
         this.particles.burst(b.x, b.y, b.color, 4, 120, { life: 0.2, size: 1.5 });
@@ -1056,8 +1076,30 @@ export class World {
     this.audio.play('hurt');
     this.particles.burst(player.x, player.y, PALETTE.hp, 14, 260, { life: 0.4 });
     this.texts.add(player.x, player.y - 22, `-${amount}`, PALETTE.hp, 16);
-    if (player.dead) this.onPlayerDeath();
+    if (player.dead) {
+      // 复活：圣者被动（每局一次 50%）/ 异变 secondWind（额外 1 次）
+      const canSaint = this.character.passiveKey === 'reviveOnce' && !this.skill.passive.reviveUsed;
+      const canWind = this.difficulty.reviveCount > 0 && !this.reviveUsed;
+      if (canSaint || canWind) {
+        if (canSaint) this.skill.passive.reviveUsed = true;
+        else this.reviveUsed = true;
+        player.dead = false;
+        player.hp = Math.round(player.maxHp * 0.5);
+        player.invuln = 2;
+        this.announce('幸存者', '回光返照——你活了下来', PALETTE.gold, 3, '复活');
+        this.particles.ring(player.x, player.y, PALETTE.gold, 320, 1, 8);
+        return false;
+      }
+      this.onPlayerDeath();
+    }
     return true;
+  }
+
+  /** 异变 secondWind 的复活是否已用 */
+  private reviveUsed = false;
+  /** 异变「黑潮」：视野收缩（Renderer 据此把镜头拉近 + 暗角加重） */
+  get darkNight(): boolean {
+    return (this.difficulty.nightVisionLoss ?? 0) > 0;
   }
 
   /**
@@ -1108,7 +1150,8 @@ export class World {
       const r = player.radius + c.radius;
       if (distSq(c.x, c.y, player.x, player.y) > r * r) continue;
       c.dead = true;
-      const healed = player.heal(player.maxHp * (c.big ? player.mods.bigChestHealRatio : player.mods.chestHealRatio) * (this.difficulty.healMul ?? 1));
+      const chestMul = this.character.passiveKey === 'chestDouble' ? 2 : 1;
+      const healed = player.heal(player.maxHp * (c.big ? player.mods.bigChestHealRatio : player.mods.chestHealRatio) * (this.difficulty.healMul ?? 1) * chestMul);
       // 宝箱额外效果：吸取全场经验宝石
       for (const g of this.gems) g.magnet = true;
       this.audio.play('chest');

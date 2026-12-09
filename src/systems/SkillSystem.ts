@@ -96,6 +96,11 @@ export class SkillSystem {
     p.shieldLeft = Math.max(0, p.shieldLeft - dt);
     p.fortifyLeft = Math.max(0, p.fortifyLeft - dt);
 
+    // 巫医：击杀叠加回血（每 20 杀 +0.2/s，按 dt）
+    if (this.spec.passiveKey === 'regenKill') {
+      const regen = Math.floor(p.totalKills / 20) * 0.2;
+      if (regen > 0 && player.hp < player.maxHp) player.hp = Math.min(player.maxHp, player.hp + regen * dt);
+    }
     // 行者：静止计时
     if (this.spec.passiveKey === 'steady') {
       p.stillTime = player.moving ? 0 : p.stillTime + dt;
@@ -214,6 +219,10 @@ export class SkillSystem {
         if (sk.kind === 'dash') {
           const hit = world.enemiesNear(x0 + (fx * d) / 2, y0 + (fy * d) / 2, d / 2 + 20, this.scratch);
           for (const e of hit) damageEnemy(world, e, dmgBase, fx, fy, 200);
+        } else if (this.spec.passiveKey === 'burnTouch') {
+          // 斥候：闪现路径上的敌人附加灼烧
+          const hit = world.enemiesNear(x0 + (fx * d) / 2, y0 + (fy * d) / 2, d / 2 + 16, this.scratch);
+          for (const e of hit) applyBurn(e, dmgBase * 0.4);
         }
         world.particles.burst(x0, y0, color, 20, 200, { life: 0.3 });
         break;
@@ -369,10 +378,13 @@ export class SkillSystem {
         ps.speedBoost = 2;
         break;
       case 'critChain':
-        ps.killCount++;
-        if (ps.killCount % 5 === 0) {
-          const t = this.nearest(world, p.x, p.y, 240);
-          if (t) damageEnemy(world, t, 8 * p.mods.damageMul, t.x - p.x, t.y - p.y, 20);
+        // 雷役专属：每 5 次击杀放一次电弧（伤害随武器成长）
+        if (this.spec.id === 'volt') {
+          ps.killCount++;
+          if (ps.killCount % 5 === 0) {
+            const t = this.nearest(world, p.x, p.y, 240);
+            if (t) damageEnemy(world, t, this.averageWeaponDps(world) * 0.5 * p.mods.damageMul, t.x - p.x, t.y - p.y, 20);
+          }
         }
         break;
       default:
@@ -411,7 +423,7 @@ export class SkillSystem {
     if (ps.fortifyLeft > 0) {
       const hit = world.enemiesNear(p.x, p.y, 80, this.scratch);
       for (const e of hit) damageEnemy(world, e, amount * 0.5, e.x - p.x, e.y - p.y, 80);
-      return amount * (this.spec.skill.power);
+      return amount * (1 - this.spec.skill.power);
     }
     return amount;
   }
@@ -425,9 +437,6 @@ export class SkillSystem {
         break;
       case 'frostwitch':
         if (enemy.chilled) mul *= 1.15;
-        break;
-      case 'reaper':
-        if (enemy.def.isBoss || !!enemy.affix || enemy.def.kind === 'elite') mul *= 1.35;
         break;
       default:
         break;
@@ -451,7 +460,6 @@ export class SkillSystem {
     if (this.spec.passiveKey === 'lowHpRage' && player.hp < player.maxHp * 0.35) dmg *= 1.3;
     if (this.spec.passiveKey === 'weaponDiversity') dmg *= 1 + 0.08 * world.weapons.length;
     if (this.spec.passiveKey === 'speedDemon') speed *= 1 + ps.speedStacks * 0.02;
-    if (this.spec.passiveKey === 'regenKill') player.hp = Math.min(player.maxHp, player.hp + (Math.floor(ps.totalKills / 20) * 0.2) * (1 / 60));
     if (this.spec.passiveKey === 'critChain' && this.spec.id === 'duelist') {
       // 决斗者：暴击二连在伤害结算时处理，这里不做
     }

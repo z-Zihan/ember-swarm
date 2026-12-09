@@ -89,7 +89,7 @@ export const MUTATION_CATALOG: readonly MutationSpec[] = [
   { id: 'eliteHunt', name: '精英猎场', desc: '词缀精英概率 ×2.5', color: TOKENS.alarm, tier: 'normal', effects: { eliteChanceMul: 2.5 } },
   { id: 'eliteParade', name: '精英巡游', desc: '词缀精英概率 ×4，但普通敌人生命 -20%', color: TOKENS.alarm, tier: 'hard', effects: { eliteChanceMul: 4, enemyHpMul: 0.8 } },
   { id: 'bossRush', name: 'Boss 狂潮', desc: 'Boss 生命 +50%', color: PALETTE.boss, tier: 'hard', effects: { bossHpMul: 1.5 } },
-  { id: 'twinBoss', name: '双子王', desc: 'Boss 生命 +30%、伤害 +20%', color: PALETTE.boss, tier: 'hard', effects: { bossHpMul: 1.3, enemyDamageMul: 1.2 } },
+  { id: 'twinBoss', name: '双子王', desc: 'Boss 生命 +30%、敌人伤害 +20%', color: PALETTE.boss, tier: 'hard', effects: { bossHpMul: 1.3, enemyDamageMul: 1.2 } },
 
   // ───────── 烬环 ─────────
   { id: 'stormRampage', name: '烬环失控', desc: '烬环收缩间隔 -25%', color: C_STORM, tier: 'normal', effects: { stormShrinkMul: 0.75 } },
@@ -117,7 +117,7 @@ export const MUTATION_CATALOG: readonly MutationSpec[] = [
   { id: 'thickSkin', name: '厚皮', desc: '受伤 -15%（护甲）', color: C_PLAYER, tier: 'mild', effects: { playerArmorAdd: 0.15 } },
   { id: 'fastLearner', name: '速学', desc: '经验 +30%，但敌人生命 +15%', color: C_ECON, tier: 'mild', effects: { xpGainMul: 1.3, enemyHpMul: 1.15 } },
   { id: 'regenerator', name: '再生者', desc: '每秒回复 0.5 生命', color: C_GREEN, tier: 'mild', effects: { playerRegenAdd: 0.5 } },
-  { id: 'secondWind', name: '回光返照', desc: '额外 1 次复活，但敌人伤害 +25%', color: C_DARK, tier: 'normal', effects: { reviveCount: 1, enemyDamageMul: 1.25 } },
+  { id: 'secondWind', name: '回光返照', desc: '额外 1 次复活，但敌人伤害 +25%', color: C_DARK, tier: 'hard', effects: { reviveCount: 1, enemyDamageMul: 1.25 } },
   { id: 'lucky', name: '幸运', desc: '宝箱掉率 +50%', color: C_ECON, tier: 'mild', effects: { chestChanceMul: 1.5 } },
   { id: 'hoarder', name: '囤积', desc: '信用点 +30%，但刷怪 +20%', color: C_ECON, tier: 'normal', effects: { creditMul: 1.3, enemySpawnMul: 1.2 } },
 
@@ -127,8 +127,8 @@ export const MUTATION_CATALOG: readonly MutationSpec[] = [
   { id: 'bloodMoon', name: '血月', desc: '吸血 +5%，敌人再生 +2%', color: C_BLOOD, tier: 'hard', effects: { playerLifestealAdd: 0.05, enemyRegenAdd: 0.02 } },
   { id: 'famine', name: '饥荒', desc: '拾取 -40%、宝箱 -40%', color: C_ECON, tier: 'hard', effects: { playerPickupMul: 0.6, chestChanceMul: 0.6 } },
   { id: 'hunters', name: '猎手', desc: '精英概率 ×3、Boss 生命 +30%', color: TOKENS.alarm, tier: 'hard', effects: { eliteChanceMul: 3, bossHpMul: 1.3 } },
-  { id: 'glassFortress', name: '玻璃堡垒', desc: '伤害 +30%，最大生命 -30%', color: C_PLAYER, tier: 'normal', effects: { playerDamageMul: 1.3, playerHpMul: 0.7 } },
-  { id: 'overcharge', name: '过载', desc: '冷却 -30%、伤害 -20%、生命 -15%', color: C_DARK, tier: 'hard', effects: { playerCooldownMul: 0.7, playerDamageMul: 0.8, playerHpMul: 0.85 } },
+  { id: 'glassFortress', name: '玻璃堡垒', desc: '伤害 +30%，最大生命 -30%', color: C_PLAYER, tier: 'hard', effects: { playerDamageMul: 1.3, playerHpMul: 0.7 } },
+  { id: 'overcharge', name: '过载', desc: '冷却 -30%、伤害 -20%、生命 -15%', color: C_DARK, tier: 'normal', effects: { playerCooldownMul: 0.7, playerDamageMul: 0.8, playerHpMul: 0.85 } },
 ];
 
 export const MUTATION_CATALOG_BY_ID: ReadonlyMap<string, MutationSpec> = new Map(MUTATION_CATALOG.map((m) => [m.id, m]));

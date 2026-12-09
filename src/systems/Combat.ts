@@ -76,7 +76,13 @@ export function damageEnemy(
   let dmg = baseDamage * world.player.mods.damageMul * mul * skillMul;
   // 暴击（角色 / 异变加成）
   const crit = (world.player.character?.mods.crit ?? 0) + (world.player.mods.critAdd ?? 0);
-  if (crit > 0 && Math.random() < crit) dmg *= 1.6;
+  if (crit > 0 && Math.random() < crit) {
+    dmg *= 1.6;
+    // 决斗者：暴击时 20% 概率再打一次
+    if (world.character.passiveKey === 'critChain' && world.character.id === 'duelist' && Math.random() < 0.2) {
+      dmg *= 2;
+    }
+  }
   dmg = Math.max(1, Math.round(dmg));
   enemy.hp -= dmg;
   const steal = (world.player.character?.id === 'vampire' ? 0.04 : 0) + (world.player.mods.lifestealAdd ?? 0);
@@ -211,15 +217,29 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
       if (world.boss === enemy) world.boss = null;
       break;
     case 'broodmother':
+    case 'emberbrood':
       world.hitstop = Math.max(world.hitstop, 0.3);
       world.particles.burst(x, y, PALETTE.gold, 70, 650, { life: 1.3, size: 3 });
       world.particles.burst(x, y, def.color, 40, 420, { kind: 'shard', life: 1, size: 4, drag: 2.5 });
       world.particles.ring(x, y, PALETTE.gold, 480, 1, 8);
-      // 撤离信标部署成功时由 deployEvac 播报撤离横幅，否则（玩家已阵亡等）沿用原播报
-      if (!world.deployEvac(x, y)) world.announce('幸存者回报', '烬之母倒下了，巢穴的心跳……停了。', PALETTE.gold, 4.5);
+      world.announce('幸存者回报', `${def.name}倒下了，巢穴的心跳……停了。`, PALETTE.gold, 4.5);
+      if (world.boss === enemy) world.boss = null;
+      break;
+    case 'embergod':
+      // v0.9：最终 Boss 烬神死亡 → 部署撤离信标（此前是烬之母，导致后 6 只 Boss 永远到不了）
+      world.hitstop = Math.max(world.hitstop, 0.4);
+      world.particles.burst(x, y, PALETTE.gold, 90, 700, { life: 1.5, size: 3 });
+      world.particles.ring(x, y, PALETTE.gold, 560, 1, 10);
+      if (!world.deployEvac(x, y)) world.announce('幸存者回报', '烬神陨落。天，亮了。', PALETTE.gold, 4.5);
       if (world.boss === enemy) world.boss = null;
       break;
     default:
+      // 其它 Boss（雷冠/冰骸/血侯/骸甲）：统一播报
+      if (enemy.def.isBoss) {
+        world.hitstop = Math.max(world.hitstop, 0.25);
+        world.announce('幸存者回报', `${def.name}已被击破。虫群仍在逼近……`, PALETTE.gold, 4);
+        if (world.boss === enemy) world.boss = null;
+      }
       break;
   }
 }

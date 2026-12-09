@@ -209,6 +209,24 @@ export class Renderer {
     this.drawStorm(world.storm, cam.x, cam.y, halfW, halfH);
     // 遗爆预警画在敌人之上，保证不被怪群遮住
     for (const b of world.blasts) if (this.visible(b.x, b.y, b.radius)) this.drawBlastWarning(b);
+    // Boss 火雨预警圈（落地前 0.7s 内渐显）
+    if (world.bosses) {
+      for (const r of world.bosses.pendingRain()) {
+        if (r.t > 0.7) continue;
+        const a = 1 - r.t / 0.7;
+        this.ctx.save();
+        this.ctx.globalAlpha = 0.15 + a * 0.35;
+        this.ctx.strokeStyle = PALETTE.hp;
+        this.ctx.lineWidth = 2;
+        this.ctx.beginPath();
+        this.ctx.arc(r.x, r.y, r.r * (0.5 + a * 0.5), 0, TAU);
+        this.ctx.stroke();
+        this.ctx.globalAlpha = a * 0.12;
+        this.ctx.fillStyle = PALETTE.hp;
+        this.ctx.fill();
+        this.ctx.restore();
+      }
+    }
     for (const p of world.projectiles) this.drawProjectile(p);
     if (!world.player.dead) this.drawPlayer(world.player);
     // 敌方子弹画在玩家之上，保证始终可见

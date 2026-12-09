@@ -60,11 +60,15 @@ export class BossSystem {
     const p = world.player;
     // 阶段切换
     const ratio = Math.max(0, boss.hp) / boss.maxHp;
-    // 阶段阈值 hpAbove = 「血量高于此比例时处于该阶段」；取满足条件的最后一个（越靠后越后期）
-    let idx = 0;
+    // 阶段阈值 hpAbove = 「血量高于此比例时处于该阶段」；取第一个满足 ratio > hpAbove 的阶段
+    // （最后一档 hpAbove=0 是兜底：血量再低也不会低于 0，所以用 >= 0 判定）
+    let idx = spec.phases.length - 1;
     for (let i = 0; i < spec.phases.length; i++) {
       const th = spec.phases[i]?.hpAbove ?? 0;
-      if (ratio > th || th === 0) idx = i;
+      if (ratio > th) {
+        idx = i;
+        break;
+      }
     }
     // 阶段只前进不回退（回血不退阶段）
     if (idx < rt.phaseIndex) idx = rt.phaseIndex;
@@ -186,7 +190,10 @@ export class BossSystem {
         const dy = p.y - boss.y;
         if (Math.hypot(dx, dy) < r + p.radius) {
           world.hurtPlayer(move.damage);
-          if (move.slow) p.moveMul = Math.min(p.moveMul, move.slow);
+          if (move.slow) {
+            p.slamSlowTime = 1.5;
+            p.slamSlowMul = move.slow;
+          }
         }
         world.particles.burst(boss.x, boss.y, spec.def.color, 40, 380, { life: 0.5 });
         world.camera.shake(0.6);
@@ -233,6 +240,13 @@ export class BossSystem {
 
   private bullet(world: World, x: number, y: number, angle: number, speed: number, dmg: number, color: string): void {
     world.enemyProjectiles.push(new EnemyBullet(x, y, angle, speed, dmg, 3.5, color));
+  }
+
+  /** 待落的雨点（Renderer 画预警圈） */
+  pendingRain(): { x: number; y: number; r: number; t: number }[] {
+    const out: { x: number; y: number; r: number; t: number }[] = [];
+    for (const rt of this.runtimes.values()) for (const r of rt.rain) if (r.t < 50) out.push(r);
+    return out;
   }
 
   /** 当前 Boss 的阶段数（HUD 用） */

@@ -250,7 +250,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     startWeapon: 'g_summon_04',
     mods: { hp: 1.1, damage: 0.95, xp: 1.1 },
     passive: '击杀叠加本局回血（每 20 杀 +0.2/s）', passiveKey: 'regenKill',
-    skill: { kind: 'frenzy', name: '狂怒', desc: '5 秒内攻速 +80%、移速 +40%', cooldown: 28, power: 0.55, duration: 5, power2: 0.4 },
+    skill: { kind: 'frenzy', name: '狂怒', desc: '5 秒内攻速 +80%、移速 +40%', cooldown: 28, power: 0.45, duration: 5, power2: 0.4 },
   },
   {
     id: 'gunslinger', name: '枪手', title: '六发，六个', color: C.violet, coreColor: '#f6efff',

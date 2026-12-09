@@ -167,9 +167,13 @@ export class Spawner {
     { value: 'screamer', weight: 0 },
   ];
   private kindTableWave = Number.NaN;
+  /** 异变「远程潮」的权重增量（World 开局写入） */
+  rangedAdd = 0;
 
   update(dt: number, world: World): void {
-    const wave = Math.floor(world.time / CONFIG.waves.duration);
+    // 异变「无尽潮」：波次间隔缩短（更快进入下一波）
+    const waveDur = CONFIG.waves.duration * (world.difficulty.hordeIntervalMul ?? 1);
+    const wave = Math.floor(world.time / waveDur);
     if (wave !== this.wave) {
       this.wave = wave;
       const from = headingName(this.groupAngle);
@@ -198,7 +202,7 @@ export class Spawner {
       if (world.enemiesFull) continue;
       const kind = Math.random() < p.newKindShare ? pickNewKind(wave) : weightedPick<EnemyKind>(this.kindWeights(wave, p));
       // 只有零散刷怪会升级为词缀精英（成群冲锋数量大，不参与）
-      const affix = Math.random() < affixChance(world.time, DEFAULT_AFFIX_CHANCE) * (world.difficulty.eliteChanceMul ?? 1) ? AFFIX_IDS[randInt(0, AFFIX_IDS.length - 1)] : undefined;
+      const affix = Math.random() < Math.min(0.35, affixChance(world.time, DEFAULT_AFFIX_CHANCE) * (world.difficulty.eliteChanceMul ?? 1)) ? AFFIX_IDS[randInt(0, AFFIX_IDS.length - 1)] : undefined;
       this.spawnAtEdge(world, kind, randRange(0, TAU), 0, p, affix);
     }
 
@@ -230,9 +234,12 @@ export class Spawner {
         1 - p.bruteWeight - p.mantisWeight - p.spitterWeight - p.bomberWeight - p.screamerWeight;
       (t[1] as { weight: number }).weight = p.bruteWeight;
       (t[2] as { weight: number }).weight = p.mantisWeight;
-      (t[3] as { weight: number }).weight = p.spitterWeight;
-      (t[4] as { weight: number }).weight = p.bomberWeight;
-      (t[5] as { weight: number }).weight = p.screamerWeight;
+      // 异变「远程潮 / 铁雨」：远程敌人权重提升（从近战权重里挪）
+      const rangedAdd = this.rangedAdd;
+      (t[3] as { weight: number }).weight = p.spitterWeight + rangedAdd * 0.5;
+      (t[4] as { weight: number }).weight = p.bomberWeight + rangedAdd * 0.3;
+      (t[5] as { weight: number }).weight = p.screamerWeight + rangedAdd * 0.2;
+      (t[0] as { weight: number }).weight = Math.max(0.05, (t[0] as { weight: number }).weight - rangedAdd);
     }
     return t;
   }

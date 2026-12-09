@@ -338,9 +338,11 @@ class Game {
 
   /** 把渲染器的可见世界尺寸（已计入镜头缩放）同步给世界：刷怪圈、粒子剔除、HUD 方位标记都依赖它 */
   private syncView(world: World): void {
-    world.viewW = this.renderer.worldW;
-    world.viewH = this.renderer.worldH;
-    world.viewZoom = this.renderer.zoom;
+    // 异变「黑潮」：视野收缩 15%（刷怪圈与粒子剔除随之收窄，玩家看到的范围变小）
+    const k = world.darkNight ? 1 / 1.15 : 1;
+    world.viewW = this.renderer.worldW * k;
+    world.viewH = this.renderer.worldH * k;
+    world.viewZoom = this.renderer.zoom * (world.darkNight ? 1.15 : 1);
   }
 
   private endRun(world: World): void {

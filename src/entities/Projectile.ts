@@ -16,6 +16,8 @@ export interface ProjectileInit {
   color: string;
   knockback: number;
   target: Enemy | null;
+  /** 命中回调（目录武器用它附加灼烧/冰缓/吸血/处决等修饰） */
+  onHit?: (world: import('../game/World').World, enemy: Enemy, dmg: number, dx: number, dy: number) => void;
 }
 
 /** 通用投射物（目前用于飞弹，后续新武器可复用） */
@@ -33,6 +35,7 @@ export class Projectile {
   readonly color: string;
   readonly knockback: number;
   target: Enemy | null;
+  readonly onHit?: (world: import('../game/World').World, enemy: Enemy, dmg: number, dx: number, dy: number) => void;
   /** 已命中过的敌人，防止同一发对同一目标重复结算 */
   readonly hitSet = new Set<Enemy>();
   dead = false;
@@ -52,6 +55,7 @@ export class Projectile {
     this.color = init.color;
     this.knockback = init.knockback;
     this.target = init.target;
+    this.onHit = init.onHit;
   }
 
   update(dt: number): void {

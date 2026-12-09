@@ -18,74 +18,55 @@ export const RARITY_MUL: Readonly<Record<Rarity, number>> = {
   legendary: 1.6,
 };
 
-/** 原型命中系数 */
-const ARCHETYPE_EFF: Readonly<Record<string, number>> = {
-  bolt: 0.85,
-  missile: 0.9,
-  orbit: 0.75,
-  nova: 1,
-  chain: 1,
-  beam: 0.95,
-  zone: 0.8,
-  lob: 0.85,
-  boomerang: 0.85,
-  summon: 0.75,
-  aura: 1,
-  burst: 0.8,
-};
-
-/** 5 级 DPS 基准曲线（Lv1 → Lv5） */
-export const DPS_CURVE = [14, 19, 25, 32, 40] as const;
+/**
+ * 5 级 DPS 基准曲线（Lv1 → Lv5）。
+ * v0.9.1：Lv5 从 40 上调到 62，与旧手写武器（余烬飞弹 Lv5 ≈ 81 瞬时 / 综合约 60）对齐，
+ * 否则 150 把新 common 都是旧武器的下位替代。
+ */
+export const DPS_CURVE = [14, 22, 34, 47, 62] as const;
 
 /** 控制型修饰的 DPS 折扣 */
 const CONTROL_MUL = 0.82;
 
-/** 理论 DPS：按原型计算 */
-export function theoreticalDps(spec: { archetype: string; stats: { damage: readonly number[]; cooldown: readonly number[]; count: readonly number[]; duration: readonly number[] }; modifiers: readonly string[] }, lv: number): number {
-  const a = spec.archetype;
-  const st = spec.stats;
-  const dmg = st.damage[Math.min(lv, st.damage.length) - 1] ?? 0;
-  const cd = st.cooldown[Math.min(lv, st.cooldown.length) - 1] ?? 1;
-  const cnt = st.count[Math.min(lv, st.count.length) - 1] ?? 1;
-  const dur = st.duration[Math.min(lv, st.duration.length) - 1] ?? 1;
-  let raw = 0;
-  switch (a) {
-    case 'bolt':
-    case 'missile':
+/**
+ * 单体 DPS 的唯一口径：生成器反解它，审计调用它。
+ * 每个原型一个 (perHit → dps) 的函数；statsFromBudget 对每个原型写了对应的反解。
+ */
+export function dpsOf(arch: string, perHit: number, cnt: number, cd: number, dur: number, tick: number): number {
+  switch (arch) {
     case 'burst':
+      return perHit / cd; // 单体吃 1 发
+    case 'missile':
     case 'chain':
-      raw = (dmg * cnt) / cd;
-      break;
-    case 'orbit':
-      raw = (dmg * cnt) / 0.35; // 每 0.35s 可重复命中
-      break;
-    case 'nova':
-      raw = dmg / cd;
-      break;
-    case 'beam':
-      raw = (dmg / ((spec as { tick?: number }).tick ?? 0.12)) * 0.6; // 0.12s 一 tick，锥形命中率
-      break;
-    case 'zone':
-      raw = dmg * 2 + (dmg * 2 * dur) / cd; // 落地一次 + 持续
-      break;
-    case 'lob':
-      raw = dmg / cd;
-      break;
+      return (perHit * Math.min(cnt, 2)) / cd;
     case 'boomerang':
-      raw = (dmg * 2 * cnt) / cd; // 去回两程
-      break;
+      return (perHit * 2) / cd;
+    case 'orbit':
+      return (perHit * cnt * 0.75) / 0.35;
+    case 'nova':
+    case 'lob':
+      return perHit / cd;
+    case 'beam':
+      return perHit / tick;
+    case 'zone':
+      return (perHit * 2 * dur) / cd; // 持续伤害（无落地）
     case 'summon':
-      raw = (dmg * cnt) / 0.5; // 召唤物 0.5s 一击
-      break;
+      return (perHit * cnt * 0.7) / 0.5;
     case 'aura':
-      raw = (dmg / ((spec as { tick?: number }).tick ?? 0.5)) * 0.5; // 光环内平均一半时间
-      break;
+      return perHit / tick;
     default:
-      raw = dmg / cd;
+      return perHit / cd;
   }
-  const eff = ARCHETYPE_EFF[a] ?? 0.85;
-  const ctrl = spec.modifiers.some((m) => m === 'chill' || m === 'knock' || m === 'web' || m === 'slowzone') ? CONTROL_MUL : 1;
-  return raw * eff * ctrl;
+}
+
+/** 理论单体 DPS（审计用）：与 statsFromBudget 完全同口径 */
+export function theoreticalDps(spec: { archetype: string; stats: { damage: readonly number[]; cooldown: readonly number[]; count: readonly number[]; duration: readonly number[] }; tick?: number }, lv: number): number {
+  const st = spec.stats;
+  const perHit = st.damage[Math.min(lv, st.damage.length) - 1] ?? 0;
+  const cd = st.cooldown[Math.min(lv, st.cooldown.length) - 1] ?? 1;
+  const cnt = Math.max(1, Math.round(st.count[Math.min(lv, st.count.length) - 1] ?? 1));
+  const dur = st.duration[Math.min(lv, st.duration.length) - 1] ?? 1;
+  return dpsOf(spec.archetype, perHit, cnt, cd, dur, spec.tick ?? (spec.archetype === 'beam' ? 0.12 : 0.5));
 }
 
 /** 校验一把武器 5 级 DPS 是否落在预算带宽内（±25%），返回越界的等级与偏差 */
@@ -93,7 +74,8 @@ export function auditDps(spec: Parameters<typeof theoreticalDps>[0], rarity: Rar
   const out: { lv: number; dps: number; target: number; dev: number }[] = [];
   for (let lv = 1; lv <= 5; lv++) {
     const dps = theoreticalDps(spec, lv);
-    const target = (DPS_CURVE[lv - 1] ?? DPS_CURVE[4]) * RARITY_MUL[rarity];
+    const ctrl = 'modifiers' in spec && (spec.modifiers as readonly string[]).some((m) => m === 'chill' || m === 'knock' || m === 'web' || m === 'slowzone') ? CONTROL_MUL : 1;
+    const target = (DPS_CURVE[lv - 1] ?? DPS_CURVE[4]) * RARITY_MUL[rarity] * ctrl;
     const dev = (dps - target) / target;
     if (Math.abs(dev) > band) out.push({ lv, dps: +dps.toFixed(1), target: +target.toFixed(1), dev: +dev.toFixed(2) });
   }
@@ -102,61 +84,54 @@ export function auditDps(spec: Parameters<typeof theoreticalDps>[0], rarity: Rar
 
 /**
  * 由「目标 DPS + 原型 + 稀有度」反推 5 级数值表。
- * 设计武器时只给手感参数（冷却/数量/范围曲线），伤害由预算算出——保证 150 把数值自动平衡。
+ * v0.9.1 按 CC 评审重写：以「单体 DPS」为预算口径（Boss 战的实际体验），
+ * 扩散型（burst/chain/missile/boomerang）单体只吃一部分，按 50% 预算反推；
+ * beam/aura 去掉覆盖率折扣（Boss 战覆盖率≈100%）；zone 去掉"落地一次"；
+ * 控制型修饰在这里就打 82% 折（之前只在审计里乘，生成器漏了）。
  */
 export function statsFromBudget(opts: {
   archetype: string;
   rarity: Rarity;
-  /** 每级冷却（秒），长度 5 */
   cooldown: readonly number[];
-  /** 每级数量，长度 5 */
   count: readonly number[];
-  /** 每级范围/半径/持续（按原型解释），长度 5 */
   size: readonly number[];
   tick?: number;
   duration?: readonly number[];
+  modifiers?: readonly string[];
 }): { damage: readonly number[]; cooldown: readonly number[]; count: readonly number[]; range: readonly number[]; area: readonly number[]; duration: readonly number[] } {
-  const eff = ARCHETYPE_EFF[opts.archetype] ?? 0.85;
   const rm = RARITY_MUL[opts.rarity];
+  const ctrl = opts.modifiers?.some((m) => m === 'chill' || m === 'knock' || m === 'web' || m === 'slowzone') ? CONTROL_MUL : 1;
   const dmg: number[] = [];
   for (let lv = 1; lv <= 5; lv++) {
-    const target = (DPS_CURVE[lv - 1] ?? DPS_CURVE[4]) * rm;
+    const target = (DPS_CURVE[lv - 1] ?? DPS_CURVE[4]) * rm * ctrl;
     const cd = opts.cooldown[lv - 1] ?? 1;
-    const cnt = opts.count[lv - 1] ?? 1;
+    const cnt = Math.max(1, Math.round(opts.count[lv - 1] ?? 1));
     const dur = opts.duration?.[lv - 1] ?? 1;
     let perHit: number;
+    const tick = opts.tick ?? (opts.archetype === 'beam' ? 0.12 : 0.5);
+    // 反解 dpsOf：perHit = target / (∂dps/∂perHit)
     switch (opts.archetype) {
-      case 'bolt':
-      case 'missile':
       case 'burst':
-      case 'chain':
-      case 'boomerang':
-        perHit = target / ((cnt * (opts.archetype === 'boomerang' ? 2 : 1)) / cd) / eff;
-        break;
-      case 'orbit':
-        perHit = target / (cnt / 0.35) / eff;
-        break;
       case 'nova':
       case 'lob':
-        perHit = target * cd / eff;
-        break;
       case 'beam':
-        perHit = (target * (opts.tick ?? 0.12)) / 0.6 / eff;
-        break;
-      case 'zone':
-        perHit = target / (2 + (2 * dur) / cd) / eff;
-        break;
-      case 'summon':
-        perHit = target / (cnt / 0.5) / eff;
-        break;
       case 'aura':
-        perHit = (target * (opts.tick ?? 0.5)) / 0.5 / eff;
+        perHit = target / dpsOf(opts.archetype, 1, cnt, cd, dur, tick);
+        break;
+      case 'missile':
+      case 'chain':
+        perHit = target / dpsOf(opts.archetype, 1, cnt, cd, dur, tick);
+        break;
+      case 'boomerang':
+      case 'orbit':
+      case 'zone':
+      case 'summon':
+        perHit = target / dpsOf(opts.archetype, 1, cnt, cd, dur, tick);
         break;
       default:
-        perHit = target * cd / eff;
+        perHit = target * cd;
     }
-    // 控制型折扣
-    dmg.push(Math.max(1, Math.round(perHit)));
+    dmg.push(Math.max(1, Math.round(perHit * 10) / 10));
   }
   return {
     damage: dmg,

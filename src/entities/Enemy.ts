@@ -474,7 +474,7 @@ export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
     kind: 'broodmother',
     name: '烬之母',
     // 约为烬王 ×2.2
-    hp: 7920,
+    hp: 4200,
     speed: 46,
     radius: 50,
     damage: 32,
@@ -503,7 +503,7 @@ export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
   thorncrown: {
     kind: 'thorncrown',
     name: '雷冠',
-    hp: 12000,
+    hp: 4800,
     speed: 72,
     radius: 40,
     damage: 26,
@@ -520,7 +520,7 @@ export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
   icegiant: {
     kind: 'icegiant',
     name: '冰骸',
-    hp: 16000,
+    hp: 5400,
     speed: 50,
     radius: 52,
     damage: 30,
@@ -537,7 +537,7 @@ export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
   bloodlord: {
     kind: 'bloodlord',
     name: '血侯',
-    hp: 20000,
+    hp: 6000,
     speed: 66,
     radius: 42,
     damage: 32,
@@ -554,7 +554,7 @@ export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
   bonefort: {
     kind: 'bonefort',
     name: '骸甲',
-    hp: 26000,
+    hp: 6600,
     speed: 44,
     radius: 56,
     damage: 34,
@@ -571,7 +571,7 @@ export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
   emberbrood: {
     kind: 'emberbrood',
     name: '焰蛹',
-    hp: 32000,
+    hp: 7200,
     speed: 52,
     radius: 48,
     damage: 30,
@@ -588,7 +588,7 @@ export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
   embergod: {
     kind: 'embergod',
     name: '烬神',
-    hp: 48000,
+    hp: 7800,
     speed: 58,
     radius: 60,
     damage: 38,
@@ -1015,7 +1015,11 @@ export class Enemy {
 
   /** 当前生效的减速倍率（多来源取最小值） */
   get slowMul(): number {
-    return Math.min(this.chillTime > 0 ? this.chillMul : 1, this.snareTime > 0 ? this.snareMul : 1);
+    // Boss 对冰缓/蛛网有 50% 抗性（霜巫不能把 Boss 冻成木桩）
+    const b = this.def.isBoss ? 0.5 : 0;
+    const c = this.chillTime > 0 ? 1 - (1 - this.chillMul) * (1 - b) : 1;
+    const sn = this.snareTime > 0 ? 1 - (1 - this.snareMul) * (1 - b) : 1;
+    return Math.min(c, sn);
   }
 
   get fusing(): boolean {

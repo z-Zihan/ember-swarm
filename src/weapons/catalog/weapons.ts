@@ -37,58 +37,61 @@ interface Row {
 
 /** 常数曲线（5 级同值） */
 const C = (_cd: number, _cnt: number, _size: number): readonly number[] => [1, 1, 1, 1, 1];
+/** 线性插值（5 级），用于冷却/范围等连续量 */
 const LIN = (a: number, b: number): readonly number[] => [a, a + (b - a) * 0.25, a + (b - a) * 0.5, a + (b - a) * 0.75, b];
+/** 数量曲线：线性插值后取整，保证每级都是整数（否则 DPS 按小数算、实际多发） */
+const CNT = (a: number, b: number): readonly number[] => LIN(a, b).map((v) => Math.round(v));
 const CD_DOWN = (a: number, b: number): readonly number[] => LIN(a, b);
 const CNT_UP = (n: number, extra = 0): readonly number[] => (extra ? [n, n, n + (extra > 1 ? 1 : 0), n + (extra > 1 ? 1 : 0), n + extra] : [n, n, n, n, n]);
 
 // ───────────────────────── bolt（直线弹）13 ─────────────────────────
 const bolt: Row[] = [
   { name: '锈钉枪', archetype: 'bolt', rarity: 'common', mods: [], cd: CD_DOWN(0.9, 0.6), cnt: CNT_UP(1), size: LIN(300, 380), speed: 560 },
-  { name: '燧石短铳', archetype: 'bolt', rarity: 'common', mods: [], cd: CD_DOWN(1.1, 0.8), cnt: LIN(1, 3) as unknown as readonly number[], size: LIN(240, 300), speed: 480, spread: 0.35 },
-  { name: '骨片喷射', archetype: 'bolt', rarity: 'common', mods: [], cd: CD_DOWN(0.7, 0.45), cnt: LIN(1, 2) as unknown as readonly number[], size: LIN(260, 320), speed: 620, radius: 3 },
-  { name: '焰芯卡宾', archetype: 'bolt', rarity: 'uncommon', mods: ['burn'], cd: CD_DOWN(0.8, 0.5), cnt: LIN(1, 3) as unknown as readonly number[], size: LIN(320, 400), speed: 600, burnMul: 0.25 },
-  { name: '寒露连弩', archetype: 'bolt', rarity: 'uncommon', mods: ['chill'], cd: CD_DOWN(0.75, 0.5), cnt: LIN(2, 4) as unknown as readonly number[], size: LIN(300, 360), speed: 540, chillMul: 0.65 },
-  { name: '磁轨长针', archetype: 'bolt', rarity: 'uncommon', mods: ['pierce'], cd: CD_DOWN(1.0, 0.7), cnt: LIN(1, 2) as unknown as readonly number[], size: LIN(420, 520), speed: 760, radius: 3 },
-  { name: '余烬排枪', archetype: 'bolt', rarity: 'rare', mods: ['knock'], cd: CD_DOWN(1.2, 0.85), cnt: LIN(3, 6) as unknown as readonly number[], size: LIN(260, 320), speed: 520, spread: 0.5, knock: 140 },
-  { name: '腐蚀蜂刺', archetype: 'bolt', rarity: 'rare', mods: ['burn'], cd: CD_DOWN(0.6, 0.4), cnt: LIN(2, 4) as unknown as readonly number[], size: LIN(280, 340), speed: 500, burnMul: 0.4 },
-  { name: '雷管速射', archetype: 'bolt', rarity: 'rare', mods: ['pierce'], cd: CD_DOWN(0.45, 0.3), cnt: LIN(1, 3) as unknown as readonly number[], size: LIN(300, 360), speed: 640 },
-  { name: '裂甲重弹', archetype: 'bolt', rarity: 'epic', mods: ['knock', 'pierce'], cd: CD_DOWN(1.4, 1.0), cnt: LIN(1, 3) as unknown as readonly number[], size: LIN(380, 460), speed: 680, knock: 220, radius: 6 },
-  { name: '三连燧发', archetype: 'bolt', rarity: 'epic', mods: ['burn'], cd: CD_DOWN(0.9, 0.55), cnt: LIN(3, 6) as unknown as readonly number[], size: LIN(320, 380), speed: 580, spread: 0.3, burnMul: 0.3 },
-  { name: '霜火交替', archetype: 'bolt', rarity: 'epic', mods: ['burn', 'chill'], cd: CD_DOWN(0.7, 0.45), cnt: LIN(2, 4) as unknown as readonly number[], size: LIN(300, 360), speed: 560, burnMul: 0.25, chillMul: 0.7 },
+  { name: '燧石短铳', archetype: 'bolt', rarity: 'common', mods: [], cd: CD_DOWN(1.1, 0.8), cnt: CNT(1, 3), size: LIN(240, 300), speed: 480, spread: 0.35 },
+  { name: '骨片喷射', archetype: 'bolt', rarity: 'common', mods: [], cd: CD_DOWN(0.7, 0.45), cnt: CNT(1, 2), size: LIN(260, 320), speed: 620, radius: 3 },
+  { name: '焰芯卡宾', archetype: 'bolt', rarity: 'uncommon', mods: ['burn'], cd: CD_DOWN(0.8, 0.5), cnt: CNT(1, 3), size: LIN(320, 400), speed: 600, burnMul: 0.25 },
+  { name: '寒露连弩', archetype: 'bolt', rarity: 'uncommon', mods: ['chill'], cd: CD_DOWN(0.75, 0.5), cnt: CNT(2, 4), size: LIN(300, 360), speed: 540, chillMul: 0.65 },
+  { name: '磁轨长针', archetype: 'bolt', rarity: 'uncommon', mods: ['pierce'], cd: CD_DOWN(1.0, 0.7), cnt: CNT(1, 2), size: LIN(420, 520), speed: 760, radius: 3 },
+  { name: '余烬排枪', archetype: 'bolt', rarity: 'rare', mods: ['knock'], cd: CD_DOWN(1.2, 0.85), cnt: CNT(3, 6), size: LIN(260, 320), speed: 520, spread: 0.5, knock: 140 },
+  { name: '腐蚀蜂刺', archetype: 'bolt', rarity: 'rare', mods: ['burn'], cd: CD_DOWN(0.6, 0.4), cnt: CNT(2, 4), size: LIN(280, 340), speed: 500, burnMul: 0.4 },
+  { name: '雷管速射', archetype: 'bolt', rarity: 'rare', mods: ['pierce'], cd: CD_DOWN(0.45, 0.3), cnt: CNT(1, 3), size: LIN(300, 360), speed: 640 },
+  { name: '裂甲重弹', archetype: 'bolt', rarity: 'epic', mods: ['knock', 'pierce'], cd: CD_DOWN(1.4, 1.0), cnt: CNT(1, 3), size: LIN(380, 460), speed: 680, knock: 220, radius: 6 },
+  { name: '三连燧发', archetype: 'bolt', rarity: 'epic', mods: ['burn'], cd: CD_DOWN(0.9, 0.55), cnt: CNT(3, 6), size: LIN(320, 380), speed: 580, spread: 0.3, burnMul: 0.3 },
+  { name: '霜火交替', archetype: 'bolt', rarity: 'epic', mods: ['burn', 'chill'], cd: CD_DOWN(0.7, 0.45), cnt: CNT(2, 4), size: LIN(300, 360), speed: 560, burnMul: 0.25, chillMul: 0.7 },
   { name: '烬王狙击', archetype: 'bolt', rarity: 'legendary', mods: ['pierce', 'execute'], cd: CD_DOWN(2.0, 1.4), cnt: CNT_UP(1), size: LIN(560, 680), speed: 900, radius: 5, executeAt: 0.2 },
 ];
 
 // ───────────────────────── missile（追踪弹）13 ─────────────────────────
 const missile: Row[] = [
-  { name: '火星飞镖', archetype: 'missile', rarity: 'common', mods: [], cd: CD_DOWN(1.0, 0.7), cnt: LIN(1, 2) as unknown as readonly number[], size: LIN(320, 400), speed: 360, turnRate: 6 },
+  { name: '火星飞镖', archetype: 'missile', rarity: 'common', mods: [], cd: CD_DOWN(1.0, 0.7), cnt: CNT(1, 2), size: LIN(320, 400), speed: 360, turnRate: 6 },
   { name: '灰蛾弹', archetype: 'missile', rarity: 'common', mods: [], cd: CD_DOWN(0.8, 0.55), cnt: CNT_UP(1), size: LIN(300, 360), speed: 300, turnRate: 9 },
-  { name: '碎骨哨箭', archetype: 'missile', rarity: 'common', mods: [], cd: CD_DOWN(1.2, 0.9), cnt: LIN(2, 3) as unknown as readonly number[], size: LIN(280, 340), speed: 420, turnRate: 5 },
-  { name: '硫磺追击', archetype: 'missile', rarity: 'uncommon', mods: ['burn'], cd: CD_DOWN(1.1, 0.75), cnt: LIN(1, 3) as unknown as readonly number[], size: LIN(340, 420), speed: 380, turnRate: 6, burnMul: 0.3 },
-  { name: '冰棱导引', archetype: 'missile', rarity: 'uncommon', mods: ['chill'], cd: CD_DOWN(0.9, 0.65), cnt: LIN(2, 3) as unknown as readonly number[], size: LIN(320, 400), speed: 340, turnRate: 7, chillMul: 0.6 },
-  { name: '蜂群针刺', archetype: 'missile', rarity: 'uncommon', mods: ['pierce'], cd: CD_DOWN(1.3, 0.9), cnt: LIN(3, 5) as unknown as readonly number[], size: LIN(300, 360), speed: 320, turnRate: 10, radius: 3 },
-  { name: '熔渣火箭', archetype: 'missile', rarity: 'rare', mods: ['knock', 'burn'], cd: CD_DOWN(1.5, 1.0), cnt: LIN(1, 2) as unknown as readonly number[], size: LIN(380, 460), speed: 400, turnRate: 5, knock: 160, burnMul: 0.35 },
-  { name: '噬血飞蝇', archetype: 'missile', rarity: 'rare', mods: ['lifesteal'], cd: CD_DOWN(1.0, 0.7), cnt: LIN(2, 4) as unknown as readonly number[], size: LIN(320, 380), speed: 360, turnRate: 8, lifesteal: 0.08 },
-  { name: '双子流星', archetype: 'missile', rarity: 'rare', mods: ['pierce'], cd: CD_DOWN(1.1, 0.8), cnt: LIN(2, 4) as unknown as readonly number[], size: LIN(360, 440), speed: 420, turnRate: 6 },
-  { name: '狱火豪雨', archetype: 'missile', rarity: 'epic', mods: ['burn', 'knock'], cd: CD_DOWN(1.6, 1.1), cnt: LIN(4, 8) as unknown as readonly number[], size: LIN(360, 440), speed: 380, turnRate: 7, burnMul: 0.3, knock: 100 },
-  { name: '霜牙群袭', archetype: 'missile', rarity: 'epic', mods: ['chill', 'pierce'], cd: CD_DOWN(1.0, 0.7), cnt: LIN(3, 6) as unknown as readonly number[], size: LIN(340, 420), speed: 360, turnRate: 9, chillMul: 0.55 },
-  { name: '陨星锤', archetype: 'missile', rarity: 'legendary', mods: ['knock', 'execute'], cd: CD_DOWN(2.2, 1.5), cnt: LIN(2, 4) as unknown as readonly number[], size: LIN(480, 600), speed: 440, turnRate: 4, knock: 260, executeAt: 0.15, radius: 8 },
-  { name: '烬核风暴', archetype: 'missile', rarity: 'legendary', mods: ['burn', 'pierce', 'lifesteal'], cd: CD_DOWN(1.2, 0.8), cnt: LIN(4, 7) as unknown as readonly number[], size: LIN(380, 460), speed: 400, turnRate: 8, burnMul: 0.35, lifesteal: 0.05 },
+  { name: '碎骨哨箭', archetype: 'missile', rarity: 'common', mods: [], cd: CD_DOWN(1.2, 0.9), cnt: CNT(2, 3), size: LIN(280, 340), speed: 420, turnRate: 5 },
+  { name: '硫磺追击', archetype: 'missile', rarity: 'uncommon', mods: ['burn'], cd: CD_DOWN(1.1, 0.75), cnt: CNT(1, 3), size: LIN(340, 420), speed: 380, turnRate: 6, burnMul: 0.3 },
+  { name: '冰棱导引', archetype: 'missile', rarity: 'uncommon', mods: ['chill'], cd: CD_DOWN(0.9, 0.65), cnt: CNT(2, 3), size: LIN(320, 400), speed: 340, turnRate: 7, chillMul: 0.6 },
+  { name: '蜂群针刺', archetype: 'missile', rarity: 'uncommon', mods: ['pierce'], cd: CD_DOWN(1.3, 0.9), cnt: CNT(3, 5), size: LIN(300, 360), speed: 320, turnRate: 10, radius: 3 },
+  { name: '熔渣火箭', archetype: 'missile', rarity: 'rare', mods: ['knock', 'burn'], cd: CD_DOWN(1.5, 1.0), cnt: CNT(1, 2), size: LIN(380, 460), speed: 400, turnRate: 5, knock: 160, burnMul: 0.35 },
+  { name: '噬血飞蝇', archetype: 'missile', rarity: 'rare', mods: ['lifesteal'], cd: CD_DOWN(1.0, 0.7), cnt: CNT(2, 4), size: LIN(320, 380), speed: 360, turnRate: 8, lifesteal: 0.08 },
+  { name: '双子流星', archetype: 'missile', rarity: 'rare', mods: ['pierce'], cd: CD_DOWN(1.1, 0.8), cnt: CNT(2, 4), size: LIN(360, 440), speed: 420, turnRate: 6 },
+  { name: '狱火豪雨', archetype: 'missile', rarity: 'epic', mods: ['burn', 'knock'], cd: CD_DOWN(1.6, 1.1), cnt: CNT(4, 8), size: LIN(360, 440), speed: 380, turnRate: 7, burnMul: 0.3, knock: 100 },
+  { name: '霜牙群袭', archetype: 'missile', rarity: 'epic', mods: ['chill', 'pierce'], cd: CD_DOWN(1.0, 0.7), cnt: CNT(3, 6), size: LIN(340, 420), speed: 360, turnRate: 9, chillMul: 0.55 },
+  { name: '陨星锤', archetype: 'missile', rarity: 'legendary', mods: ['knock', 'execute'], cd: CD_DOWN(2.2, 1.5), cnt: CNT(2, 4), size: LIN(480, 600), speed: 440, turnRate: 4, knock: 260, executeAt: 0.15, radius: 8 },
+  { name: '烬核风暴', archetype: 'missile', rarity: 'legendary', mods: ['burn', 'pierce', 'lifesteal'], cd: CD_DOWN(1.2, 0.8), cnt: CNT(4, 7), size: LIN(380, 460), speed: 400, turnRate: 8, burnMul: 0.35, lifesteal: 0.05 },
 ];
 
 // ───────────────────────── orbit（环绕）12 ─────────────────────────
 const orbit: Row[] = [
-  { name: '石片环', archetype: 'orbit', rarity: 'common', mods: [], cd: C(1, 1, 0), cnt: LIN(2, 3) as unknown as readonly number[], size: LIN(58, 68), speed: 2.4, radius: 7 },
-  { name: '铁屑轮', archetype: 'orbit', rarity: 'common', mods: [], cd: C(1, 1, 0), cnt: LIN(3, 4) as unknown as readonly number[], size: LIN(52, 60), speed: 3.2, radius: 6 },
+  { name: '石片环', archetype: 'orbit', rarity: 'common', mods: [], cd: C(1, 1, 0), cnt: CNT(2, 3), size: LIN(58, 68), speed: 2.4, radius: 7 },
+  { name: '铁屑轮', archetype: 'orbit', rarity: 'common', mods: [], cd: C(1, 1, 0), cnt: CNT(3, 4), size: LIN(52, 60), speed: 3.2, radius: 6 },
   { name: '燧石齿', archetype: 'orbit', rarity: 'common', mods: [], cd: C(1, 1, 0), cnt: CNT_UP(2), size: LIN(70, 84), speed: 2.0, radius: 9 },
-  { name: '火环齿', archetype: 'orbit', rarity: 'uncommon', mods: ['burn'], cd: C(1, 1, 0), cnt: LIN(3, 4) as unknown as readonly number[], size: LIN(60, 72), speed: 2.8, radius: 8, burnMul: 0.25 },
-  { name: '冰棱环', archetype: 'orbit', rarity: 'uncommon', mods: ['chill'], cd: C(1, 1, 0), cnt: LIN(2, 4) as unknown as readonly number[], size: LIN(64, 76), speed: 2.2, radius: 8, chillMul: 0.65 },
-  { name: '齿锯盘', archetype: 'orbit', rarity: 'uncommon', mods: ['knock'], cd: C(1, 1, 0), cnt: LIN(3, 5) as unknown as readonly number[], size: LIN(56, 66), speed: 3.6, radius: 7, knock: 120 },
-  { name: '熔岩浮石', archetype: 'orbit', rarity: 'rare', mods: ['burn'], cd: C(1, 1, 0), cnt: LIN(4, 5) as unknown as readonly number[], size: LIN(66, 80), speed: 2.6, radius: 9, burnMul: 0.35 },
-  { name: '骨刺环', archetype: 'orbit', rarity: 'rare', mods: ['pierce'], cd: C(1, 1, 0), cnt: LIN(4, 6) as unknown as readonly number[], size: LIN(72, 88), speed: 3.0, radius: 8 },
-  { name: '飓风叶', archetype: 'orbit', rarity: 'rare', mods: ['knock', 'chill'], cd: C(1, 1, 0), cnt: LIN(3, 5) as unknown as readonly number[], size: LIN(78, 94), speed: 4.0, radius: 7, knock: 90, chillMul: 0.75 },
-  { name: '血月环刃', archetype: 'orbit', rarity: 'epic', mods: ['lifesteal'], cd: C(1, 1, 0), cnt: LIN(4, 6) as unknown as readonly number[], size: LIN(70, 84), speed: 3.2, radius: 9, lifesteal: 0.06 },
-  { name: '雷齿双环', archetype: 'orbit', rarity: 'epic', mods: ['knock'], cd: C(1, 1, 0), cnt: LIN(6, 8) as unknown as readonly number[], size: LIN(84, 100), speed: 3.8, radius: 7, knock: 140 },
-  { name: '烬王之环', archetype: 'orbit', rarity: 'legendary', mods: ['burn', 'execute'], cd: C(1, 1, 0), cnt: LIN(5, 7) as unknown as readonly number[], size: LIN(76, 92), speed: 3.4, radius: 10, burnMul: 0.4, executeAt: 0.12 },
+  { name: '火环齿', archetype: 'orbit', rarity: 'uncommon', mods: ['burn'], cd: C(1, 1, 0), cnt: CNT(3, 4), size: LIN(60, 72), speed: 2.8, radius: 8, burnMul: 0.25 },
+  { name: '冰棱环', archetype: 'orbit', rarity: 'uncommon', mods: ['chill'], cd: C(1, 1, 0), cnt: CNT(2, 4), size: LIN(64, 76), speed: 2.2, radius: 8, chillMul: 0.65 },
+  { name: '齿锯盘', archetype: 'orbit', rarity: 'uncommon', mods: ['knock'], cd: C(1, 1, 0), cnt: CNT(3, 5), size: LIN(56, 66), speed: 3.6, radius: 7, knock: 120 },
+  { name: '熔岩浮石', archetype: 'orbit', rarity: 'rare', mods: ['burn'], cd: C(1, 1, 0), cnt: CNT(4, 5), size: LIN(66, 80), speed: 2.6, radius: 9, burnMul: 0.35 },
+  { name: '骨刺环', archetype: 'orbit', rarity: 'rare', mods: ['pierce'], cd: C(1, 1, 0), cnt: CNT(4, 6), size: LIN(72, 88), speed: 3.0, radius: 8 },
+  { name: '飓风叶', archetype: 'orbit', rarity: 'rare', mods: ['knock', 'chill'], cd: C(1, 1, 0), cnt: CNT(3, 5), size: LIN(78, 94), speed: 4.0, radius: 7, knock: 90, chillMul: 0.75 },
+  { name: '血月环刃', archetype: 'orbit', rarity: 'epic', mods: ['lifesteal'], cd: C(1, 1, 0), cnt: CNT(4, 6), size: LIN(70, 84), speed: 3.2, radius: 9, lifesteal: 0.06 },
+  { name: '雷齿双环', archetype: 'orbit', rarity: 'epic', mods: ['knock'], cd: C(1, 1, 0), cnt: CNT(6, 8), size: LIN(84, 100), speed: 3.8, radius: 7, knock: 140 },
+  { name: '烬王之环', archetype: 'orbit', rarity: 'legendary', mods: ['burn', 'execute'], cd: C(1, 1, 0), cnt: CNT(5, 7), size: LIN(76, 92), speed: 3.4, radius: 10, burnMul: 0.4, executeAt: 0.12 },
 ];
 
 // ───────────────────────── nova（脉冲）13 ─────────────────────────
@@ -110,18 +113,18 @@ const nova: Row[] = [
 
 // ───────────────────────── chain（链式）12 ─────────────────────────
 const chain: Row[] = [
-  { name: '静电火花', archetype: 'chain', rarity: 'common', mods: [], cd: CD_DOWN(1.6, 1.1), cnt: LIN(2, 3) as unknown as readonly number[], size: LIN(180, 220), chainFall: 0.8 },
-  { name: '裂骨电弧', archetype: 'chain', rarity: 'common', mods: [], cd: CD_DOWN(2.0, 1.4), cnt: LIN(3, 4) as unknown as readonly number[], size: LIN(160, 200), chainFall: 0.75 },
-  { name: '铜线跳弹', archetype: 'chain', rarity: 'common', mods: ['pierce'], cd: CD_DOWN(1.4, 1.0), cnt: LIN(2, 3) as unknown as readonly number[], size: LIN(200, 240), chainFall: 0.85 },
-  { name: '熔盐电束', archetype: 'chain', rarity: 'uncommon', mods: ['burn'], cd: CD_DOWN(1.8, 1.2), cnt: LIN(3, 5) as unknown as readonly number[], size: LIN(190, 230), chainFall: 0.8, burnMul: 0.3 },
-  { name: '冰链电弧', archetype: 'chain', rarity: 'uncommon', mods: ['chill'], cd: CD_DOWN(1.7, 1.15), cnt: LIN(3, 4) as unknown as readonly number[], size: LIN(180, 220), chainFall: 0.78, chillMul: 0.65 },
-  { name: '锯齿闪电', archetype: 'chain', rarity: 'uncommon', mods: ['knock'], cd: CD_DOWN(2.2, 1.5), cnt: LIN(3, 5) as unknown as readonly number[], size: LIN(200, 240), chainFall: 0.82, knock: 90 },
-  { name: '赤雷', archetype: 'chain', rarity: 'rare', mods: ['burn', 'pierce'], cd: CD_DOWN(1.5, 1.0), cnt: LIN(4, 6) as unknown as readonly number[], size: LIN(210, 250), chainFall: 0.8, burnMul: 0.25 },
-  { name: '蛛网电索', archetype: 'chain', rarity: 'rare', mods: ['web'], cd: CD_DOWN(2.0, 1.4), cnt: LIN(3, 5) as unknown as readonly number[], size: LIN(190, 230), chainFall: 0.85 },
-  { name: '雷池', archetype: 'chain', rarity: 'rare', mods: ['chill', 'knock'], cd: CD_DOWN(2.4, 1.7), cnt: LIN(4, 6) as unknown as readonly number[], size: LIN(200, 240), chainFall: 0.78, chillMul: 0.7, knock: 80 },
-  { name: '紫电穿心', archetype: 'chain', rarity: 'epic', mods: ['pierce', 'execute'], cd: CD_DOWN(1.9, 1.3), cnt: LIN(4, 7) as unknown as readonly number[], size: LIN(220, 260), chainFall: 0.82, executeAt: 0.12 },
-  { name: '血雷', archetype: 'chain', rarity: 'epic', mods: ['lifesteal', 'burn'], cd: CD_DOWN(1.6, 1.1), cnt: LIN(4, 6) as unknown as readonly number[], size: LIN(210, 250), chainFall: 0.8, lifesteal: 0.06, burnMul: 0.25 },
-  { name: '天罚连锁', archetype: 'chain', rarity: 'legendary', mods: ['burn', 'knock', 'execute'], cd: CD_DOWN(2.1, 1.4), cnt: LIN(6, 10) as unknown as readonly number[], size: LIN(240, 300), chainFall: 0.85, burnMul: 0.3, knock: 100, executeAt: 0.1 },
+  { name: '静电火花', archetype: 'chain', rarity: 'common', mods: [], cd: CD_DOWN(1.6, 1.1), cnt: CNT(2, 3), size: LIN(180, 220), chainFall: 0.8 },
+  { name: '裂骨电弧', archetype: 'chain', rarity: 'common', mods: [], cd: CD_DOWN(2.0, 1.4), cnt: CNT(3, 4), size: LIN(160, 200), chainFall: 0.75 },
+  { name: '铜线跳弹', archetype: 'chain', rarity: 'common', mods: ['pierce'], cd: CD_DOWN(1.4, 1.0), cnt: CNT(2, 3), size: LIN(200, 240), chainFall: 0.85 },
+  { name: '熔盐电束', archetype: 'chain', rarity: 'uncommon', mods: ['burn'], cd: CD_DOWN(1.8, 1.2), cnt: CNT(3, 5), size: LIN(190, 230), chainFall: 0.8, burnMul: 0.3 },
+  { name: '冰链电弧', archetype: 'chain', rarity: 'uncommon', mods: ['chill'], cd: CD_DOWN(1.7, 1.15), cnt: CNT(3, 4), size: LIN(180, 220), chainFall: 0.78, chillMul: 0.65 },
+  { name: '锯齿闪电', archetype: 'chain', rarity: 'uncommon', mods: ['knock'], cd: CD_DOWN(2.2, 1.5), cnt: CNT(3, 5), size: LIN(200, 240), chainFall: 0.82, knock: 90 },
+  { name: '赤雷', archetype: 'chain', rarity: 'rare', mods: ['burn', 'pierce'], cd: CD_DOWN(1.5, 1.0), cnt: CNT(4, 6), size: LIN(210, 250), chainFall: 0.8, burnMul: 0.25 },
+  { name: '蛛网电索', archetype: 'chain', rarity: 'rare', mods: ['web'], cd: CD_DOWN(2.0, 1.4), cnt: CNT(3, 5), size: LIN(190, 230), chainFall: 0.85 },
+  { name: '雷池', archetype: 'chain', rarity: 'rare', mods: ['chill', 'knock'], cd: CD_DOWN(2.4, 1.7), cnt: CNT(4, 6), size: LIN(200, 240), chainFall: 0.78, chillMul: 0.7, knock: 80 },
+  { name: '紫电穿心', archetype: 'chain', rarity: 'epic', mods: ['pierce', 'execute'], cd: CD_DOWN(1.9, 1.3), cnt: CNT(4, 7), size: LIN(220, 260), chainFall: 0.82, executeAt: 0.12 },
+  { name: '血雷', archetype: 'chain', rarity: 'epic', mods: ['lifesteal', 'burn'], cd: CD_DOWN(1.6, 1.1), cnt: CNT(4, 6), size: LIN(210, 250), chainFall: 0.8, lifesteal: 0.06, burnMul: 0.25 },
+  { name: '天罚连锁', archetype: 'chain', rarity: 'legendary', mods: ['burn', 'knock', 'execute'], cd: CD_DOWN(2.1, 1.4), cnt: CNT(6, 10), size: LIN(240, 300), chainFall: 0.85, burnMul: 0.3, knock: 100, executeAt: 0.1 },
 ];
 
 // ───────────────────────── beam（锥形持续）13 ─────────────────────────
@@ -149,13 +152,13 @@ const zone: Row[] = [
   { name: '燃焰池', archetype: 'zone', rarity: 'uncommon', mods: ['burn'], cd: CD_DOWN(3.4, 2.5), cnt: CNT_UP(1), size: LIN(66, 84), duration: LIN(3, 4), burnMul: 0.3 },
   { name: '冻雨云', archetype: 'zone', rarity: 'uncommon', mods: ['chill'], cd: CD_DOWN(3.0, 2.2), cnt: CNT_UP(1), size: LIN(70, 88), duration: LIN(3, 4), chillMul: 0.55 },
   { name: '虫巢诱饵', archetype: 'zone', rarity: 'uncommon', mods: ['web'], cd: CD_DOWN(3.6, 2.6), cnt: CNT_UP(1), size: LIN(72, 90), duration: LIN(3, 4) },
-  { name: '熔渣田', archetype: 'zone', rarity: 'rare', mods: ['burn', 'knock'], cd: CD_DOWN(3.2, 2.3), cnt: LIN(1, 2) as unknown as readonly number[], size: LIN(70, 88), duration: LIN(3, 4), burnMul: 0.35, knock: 40 },
-  { name: '酸雨', archetype: 'zone', rarity: 'rare', mods: ['burn'], cd: CD_DOWN(2.8, 2.0), cnt: LIN(1, 2) as unknown as readonly number[], size: LIN(76, 96), duration: LIN(3, 4.5), burnMul: 0.4 },
-  { name: '雷云', archetype: 'zone', rarity: 'rare', mods: ['chill', 'knock'], cd: CD_DOWN(3.4, 2.4), cnt: LIN(1, 2) as unknown as readonly number[], size: LIN(80, 100), duration: LIN(3, 4), chillMul: 0.6, knock: 60 },
-  { name: '尸潮毒沼', archetype: 'zone', rarity: 'epic', mods: ['burn', 'slowzone'], cd: CD_DOWN(3.0, 2.1), cnt: LIN(1, 3) as unknown as readonly number[], size: LIN(80, 100), duration: LIN(3.5, 5), burnMul: 0.35 },
-  { name: '寒霜裂隙', archetype: 'zone', rarity: 'epic', mods: ['chill', 'web'], cd: CD_DOWN(3.2, 2.3), cnt: LIN(1, 3) as unknown as readonly number[], size: LIN(84, 104), duration: LIN(3.5, 5), chillMul: 0.5 },
-  { name: '炼狱火海', archetype: 'zone', rarity: 'epic', mods: ['burn'], cd: CD_DOWN(2.9, 2.0), cnt: LIN(1, 3) as unknown as readonly number[], size: LIN(90, 110), duration: LIN(4, 5.5), burnMul: 0.45 },
-  { name: '烬王领域', archetype: 'zone', rarity: 'legendary', mods: ['burn', 'knock', 'execute'], cd: CD_DOWN(3.0, 2.1), cnt: LIN(2, 4) as unknown as readonly number[], size: LIN(96, 120), duration: LIN(4, 6), burnMul: 0.5, knock: 80, executeAt: 0.1 },
+  { name: '熔渣田', archetype: 'zone', rarity: 'rare', mods: ['burn', 'knock'], cd: CD_DOWN(3.2, 2.3), cnt: CNT(1, 2), size: LIN(70, 88), duration: LIN(3, 4), burnMul: 0.35, knock: 40 },
+  { name: '酸雨', archetype: 'zone', rarity: 'rare', mods: ['burn'], cd: CD_DOWN(2.8, 2.0), cnt: CNT(1, 2), size: LIN(76, 96), duration: LIN(3, 4.5), burnMul: 0.4 },
+  { name: '雷云', archetype: 'zone', rarity: 'rare', mods: ['chill', 'knock'], cd: CD_DOWN(3.4, 2.4), cnt: CNT(1, 2), size: LIN(80, 100), duration: LIN(3, 4), chillMul: 0.6, knock: 60 },
+  { name: '尸潮毒沼', archetype: 'zone', rarity: 'epic', mods: ['burn', 'slowzone'], cd: CD_DOWN(3.0, 2.1), cnt: CNT(1, 3), size: LIN(80, 100), duration: LIN(3.5, 5), burnMul: 0.35 },
+  { name: '寒霜裂隙', archetype: 'zone', rarity: 'epic', mods: ['chill', 'web'], cd: CD_DOWN(3.2, 2.3), cnt: CNT(1, 3), size: LIN(84, 104), duration: LIN(3.5, 5), chillMul: 0.5 },
+  { name: '炼狱火海', archetype: 'zone', rarity: 'epic', mods: ['burn'], cd: CD_DOWN(2.9, 2.0), cnt: CNT(1, 3), size: LIN(90, 110), duration: LIN(4, 5.5), burnMul: 0.45 },
+  { name: '烬王领域', archetype: 'zone', rarity: 'legendary', mods: ['burn', 'knock', 'execute'], cd: CD_DOWN(3.0, 2.1), cnt: CNT(2, 4), size: LIN(96, 120), duration: LIN(4, 6), burnMul: 0.5, knock: 80, executeAt: 0.1 },
 ];
 
 // ───────────────────────── lob（抛掷）12 ─────────────────────────
@@ -163,47 +166,47 @@ const lob: Row[] = [
   { name: '石块', archetype: 'lob', rarity: 'common', mods: [], cd: CD_DOWN(2.4, 1.8), cnt: CNT_UP(1), size: LIN(70, 90) },
   { name: '燃烧瓶', archetype: 'lob', rarity: 'common', mods: ['burn'], cd: CD_DOWN(2.6, 1.9), cnt: CNT_UP(1), size: LIN(76, 96), burnMul: 0.3 },
   { name: '臭气弹', archetype: 'lob', rarity: 'common', mods: ['slowzone'], cd: CD_DOWN(2.8, 2.0), cnt: CNT_UP(1), size: LIN(72, 92), duration: LIN(2, 3) },
-  { name: '冰瓶', archetype: 'lob', rarity: 'uncommon', mods: ['chill'], cd: CD_DOWN(2.5, 1.8), cnt: LIN(1, 2) as unknown as readonly number[], size: LIN(80, 100), chillMul: 0.55 },
-  { name: '雷管', archetype: 'lob', rarity: 'uncommon', mods: ['knock'], cd: CD_DOWN(2.7, 2.0), cnt: LIN(1, 2) as unknown as readonly number[], size: LIN(84, 104), knock: 180 },
-  { name: '蜂巢弹', archetype: 'lob', rarity: 'uncommon', mods: [], cd: CD_DOWN(3.0, 2.2), cnt: LIN(1, 3) as unknown as readonly number[], size: LIN(70, 88), splinter: 4 },
-  { name: '熔渣罐', archetype: 'lob', rarity: 'rare', mods: ['burn', 'slowzone'], cd: CD_DOWN(3.2, 2.3), cnt: LIN(1, 2) as unknown as readonly number[], size: LIN(86, 106), duration: LIN(2.5, 3.5), burnMul: 0.35 },
-  { name: '粘性炸弹', archetype: 'lob', rarity: 'rare', mods: ['knock'], cd: CD_DOWN(2.9, 2.1), cnt: LIN(1, 3) as unknown as readonly number[], size: LIN(90, 110), knock: 220 },
-  { name: '酸液球', archetype: 'lob', rarity: 'rare', mods: ['burn'], cd: CD_DOWN(2.6, 1.9), cnt: LIN(2, 3) as unknown as readonly number[], size: LIN(78, 96), burnMul: 0.4 },
-  { name: '集束雷', archetype: 'lob', rarity: 'epic', mods: ['knock'], cd: CD_DOWN(3.4, 2.4), cnt: LIN(2, 4) as unknown as readonly number[], size: LIN(88, 108), splinter: 6, knock: 160 },
-  { name: '霜火雹', archetype: 'lob', rarity: 'epic', mods: ['burn', 'chill'], cd: CD_DOWN(3.0, 2.1), cnt: LIN(2, 4) as unknown as readonly number[], size: LIN(84, 104), burnMul: 0.3, chillMul: 0.6 },
-  { name: '烬王陨石', archetype: 'lob', rarity: 'legendary', mods: ['burn', 'knock', 'execute'], cd: CD_DOWN(3.6, 2.5), cnt: LIN(2, 4) as unknown as readonly number[], size: LIN(110, 140), burnMul: 0.5, knock: 240, executeAt: 0.12 },
+  { name: '冰瓶', archetype: 'lob', rarity: 'uncommon', mods: ['chill'], cd: CD_DOWN(2.5, 1.8), cnt: CNT(1, 2), size: LIN(80, 100), chillMul: 0.55 },
+  { name: '雷管', archetype: 'lob', rarity: 'uncommon', mods: ['knock'], cd: CD_DOWN(2.7, 2.0), cnt: CNT(1, 2), size: LIN(84, 104), knock: 180 },
+  { name: '蜂巢弹', archetype: 'lob', rarity: 'uncommon', mods: [], cd: CD_DOWN(3.0, 2.2), cnt: CNT(1, 3), size: LIN(70, 88), splinter: 4 },
+  { name: '熔渣罐', archetype: 'lob', rarity: 'rare', mods: ['burn', 'slowzone'], cd: CD_DOWN(3.2, 2.3), cnt: CNT(1, 2), size: LIN(86, 106), duration: LIN(2.5, 3.5), burnMul: 0.35 },
+  { name: '粘性炸弹', archetype: 'lob', rarity: 'rare', mods: ['knock'], cd: CD_DOWN(2.9, 2.1), cnt: CNT(1, 3), size: LIN(90, 110), knock: 220 },
+  { name: '酸液球', archetype: 'lob', rarity: 'rare', mods: ['burn'], cd: CD_DOWN(2.6, 1.9), cnt: CNT(2, 3), size: LIN(78, 96), burnMul: 0.4 },
+  { name: '集束雷', archetype: 'lob', rarity: 'epic', mods: ['knock'], cd: CD_DOWN(3.4, 2.4), cnt: CNT(2, 4), size: LIN(88, 108), splinter: 6, knock: 160 },
+  { name: '霜火雹', archetype: 'lob', rarity: 'epic', mods: ['burn', 'chill'], cd: CD_DOWN(3.0, 2.1), cnt: CNT(2, 4), size: LIN(84, 104), burnMul: 0.3, chillMul: 0.6 },
+  { name: '烬王陨石', archetype: 'lob', rarity: 'legendary', mods: ['burn', 'knock', 'execute'], cd: CD_DOWN(3.6, 2.5), cnt: CNT(2, 4), size: LIN(110, 140), burnMul: 0.5, knock: 240, executeAt: 0.12 },
 ];
 
 // ───────────────────────── boomerang（折返）12 ─────────────────────────
 const boomerang: Row[] = [
   { name: '木回旋镖', archetype: 'boomerang', rarity: 'common', mods: [], cd: CD_DOWN(1.8, 1.3), cnt: CNT_UP(1), size: LIN(200, 250), speed: 420, radius: 8 },
   { name: '铁镰', archetype: 'boomerang', rarity: 'common', mods: ['knock'], cd: CD_DOWN(2.0, 1.4), cnt: CNT_UP(1), size: LIN(220, 270), speed: 440, radius: 9, knock: 100 },
-  { name: '骨刃回旋', archetype: 'boomerang', rarity: 'common', mods: [], cd: CD_DOWN(1.6, 1.2), cnt: LIN(1, 2) as unknown as readonly number[], size: LIN(190, 240), speed: 480, radius: 7 },
-  { name: '火焰弯刀', archetype: 'boomerang', rarity: 'uncommon', mods: ['burn'], cd: CD_DOWN(1.9, 1.3), cnt: LIN(1, 2) as unknown as readonly number[], size: LIN(210, 260), speed: 440, radius: 9, burnMul: 0.3 },
-  { name: '冰环回旋', archetype: 'boomerang', rarity: 'uncommon', mods: ['chill'], cd: CD_DOWN(1.7, 1.2), cnt: LIN(1, 3) as unknown as readonly number[], size: LIN(200, 250), speed: 460, radius: 8, chillMul: 0.6 },
-  { name: '双生飞斧', archetype: 'boomerang', rarity: 'uncommon', mods: ['pierce'], cd: CD_DOWN(2.1, 1.5), cnt: LIN(2, 3) as unknown as readonly number[], size: LIN(230, 280), speed: 420, radius: 10 },
-  { name: '燧石锯轮', archetype: 'boomerang', rarity: 'rare', mods: ['knock'], cd: CD_DOWN(1.8, 1.25), cnt: LIN(2, 4) as unknown as readonly number[], size: LIN(240, 290), speed: 480, radius: 9, knock: 120 },
-  { name: '血刃回旋', archetype: 'boomerang', rarity: 'rare', mods: ['lifesteal'], cd: CD_DOWN(1.9, 1.3), cnt: LIN(2, 3) as unknown as readonly number[], size: LIN(220, 270), speed: 440, radius: 9, lifesteal: 0.06 },
-  { name: '雷光飞盘', archetype: 'boomerang', rarity: 'rare', mods: ['burn', 'knock'], cd: CD_DOWN(2.2, 1.5), cnt: LIN(2, 4) as unknown as readonly number[], size: LIN(250, 300), speed: 500, radius: 9, burnMul: 0.3, knock: 110 },
-  { name: '裂空双镰', archetype: 'boomerang', rarity: 'epic', mods: ['pierce', 'knock'], cd: CD_DOWN(1.7, 1.2), cnt: LIN(3, 5) as unknown as readonly number[], size: LIN(260, 320), speed: 520, radius: 10, knock: 140 },
-  { name: '霜火飞轮', archetype: 'boomerang', rarity: 'epic', mods: ['burn', 'chill'], cd: CD_DOWN(1.9, 1.3), cnt: LIN(2, 4) as unknown as readonly number[], size: LIN(240, 300), speed: 480, radius: 10, burnMul: 0.3, chillMul: 0.6 },
-  { name: '烬王飞刃', archetype: 'boomerang', rarity: 'legendary', mods: ['burn', 'execute'], cd: CD_DOWN(1.8, 1.2), cnt: LIN(3, 6) as unknown as readonly number[], size: LIN(280, 340), speed: 540, radius: 12, burnMul: 0.4, executeAt: 0.12 },
+  { name: '骨刃回旋', archetype: 'boomerang', rarity: 'common', mods: [], cd: CD_DOWN(1.6, 1.2), cnt: CNT(1, 2), size: LIN(190, 240), speed: 480, radius: 7 },
+  { name: '火焰弯刀', archetype: 'boomerang', rarity: 'uncommon', mods: ['burn'], cd: CD_DOWN(1.9, 1.3), cnt: CNT(1, 2), size: LIN(210, 260), speed: 440, radius: 9, burnMul: 0.3 },
+  { name: '冰环回旋', archetype: 'boomerang', rarity: 'uncommon', mods: ['chill'], cd: CD_DOWN(1.7, 1.2), cnt: CNT(1, 3), size: LIN(200, 250), speed: 460, radius: 8, chillMul: 0.6 },
+  { name: '双生飞斧', archetype: 'boomerang', rarity: 'uncommon', mods: ['pierce'], cd: CD_DOWN(2.1, 1.5), cnt: CNT(2, 3), size: LIN(230, 280), speed: 420, radius: 10 },
+  { name: '燧石锯轮', archetype: 'boomerang', rarity: 'rare', mods: ['knock'], cd: CD_DOWN(1.8, 1.25), cnt: CNT(2, 4), size: LIN(240, 290), speed: 480, radius: 9, knock: 120 },
+  { name: '血刃回旋', archetype: 'boomerang', rarity: 'rare', mods: ['lifesteal'], cd: CD_DOWN(1.9, 1.3), cnt: CNT(2, 3), size: LIN(220, 270), speed: 440, radius: 9, lifesteal: 0.06 },
+  { name: '雷光飞盘', archetype: 'boomerang', rarity: 'rare', mods: ['burn', 'knock'], cd: CD_DOWN(2.2, 1.5), cnt: CNT(2, 4), size: LIN(250, 300), speed: 500, radius: 9, burnMul: 0.3, knock: 110 },
+  { name: '裂空双镰', archetype: 'boomerang', rarity: 'epic', mods: ['pierce', 'knock'], cd: CD_DOWN(1.7, 1.2), cnt: CNT(3, 5), size: LIN(260, 320), speed: 520, radius: 10, knock: 140 },
+  { name: '霜火飞轮', archetype: 'boomerang', rarity: 'epic', mods: ['burn', 'chill'], cd: CD_DOWN(1.9, 1.3), cnt: CNT(2, 4), size: LIN(240, 300), speed: 480, radius: 10, burnMul: 0.3, chillMul: 0.6 },
+  { name: '烬王飞刃', archetype: 'boomerang', rarity: 'legendary', mods: ['burn', 'execute'], cd: CD_DOWN(1.8, 1.2), cnt: CNT(3, 6), size: LIN(280, 340), speed: 540, radius: 12, burnMul: 0.4, executeAt: 0.12 },
 ];
 
 // ───────────────────────── summon（召唤）12 ─────────────────────────
 const summon: Row[] = [
   { name: '猎犬哨', archetype: 'summon', rarity: 'common', mods: [], cd: CD_DOWN(6, 4.5), cnt: CNT_UP(1), size: LIN(0, 0), duration: LIN(5, 6), summonSpeed: 200 },
-  { name: '食腐鸦', archetype: 'summon', rarity: 'common', mods: [], cd: CD_DOWN(5, 4), cnt: LIN(1, 2) as unknown as readonly number[], size: LIN(0, 0), duration: LIN(4, 5), summonSpeed: 240 },
+  { name: '食腐鸦', archetype: 'summon', rarity: 'common', mods: [], cd: CD_DOWN(5, 4), cnt: CNT(1, 2), size: LIN(0, 0), duration: LIN(4, 5), summonSpeed: 240 },
   { name: '火蜥蜴', archetype: 'summon', rarity: 'common', mods: ['burn'], cd: CD_DOWN(6.5, 5), cnt: CNT_UP(1), size: LIN(0, 0), duration: LIN(5, 6), summonSpeed: 180, burnMul: 0.3 },
   { name: '碎石傀儡', archetype: 'summon', rarity: 'uncommon', mods: ['knock'], cd: CD_DOWN(7, 5.5), cnt: CNT_UP(1), size: LIN(0, 0), duration: LIN(6, 7), summonSpeed: 160, knock: 120 },
-  { name: '冰狐', archetype: 'summon', rarity: 'uncommon', mods: ['chill'], cd: CD_DOWN(5.5, 4.2), cnt: LIN(1, 2) as unknown as readonly number[], size: LIN(0, 0), duration: LIN(5, 6), summonSpeed: 230, chillMul: 0.6 },
-  { name: '蜂群', archetype: 'summon', rarity: 'uncommon', mods: [], cd: CD_DOWN(5, 3.8), cnt: LIN(2, 3) as unknown as readonly number[], size: LIN(0, 0), duration: LIN(4, 5), summonSpeed: 260 },
-  { name: '熔岩犬', archetype: 'summon', rarity: 'rare', mods: ['burn'], cd: CD_DOWN(6.5, 5), cnt: LIN(1, 2) as unknown as readonly number[], size: LIN(0, 0), duration: LIN(6, 7), summonSpeed: 200, burnMul: 0.35 },
-  { name: '雷隼', archetype: 'summon', rarity: 'rare', mods: ['knock'], cd: CD_DOWN(5.5, 4.2), cnt: LIN(2, 3) as unknown as readonly number[], size: LIN(0, 0), duration: LIN(5, 6), summonSpeed: 280, knock: 100 },
-  { name: '血蝠', archetype: 'summon', rarity: 'rare', mods: ['lifesteal'], cd: CD_DOWN(5, 3.8), cnt: LIN(2, 4) as unknown as readonly number[], size: LIN(0, 0), duration: LIN(4, 5), summonSpeed: 240, lifesteal: 0.06 },
-  { name: '盾卫傀儡', archetype: 'summon', rarity: 'epic', mods: ['knock', 'burn'], cd: CD_DOWN(7.5, 6), cnt: LIN(1, 3) as unknown as readonly number[], size: LIN(0, 0), duration: LIN(7, 8), summonSpeed: 150, knock: 160, burnMul: 0.3 },
-  { name: '霜狼群', archetype: 'summon', rarity: 'epic', mods: ['chill', 'knock'], cd: CD_DOWN(6, 4.5), cnt: LIN(2, 4) as unknown as readonly number[], size: LIN(0, 0), duration: LIN(6, 7), summonSpeed: 220, chillMul: 0.55, knock: 90 },
-  { name: '烬王亲卫', archetype: 'summon', rarity: 'legendary', mods: ['burn', 'execute'], cd: CD_DOWN(7, 5.5), cnt: LIN(2, 4) as unknown as readonly number[], size: LIN(0, 0), duration: LIN(8, 9), summonSpeed: 210, burnMul: 0.4, executeAt: 0.12 },
+  { name: '冰狐', archetype: 'summon', rarity: 'uncommon', mods: ['chill'], cd: CD_DOWN(5.5, 4.2), cnt: CNT(1, 2), size: LIN(0, 0), duration: LIN(5, 6), summonSpeed: 230, chillMul: 0.6 },
+  { name: '蜂群', archetype: 'summon', rarity: 'uncommon', mods: [], cd: CD_DOWN(5, 3.8), cnt: CNT(2, 3), size: LIN(0, 0), duration: LIN(4, 5), summonSpeed: 260 },
+  { name: '熔岩犬', archetype: 'summon', rarity: 'rare', mods: ['burn'], cd: CD_DOWN(6.5, 5), cnt: CNT(1, 2), size: LIN(0, 0), duration: LIN(6, 7), summonSpeed: 200, burnMul: 0.35 },
+  { name: '雷隼', archetype: 'summon', rarity: 'rare', mods: ['knock'], cd: CD_DOWN(5.5, 4.2), cnt: CNT(2, 3), size: LIN(0, 0), duration: LIN(5, 6), summonSpeed: 280, knock: 100 },
+  { name: '血蝠', archetype: 'summon', rarity: 'rare', mods: ['lifesteal'], cd: CD_DOWN(5, 3.8), cnt: CNT(2, 4), size: LIN(0, 0), duration: LIN(4, 5), summonSpeed: 240, lifesteal: 0.06 },
+  { name: '盾卫傀儡', archetype: 'summon', rarity: 'epic', mods: ['knock', 'burn'], cd: CD_DOWN(7.5, 6), cnt: CNT(1, 3), size: LIN(0, 0), duration: LIN(7, 8), summonSpeed: 150, knock: 160, burnMul: 0.3 },
+  { name: '霜狼群', archetype: 'summon', rarity: 'epic', mods: ['chill', 'knock'], cd: CD_DOWN(6, 4.5), cnt: CNT(2, 4), size: LIN(0, 0), duration: LIN(6, 7), summonSpeed: 220, chillMul: 0.55, knock: 90 },
+  { name: '烬王亲卫', archetype: 'summon', rarity: 'legendary', mods: ['burn', 'execute'], cd: CD_DOWN(7, 5.5), cnt: CNT(2, 4), size: LIN(0, 0), duration: LIN(8, 9), summonSpeed: 210, burnMul: 0.4, executeAt: 0.12 },
 ];
 
 // ───────────────────────── aura（光环）12 ─────────────────────────
@@ -224,19 +227,19 @@ const aura: Row[] = [
 
 // ───────────────────────── burst（环形弹幕）13 ─────────────────────────
 const burst: Row[] = [
-  { name: '碎石散射', archetype: 'burst', rarity: 'common', mods: [], cd: CD_DOWN(2.0, 1.5), cnt: LIN(4, 6) as unknown as readonly number[], size: LIN(200, 240), speed: 420 },
-  { name: '火花环', archetype: 'burst', rarity: 'common', mods: ['burn'], cd: CD_DOWN(2.2, 1.6), cnt: LIN(4, 6) as unknown as readonly number[], size: LIN(190, 230), speed: 400, burnMul: 0.25 },
-  { name: '铁珠喷泉', archetype: 'burst', rarity: 'common', mods: [], cd: CD_DOWN(1.8, 1.3), cnt: LIN(6, 8) as unknown as readonly number[], size: LIN(180, 220), speed: 460, radius: 3 },
-  { name: '冰屑轮', archetype: 'burst', rarity: 'uncommon', mods: ['chill'], cd: CD_DOWN(2.1, 1.5), cnt: LIN(6, 8) as unknown as readonly number[], size: LIN(200, 240), speed: 420, chillMul: 0.6 },
-  { name: '骨针环', archetype: 'burst', rarity: 'uncommon', mods: ['pierce'], cd: CD_DOWN(1.9, 1.4), cnt: LIN(6, 9) as unknown as readonly number[], size: LIN(210, 250), speed: 440 },
-  { name: '爆裂珠', archetype: 'burst', rarity: 'uncommon', mods: ['knock'], cd: CD_DOWN(2.4, 1.7), cnt: LIN(4, 6) as unknown as readonly number[], size: LIN(190, 230), speed: 380, knock: 120 },
-  { name: '烈焰轮', archetype: 'burst', rarity: 'rare', mods: ['burn'], cd: CD_DOWN(2.0, 1.4), cnt: LIN(8, 12) as unknown as readonly number[], size: LIN(220, 260), speed: 400, burnMul: 0.3 },
-  { name: '雷球环', archetype: 'burst', rarity: 'rare', mods: ['knock', 'burn'], cd: CD_DOWN(2.3, 1.6), cnt: LIN(6, 10) as unknown as readonly number[], size: LIN(210, 250), speed: 420, knock: 100, burnMul: 0.25 },
-  { name: '霜火轮', archetype: 'burst', rarity: 'rare', mods: ['burn', 'chill'], cd: CD_DOWN(2.1, 1.5), cnt: LIN(6, 10) as unknown as readonly number[], size: LIN(220, 260), speed: 410, burnMul: 0.25, chillMul: 0.6 },
-  { name: '流星雨', archetype: 'burst', rarity: 'epic', mods: ['burn'], cd: CD_DOWN(1.9, 1.3), cnt: LIN(10, 16) as unknown as readonly number[], size: LIN(240, 290), speed: 440, burnMul: 0.3 },
-  { name: '虚空环', archetype: 'burst', rarity: 'epic', mods: ['pierce', 'knock'], cd: CD_DOWN(2.2, 1.5), cnt: LIN(8, 12) as unknown as readonly number[], size: LIN(250, 300), speed: 460, knock: 130 },
-  { name: '血月轮', archetype: 'burst', rarity: 'epic', mods: ['lifesteal', 'burn'], cd: CD_DOWN(2.0, 1.4), cnt: LIN(8, 14) as unknown as readonly number[], size: LIN(230, 280), speed: 420, lifesteal: 0.05, burnMul: 0.25 },
-  { name: '烬王弹幕', archetype: 'burst', rarity: 'legendary', mods: ['burn', 'knock', 'execute'], cd: CD_DOWN(1.8, 1.2), cnt: LIN(12, 18) as unknown as readonly number[], size: LIN(260, 320), speed: 460, burnMul: 0.3, knock: 110, executeAt: 0.1 },
+  { name: '碎石散射', archetype: 'burst', rarity: 'common', mods: [], cd: CD_DOWN(2.0, 1.5), cnt: CNT(4, 6), size: LIN(200, 240), speed: 420 },
+  { name: '火花环', archetype: 'burst', rarity: 'common', mods: ['burn'], cd: CD_DOWN(2.2, 1.6), cnt: CNT(4, 6), size: LIN(190, 230), speed: 400, burnMul: 0.25 },
+  { name: '铁珠喷泉', archetype: 'burst', rarity: 'common', mods: [], cd: CD_DOWN(1.8, 1.3), cnt: CNT(6, 8), size: LIN(180, 220), speed: 460, radius: 3 },
+  { name: '冰屑轮', archetype: 'burst', rarity: 'uncommon', mods: ['chill'], cd: CD_DOWN(2.1, 1.5), cnt: CNT(6, 8), size: LIN(200, 240), speed: 420, chillMul: 0.6 },
+  { name: '骨针环', archetype: 'burst', rarity: 'uncommon', mods: ['pierce'], cd: CD_DOWN(1.9, 1.4), cnt: CNT(6, 9), size: LIN(210, 250), speed: 440 },
+  { name: '爆裂珠', archetype: 'burst', rarity: 'uncommon', mods: ['knock'], cd: CD_DOWN(2.4, 1.7), cnt: CNT(4, 6), size: LIN(190, 230), speed: 380, knock: 120 },
+  { name: '烈焰轮', archetype: 'burst', rarity: 'rare', mods: ['burn'], cd: CD_DOWN(2.0, 1.4), cnt: CNT(8, 12), size: LIN(220, 260), speed: 400, burnMul: 0.3 },
+  { name: '雷球环', archetype: 'burst', rarity: 'rare', mods: ['knock', 'burn'], cd: CD_DOWN(2.3, 1.6), cnt: CNT(6, 10), size: LIN(210, 250), speed: 420, knock: 100, burnMul: 0.25 },
+  { name: '霜火轮', archetype: 'burst', rarity: 'rare', mods: ['burn', 'chill'], cd: CD_DOWN(2.1, 1.5), cnt: CNT(6, 10), size: LIN(220, 260), speed: 410, burnMul: 0.25, chillMul: 0.6 },
+  { name: '流星雨', archetype: 'burst', rarity: 'epic', mods: ['burn'], cd: CD_DOWN(1.9, 1.3), cnt: CNT(10, 16), size: LIN(240, 290), speed: 440, burnMul: 0.3 },
+  { name: '虚空环', archetype: 'burst', rarity: 'epic', mods: ['pierce', 'knock'], cd: CD_DOWN(2.2, 1.5), cnt: CNT(8, 12), size: LIN(250, 300), speed: 460, knock: 130 },
+  { name: '血月轮', archetype: 'burst', rarity: 'epic', mods: ['lifesteal', 'burn'], cd: CD_DOWN(2.0, 1.4), cnt: CNT(8, 14), size: LIN(230, 280), speed: 420, lifesteal: 0.05, burnMul: 0.25 },
+  { name: '烬王弹幕', archetype: 'burst', rarity: 'legendary', mods: ['burn', 'knock', 'execute'], cd: CD_DOWN(1.8, 1.2), cnt: CNT(12, 18), size: LIN(260, 320), speed: 460, burnMul: 0.3, knock: 110, executeAt: 0.1 },
 ];
 
 // ───────────────────────── 汇总 ─────────────────────────
@@ -311,6 +314,7 @@ function build(): CatalogWeapon[] {
       size: row.size,
       tick: row.tick,
       duration: row.duration,
+      modifiers: row.mods,
     });
     const hue = ARCH_HUE[row.archetype] + (i - 1) * 6;
     const color = hsl(hue, RARITY_SAT[row.rarity], RARITY_LIGHT[row.rarity]);

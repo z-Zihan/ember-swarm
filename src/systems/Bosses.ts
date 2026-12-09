@@ -110,9 +110,9 @@ export const BOSSES: readonly BossSpec[] = [
     intro: '血腥味——血侯在找你',
     phaseLines: ['血侯：渴了', '血侯：血宴'],
     phases: [
-      { hpAbove: 0.6, cycle: 8, timeline: [{ at: 1, move: { kind: 'pull', radius: 260, strength: 0.5 } }, { at: 3, move: { kind: 'aimed', count: 6, speed: 240, damage: 16, spread: 0.3 } }, { at: 6, move: { kind: 'heal', ratio: 0.05 } }] },
-      { hpAbove: 0.3, cycle: 7, timeline: [{ at: 0.5, move: { kind: 'pull', radius: 300, strength: 0.6 } }, { at: 2.5, move: { kind: 'dash', windup: 0.4, duration: 0.5, speedMul: 4.2 } }, { at: 5, move: { kind: 'heal', ratio: 0.06 } }] },
-      { hpAbove: 0, cycle: 6, speedMul: 1.25, timeline: [{ at: 0, move: { kind: 'pull', radius: 340, strength: 0.7 } }, { at: 1.5, move: { kind: 'ring', count: 18, speed: 200, damage: 16 } }, { at: 4, move: { kind: 'dash', windup: 0.35, duration: 0.6, speedMul: 4.6 } }, { at: 5.5, move: { kind: 'heal', ratio: 0.08 } }] },
+      { hpAbove: 0.6, cycle: 8, timeline: [{ at: 1, move: { kind: 'pull', radius: 260, strength: 0.5 } }, { at: 3, move: { kind: 'aimed', count: 6, speed: 240, damage: 16, spread: 0.3 } }, { at: 6, move: { kind: 'heal', ratio: 0.02 } }] },
+      { hpAbove: 0.3, cycle: 7, timeline: [{ at: 0.5, move: { kind: 'pull', radius: 300, strength: 0.6 } }, { at: 2.5, move: { kind: 'dash', windup: 0.4, duration: 0.5, speedMul: 4.2 } }, { at: 5, move: { kind: 'heal', ratio: 0.025 } }] },
+      { hpAbove: 0, cycle: 6, speedMul: 1.25, timeline: [{ at: 0, move: { kind: 'pull', radius: 340, strength: 0.7 } }, { at: 1.5, move: { kind: 'ring', count: 18, speed: 200, damage: 16 } }, { at: 4, move: { kind: 'dash', windup: 0.35, duration: 0.6, speedMul: 4.6 } }, { at: 5.5, move: { kind: 'heal', ratio: 0.03 } }] },
     ],
   },
   // ───── 6. 骸甲（新增）：护盾 + 召唤盾兵 + 冲击 ─────
@@ -153,7 +153,7 @@ export const BOSSES: readonly BossSpec[] = [
     phaseLines: ['烬神：第一阶段', '烬神：终焉'],
     phases: [
       { hpAbove: 0.66, cycle: 8, timeline: [{ at: 0.5, move: { kind: 'storm', rings: 3, interval: 0.6, count: 16, speed: 170, damage: 16 } }, { at: 4, move: { kind: 'summon', count: 8, kinds: ['brute', 'shieldbearer'], spread: 160 } }, { at: 6, move: { kind: 'dash', windup: 0.5, duration: 0.5, speedMul: 4 } }] },
-      { hpAbove: 0.33, cycle: 7, timeline: [{ at: 0, move: { kind: 'pull', radius: 320, strength: 0.6 } }, { at: 1.5, move: { kind: 'ring', count: 20, speed: 200, damage: 18 } }, { at: 3.5, move: { kind: 'rain', count: 14, radius: 360, damage: 20, delay: 0.7 } }, { at: 5.5, move: { kind: 'heal', ratio: 0.04 } }] },
+      { hpAbove: 0.33, cycle: 7, timeline: [{ at: 0, move: { kind: 'pull', radius: 320, strength: 0.6 } }, { at: 1.5, move: { kind: 'ring', count: 20, speed: 200, damage: 18 } }, { at: 3.5, move: { kind: 'rain', count: 14, radius: 360, damage: 20, delay: 0.7 } }, { at: 5.5, move: { kind: 'heal', ratio: 0.02 } }] },
       { hpAbove: 0, cycle: 6, speedMul: 1.3, timeline: [{ at: 0, move: { kind: 'storm', rings: 5, interval: 0.4, count: 18, speed: 200, damage: 18 } }, { at: 2.5, move: { kind: 'dash', windup: 0.3, duration: 0.65, speedMul: 5 } }, { at: 4, move: { kind: 'summon', count: 10, kinds: ['bomber', 'splitter'], spread: 200 } }] },
     ],
   },

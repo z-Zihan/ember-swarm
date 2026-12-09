@@ -27,6 +27,9 @@ export class Player {
   speed: number = CONFIG.player.speed;
   /** 场地减速倍率（冰蛞蝓水洼等），由 World 每帧写入 */
   moveMul = 1;
+  /** Boss 冲击附加的减速（持续型，与场地减速分开） */
+  slamSlowTime = 0;
+  slamSlowMul = 1;
   pickupRange: number = CONFIG.player.pickupRange;
   /** 本局异变的修正层（由 World 开局写入，玩家侧乘区在 recalcStats 中并入 mods） */
   mutation: MutationModifiers | null = null;
@@ -38,6 +41,9 @@ export class Player {
   character: CharacterSpec | null = null;
   /** 被动道具汇总出的属性修正（武器伤害/冷却等统一读这里） */
   mods: PlayerModifiers = computeModifiers(emptyPassiveLevels());
+  /** recalcStats 算出的基础冷却/范围（技能 buff 在此之上叠乘，见 World.update） */
+  baseCooldownMul = 1;
+  baseAreaMul = 1;
   /** 再生苔回复计时 */
   regenTimer: number = REGEN_INTERVAL;
 
@@ -72,6 +78,7 @@ export class Player {
     this.invuln = Math.max(0, this.invuln - dt);
     this.flash = Math.max(0, this.flash - dt);
     if (this.mods.regenPerSec > 0 && this.hp < this.maxHp) this.hp = Math.min(this.maxHp, this.hp + this.mods.regenPerSec * dt);
+    this.slamSlowTime = Math.max(0, this.slamSlowTime - dt);
   }
 
   /** 推进再生苔计时，到点时回复并返回实际回复量（否则 0） */
@@ -162,6 +169,8 @@ export class Player {
     };
     this.speed = base.speed * this.mods.speedMul;
     this.pickupRange = base.pickupRange * this.mods.pickupMul;
+    this.baseCooldownMul = this.mods.cooldownMul;
+    this.baseAreaMul = this.mods.areaMul;
     // 异变的最大生命倍率：按比例调整当前血量
     const newMax = Math.round(base.maxHp * this.mods.hpMul * chHp);
     if (newMax !== this.maxHp) {
