@@ -4,6 +4,7 @@ import { ASSET, drawCover, loadImage } from '../render/assets';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
 import type { UpgradeOption } from '../systems/Upgrades';
+import { weaponRarity } from '../weapons/registry';
 import type { World } from '../game/World';
 import { drawUpgradeIcon } from './icons';
 import { drawIconArt } from './iconArt';
@@ -41,6 +42,8 @@ interface Quality {
 
 /** 稀有度 I～V（与 RARITY_NAME 一起显示） */
 const ROMAN: Readonly<Record<number, string>> = { 1: 'I', 2: 'II', 3: 'III', 4: 'IV', 5: 'V' };
+/** 目录武器稀有度字符串 → 1～5 */
+const RARITY_OF: Readonly<Record<string, 1 | 2 | 3 | 4 | 5>> = { common: 1, uncommon: 2, rare: 3, epic: 4, legendary: 5 };
 
 /** 由升级项推导品质（纯展示用）：进化 / 强化金卡 > 新武器 > 武器强化 > 被动 > 恢复 */
 function qualityOf(opt: UpgradeOption): Quality {
@@ -52,6 +55,12 @@ function qualityOf(opt: UpgradeOption): Quality {
     case 'heal':
       return { label: '恢复', color: PALETTE.heal };
     case 'weapon':
+      // v1.0.9（子涵：看不出物品级别）：武器卡角标带稀有度，颜色用稀有度色
+      if (opt.kind === 'weapon' && opt.icon) {
+        const r = weaponRarity(opt.icon as never);
+        const lv = RARITY_OF[r];
+        if (lv) return opt.tag === '新武器' ? { label: `新武器 · ${RARITY_NAME[lv]}`, color: RARITY_COLOR[lv] } : { label: `${RARITY_NAME[lv]} ${ROMAN[lv]}`, color: RARITY_COLOR[lv] };
+      }
       return opt.tag === '新武器' ? { label: '新武器', color: TOKENS.signal } : { label: '武器强化', color: TOKENS.bone };
     case 'passive':
       // v1.0.6（Codex）：稀有标签带 I～V 缺口印章数字

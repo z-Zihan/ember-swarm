@@ -588,7 +588,11 @@ export class HUD {
     world.weapons.forEach((wpn) => {
       const def = weaponDefOf(wpn.id);
       // v1.0.6：斜切角槽位，描边用稀有度色（进化 = 金）；3D 图标自带圆底，不再铺方格底
-      drawSlotFrame(ctx, ix, N_WEAPON_ROW_Y, ws, ws, wpn.evolved ? PALETTE.gold : RARITY_HEX[weaponRarity(wpn.id)] ?? rgba(TOKENS.bone, 0.3), rgba(TOKENS.ink, 0.35), 6);
+      const rc = wpn.evolved ? PALETTE.gold : RARITY_HEX[weaponRarity(wpn.id)] ?? rgba(TOKENS.bone, 0.3);
+      drawSlotFrame(ctx, ix, N_WEAPON_ROW_Y, ws, ws, rc, rgba(TOKENS.ink, 0.35), 6);
+      // v1.0.9：顶部 3px 稀有度色条（1px 描边在手机上看不清）
+      ctx.fillStyle = rc;
+      ctx.fillRect(ix + 6, N_WEAPON_ROW_Y, ws - 6, 3);
       if (!drawIconArt(ctx, wpn.id, ix + ws / 2, N_WEAPON_ROW_Y + ws / 2 - 2, ws - 9)) drawUpgradeIcon(ctx, wpn.id, ix + ws / 2, N_WEAPON_ROW_Y + ws / 2 - 2, 8, def.color);
       for (let l = 0; l < MAX_WEAPON_LEVEL; l++) {
         ctx.fillStyle = wpn.evolved ? PALETTE.gold : l < wpn.level ? TOKENS.bone : rgba(TOKENS.bone, 0.18);

@@ -337,7 +337,27 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   const wantNew = Math.random() < 0.25;
   // picks 与最终 result 一一对应（进化卡 / 奖励卡 / 恢复卡为 null），供稀有度注入点升格
   const picks: (PoolEntry | null)[] = [];
-  const aPick = wantNew ? takeWeighted(weaponNew) ?? takeWeighted(weaponUps) : takeWeighted(weaponUps) ?? takeWeighted(weaponNew);
+  const aPick0 = wantNew ? takeWeighted(weaponNew) ?? takeWeighted(weaponUps) : takeWeighted(weaponUps) ?? takeWeighted(weaponNew);
+  let aPick = aPick0;
+  // v1.0.9 流派保底（子涵：选了召唤流派 12 次升级一把召唤武器都没出）：选了流派且该流派武器不足 2 把时，
+  // A 位若不是该流派新武器，就强制换成一张该流派新武器（仍按稀有度权重抽）。不占用进化位。
+  const pref = (world as World & { buildPref?: BuildPref }).buildPref ?? 'free';
+  if (aPick && pref !== 'free' && evolutions.length === 0) {
+    const prefCount = world.weapons.filter((w) => buildWeightMul(...weaponTagsOf(w.id), pref) > 1).length;
+    const isPref = (e: PoolEntry) => e.value.kind === 'weapon' && e.value.tag === '新武器' && buildWeightMul(...weaponTagsOf(e.value.icon as WeaponId), pref) > 1;
+    if (prefCount < 2 && !isPref(aPick)) {
+      const cands = weaponNew.filter(isPref);
+      if (cands.length) {
+        weaponNew.push(aPick); // 原抽到的放回池，B/C 位还能用
+        const forced = takeWeighted(cands);
+        if (forced) {
+          const idx = weaponNew.indexOf(forced);
+          if (idx >= 0) weaponNew.splice(idx, 1);
+          aPick = forced;
+        }
+      }
+    }
+  }
   let aEntry: PoolEntry | null = aPick;
   if (aPick) push(a, { ...aPick.value, slot: 'A' });
   if (evolutions.length > 0 && Math.random() < EVOLVE_CHANCE) {
