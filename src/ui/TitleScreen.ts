@@ -163,7 +163,7 @@ export class TitleScreen {
     drawText(ctx, note, L.left, L.noteY, { size: 11, mono: true, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha: intro });
     // 美术来源标注（概念图由 AI 生成，右下角保留生成标识）；窄屏放不下则省略
     if (!narrow) {
-      drawText(ctx, '概念美术 · AI 生成', w - Math.max(24, w * 0.045), L.noteY, { size: 10, mono: true, spacing: 0.08, align: 'right', color: TOKENS.steel, alpha: intro * 0.8 });
+      drawText(ctx, '概念美术与图标 · AI 生成', w - Math.max(24, w * 0.045), L.noteY, { size: 10, mono: true, spacing: 0.08, align: 'right', color: TOKENS.steel, alpha: intro * 0.8 });
     }
 
     if (w >= 1000 && h >= 560) this.drawLegend(ctx, w, h - L.bars - 28, intro * (1 - this.helpK));

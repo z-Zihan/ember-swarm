@@ -4,6 +4,7 @@ import { PALETTE, rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
 import type { UpgradeOption } from '../systems/Upgrades';
 import { drawUpgradeIcon } from './icons';
+import { drawIconArt } from './iconArt';
 import { contains, dimScreen, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, wrapText, type Rect } from './widgets';
 
 /** 卡片基准尺寸（1280×800 下）；窄屏按可用宽度缩窄，矮屏按高度压缩 */
@@ -284,7 +285,7 @@ export class LevelUpScreen {
     ctx.arc(cx, iy, pr + 7, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
-    drawUpgradeIcon(ctx, opt.icon, cx, iy, narrow ? 24 : 30, opt.color);
+    if (!drawIconArt(ctx, opt.icon, cx, iy, pr * 1.7)) drawUpgradeIcon(ctx, opt.icon, cx, iy, narrow ? 24 : 30, opt.color);
     ctx.restore();
 
     // ── 标题 + 等级 / 形态标签 ──

@@ -6,6 +6,7 @@ import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
 import type { Input } from '../systems/Input';
 import { CREDIT_BONUS_PER_MUTATION, creditMultiplier, MUTATION_DEFS, type MutationId } from '../systems/Mutations';
 import { drawMutationIcon } from './icons';
+import { drawIconArt } from './iconArt';
 import { contains, dimScreen, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, wrapText, type Rect } from './widgets';
 
 export type MutationAction = 'start' | 'back';
@@ -326,7 +327,7 @@ export class MutationScreen {
       ctx.stroke();
       ctx.setLineDash([]);
     }
-    drawMutationIcon(ctx, id, cx, iy, narrow ? 22 : 26, def.color);
+    if (!drawIconArt(ctx, id, cx, iy, pr * 1.7)) drawMutationIcon(ctx, id, cx, iy, narrow ? 22 : 26, def.color);
     ctx.restore();
 
     const titleY = narrow ? y + 50 : y + 192;

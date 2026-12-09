@@ -10,6 +10,7 @@ import { JOY_RADIUS, pauseButtonRect, type Input } from '../systems/Input';
 import { WEAPON_DEFS } from '../weapons/registry';
 import { MAX_WEAPON_LEVEL } from '../weapons/Weapon';
 import { drawMutationIcon, drawUpgradeIcon } from './icons';
+import { drawIconArt } from './iconArt';
 import { drawRule, drawTag, drawText, measureText, type TextStyle } from './widgets';
 
 const PAD = 20;
@@ -503,7 +504,7 @@ export class HUD {
       // 顶部一道武器色短线，表明归属
       ctx.fillStyle = def.color;
       ctx.fillRect(x, y, size, 2);
-      drawUpgradeIcon(ctx, wpn.id, x + size / 2, y + size / 2 - 2, 9, def.color);
+      if (!drawIconArt(ctx, wpn.id, x + size / 2, y + size / 2 - 2, size - 10)) drawUpgradeIcon(ctx, wpn.id, x + size / 2, y + size / 2 - 2, 9, def.color);
       for (let l = 0; l < MAX_WEAPON_LEVEL; l++) {
         ctx.fillStyle = wpn.evolved ? PALETTE.gold : l < wpn.level ? TOKENS.bone : rgba(TOKENS.bone, 0.18);
         ctx.fillRect(x + 4 + l * 5.5, y + size - 6, 3, 3);
@@ -530,7 +531,7 @@ export class HUD {
       ctx.strokeStyle = rgba(TOKENS.bone, 0.2);
       ctx.lineWidth = 1;
       ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
-      drawUpgradeIcon(ctx, id, x + size / 2, y + size / 2 - 2, 6.5, def.color);
+      if (!drawIconArt(ctx, id, x + size / 2, y + size / 2 - 2, size - 8)) drawUpgradeIcon(ctx, id, x + size / 2, y + size / 2 - 2, 6.5, def.color);
       for (let l = 0; l < PASSIVE_MAX_LEVEL; l++) {
         ctx.fillStyle = l < lv ? def.color : rgba(TOKENS.bone, 0.18);
         ctx.fillRect(x + 3 + l * 4, y + size - 5, 2.5, 2.5);
@@ -625,7 +626,7 @@ export class HUD {
       ctx.strokeStyle = rgba(def.color, 0.6);
       ctx.lineWidth = 1;
       ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
-      drawMutationIcon(ctx, id, x + size / 2, y + size / 2, 6.5, def.color);
+      if (!drawIconArt(ctx, id, x + size / 2, y + size / 2, size - 6)) drawMutationIcon(ctx, id, x + size / 2, y + size / 2, 6.5, def.color);
     });
     const labelX = right - ids.length * (size + 4) - 6;
     drawText(ctx, '异变', labelX, MUTATION_ROW_Y + size / 2, { ...LABEL, size: 10, spacing: 0.3, align: 'right', color: TOKENS.steel });
