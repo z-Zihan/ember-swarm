@@ -17,7 +17,7 @@ import { LevelUpScreen } from './ui/LevelUpScreen';
 import { MutationScreen } from './ui/MutationScreen';
 import { PauseMenu } from './ui/PauseMenu';
 import { TitleScreen } from './ui/TitleScreen';
-import { drawTag, drawText } from './ui/widgets';
+import { drawTag, drawText, setKeyHintsVisible } from './ui/widgets';
 
 /** 标题画面背景的缓慢漂移速度（像素/秒），让网格和余烬有视差流动感 */
 const MENU_DRIFT = { x: 18, y: -10 };
@@ -69,6 +69,8 @@ class Game {
     canvas.focus();
     // 开发环境暴露实例，便于在浏览器控制台 / 自动化里复现问题（生产构建不含）
     if (import.meta.env.DEV) (window as unknown as { __ember?: Game }).__ember = this;
+    // 线上更新自动刷新：页面从后台回到前台时比对 index.html 引用的脚本名，变了就 reload（避免手机浏览器一直用旧包）
+    if (!import.meta.env.DEV) this.watchForUpdates();
 
     // 窗口失焦时自动暂停，避免切出去回来已经被围死
     window.addEventListener('blur', () => {
@@ -83,10 +85,33 @@ class Game {
     });
   }
 
+  /** 回到前台时拉一次 index.html（no-cache），发现引用的 JS 文件名变了就整页刷新 */
+  private watchForUpdates(): void {
+    const currentScript = document.querySelector('script[type="module"][src]')?.getAttribute('src') ?? '';
+    let checking = false;
+    const check = async (): Promise<void> => {
+      if (checking || document.visibilityState !== 'visible') return;
+      checking = true;
+      try {
+        const html = await (await fetch('./index.html', { cache: 'no-store' })).text();
+        const next = html.match(/assets\/[A-Za-z0-9_-]+\.js/)?.[0];
+        if (next && currentScript && !currentScript.includes(next)) window.location.reload();
+      } catch {
+        // 离线 / 网络失败：静默，下次回前台再试
+      } finally {
+        checking = false;
+      }
+    };
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('pageshow', check);
+  }
+
   private readonly frame = (now: number): void => {
     // 限制单帧时长，防止切后台回来后时间"爆炸"
     const dt = Math.min((now - this.lastTime) / 1000, CONFIG.maxFrameTime);
     this.lastTime = now;
+    // 键帽提示总开关：触屏设备（且本局没用过键盘）→ 所有界面的键帽都不画
+    setKeyHintsVisible(this.input.showKeyHints);
     this.fsm.tick(dt);
     this.updateFps(dt);
 

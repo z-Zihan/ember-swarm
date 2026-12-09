@@ -64,7 +64,7 @@ export class GameOverScreen {
 
   update(dt: number, input: Input, w: number, h: number): GameOverAction | null {
     this.time += dt;
-    this.menu.showHints = !input.isTouch;
+    this.menu.showHints = input.showKeyHints;
     const { ix, iw, menuY } = this.layout(w, h);
     this.menu.layout(ix + iw / 2, menuY, iw, MENU_H, MENU_GAP);
     // 淡入期间不响应，避免死亡瞬间的按键直接触发重开

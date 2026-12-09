@@ -8,7 +8,7 @@ import { drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, MenuList
 export type TitleAction = 'start' | 'base';
 
 /** 版本角标 */
-const VERSION = 'v0.7.1';
+const VERSION = `v${__APP_VERSION__}`;
 
 const CONTROLS: readonly [string, string][] = [
   ['WASD / 方向键', '移动'],
@@ -78,7 +78,7 @@ export class TitleScreen {
     { label: '操作说明', action: 'help' },
   ]);
   private showHelp = false;
-  /** 触屏设备：隐藏键帽提示与键位速览，操作说明换成触屏版 */
+  /** 触屏设备：隐藏键帽提示与键位速览，操作说明换成触屏版（跟随 input.showKeyHints） */
   private touch = false;
   /** 说明面板滑入进度 0~1 */
   private helpK = 0;
@@ -86,7 +86,7 @@ export class TitleScreen {
 
   update(dt: number, input: Input, w: number, h: number): TitleAction | null {
     this.time += dt;
-    this.touch = input.isTouch;
+    this.touch = !input.showKeyHints;
     this.menu.showHints = !this.touch;
     this.helpK = clamp(this.helpK + (this.showHelp ? dt : -dt) * 5, 0, 1);
     if (this.showHelp) {
@@ -171,7 +171,9 @@ export class TitleScreen {
         ? narrow
           ? `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills} · ${credits}`
           : `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills} · 共 ${records.runs} 局 · ${credits}`
-        : 'WASD 移动 · 武器自动攻击 · M 静音';
+        : this.touch
+          ? '左半屏拖动移动 · 武器自动攻击'
+          : 'WASD 移动 · 武器自动攻击 · M 静音';
     drawText(ctx, note, L.left, L.noteY, { size: 11, mono: true, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha: intro });
     // 美术来源标注（概念图由 AI 生成，右下角保留生成标识）；窄屏放不下则省略
     if (!narrow) {

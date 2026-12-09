@@ -95,7 +95,7 @@ export class LevelUpScreen {
 
   update(dt: number, input: Input, w: number, h: number): UpgradeOption | null {
     this.time += dt;
-    this.touch = input.isTouch;
+    this.touch = !input.showKeyHints;
     this.layout(w, h);
     if (this.time < INPUT_DELAY) {
       input.consumeClick();

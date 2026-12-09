@@ -31,9 +31,21 @@ export interface JoystickState {
  * 后续接手柄时，在这里统一抽象成"动作"即可，游戏逻辑不必改动。
  */
 export class Input {
-  /** 是否为触屏设备（手机 / 平板）：HUD 据此绘制摇杆与暂停按钮 */
-  readonly isTouch: boolean =
+  /**
+   * 是否为触屏设备（手机 / 平板）：HUD 据此绘制摇杆与暂停按钮，各界面据此隐藏键盘提示。
+   * 启动时按系统报告判断（pointer: coarse / maxTouchPoints），之后一旦收到触摸/手写笔指针事件也立即置真——
+   * 部分安卓浏览器 / WebView 启动时 matchMedia 不可靠，以实际收到的指针类型为准。
+   */
+  isTouch: boolean =
     (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches) || (navigator.maxTouchPoints ?? 0) > 0;
+
+  /** 本会话里是否用过键盘（按过任意键）：用过则视为有键盘的设备，提示恢复显示 */
+  private keyboardUsed = false;
+
+  /** 当前是否应该显示键盘提示（触屏设备且本局没用过键盘 → 不显示） */
+  get showKeyHints(): boolean {
+    return !this.isTouch || this.keyboardUsed;
+  }
 
   private readonly down = new Set<string>();
   private readonly pressed = new Set<string>();
@@ -53,6 +65,7 @@ export class Input {
   constructor(private readonly target: HTMLElement) {
     window.addEventListener('keydown', (e) => {
       if (PREVENT_DEFAULT.has(e.code)) e.preventDefault();
+      this.keyboardUsed = true;
       if (!e.repeat) this.pressed.add(e.code);
       this.down.add(e.code);
       this.fireGesture();
@@ -80,6 +93,8 @@ export class Input {
       'pointerdown',
       (e) => {
         if (e.pointerType === 'mouse') return;
+        // 实际收到触摸 / 手写笔事件：无论启动时系统怎么报告，都按触屏设备处理
+        this.isTouch = true;
         e.preventDefault();
         this.updatePointer(e);
         this.click = { x: this.mouse.x, y: this.mouse.y };

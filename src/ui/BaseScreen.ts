@@ -62,7 +62,7 @@ export class BaseScreen {
 
   update(dt: number, input: Input, w: number, h: number): BaseAction | null {
     this.time += dt;
-    this.touch = input.isTouch;
+    this.touch = !input.showKeyHints;
     for (const id of BASE_NODE_IDS) {
       const fb = this.feedback[id];
       if (fb) fb.t = Math.max(0, fb.t - dt);

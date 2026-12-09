@@ -205,6 +205,12 @@ export function drawTag(
 }
 
 /** 键帽（参考 kbd）：1px 细线框 + 等宽小字。返回占用宽度 */
+/** 全局开关：触屏设备隐藏键帽（由 main 每帧同步 input.showKeyHints；默认显示） */
+export let keyHintsVisible = true;
+export function setKeyHintsVisible(v: boolean): void {
+  keyHintsVisible = v;
+}
+
 export function drawKey(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -212,6 +218,7 @@ export function drawKey(
   y: number,
   opts: { align?: 'left' | 'right'; alpha?: number; color?: string; size?: number } = {},
 ): number {
+  if (!keyHintsVisible) return 0;
   const size = opts.size ?? 10;
   const style: TextStyle = { size, mono: true, weight: 500, align: 'left', color: opts.color ?? TOKENS.bone };
   const tw = measureText(ctx, text, style);
