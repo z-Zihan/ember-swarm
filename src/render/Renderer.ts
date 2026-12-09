@@ -83,6 +83,9 @@ function gemSprite(tier: GemTier, r: number): LayerSprite {
  * 世界渲染器：负责画布尺寸/DPR、相机变换以及所有实体的程序化绘制。
  * UI 由 ui/ 下各模块在屏幕空间自行绘制。
  */
+/** 百叶圣甲板影渐变缓存（key = 角度|板宽；CanvasGradient 不能跨帧复用的浏览器上会退化为每帧新建，无副作用） */
+const shadowGrad = new Map<string, CanvasGradient>();
+
 export class Renderer {
   readonly ctx: CanvasRenderingContext2D;
   readonly background = new Background();
@@ -440,12 +443,18 @@ export class Renderer {
       for (const b of world.coverBoards) {
         if (b.broken) continue;
         ctx.save();
-        // 板影：柔和渐变（远处淡出），不再是硬黑矩形
+        // 板影：柔和渐变（远处淡出）；渐变按 (角度, 板宽) 缓存，不每帧新建
         ctx.translate(b.x, b.y);
         ctx.rotate(ex.angle);
-        const sg = ctx.createLinearGradient(0, 0, 200, 0);
-        sg.addColorStop(0, 'rgba(0,0,0,0.6)');
-        sg.addColorStop(1, 'rgba(0,0,0,0)');
+        const key = `${ex.angle.toFixed(3)}|${b.w}`;
+        let sg = shadowGrad.get(key);
+        if (!sg) {
+          if (shadowGrad.size > 12) shadowGrad.clear();
+          sg = ctx.createLinearGradient(0, 0, 200, 0);
+          sg.addColorStop(0, 'rgba(0,0,0,0.6)');
+          sg.addColorStop(1, 'rgba(0,0,0,0)');
+          shadowGrad.set(key, sg);
+        }
         ctx.fillStyle = sg;
         ctx.fillRect(0, -b.w / 2, 200, b.w);
         ctx.restore();
@@ -479,12 +488,15 @@ export class Renderer {
       ctx.beginPath();
       ctx.arc(0, 0, R, g.angle - g.width / 2, g.angle + g.width / 2);
       ctx.stroke();
-      ctx.globalAlpha = 0.35;
+      // 目标侧整片着色（判定只看内/外，不按扇区；画扇区会误导玩家挤到门里）
+      ctx.globalAlpha = 0.16 + 0.08 * Math.abs(Math.sin(g.t * 6));
       ctx.fillStyle = PALETTE.gold;
-      // 目标侧：内 / 外 用扇环表示
       ctx.beginPath();
-      if (g.side === 0) ctx.arc(0, 0, R, g.angle - g.width / 2, g.angle + g.width / 2), ctx.arc(0, 0, R - 60, g.angle + g.width / 2, g.angle - g.width / 2, true);
-      else ctx.arc(0, 0, R + 60, g.angle - g.width / 2, g.angle + g.width / 2), ctx.arc(0, 0, R, g.angle + g.width / 2, g.angle - g.width / 2, true);
+      if (g.side === 0) ctx.arc(0, 0, R, 0, TAU);
+      else {
+        ctx.arc(0, 0, R + 240, 0, TAU);
+        ctx.arc(0, 0, R, TAU, 0, true);
+      }
       ctx.fill();
       ctx.restore();
     }

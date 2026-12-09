@@ -6,6 +6,8 @@ import {
   type Enemy,
 } from '../entities/Enemy';
 import type { World } from '../game/World';
+import { onEnemyKilled } from './PassiveHooks';
+import { endPact } from './Rewards';
 import { pactDamageMul } from './Rewards';
 import { mix, PALETTE, TOKENS } from '../render/color';
 
@@ -67,6 +69,7 @@ export function damageEnemy(
   dirX: number,
   dirY: number,
   knockback: number,
+  opts?: { crit?: boolean },
 ): void {
   // 虚化中的幻影免疫一切伤害
   if (enemy.dead || enemy.phased) return;
@@ -77,9 +80,17 @@ export function damageEnemy(
   let dmg = baseDamage * world.player.mods.damageMul * mul * skillMul * pactDamageMul(world);
   // 标记粉：首次命中 +50%
   if ((enemy as Enemy & { marked?: number }).marked) { dmg *= 1 + ((enemy as Enemy & { markBonus?: number }).markBonus ?? 0.5); (enemy as Enemy & { marked?: number }).marked = 0; }
-  // 暴击（角色 / 异变加成）
+  // 蜂蜡保险 P03：每场 Boss 首次受伤封顶为 4
+  if (enemy.def.isBoss && world.rewards.owned.has('P03') && !enemy.waxDone) {
+    enemy.waxDone = true;
+    if (dmg > 4) {
+      dmg = 4;
+      world.texts.add(enemy.x, enemy.y - enemy.radius - 22, '蜂蜡保险', PALETTE.gold, 13);
+    }
+  }
+  // 暴击（角色 / 异变加成；opts.crit 为烫手纪念币的必暴击）
   const crit = (world.player.character?.mods.crit ?? 0) + (world.player.mods.critAdd ?? 0);
-  if (crit > 0 && Math.random() < crit) {
+  if (opts?.crit || (crit > 0 && Math.random() < crit)) {
     dmg *= 1.6;
     // 决斗者：暴击时 20% 概率再打一次
     if (world.character.passiveKey === 'critChain' && world.character.id === 'duelist' && Math.random() < 0.2) {
@@ -126,12 +137,18 @@ export function damageEnemy(
  * 施加灼烧：叠加一层 DPS（不超过上限）并刷新持续时间。
  * baseDamage 为未乘伤害倍率（mods.damageMul）的命中伤害，跳伤时再统一乘倍率。
  */
-export function applyBurn(enemy: Enemy, baseDamage: number): void {
+export function applyBurn(enemy: Enemy, baseDamage: number, world?: World): void {
   if (enemy.dead || enemy.phased) return;
+  // 灰烬病历 P11：对满血敌人的首个异常持续时间翻倍
+  let duration = BURN_DURATION;
+  if (world && world.rewards.owned.has('P11') && enemy.hp >= enemy.maxHp && !enemy.statusFirstDone) {
+    enemy.statusFirstDone = true;
+    duration *= 2;
+  }
   const dps = baseDamage * BURN_RATIO;
   if (!enemy.burning) enemy.burnTick = BURN_TICK;
   enemy.burnDps = Math.min(enemy.burnDps + dps, dps * BURN_MAX_STACKS);
-  enemy.burnTime = BURN_DURATION;
+  enemy.burnTime = duration;
 }
 
 /** 结算灼烧：每 BURN_TICK 秒跳一次伤害，不触发闪白/击退，飘字用灼烧色 */
@@ -140,7 +157,7 @@ export function tickBurn(world: World, enemy: Enemy, dt: number): void {
   const step = Math.min(dt, enemy.burnTime);
   enemy.burnTime -= dt;
   // 虚化期间灼烧照常计时但不结算伤害
-  if (!enemy.phased) enemy.burnCarry += enemy.burnDps * world.player.mods.damageMul * armorMul(enemy) * step;
+  if (!enemy.phased) enemy.burnCarry += enemy.burnDps * world.player.mods.damageMul * armorMul(enemy) * step * (world.rewards.owned.has('P14') ? 1.4 : 1);
   enemy.burnTick -= dt;
   if (enemy.burnTick <= 0 || enemy.burnTime <= 0) {
     enemy.burnTick = BURN_TICK;
@@ -163,12 +180,16 @@ export function tickBurn(world: World, enemy: Enemy, dt: number): void {
 /** 击杀敌人。dropLoot=false 时不掉经验/宝箱（如自爆蛹自爆） */
 export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
   if (world.skill) world.skill.onKill(world, enemy);
-  if (enemy.def.isBoss) world.bossesKilled++;
+  if (enemy.def.isBoss) {
+    world.bossesKilled++;
+    // 单挑契：任何 Boss 倒下即兑现（+80 信用点）；精英掉落钩子（烫手纪念币 / 开裂瓷釉）
+    if (world.rewards.pact?.def.op === 'pactDuel') endPact(world, true);
+    onEnemyKilled(world, enemy, true);
+  }
   // 红线账本：挑战期间每 15 杀记 12 信用点
   const rs = world.rewards;
   if (rs.pact?.def.op === 'pactRedLine') { rs.pactKills++; if (rs.pactKills % (rs.pact.def.args[2] ?? 15) === 0 && rs.pactCredits < (rs.pact.def.args[4] ?? 120)) rs.pactCredits += rs.pact.def.args[3] ?? 12; }
   if (rs.pact?.def.op === 'pactOverdrive' || rs.pact?.def.op === 'pactDuel') rs.pactKills++;
-  if (world.rewardDischarge > 0) { world.rewardDischarge = 0; }
   if (enemy.dead) return;
   enemy.dead = true;
   enemy.clearBurn();
@@ -179,6 +200,8 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
   }
   world.kills++;
   world.registerKill();
+  // 烫手纪念币 P13 / 开裂瓷釉 P18
+  onEnemyKilled(world, enemy, enemy.def.kind === 'elite' || !!enemy.affix);
   // 合约「精英猎手」：普通精英与任意词缀精英都计入
   if (enemy.def.kind === 'elite' || enemy.affix) world.eliteKills++;
 

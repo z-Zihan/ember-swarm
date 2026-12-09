@@ -67,6 +67,10 @@ export class Player {
   readonly facing: Vec2 = { x: 1, y: 0 };
   moving = false;
   dead = false;
+  /** 补锅片 P22：本帧治疗溢出量（updateRewards 读取后清零） */
+  healOverflow = 0;
+  /** 单挑契：治疗无效 */
+  healBlocked = false;
 
   readonly passiveLevels = emptyPassiveLevels();
 
@@ -131,9 +135,12 @@ export class Player {
 
   /** 治疗，返回实际回复量 */
   heal(amount: number): number {
+    if (this.healBlocked) return 0;
     const before = this.hp;
     this.hp = Math.min(this.maxHp, this.hp + amount);
-    return this.hp - before;
+    const got = this.hp - before;
+    this.healOverflow += Math.max(0, amount - got);
+    return got;
   }
 
   addXp(amount: number): void {

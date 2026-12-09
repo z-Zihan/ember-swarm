@@ -945,6 +945,12 @@ export class Enemy {
    */
   chillMul = 1;
   chillTime = 0;
+  /** 本帧冰缓刚结束（World 读取后清零；冷凝鞋钉 P05 用） */
+  chillEnded = false;
+  /** 灰烬病历 P11：满血首个异常已翻倍过 */
+  statusFirstDone = false;
+  /** 蜂蜡保险 P03：本场首次受伤已封顶 */
+  waxDone = false;
   /** 僵直（封瓷解印后 1.5s） */
   stun = 0;
   /** 标记粉：剩余秒数与加成（首次命中 +50% 后清零） */
@@ -1060,7 +1066,9 @@ export class Enemy {
     this.age += dt;
     this.flash = Math.max(0, this.flash - dt);
     this.blockFlash = Math.max(0, this.blockFlash - dt);
+    const wasChill = this.chillTime > 0;
     this.chillTime = Math.max(0, this.chillTime - dt);
+    if (wasChill && this.chillTime === 0) this.chillEnded = true;
     if (this.stun > 0) { this.stun = Math.max(0, this.stun - dt); return; }
     if (this.marked > 0) this.marked = Math.max(0, this.marked - dt);
     this.snareTime = Math.max(0, this.snareTime - dt);

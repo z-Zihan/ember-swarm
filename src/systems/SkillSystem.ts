@@ -4,6 +4,7 @@
  * 所有效果都走 World 的既有 API（spawnEnemy / damageEnemy / addPuddle / projectiles），不另起一套。
  */
 import { damageEnemy, applyBurn, killEnemy } from './Combat';
+import { onSkillCast, onSkillEnd } from './PassiveHooks';
 import { ENEMY_DEFS, type Enemy } from '../entities/Enemy';
 import { Projectile } from '../entities/Projectile';
 import type { World } from '../game/World';
@@ -15,6 +16,8 @@ export class SkillState {
   cooldownLeft = 0;
   /** 技能持续时间倒计时（buff 类） */
   activeLeft = 0;
+  /** 本帧刚施放（换班哨 P21 在下一次 update 触发） */
+  justCast = false;
   /** 技能是否正在生效 */
   get active(): boolean {
     return this.activeLeft > 0;
@@ -85,8 +88,15 @@ export class SkillSystem {
     const s = this.state;
     const p = this.passive;
     const player = world.player;
-    s.cooldownLeft = Math.max(0, s.cooldownLeft - dt);
+    const wasActive = s.active && s.activeLeft > 0;
+    // 分针匣 P10：主动技能冷却加快 25%
+    s.cooldownLeft = Math.max(0, s.cooldownLeft - dt * (world.rewards.owned.has('P10') ? 1.25 : 1));
     s.activeLeft = Math.max(0, s.activeLeft - dt);
+    if (wasActive && s.activeLeft <= 0) onSkillEnd(world, true);
+    if (s.justCast) {
+      s.justCast = false;
+      onSkillCast(world);
+    }
     p.speedBoost = Math.max(0, p.speedBoost - dt);
     p.rallyLeft = Math.max(0, p.rallyLeft - dt);
     p.vanishLeft = Math.max(0, p.vanishLeft - dt);
@@ -135,7 +145,8 @@ export class SkillSystem {
         if (len < 16 && m.tick <= 0) {
           m.tick = 0.4;
           damageEnemy(world, target, m.dmg, dx, dy, 30);
-          if (this.spec.passiveKey === 'none' && this.spec.id === 'beast') applyBurn(target, m.dmg * 0.3);
+          if (this.spec.passiveKey === 'none' && this.spec.id === 'beast') applyBurn(target, m.dmg * 0.3, world);
+          world.links.fire('summonFifth', target, target.x, target.y);
         }
       } else {
         const dx = player.x - m.x;
@@ -156,7 +167,7 @@ export class SkillSystem {
         const hit = world.enemiesNear(b.x, b.y, b.r, this.scratch);
         for (const e of hit) {
           damageEnemy(world, e, b.dmg, e.x - b.x, e.y - b.y, 220);
-          if (b.burn) applyBurn(e, b.dmg * 0.3);
+          if (b.burn) applyBurn(e, b.dmg * 0.3, world);
         }
         world.camera.shake(0.5);
         world.particles.burst(b.x, b.y, this.spec.color, 30, 320, { life: 0.5 });
@@ -191,6 +202,12 @@ export class SkillSystem {
   cast(world: World): boolean {
     const s = this.state;
     if (!s.ready) return false;
+    // 静默条款：挑战期间禁主动技能
+    if (world.rewards.pact?.def.op === 'pactSilence') {
+      world.texts.add(world.player.x, world.player.y - 40, '静默条款 · 技能封印', '#ff6b5e', 12);
+      return false;
+    }
+    this.state.justCast = true;
     const sk = this.spec.skill;
     const p = world.player;
     const ps = this.passive;
@@ -222,7 +239,7 @@ export class SkillSystem {
         } else if (this.spec.passiveKey === 'burnTouch') {
           // 斥候：闪现路径上的敌人附加灼烧
           const hit = world.enemiesNear(x0 + (fx * d) / 2, y0 + (fy * d) / 2, d / 2 + 16, this.scratch);
-          for (const e of hit) applyBurn(e, dmgBase * 0.4);
+          for (const e of hit) applyBurn(e, dmgBase * 0.4, world);
         }
         world.particles.burst(x0, y0, color, 20, 200, { life: 0.3 });
         break;

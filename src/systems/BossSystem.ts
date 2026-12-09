@@ -271,7 +271,8 @@ export class BossSystem {
         break;
       }
       case 'weft': {
-        // 线：玩家周围生成短线段
+        // 线：玩家周围生成短线段；window = 解扣时限（按阶段收紧）
+        world.weftHook.window = move.window ?? 2.2;
         for (let i = 0; i < move.count; i++) {
           const a = randRange(0, TAU);
           const cx = p.x + randRange(-60, 60);

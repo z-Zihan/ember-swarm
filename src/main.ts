@@ -272,9 +272,18 @@ class Game {
         if (!picked) break;
         picked.apply(world);
         world.player.pendingLevelUps--;
+        // 双栏账本 P23：没选武器卡记一笔，两笔换 1 次免费重掷
+        if (world.rewards.owned.has('P23') && picked.kind !== 'weapon' && picked.kind !== 'evolve' && picked.kind !== 'boost') {
+          world.rewards.skipTally++;
+          if (world.rewards.skipTally >= 2) {
+            world.rewards.skipTally -= 2;
+            world.rewards.rerolls++;
+            world.texts.add(world.player.x, world.player.y - 40, '双栏账本 · 重掷 +1', '#ffd878', 13);
+          }
+        }
         this.audio.play('select');
         // 一次拾取连升多级时，继续抽下一轮
-        if (world.player.pendingLevelUps > 0) this.levelUp.open(rollUpgrades(world));
+        if (world.player.pendingLevelUps > 0) this.levelUp.open(rollUpgrades(world), world);
         else this.fsm.go('playing');
         break;
       }
@@ -397,7 +406,8 @@ class Game {
   }
 
   private openLevelUp(world: World): void {
-    this.levelUp.open(rollUpgrades(world));
+    this.levelUp.onReroll = () => rollUpgrades(world);
+    this.levelUp.open(rollUpgrades(world), world);
     // 手指可能还按在摇杆上：作废这个触点，抬起时不被当成选卡
     this.input.cancelPendingTouch();
     this.audio.play('levelup');

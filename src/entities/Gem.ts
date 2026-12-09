@@ -16,6 +16,8 @@ export class Gem {
   magnetSpeed = 0;
   dead = false;
   age = 0;
+  /** 烫手纪念币：剩余秒数（undefined = 普通经验） */
+  hot?: number;
 
   constructor(
     public x: number,

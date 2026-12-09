@@ -1,5 +1,5 @@
 import { linkHintFor } from './Links';
-import { ALL_REWARDS, PASSIVE_REWARDS, SUPPLY_REWARDS, PACT_REWARDS, RARITY_NAME, RARITY_COLOR, applyReward, type RewardDef } from './Rewards';
+import { ALL_REWARDS, PASSIVE_REWARDS, PACT_REWARDS, RARITY_NAME, RARITY_COLOR, applyReward, bossAlive, type RewardDef } from './Rewards';
 import type { World } from '../game/World';
 
 import { PALETTE } from '../render/color';
@@ -124,7 +124,8 @@ function buildPool(world: World): PoolEntry[] {
       boost: lv + BOOST_LEVELS <= PASSIVE_MAX_LEVEL ? () => boostPassiveOption(id, lv) : undefined,
     });
   }
-  return pool;
+  // 封条（U02）：本局放逐的卡不再出现
+  return world.banished.size ? pool.filter((e) => !world.banished.has(e.value.key)) : pool;
 }
 
 /** 被动升级卡 */
@@ -255,7 +256,8 @@ function injectRarityBoost(world: World, result: UpgradeOption[], picks: (PoolEn
     slot = drawn[Math.floor(Math.random() * drawn.length)] ?? 0;
     boost = picks[slot]?.boost;
   } else {
-    boost = drawOne(rest.filter((p) => p.boost))?.boost;
+    // 补位：从未抽中（key 不在 result 里）的可强化项里抽，避免同 key 并列
+    boost = drawOne(rest.filter((p) => p.boost && !result.some((r) => r.key === p.value.key)))?.boost;
     for (let i = result.length - 1; i >= 0; i--) {
       if (result[i]?.kind !== 'evolve') {
         slot = i;
@@ -296,46 +298,54 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
 
   // ── A：稳定成长（75% 已持有武器升级，25% 新武器；进化按概率替换）──
   const wantNew = Math.random() < 0.25;
+  // picks 与最终 result 一一对应（进化卡 / 奖励卡 / 恢复卡为 null），供稀有度注入点升格
+  const picks: (PoolEntry | null)[] = [];
   const aPick = wantNew ? take(weaponNew) ?? take(weaponUps) : take(weaponUps) ?? take(weaponNew);
+  let aEntry: PoolEntry | null = aPick;
   if (aPick) push(a, { ...aPick.value, slot: 'A' });
   if (evolutions.length > 0 && Math.random() < EVOLVE_CHANCE) {
     const evo = evolutions[Math.floor(Math.random() * evolutions.length)] as EvolutionDef;
     if (a.length) a[0] = { ...evolveOption(evo), slot: 'A' };
     else push(a, { ...evolveOption(evo), slot: 'A' });
+    aEntry = null;
   }
   if (!a.length) {
     const p = take(oldPassives);
+    aEntry = p;
     if (p) push(a, { ...p.value, slot: 'A' });
   }
+  picks.push(a.length ? aEntry : null);
+  if (!a.length) picks.pop();
 
   // ── B：规则变化（70% 被动 / 30% 补给）──
   const availRewards = ALL_REWARDS.filter((r) => r.kind !== 'pact' && !rs.owned.has(r.id));
   const newPassives = availRewards.filter((r) => r.kind === 'passive');
   const supplies = availRewards.filter((r) => r.kind === 'supply');
-  if (Math.random() < 0.7) {
-    const r = take(newPassives) ?? take(supplies) ?? take(oldPassives);
-    if (r) push(b, 'value' in r ? { ...r.value, slot: 'B' } : rewardOption(r, 'B'));
-  } else {
-    const r = take(supplies) ?? take(newPassives) ?? take(oldPassives);
-    if (r) push(b, 'value' in r ? { ...r.value, slot: 'B' } : rewardOption(r, 'B'));
-  }
+  const bEntry = Math.random() < 0.7 ? take(newPassives) ?? take(supplies) ?? take(oldPassives) : take(supplies) ?? take(newPassives) ?? take(oldPassives);
+  if (bEntry) push(b, 'value' in bEntry ? { ...bEntry.value, slot: 'B' } : rewardOption(bEntry, 'B'));
+  picks.push(b.length ? ('value' in (bEntry as object) ? (bEntry as PoolEntry) : null) : null);
+  if (!b.length) picks.pop();
 
   // ── C：惊喜位（35% 联动 / 25% 未见被动 / 20% 挑战 / 20% 高稀有补给）──
   const ownedIds = world.weapons.map((w) => w.id);
   const dir = Math.random();
   let cPick: UpgradeOption | null = null;
+  let cEntry: PoolEntry | null = null;
   if (dir < 0.35) {
-    // 能拼出联动的武器
-    const linkable = pool.filter((e) => e.value.kind === 'weapon' && linkHintFor(e.value.icon as WeaponId, ownedIds).length > 0);
+    // 能拼出联动的武器：只从 A/B 没拿走的剩余武器里选（修 CC P1-1：原来从未扣减的 pool 重抽，key 冲突时整桶落空）
+    const linkable = [...weaponUps, ...weaponNew].filter((e) => linkHintFor(e.value.icon as WeaponId, ownedIds).length > 0);
     const e = take(linkable) ?? take(weaponNew) ?? take(weaponUps);
-    if (e) cPick = { ...e.value, slot: 'C' };
+    if (e) {
+      cPick = { ...e.value, slot: 'C' };
+      cEntry = e;
+    }
   } else if (dir < 0.6) {
     const r = take(newPassives) ?? take(supplies);
     if (r) cPick = rewardOption(r, 'C');
   } else if (dir < 0.8) {
     // 挑战卡：同时间最多一个；Boss 相关只在 Boss 存活时
     if (!rs.pact) {
-      const pacts = PACT_REWARDS.filter((r) => r.op !== 'pactDuel' || !!world.boss);
+      const pacts = PACT_REWARDS.filter((r) => (r.op !== 'pactDuel' || bossAlive(world)) && !world.banished.has(`reward:${r.id}`));
       const r = take(pacts);
       if (r) cPick = rewardOption(r, 'C');
     }
@@ -344,24 +354,35 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
     const r = take(hi) ?? take(supplies) ?? take(newPassives);
     if (r) cPick = rewardOption(r, 'C');
   }
-  // 金色票根：惊喜位保证史诗+
-  if (rs.guaranteeHighNext && cPick) {
-    const cur = (cPick as { rarity?: number }).rarity ?? 1;
-    if (cur < 4) {
-      const hi = [...PASSIVE_REWARDS, ...SUPPLY_REWARDS].filter((r) => !rs.owned.has(r.id) && r.rarity >= 4);
-      const r = take(hi);
-      if (r) cPick = rewardOption(r, 'C');
+  // 金色票根：惊喜位保证史诗+（只在真正换到史诗卡时才消耗；修 CC P1-3）
+  if (rs.guaranteeHighNext && cPick && (cPick.rarity ?? 1) < 4) {
+    const hi = [...supplies, ...newPassives, ...PASSIVE_REWARDS.filter((r) => !rs.owned.has(r.id) && !world.banished.has(`reward:${r.id}`))].filter((r) => r.rarity >= 4);
+    const r = take(hi);
+    if (r) {
+      cPick = rewardOption(r, 'C');
+      cEntry = null;
+      rs.guaranteeHighNext = false;
     }
-    rs.guaranteeHighNext = false;
   }
   if (!cPick) {
-    const r = take(supplies) ?? take(newPassives);
-    cPick = r ? rewardOption(r, 'C') : healOption();
+    const r = take(supplies) ?? take(newPassives) ?? take(oldPassives);
+    cPick = r ? ('value' in r ? { ...r.value, slot: 'C' } : rewardOption(r, 'C')) : healOption();
   }
-  push(c, cPick);
+  // 灰烬书签：钉住的卡这次必出现（占 B 位）
+  if (rs.pinned && !seen.has(rs.pinned.key)) {
+    b.length = 0;
+    push(b, { ...rs.pinned, slot: 'B' });
+    picks[1] = null;
+    rs.pinned = null;
+  }
+  if (!push(c, cPick)) {
+    cEntry = null;
+    push(c, healOption());
+  }
+  picks.push(c.length ? cEntry : null);
 
   const result = [...a, ...b, ...c];
-  injectRarityBoost(world, result, result.map(() => null), pool);
+  injectRarityBoost(world, result, picks, pool);
   return result.slice(0, count);
 }
 

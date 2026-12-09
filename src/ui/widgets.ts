@@ -136,9 +136,19 @@ export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: 
   ctx.letterSpacing = '0px';
   const lines: string[] = [];
   let line = '';
+  // 中文避头标点：句号/逗号等不能出现在行首，宁可挤在上一行末尾（允许略微超宽）
+  const NO_LINE_START = new Set(['.', ',', ':', ';', '!', '?', '，', '。', '：', '；', '！', '？', '、', '）', '」', '』', '”', '’', '%']);
   for (const ch of text) {
     const next = line + ch;
     if (ctx.measureText(next).width > maxWidth && line) {
+      if (NO_LINE_START.has(ch)) {
+        // 标点跟着上一行；若上一行只有很少字符则把最后一个字一起带到下一行
+        if ([...line].length > 1) {
+          lines.push(next);
+          line = '';
+          continue;
+        }
+      }
       lines.push(line);
       line = ch;
     } else {

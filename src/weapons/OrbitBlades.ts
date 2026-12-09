@@ -53,6 +53,9 @@ export class OrbitBlades extends Weapon {
   private cleanupTimer = 0;
   /** 范围乘区（协同「刃舞」），每帧从玩家乘区同步 */
   private areaMul = 1;
+  /** 合页背心 P28：低血时轨道收紧 / 转速翻倍 */
+  private tightMul = 1;
+  private fastMul = 1;
 
   constructor(private readonly prime = false) {
     super();
@@ -65,11 +68,11 @@ export class OrbitBlades extends Weapon {
   }
 
   private get radius(): number {
-    return levelValue(ORBIT_STATS.radius, this.level) * (this.prime ? ORBIT_PRIME.radiusMul : 1) * this.areaMul;
+    return levelValue(ORBIT_STATS.radius, this.level) * (this.prime ? ORBIT_PRIME.radiusMul : 1) * this.areaMul * this.tightMul;
   }
 
   private get spin(): number {
-    return levelValue(ORBIT_STATS.spin, this.level) * (this.prime ? ORBIT_PRIME.spinMul : 1);
+    return levelValue(ORBIT_STATS.spin, this.level) * (this.prime ? ORBIT_PRIME.spinMul : 1) * this.fastMul;
   }
 
   private get bladeRadius(): number {
@@ -85,6 +88,9 @@ export class OrbitBlades extends Weapon {
     const player = world.player;
     // 协同「刃舞」的范围乘区
     this.areaMul = player.mods.areaMul;
+    const tight = world.rewards.orbitTightenLeft > 0;
+    this.tightMul = tight ? 1 - (world.rewards.owned.has('P28') ? 0.4 : 0) : 1;
+    this.fastMul = tight ? 2 : 1;
     const count = this.count;
     const radius = this.radius;
     const bladeR = this.bladeRadius;

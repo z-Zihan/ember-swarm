@@ -16,6 +16,7 @@
  * 修饰（modifiers）：burn / chill / knock / pierce / lifesteal / execute / slowzone / web
  */
 import type { World } from '../../game/World';
+import { chillEnemy } from '../../systems/PassiveHooks';
 import { randRange, removeWhere } from '../../game/math';
 import { damageEnemy, applyBurn } from '../../systems/Combat';
 import type { Enemy } from '../../entities/Enemy';
@@ -208,8 +209,7 @@ export class GenericWeapon extends Weapon {
           if (s.archetype === 'zone') this.hit(world, e, dmg * dt * 2, 0, 0, 0, has, dmg);
           else if (has('burn') || has('chill')) this.hit(world, e, 0.001, 0, 0, 0, has, dmg);
           else if (has('chill')) {
-            e.chillTime = Math.max(e.chillTime, 0.3);
-            e.chillMul = Math.min(e.chillMul, s.chillMul ?? 0.6);
+            chillEnemy(world, e, 0.3, s.chillMul ?? 0.6);
           }
         }
       }
@@ -360,7 +360,7 @@ export class GenericWeapon extends Weapon {
         const hit = world.enemiesNear(p.x, p.y, area, this.scratch);
         for (const e of hit) {
           this.hit(world, e, dmg, e.x - p.x, e.y - p.y, knock * 1.6, has, dmg);
-          if (has('chill')) e.chillTime = Math.max(e.chillTime, 1);
+          if (has('chill')) chillEnemy(world, e, 1, e.chillMul);
         }
         this.pulses.push({ x: p.x, y: p.y, r: area, max: area, t: 0.35 });
         this.cooldown = cd;
@@ -458,7 +458,8 @@ export class GenericWeapon extends Weapon {
     const len = Math.hypot(dx, dy) || 1;
     damageEnemy(world, e, dmg, dx / len, dy / len, knock);
     const wasChill = e.chillTime > 0;
-    if (has('burn')) applyBurn(e, baseDmg * (this.spec.burnMul ?? 0.3));
+    if (has('burn')) applyBurn(e, baseDmg * (this.spec.burnMul ?? 0.3), world);
+    if (this.spec.archetype === 'beam') world.links.fire('beamFocus', e, e.x, e.y);
     if (has('chill')) {
       e.chillTime = Math.max(e.chillTime, 1.2);
       e.chillMul = this.spec.chillMul ?? 0.6;

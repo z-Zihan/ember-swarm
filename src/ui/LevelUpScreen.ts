@@ -4,6 +4,7 @@ import { ASSET, drawCover, loadImage } from '../render/assets';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
 import type { UpgradeOption } from '../systems/Upgrades';
+import type { World } from '../game/World';
 import { drawUpgradeIcon } from './icons';
 import { drawIconArt } from './iconArt';
 import { contains, dimScreen, drawEmberButton, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, wrapText, type Rect } from './widgets';
@@ -96,12 +97,32 @@ export class LevelUpScreen {
   private tapped: UpgradeOption | null = null;
   /** 底部确认键（触屏） */
   private confirmRect: Rect | null = null;
+  /** 当前世界（重掷次数 / 钉卡 / 封条都读它的 rewards） */
+  private world: World | null = null;
+  /** 重掷回调：返回新一轮选项（main.ts 设置为 rollUpgrades(world)） */
+  onReroll: (() => UpgradeOption[]) | null = null;
+  private rerollRect: Rect | null = null;
+  /** 每张卡右上角的小按钮：钉（灰烬书签 P24）或 封（封条 U02） */
+  private cornerRects: (Rect | null)[] = [];
 
-  open(options: UpgradeOption[]): void {
+  open(options: UpgradeOption[], world?: World | null): void {
     this.options = options;
+    if (world !== undefined) this.world = world;
     this.selected = 0;
     this.time = 0;
     this.tapped = null;
+  }
+
+  /** 当前是「钉卡」还是「放逐」模式（两者互斥） */
+  private cornerMode(): 'pin' | 'banish' | null {
+    const w = this.world;
+    if (!w) return null;
+    if (w.banishPending && this.options.length > 1) return 'banish';
+    if (w.rewards.owned.has('P24') && w.boss && (w.rewards.pinnedFrom !== w.boss || w.rewards.pinned)) return 'pin';
+    return null;
+  }
+  private canReroll(): boolean {
+    return !!this.world && this.world.rewards.rerolls > 0 && !!this.onReroll;
   }
 
   update(dt: number, input: Input, w: number, h: number): UpgradeOption | null {
@@ -127,8 +148,23 @@ export class LevelUpScreen {
       if (keys && input.pressedAny(...keys)) return this.options[i] ?? null;
     }
     if (input.pressedAny('Enter', 'Space', 'NumpadEnter')) return this.options[this.selected] ?? null;
+    if (input.pressedAny('KeyR') && this.canReroll()) return this.doReroll() ? null : this.options[this.selected] ?? null;
     const click = input.consumeClick();
     if (click) {
+      // 重掷（重签券 / 双栏账本）
+      if (this.rerollRect && this.canReroll() && contains(this.rerollRect, click)) {
+        this.doReroll();
+        return null;
+      }
+      // 卡角小按钮：钉住 / 放逐
+      const mode = this.cornerMode();
+      if (mode) {
+        const ci = this.cornerRects.findIndex((r) => r && contains(r, click));
+        if (ci >= 0) {
+          this.toggleCorner(mode, ci);
+          return null;
+        }
+      }
       // 触屏：底部确认键提交
       if (this.touch && this.confirmRect && contains(this.confirmRect, click)) {
         if (this.tapped) return this.tapped;
@@ -147,6 +183,37 @@ export class LevelUpScreen {
       return opt;
     }
     return null;
+  }
+
+  /** 重掷：消耗 1 次，换一轮选项；返回是否成功 */
+  private doReroll(): boolean {
+    const w = this.world;
+    if (!w || w.rewards.rerolls <= 0 || !this.onReroll) return false;
+    w.rewards.rerolls--;
+    this.open(this.onReroll(), w);
+    return true;
+  }
+
+  /** 卡角按钮：钉住（下次必出）/ 放逐（本局不再出，并从本轮移除） */
+  private toggleCorner(mode: 'pin' | 'banish', i: number): void {
+    const w = this.world;
+    const opt = this.options[i];
+    if (!w || !opt) return;
+    if (mode === 'pin') {
+      if (w.rewards.pinned?.key === opt.key) {
+        w.rewards.pinned = null;
+        w.rewards.pinnedFrom = null;
+        return;
+      }
+      w.rewards.pinned = opt;
+      w.rewards.pinnedFrom = w.boss;
+      return;
+    }
+    w.banished.add(opt.key);
+    w.banishPending = false;
+    this.options.splice(i, 1);
+    this.selected = Math.max(0, Math.min(this.selected, this.options.length - 1));
+    this.tapped = null;
   }
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number, level: number): void {
@@ -206,6 +273,31 @@ export class LevelUpScreen {
       const r = this.rects[i];
       if (r) this.drawCard(ctx, opt, r, i);
     });
+    // 卡角按钮：钉 / 封（入场动画结束后出现）
+    const mode = this.time > INPUT_DELAY ? this.cornerMode() : null;
+    if (mode) {
+      const pinnedKey = this.world?.rewards.pinned?.key ?? null;
+      this.options.forEach((opt, i) => {
+        const r = this.cornerRects[i];
+        if (!r) return;
+        const on = mode === 'pin' && pinnedKey === opt.key;
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = on ? PALETTE.gold : 'rgba(12,14,16,0.82)';
+        ctx.strokeStyle = mode === 'banish' ? PALETTE.hp : PALETTE.gold;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(r.x + r.w / 2, r.y + r.h / 2, 14, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = mode === 'banish' ? PALETTE.hp : on ? TOKENS.ink : PALETTE.gold;
+        ctx.font = 'bold 13px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(mode === 'banish' ? '封' : '钉', r.x + r.w / 2, r.y + r.h / 2 + 1);
+        ctx.restore();
+      });
+    }
 
     drawKeyRow(ctx, w >= 640 && !this.touch ? KEY_HINTS : [], right, top - 54, { size: 11, weight: 600, spacing: 0.2, align: 'right', color: TOKENS.steel, alpha: fade });
     // 触屏：底部具名确认键（Codex：点卡只预选，点按钮才提交）
@@ -215,6 +307,17 @@ export class LevelUpScreen {
       const label = ready ? `▶ 强化：${this.tapped?.title ?? ''}` : '先点选一张卡';
       drawEmberButton(ctx, c, ready, fade, { cut: 10 });
       drawText(ctx, label, c.x + c.w / 2, c.y + c.h / 2 + 1, { size: 15, weight: 700, spacing: 0.16, align: 'center', color: ready ? TOKENS.ink : TOKENS.boneDim, alpha: fade });
+    }
+    // 重掷按钮
+    if (this.rerollRect && this.canReroll()) {
+      const r = this.rerollRect;
+      const n = this.world?.rewards.rerolls ?? 0;
+      drawEmberButton(ctx, r, false, fade, { cut: 8 });
+      drawText(ctx, `↻ 重掷 ${n}`, r.x + r.w / 2, r.y + r.h / 2 + 1, { size: 14, weight: 700, spacing: 0.1, align: 'center', color: TOKENS.bone, alpha: fade });
+    }
+    // 封条提示
+    if (this.cornerMode() === 'banish') {
+      drawText(ctx, '封条：点一张卡右上角的「封」放逐它（本局不再出现）', w / 2, (this.rects[0]?.y ?? h / 2) - 8, { size: 12, weight: 600, spacing: 0.08, align: 'center', color: PALETTE.hp, alpha: fade });
     }
   }
 
@@ -406,10 +509,16 @@ export class LevelUpScreen {
       const total = ch * n + gap * (n - 1);
       const y0 = Math.max(112, (h - confirmH - total) / 2 + 8);
       this.rects = this.options.map((_, i) => ({ x: side, y: y0 + i * (ch + gap), w: cw, h: ch }));
-      this.confirmRect = this.touch ? { x: side, y: h - confirmH - 12, w: cw, h: 52 } : null;
+      const hasReroll = this.canReroll();
+      // 重掷放左下：右下角是技能键的区域，Input 会把那里的点按当成按技能而不是点击
+      this.confirmRect = this.touch ? { x: side + (hasReroll ? 104 : 0), y: h - confirmH - 12, w: hasReroll ? cw - 104 : cw, h: 52 } : null;
+      this.rerollRect = hasReroll ? { x: side, y: h - confirmH - 12, w: 96, h: 52 } : null;
+      this.cornerRects = this.rects.map((r) => ({ x: r.x + r.w - 44, y: r.y + 6, w: 40, h: 36 }));
       return;
     }
     this.confirmRect = this.touch ? { x: w - 280, y: h - 70, w: 260, h: 52 } : null;
+    this.rerollRect = this.canReroll() ? { x: w - 280, y: h - 134, w: 128, h: 52 } : null;
+    this.cornerRects = this.rects.map((r) => ({ x: r.x + r.w - 48, y: r.y + 8, w: 40, h: 36 }));
     const sidePad = 40;
     const cw = Math.min(CARD_W, (w - sidePad * 2 - CARD_GAP * (n - 1)) / n);
     // 顶部 130 给标题区，底部留 36；矮屏时卡片高度按剩余空间收缩

@@ -4,6 +4,7 @@ import type { World } from '../game/World';
 import { rgba } from '../render/color';
 import { drawGlow } from '../render/glow';
 import { damageEnemy } from '../systems/Combat';
+import { chillEnemy } from '../systems/PassiveHooks';
 import { Weapon, type StatLabel, type StatTable } from './Weapon';
 
 type FrostStat = 'damage' | 'count' | 'pierce' | 'cooldown';
@@ -82,8 +83,7 @@ export class Frost extends Weapon {
         if (!hitsSpike(s, e)) continue;
         s.hit.add(e);
         damageEnemy(world, e, damage, s.dirX, s.dirY, KNOCKBACK);
-        e.chillMul = FROST_SLOW_MUL;
-        e.chillTime = FROST_SLOW_TIME;
+        chillEnemy(world, e, FROST_SLOW_TIME, FROST_SLOW_MUL);
         world.particles.burst(e.x, e.y, FROST_COLOR, 5, 160, { kind: 'shard', life: 0.35, size: 2, drag: 4 });
         world.particles.burst(e.x, e.y, '#e6f6ff', 3, 90, { kind: 'dot', life: 0.3, size: 1.4, drag: 3 });
         s.pierce--;

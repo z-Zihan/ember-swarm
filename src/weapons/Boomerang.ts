@@ -4,6 +4,7 @@ import type { World } from '../game/World';
 import { rgba } from '../render/color';
 import { drawGlow } from '../render/glow';
 import { damageEnemy } from '../systems/Combat';
+import { refundOnReturn } from '../systems/PassiveHooks';
 import { Weapon, type StatLabel, type StatTable } from './Weapon';
 
 type BoomerangStat = 'damage' | 'count' | 'cooldown';
@@ -105,6 +106,11 @@ export class Boomerang extends Weapon {
       for (const e of world.enemiesNear(r.x, r.y, RADIUS, this.scratch)) {
         if (r.hit.has(e)) continue;
         r.hit.add(e);
+        if (r.returning) {
+          // 回程票 P01：返还 12% 基础冷却
+          refundOnReturn(world, this, levelValue(BOOMERANG_STATS.cooldown, this.level));
+          world.links.fire('returnHit', e, r.x, r.y);
+        }
         damageEnemy(world, e, damage, r.dirX, r.dirY, KNOCKBACK);
       }
 

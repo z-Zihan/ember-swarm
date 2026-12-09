@@ -62,11 +62,41 @@ function readBase(raw: unknown): BaseLevels {
 }
 
 const BACKUP_KEY = 'ember-swarm.records.v1.bak';
+const CORRUPT_KEY = 'ember-swarm.records.v1.corrupt';
+/** 读档时发现主备都坏：先把原始字符串留在这里，下一次 persist 时存到 .corrupt（不丢数据） */
+let pendingCorrupt: string | null = null;
+
+/** 已知字段名（"合法但空"的 {} 没有任何字段 → 视为损坏，回落备份） */
+const RECORD_FIELDS = ['bestTime', 'bestKills', 'runs', 'evolutions', 'credits', 'base', 'evacs'] as const;
+
+/** 把一段存档文本规整为记录；缺失/空对象/解析失败/非对象 → null */
+function parseRecords(raw: string | null): Records | null {
+  if (!raw) return null;
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const d = data as Record<string, unknown>;
+  if (!RECORD_FIELDS.some((k) => k in d)) return null;
+  return loadFrom(d);
+}
 
 /** 写入存档：双写（主 + 备份），任一成功即可；返回是否写成功（结算页据此提示"未保存"） */
 function persist(records: Records): boolean {
   const json = JSON.stringify(records);
   let ok = false;
+  // 主备双坏后恢复：覆盖前把原始数据留档，人工可找回
+  if (pendingCorrupt) {
+    try {
+      localStorage.setItem(CORRUPT_KEY, pendingCorrupt);
+    } catch {
+      // 忽略
+    }
+    pendingCorrupt = null;
+  }
   try {
     localStorage.setItem(STORAGE_KEY, json);
     ok = true;
@@ -101,50 +131,28 @@ function readEvolutions(raw: unknown): WeaponId[] {
 }
 
 export function loadRecords(): Records {
-  let raw: string | null = null;
+  let main: string | null = null;
+  let bak: string | null = null;
   try {
-    raw = localStorage.getItem(STORAGE_KEY);
+    main = localStorage.getItem(STORAGE_KEY);
   } catch {
-    raw = null;
+    main = null;
   }
-  // v1.0：主档损坏/缺失时从备份恢复，而不是直接归零（玩家反馈"打了几把信用点没留"）
-  if (!raw) {
-    try {
-      raw = localStorage.getItem(BACKUP_KEY);
-    } catch {
-      raw = null;
-    }
-  }
-  if (!raw) return empty();
   try {
-    const data = JSON.parse(raw) as Partial<Record<keyof Records, unknown>> | null;
-    if (!data || typeof data !== 'object') return empty();
-    return {
-      version: SAVE_VERSION,
-      bestTime: readCount(data.bestTime),
-      bestKills: readCount(data.bestKills),
-      runs: Math.floor(readCount(data.runs)),
-      // v1 存档没有该字段，readEvolutions 返回空数组
-      evolutions: readEvolutions(data.evolutions),
-      // v1 / v2 存档没有以下字段，回落 0
-      credits: Math.floor(readCount(data.credits)),
-      base: readBase(data.base),
-      // v0.6 之前的存档没有该字段，回落 0
-      evacs: Math.floor(readCount(data.evacs)),
-    };
+    bak = localStorage.getItem(BACKUP_KEY);
   } catch {
-    // 解析失败：再试备份；仍失败才空档
-    try {
-      const bak = localStorage.getItem(BACKUP_KEY);
-      if (bak) {
-        const d = JSON.parse(bak) as Partial<Record<keyof Records, unknown>>;
-        if (d && typeof d === 'object') return loadFrom(d);
-      }
-    } catch {
-      // 忽略
-    }
-    return empty();
+    bak = null;
   }
+  // v1.0：主档损坏 / 缺失 / 空对象都回落备份（玩家反馈"打了几把信用点没留"）
+  const a = parseRecords(main);
+  if (a) return a;
+  const b = parseRecords(bak);
+  if (b) return b;
+  // 主备都没救：有原始数据才留档（全新安装两者都为空不算损坏）
+  if (main || bak) {
+    pendingCorrupt = JSON.stringify({ savedAt: new Date().toISOString(), main, bak });
+  }
+  return empty();
 }
 
 function loadFrom(data: Partial<Record<keyof Records, unknown>>): Records {

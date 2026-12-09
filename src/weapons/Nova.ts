@@ -3,6 +3,7 @@ import { levelValue, removeWhere, TAU } from '../game/math';
 import type { World } from '../game/World';
 import { rgba } from '../render/color';
 import { damageEnemy } from '../systems/Combat';
+import { refundOnSoloNova } from '../systems/PassiveHooks';
 import { Weapon, type StatLabel, type StatTable, type WeaponLayer } from './Weapon';
 
 type NovaStat = 'damage' | 'radius' | 'cooldown';
@@ -38,6 +39,8 @@ interface Shockwave {
   damage: number;
   fade: number;
   readonly hit: Set<Enemy>;
+  /** 已结算过「恰好命中一个」（脉搏校准器 P26） */
+  counted: boolean;
 }
 
 /** 烬灭新星：周期性以玩家为中心释放扩散冲击波，造成伤害并强力击退 */
@@ -65,6 +68,7 @@ export class Nova extends Weapon {
         damage: levelValue(NOVA_STATS.damage, this.level),
         fade: FADE_TIME,
         hit: new Set(),
+        counted: false,
       });
       world.camera.shake(0.12);
       world.audio.play('nova');
@@ -83,6 +87,11 @@ export class Nova extends Weapon {
           damageEnemy(world, e, w.damage, dx / d, dy / d, KNOCKBACK);
         }
       } else {
+        if (!w.counted) {
+          w.counted = true;
+          // 脉搏校准器 P26：恰好命中一个敌人返还 25% 冷却
+          if (w.hit.size === 1) refundOnSoloNova(world, this, levelValue(NOVA_STATS.cooldown, this.level));
+        }
         w.fade -= dt;
       }
     }

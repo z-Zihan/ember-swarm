@@ -1,5 +1,6 @@
 import { updateBossProps } from '../systems/BossProps';
-import { RewardState, updateRewards, pactHurtMul, rewardOnHurt } from '../systems/Rewards';
+import { RewardState, updateRewards, pactHurtMul, rewardOnHurt, pactCooldownMul, pactSpeedMul, pactNoMagnet, bossAlive } from '../systems/Rewards';
+import { onVolley, onPickup, onChest, onChillEnd, onShieldBreak } from '../systems/PassiveHooks';
 import { LinkSystem, type LinkDef } from '../systems/Links';
 import { BossSystem } from '../systems/BossSystem';
 import { CHARACTER_BY_ID, DEFAULT_CHARACTER_ID, type CharacterSpec } from '../systems/Characters';
@@ -226,10 +227,13 @@ export class World {
   timeStopLeft = 0;
   airdropPending: { t: number; hp: number; xp: number; shield: number } | null = null;
   banishPending = false;
+  /** 封条：本局被放逐的升级卡 key（buildPool 过滤） */
+  readonly banished = new Set<string>();
+  /** 折角地图：焦土 */
+  emberPatches: { x: number; y: number; r: number; life: number; tick: number }[] = [];
   /** 挡弹板 */
   readonly walls: { x: number; y: number; w: number; life: number; max: number }[] = [];
   /** 静电围裙放电请求（Combat 消费） */
-  rewardDischarge = 0;
   /** v1.0 Boss 场景物（BossProps.ts 推进） */
   foldWalls: import('../systems/BossProps').FoldWall[] = [];
   tracePrints: import('../systems/BossProps').TracePrint[] = [];
@@ -237,7 +241,7 @@ export class World {
   exposure: { angle: number; t: number; tick: number; left: number } | null = null;
   stormGate: import('../systems/BossProps').StormGate | null = null;
   weftLines: import('../systems/BossProps').WeftLine[] = [];
-  weftHook: { line: import('../systems/BossProps').WeftLine | null; left: number } = { line: null, left: 0 };
+  weftHook: { line: import('../systems/BossProps').WeftLine | null; left: number; window: number } = { line: null, left: 0, window: 2.2 };
   duty: { left: number; allow: number; walked: number; lastX: number; lastY: number } | null = null;
   mintSeals: import('../systems/BossProps').MintSeal[] = [];
   sealPuzzle: { order: number[]; progress: number; left: number } | null = null;
@@ -290,8 +294,10 @@ export class World {
   get runCredits(): number {
     const greedy = this.character.passiveKey === 'greedy' ? 1.2 : 1;
     // 中章胜利 +180（继续远征也保留；远征全胜撤离时 evacMul×2 覆盖）
-    const mid = this.midChapterWon && !this.evacuated ? 180 : 0;
-    return computeRunCredits(this.player.totalXp, this.creditMul * (this.difficulty.creditMul ?? 1) * greedy, this.time, this.contract.bonus, this.evacMul) + mid;
+    // 中章胜利同样受「有效局」门槛约束（30 秒 5 杀不该白拿 180）
+    const valid = this.time >= CONFIG.credits.validSeconds || this.kills >= CONFIG.credits.validKills;
+    const mid = this.midChapterWon && !this.evacuated && valid ? 180 : 0;
+    return computeRunCredits(this.player.totalXp, this.creditMul * (this.difficulty.creditMul ?? 1) * greedy, this.time, this.contract.bonus, this.evacMul) + mid + this.rewards.pactCredits;
   }
 
   /** 撤离阶段刷怪强度倍率（信标部署后、撤离成功前为 1.5，Spawner 读取） */
@@ -420,7 +426,7 @@ export class World {
   }
 
   /** 新增一颗宝石；超出上限时合并进最早的宝石并返回 undefined */
-  private pushGem(x: number, y: number, value: number): Gem | undefined {
+  pushGem(x: number, y: number, value: number): Gem | undefined {
     if (this.gems.length >= CONFIG.gem.maxCount) {
       const oldest = this.gems[0];
       if (oldest) {
@@ -652,8 +658,13 @@ export class World {
     const fm = this.skill.frameMods(this);
     this.player.moveMul *= fm.speedMul;
     if (this.player.slamSlowTime > 0) this.player.moveMul *= this.player.slamSlowMul;
+    // v1.0.3：行军糖 / 轻装急送的移速乘区
+    if (this.rewards.speedBuffLeft > 0) this.player.moveMul *= this.rewards.speedBuffMul;
+    this.player.moveMul *= pactSpeedMul(this);
     // 技能 buff 的冷却/范围乘区：并入 mods（武器每帧读 mods.cooldownMul / areaMul）
-    this.player.mods = { ...this.player.mods, cooldownMul: this.player.baseCooldownMul * fm.cooldownMul, areaMul: this.player.baseAreaMul * fm.areaMul };
+    this.player.mods = { ...this.player.mods, cooldownMul: this.player.baseCooldownMul * fm.cooldownMul * pactCooldownMul(this), areaMul: this.player.baseAreaMul * fm.areaMul };
+    // 单挑契：Boss 存活期间治疗无效
+    this.player.healBlocked = this.rewards.pact?.def.op === 'pactDuel' && bossAlive(this);
     this.player.update(dt, move);
     this.skill.update(dt, this);
     this.bosses.update(dt, this);
@@ -672,7 +683,12 @@ export class World {
 
     this.rebuildGrid();
     this.updateEnemies(dt);
-    for (const w of this.weapons) w.update(dt, this);
+    for (const w of this.weapons) {
+      const n0 = this.projectiles.length;
+      w.update(dt, this);
+      // v1.0.3：开火钩子（新增弹体 = 这一轮）
+      if (this.projectiles.length > n0) onVolley(this, w, n0);
+    }
     this.updateProjectiles(dt);
     this.updateEnemyProjectiles(dt);
     this.updateHazards(dt);
@@ -826,6 +842,7 @@ export class World {
       if (e.def.scream && !player.dead) this.updateScreamer(e, e.def.scream, dt);
 
       tickBurn(this, e, dt);
+      if (e.chillEnded) { e.chillEnded = false; onChillEnd(this, e); }
     }
   }
 
@@ -836,7 +853,7 @@ export class World {
     killEnemy(this, e, false);
     const { player } = this;
     const r = bomb.blastRadius + player.radius;
-    if (!player.dead && distSq(e.x, e.y, player.x, player.y) < r * r) this.hurtPlayer(bomb.blastDamage);
+    if (!player.dead && distSq(e.x, e.y, player.x, player.y) < r * r) this.hurtPlayer(bomb.blastDamage, 'blast');
     this.camera.shake(0.3);
     this.audio.play('boom');
     this.particles.burst(e.x, e.y, e.def.color, 28, 420, { life: 0.55, size: 2.5 });
@@ -1014,7 +1031,7 @@ export class World {
       b.time -= dt;
       if (b.time > 0) continue;
       const r = b.radius + player.radius;
-      if (!player.dead && distSq(b.x, b.y, player.x, player.y) < r * r) this.hurtPlayer(b.damage);
+      if (!player.dead && distSq(b.x, b.y, player.x, player.y) < r * r) this.hurtPlayer(b.damage, 'blast');
       this.camera.shake(0.3);
       this.audio.play('boom');
       this.particles.burst(b.x, b.y, b.color, 26, 420, { life: 0.55, size: 2.5 });
@@ -1076,7 +1093,9 @@ export class World {
       for (const e of this.enemiesNear(p.x, p.y, p.radius, this.scratch)) {
         if (p.hitSet.has(e)) continue;
         p.hitSet.add(e);
-        damageEnemy(this, e, p.damage, p.vx / p.speed, p.vy / p.speed, p.knockback);
+        // pierceSecond 联动：穿透到第二个敌人
+        if (p.pierce === 0) this.links.fire('pierceSecond', e, p.x, p.y);
+        damageEnemy(this, e, p.damage * (p.dmgMul ?? 1), p.vx / p.speed, p.vy / p.speed, p.knockback, { crit: p.crit });
         if (p.onHit) p.onHit(this, e, p.damage, p.vx / p.speed, p.vy / p.speed);
         p.pierce--;
         if (p.target === e) p.target = null;
@@ -1095,6 +1114,12 @@ export class World {
     for (const b of this.enemyProjectiles) {
       b.update(dt);
       if (b.dead) continue;
+      // 地契碎角：挡弹板
+      if (this.walls.length && this.walls.some((wl) => Math.abs(b.x - wl.x) <= wl.w / 2 + b.radius && Math.abs(b.y - wl.y) <= 8 + b.radius)) {
+        b.dead = true;
+        this.particles.burst(b.x, b.y, '#c9b78f', 5, 140, { life: 0.2, size: 1.5 });
+        continue;
+      }
       const r = b.radius + player.radius;
       if (distSq(b.x, b.y, player.x, player.y) > r * r) continue;
       // 镜面（诡术师）：子弹反弹回最近敌人
@@ -1108,7 +1133,7 @@ export class World {
         }
       }
       b.dead = true;
-      if (!this.hurtPlayer(b.damage)) {
+      if (!this.hurtPlayer(b.damage, 'bullet')) {
         this.particles.burst(b.x, b.y, b.color, 4, 120, { life: 0.2, size: 1.5 });
       }
     }
@@ -1131,35 +1156,48 @@ export class World {
     }
   }
 
-  /** 玩家受伤的统一入口（接触/子弹/爆炸），无敌帧内返回 false */
-  hurtPlayer(amount: number): boolean {
+  /** 玩家受伤的统一入口（接触/子弹/爆炸），无敌帧内返回 false；source='bullet' 为普通敌弹（黑玻雨伞只挡这种） */
+  hurtPlayer(amount: number, source: 'contact' | 'bullet' | 'blast' | 'zone' = 'contact'): boolean {
     const { player } = this;
+    if (this.rewards.phaseLeft > 0 && source === 'contact') return false; // 折返脚跟：穿身
     // 异变的敌人伤害乘区
     amount = amount * (this.difficulty.enemyDamageMul ?? 1);
     // 撤离成功后的演出期间玩家已登机，不再受伤
     if (this.evacuated) return false;
     amount *= pactHurtMul(this);
-    const rw = rewardOnHurt(this, amount);
-    if (rw !== null && rw <= 0) {
-      this.texts.add(player.x, player.y - 22, '格挡', PALETTE.gold, 13);
-      return false;
+    this.rewards.pickupStreak = 0;
+    this.rewards.calmTime = 0;
+    if (player.dead || player.invuln > 0) return false;
+    // 经过护盾 / 格挡后的有效伤害（替身工牌只在真正致死时出手）
+    let eff = amount;
+    if (player.shield > 0) {
+      eff = Math.max(0, eff - player.shield);
+      if (amount > 0) this.links.fire('shieldAbsorb', null, player.x, player.y);
     }
+    if (player.block > 0 && eff > 0) eff = Math.max(0, eff - 6);
+    const hadShield = player.shield > 0;
+    const canSaint = this.character.passiveKey === 'reviveOnce' && !this.skill.passive.reviveUsed;
+    const canWind = this.difficulty.reviveCount > 0 && !this.reviveUsed;
+    const rw = rewardOnHurt(this, eff, { bullet: source === 'bullet', skipLethal: canSaint || canWind });
+    if (rw !== null && rw <= 0) return false;
     // 主角被动：首次受击免疫 / 闪避 / 铁壁减伤（反伤在钩子里做）
     amount = this.skill.onHurt(this, amount);
     if (amount <= 0) {
       this.texts.add(player.x, player.y - 22, '闪避', PALETTE.xp, 13);
       return false;
     }
-    if (!player.takeDamage(amount)) return false;
+    const before = player.hp;
+    const hurt = player.takeDamage(amount);
+    if (hadShield && player.shield <= 0) onShieldBreak(this);
+    if (!hurt) return false;
+    amount = before - player.hp;
     this.camera.shake(0.35);
     this.hitstop = Math.max(this.hitstop, 0.06);
     this.audio.play('hurt');
     this.particles.burst(player.x, player.y, PALETTE.hp, 14, 260, { life: 0.4 });
-    this.texts.add(player.x, player.y - 22, `-${amount}`, PALETTE.hp, 16);
+    if (amount > 0) this.texts.add(player.x, player.y - 22, `-${amount}`, PALETTE.hp, 16);
     if (player.dead) {
       // 复活：圣者被动（每局一次 50%）/ 异变 secondWind（额外 1 次）
-      const canSaint = this.character.passiveKey === 'reviveOnce' && !this.skill.passive.reviveUsed;
-      const canWind = this.difficulty.reviveCount > 0 && !this.reviveUsed;
       if (canSaint || canWind) {
         if (canSaint) this.skill.passive.reviveUsed = true;
         else this.reviveUsed = true;
@@ -1215,11 +1253,21 @@ export class World {
     const collect = player.radius + 6;
 
     for (const g of this.gems) {
-      if (!g.magnet && distSq(g.x, g.y, player.x, player.y) < range2) g.magnet = true;
+      if (g.hot !== undefined) {
+        g.hot -= dt;
+        if (g.hot <= 0) {
+          g.dead = true;
+          continue;
+        }
+      }
+      if (!g.magnet && !pactNoMagnet(this) && distSq(g.x, g.y, player.x, player.y) < range2) g.magnet = true;
       g.update(dt, player.x, player.y);
       if (g.magnet && distSq(g.x, g.y, player.x, player.y) < collect * collect) {
         g.dead = true;
-        player.addXp(g.value * (this.difficulty.xpGainMul ?? 1));
+        const bonus = onPickup(this, g.hot !== undefined);
+        // 拾取时附近有异常状态的敌人 → 联动 pickupNearStatus
+        if (this.links.active.length && this.enemiesNear(g.x, g.y, 130, this.scratch).some((e) => e.burning || e.chilled)) this.links.fire('pickupNearStatus', null, g.x, g.y);
+        player.addXp((g.value + bonus) * (this.difficulty.xpGainMul ?? 1));
         this.audio.play('pickup');
         this.particles.burst(g.x, g.y, g.color, 3, 90, { kind: 'dot', life: 0.3, size: 1.5 });
       }
@@ -1230,6 +1278,7 @@ export class World {
       const r = player.radius + c.radius;
       if (distSq(c.x, c.y, player.x, player.y) > r * r) continue;
       c.dead = true;
+      onChest(this, c.x, c.y);
       const chestMul = this.character.passiveKey === 'chestDouble' ? 2 : 1;
       const healed = player.heal(player.maxHp * (c.big ? player.mods.bigChestHealRatio : player.mods.chestHealRatio) * (this.difficulty.healMul ?? 1) * chestMul);
       // 宝箱额外效果：吸取全场经验宝石

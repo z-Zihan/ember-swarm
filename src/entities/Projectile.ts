@@ -31,6 +31,12 @@ export class Projectile {
   readonly radius: number;
   life: number;
   pierce: number;
+  /** 烫手纪念币：本轮必暴击 */
+  crit?: boolean;
+  /** 影印弹（空仓铃 / 空白模具 / 回声火柴）：仅用于区分视觉 */
+  echo?: boolean;
+  /** 三脚底座 P16：本轮伤害倍率 */
+  dmgMul?: number;
   readonly turnRate: number;
   readonly color: string;
   readonly knockback: number;

@@ -88,7 +88,7 @@ export class Flamethrower extends Weapon {
         f.hit.add(e);
         const s = Math.hypot(f.vx, f.vy) || 1;
         damageEnemy(world, e, f.damage, f.vx / s, f.vy / s, KNOCKBACK);
-        applyBurn(e, f.damage);
+        applyBurn(e, f.damage, world);
       }
     }
     removeWhere(this.flames, (f) => f.age >= LIFE);

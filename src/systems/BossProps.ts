@@ -4,6 +4,7 @@
  * 全部由 BossSystem 生成、World 推进、Renderer 绘制；Boss 死亡时 disposeEncounter 清理。
  */
 import type { World } from '../game/World';
+import { removeWhere } from '../game/math';
 import { distSq } from '../game/math';
 import { PALETTE } from '../render/color';
 
@@ -101,6 +102,12 @@ export function updateExposure(w: World, dt: number): void {
   const ex = w.exposure;
   if (!ex) return;
   ex.t += dt;
+  // 曝光有时长（1.5s 预警 + move.duration），到期自动结束（修 CC P1-4：原来永不结束）
+  ex.left -= dt;
+  if (ex.left <= 0) {
+    w.exposure = null;
+    return;
+  }
   // 曝光中：每 0.75s 对不在任何板影内的玩家造成 8 伤
   if (ex.t >= 1.5) {
     ex.tick += dt;
@@ -123,7 +130,8 @@ function inBoardShadow(px: number, py: number, b: CoverBoard, angle: number): bo
   // 沿光方向的投影（板后方为正）
   const along = rx * dx + ry * dy;
   const perp = Math.abs(-rx * dy + ry * dx);
-  return along > 0 && along < 200 && perp < b.w / 2;
+  // 站上板本身也算在影里（板厚 b.h），与玩家直觉一致
+  return along > -b.h / 2 && along < 200 && perp < b.w / 2;
 }
 
 // ───────────────────────── 烬环门（B12 环钥女爵） ─────────────────────────
@@ -177,7 +185,7 @@ export function updateWeftLines(w: World, dt: number): void {
     if (!hook.line && !l.hooked && distToSegment(p.x, p.y, l.x1, l.y1, l.x2, l.y2) < 6) {
       l.hooked = true;
       hook.line = l;
-      hook.left = 2.2;
+      hook.left = w.weftHook.window;
       // 较近端点亮
       const d0 = Math.hypot(p.x - l.x1, p.y - l.y1);
       const d1 = Math.hypot(p.x - l.x2, p.y - l.y2);
@@ -324,15 +332,21 @@ export function updateBossProps(w: World, dt: number): void {
   if (w.tracePrints.length || w.traceQueue.length) updateTracePrints(w, dt);
   if (w.exposure) updateExposure(w, dt);
   if (w.stormGate) updateStormGates(w, dt);
-  if (w.weftLines.length) updateWeftLines(w, dt);
+  if (w.weftLines.length || w.weftHook.line) updateWeftLines(w, dt);
   if (w.duty) updateDuty(w, dt);
   if (w.sealPuzzle) updateSeals(w, dt);
   if (w.jaws.length) updateJaws(w, dt);
-  // 清理过期
-  if (w.foldWalls.length) w.foldWalls = w.foldWalls.filter((x) => x.life > 0);
-  if (w.tracePrints.length) w.tracePrints = w.tracePrints.filter((x) => x.t < 4);
-  if (w.weftLines.length) w.weftLines = w.weftLines.filter((x) => x.life > 0);
-  if (w.jaws.length) w.jaws = w.jaws.filter((x) => x.state === 0 || x.t < 1.5);
+  // 清理过期（原地压缩，不每帧分配新数组）
+  if (w.foldWalls.length) removeWhere(w.foldWalls, (x) => x.life <= 0);
+  if (w.tracePrints.length) removeWhere(w.tracePrints, (x) => x.t >= 4);
+  if (w.weftLines.length) removeWhere(w.weftLines, (x) => x.life <= 0);
+  if (w.jaws.length) removeWhere(w.jaws, (x) => x.state !== 0 && x.t >= 1.5);
+  // 线先于解扣过期：同步解扣，否则挂扣永久悬挂、后续线再也挂不上（修 CC P0-3）
+  const hk = w.weftHook.line;
+  if (hk && hk.life <= 0) {
+    w.weftHook.line = null;
+    w.texts.add(w.player.x, w.player.y - 30, '线已断', '#b04050', 12);
+  }
 }
 
 /** Boss 死亡 / 撤离 / 切章：清空所有场景物 */

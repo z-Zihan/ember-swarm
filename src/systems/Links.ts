@@ -8,21 +8,27 @@ import type { Enemy } from '../entities/Enemy';
 import { damageEnemy, applyBurn } from './Combat';
 import { WEAPON_DEFS, weaponDefOf } from '../weapons/registry';
 import { CATALOG_BY_ID } from '../weapons/catalog/weapons';
+import { pactLinkCdMul } from './Rewards';
 import type { WeaponId } from '../weapons/Weapon';
 
 /** 联动标签：从武器的修饰 + 原型推导 */
 export type LinkTag = 'burn' | 'chill' | 'pierce' | 'knock' | 'lifesteal' | 'execute' | 'slowzone' | 'web' | 'boomerang' | 'beam' | 'summon' | 'zone' | 'orbit' | 'burst' | 'nova' | 'chain' | 'lob' | 'shield' | 'pickup';
+
+const VALID_TAGS: ReadonlySet<string> = new Set<string>(['burn', 'chill', 'pierce', 'knock', 'lifesteal', 'execute', 'slowzone', 'web', 'boomerang', 'beam', 'summon', 'zone', 'orbit', 'burst', 'nova', 'chain', 'lob', 'shield', 'pickup']);
 
 /** 一把武器的标签集合（修饰 + 原型各一） */
 export function tagsOf(id: WeaponId): LinkTag[] {
   const out: LinkTag[] = [];
   const c = CATALOG_BY_ID.get(id);
   if (c) {
-    for (const m of c.modifiers) out.push(m as LinkTag);
-    out.push(c.archetype as LinkTag);
+    for (const m of c.modifiers) if (VALID_TAGS.has(m)) out.push(m as LinkTag);
+    if (VALID_TAGS.has(c.archetype)) out.push(c as unknown as LinkTag);
+    // 光环 = 拾取类（虹吸/热浪等），让 pickup 标签的联动可达
+    if (c.archetype === 'aura') out.push('pickup');
     return out;
   }
-  // 手写 10 把：按 id 手工标
+  // 手写 10 把：按 id 手工标；进化形态继承基础武器的标签（否则进化后联动永久丢失）
+  const base = id === 'missile_prime' ? 'missile' : id === 'orbit_prime' ? 'orbit' : id;
   const hand: Partial<Record<string, LinkTag[]>> = {
     missile: ['pierce'],
     orbit: ['orbit'],
@@ -35,7 +41,7 @@ export function tagsOf(id: WeaponId): LinkTag[] {
     wolf: ['summon'],
     thorns: ['zone', 'shield'],
   };
-  return hand[id] ?? [];
+  return hand[base] ?? [];
 }
 
 export interface LinkDef {
@@ -64,7 +70,7 @@ function aoe(w: World, x: number, y: number, r: number, dmg: number, burn = fals
   const scratch: Enemy[] = [];
   for (const e of w.enemiesNear(x, y, r, scratch)) {
     damageEnemy(w, e, dmg, e.x - x, e.y - y, 60);
-    if (burn) applyBurn(e, dmg * 0.3);
+    if (burn) applyBurn(e, dmg * 0.3, w);
   }
   w.particles.ring(x, y, '#ffd878', r, 0.4, 4);
 }
@@ -87,7 +93,7 @@ export const LINKS: readonly LinkDef[] = [
   { id: 'frostSign', name: '冰上签名', a: 'boomerang', b: 'chill', on: 'bladeChill', cd: 3, toast: '别擦我的刀痕。',
     run: (_w, e) => { if (!e) return; e.chillTime = Math.max(e.chillTime, 2); e.chillMul = Math.min(e.chillMul, 0.7); } },
   { id: 'badNews', name: '坏消息', a: 'burn', b: 'zone', on: 'killWhileChilled', cd: 4, toast: '一份变三份。',
-    run: (w, e, H) => { if (!e) return; const ts = w.nearestEnemies(e.x, e.y, 120, 2, []); for (const t of ts) applyBurn(t, 0.5 * H); } },
+    run: (w, e, H) => { if (!e) return; const ts = w.nearestEnemies(e.x, e.y, 120, 2, []); for (const t of ts) applyBurn(t, 0.5 * H, w); } },
   { id: 'echo', name: '双心跳', a: 'nova', b: 'burst', on: 'hitStatus', cd: 5, toast: '还有一下。',
     run: (w, e, H) => { if (e) aoe(w, e.x, e.y, 50, 0.8 * H); } },
   { id: 'liveWire', name: '临时通电', a: 'chain', b: 'zone', on: 'pierceSecond', cd: 4, toast: '两端勿碰。',
@@ -102,7 +108,7 @@ export const LINKS: readonly LinkDef[] = [
     run: (w, _e, H, x, y) => aoe(w, x, y, 80, 1.5 * H) },
   { id: 'poisonMed', name: '以毒换药', a: 'burn', b: 'pickup', on: 'pickupNearStatus', cd: 6, toast: '这滴归避难所。',
     run: (w) => { w.player.hp = Math.min(w.player.maxHp, w.player.hp + 2); } },
-  { id: 'frostTrail', name: '冰上签名', a: 'chill', b: 'zone', on: 'bladeChill', cd: 3, toast: '别擦我的刀痕。',
+  { id: 'frostTrail', name: '霜路留痕', a: 'chill', b: 'zone', on: 'bladeChill', cd: 3, toast: '脚下结霜，别踩线。',
     run: (_w, e) => { if (!e) return; e.snareTime = Math.max(e.snareTime, 2); e.snareMul = Math.min(e.snareMul, 0.7); } },
   { id: 'staticApron', name: '静电围裙', a: 'chain', b: 'pickup', on: 'pickupNearStatus', cd: 6, toast: '围裙上有电。',
     run: (w, _e, H, x, y) => { const ts = w.nearestEnemies(x, y, 90, 3, []); for (const t of ts) damageEnemy(w, t, 0.5 * H, t.x - x, t.y - y, 20); } },
@@ -175,7 +181,7 @@ export class LinkSystem {
     for (const q of this.queue) {
       for (const l of this.active) {
         if (l.def.on !== q.on || l.cdLeft > 0) continue;
-        l.cdLeft = l.def.cd;
+        l.cdLeft = l.def.cd * pactLinkCdMul(world);
         try {
           l.def.run(world, q.e && !q.e.dead ? q.e : null, l.H, q.x, q.y);
           fired = { def: l.def };
