@@ -512,7 +512,10 @@ export class GenericWeapon extends Weapon {
 
   /** 弹体命中回调：统一走 hit()，保证 bolt/missile/burst/boomerang 的修饰生效 */
   private onHit(baseDmg: number): NonNullable<Projectile['onHit']> {
-    return (world, e, dmg, dx, dy) => this.hit(world, e, dmg, dx, dy, this.spec.knock ?? 60, (m) => this.spec.modifiers.includes(m), baseDmg);
+    // v1.2.0：World.updateProjectiles 已按 p.damage 结算过一次伤害，这里只追加修饰（灼烧/冰缓/联动），
+    // 不再重复打伤害——原来远程弹体每次命中实际结算 2 次，是召唤/工程「看起来弱」的根因之一
+    return (world, e, _dmg, dx, dy) =>
+      this.hit(world, e, 0, dx, dy, this.spec.knock ?? 60, (m) => this.spec.modifiers.includes(m), baseDmg);
   }
 
   /** v1.0.8：本武器子弹的固定外观（形状/尾迹/颜色），按武器 id + 修饰解析一次 */
@@ -547,7 +550,7 @@ export class GenericWeapon extends Weapon {
   /** 统一命中结算：伤害 + 修饰 */
   private hit(world: World, e: Enemy, dmg: number, dx: number, dy: number, knock: number, has: (m: WeaponModifier) => boolean, baseDmg: number): void {
     const len = Math.hypot(dx, dy) || 1;
-    damageEnemy(world, e, dmg, dx / len, dy / len, knock, { weapon: this.id });
+    if (dmg > 0) damageEnemy(world, e, dmg, dx / len, dy / len, knock, { weapon: this.id });
     const wasChill = e.chillTime > 0;
     if (has('burn')) applyBurn(e, baseDmg * (this.spec.burnMul ?? 0.3), world);
     if (this.spec.archetype === 'beam') world.links.fire('beamFocus', e, e.x, e.y);
