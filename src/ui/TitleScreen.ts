@@ -27,6 +27,14 @@ const TIPS: readonly string[] = [
   '每 60 秒一波，难度递增；第 5 分钟烬王降临',
 ];
 
+/** 触屏版的操作说明（手机上没有键盘） */
+const TOUCH_CONTROLS: readonly [string, string][] = [
+  ['左半屏按住拖动', '移动（轻推慢走、推满快跑）'],
+  ['自动', '武器会自动攻击附近的敌人'],
+  ['点按卡片', '升级时选择强化'],
+  ['右上角按钮', '暂停 / 继续'],
+];
+
 /** 右下角操作速览（参考 .m-legend），每行若干 [键帽..., 说明] */
 const LEGEND: readonly (readonly [readonly string[], string])[][] = [
   [
@@ -70,12 +78,16 @@ export class TitleScreen {
     { label: '操作说明', action: 'help' },
   ]);
   private showHelp = false;
+  /** 触屏设备：隐藏键帽提示与键位速览，操作说明换成触屏版 */
+  private touch = false;
   /** 说明面板滑入进度 0~1 */
   private helpK = 0;
   private time = 0;
 
   update(dt: number, input: Input, w: number, h: number): TitleAction | null {
     this.time += dt;
+    this.touch = input.isTouch;
+    this.menu.showHints = !this.touch;
     this.helpK = clamp(this.helpK + (this.showHelp ? dt : -dt) * 5, 0, 1);
     if (this.showHelp) {
       if (input.pressedAny('Escape', 'Enter', 'Space', 'Backspace') || input.consumeClick()) this.showHelp = false;
@@ -166,7 +178,7 @@ export class TitleScreen {
       drawText(ctx, '概念美术与图标 · AI 生成', w - Math.max(24, w * 0.045), L.noteY, { size: 10, mono: true, spacing: 0.08, align: 'right', color: TOKENS.steel, alpha: intro * 0.8 });
     }
 
-    if (w >= 1000 && h >= 560) this.drawLegend(ctx, w, h - L.bars - 28, intro * (1 - this.helpK));
+    if (!this.touch && w >= 1000 && h >= 560) this.drawLegend(ctx, w, h - L.bars - 28, intro * (1 - this.helpK));
     if (this.helpK > 0) this.drawHelp(ctx, w, h, L.bars);
   }
 
@@ -251,23 +263,24 @@ export class TitleScreen {
     ctx.fillStyle = TOKENS.signal;
     ctx.fillRect(ix, top + 52, measureText(ctx, '操作说明', { size: 15, weight: 600, spacing: 0.22 }), 3);
     drawRule(ctx, px, top + 54, pw);
-    drawKey(ctx, 'Esc', px + pw - 26, top + 34, { align: 'right' });
+    if (!this.touch) drawKey(ctx, 'Esc', px + pw - 26, top + 34, { align: 'right' });
 
-    drawText(ctx, '键位', ix, top + 86, { size: 11, weight: 600, spacing: 0.26, align: 'left', color: TOKENS.steel });
+    drawText(ctx, this.touch ? '触屏操作' : '键位', ix, top + 86, { size: 11, weight: 600, spacing: 0.26, align: 'left', color: TOKENS.steel });
     drawRule(ctx, ix, top + 98, iw);
-    CONTROLS.forEach(([key, desc], i) => {
+    const controls = this.touch ? TOUCH_CONTROLS : CONTROLS;
+    controls.forEach(([key, desc], i) => {
       const y = top + 118 + i * 34;
       drawText(ctx, key, ix, y, { size: 12, weight: 500, spacing: 0.12, align: 'left', color: TOKENS.steel });
       drawText(ctx, desc, ix + iw, y, { size: 13, align: 'right', color: TOKENS.bone });
       drawRule(ctx, ix, y + 17, iw);
     });
 
-    const tipsTop = top + 118 + CONTROLS.length * 34 + 22;
+    const tipsTop = top + 118 + controls.length * 34 + 22;
     drawText(ctx, '生存要点', ix, tipsTop, { size: 11, weight: 600, spacing: 0.26, align: 'left', color: TOKENS.steel });
     drawRule(ctx, ix, tipsTop + 12, iw);
     TIPS.forEach((tip, i) => {
       drawText(ctx, tip, ix, tipsTop + 34 + i * 24, { size: 11, mono: true, align: 'left', color: TOKENS.steel });
     });
-    drawText(ctx, '按任意键或点击返回', ix, top + ph - 24, { size: 11, weight: 600, spacing: 0.2, align: 'left', color: TOKENS.boneDim });
+    drawText(ctx, this.touch ? '点击任意处返回' : '按任意键或点击返回', ix, top + ph - 24, { size: 11, weight: 600, spacing: 0.2, align: 'left', color: TOKENS.boneDim });
   }
 }

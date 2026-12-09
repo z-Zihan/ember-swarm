@@ -147,8 +147,8 @@ export class Renderer {
     this.canvas.height = Math.floor(this.height * this.dpr);
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
-    // 390 宽的手机 ≈ 0.65×（可见世界 ~600 宽，人物 17px），平板与桌面 1×
-    this.zoom = clamp(Math.min(this.width, this.height) / 600, 0.65, 1);
+    // 390 宽的手机 ≈ 0.55×（可见世界 ~709 宽，人物 14px），平板与桌面 1×
+    this.zoom = clamp(Math.min(this.width, this.height) / 720, 0.55, 1);
     this.background.resize(this.width, this.height);
   }
 

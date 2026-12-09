@@ -33,6 +33,7 @@ export class PauseMenu {
 
   /** 菜单位置在 draw 中随卡片高度布局，这里沿用上一帧的结果 */
   update(dt: number, input: Input, _w: number, _h: number): PauseAction | null {
+    this.menu.showHints = !input.isTouch;
     this.time += dt;
     if (input.pressedAny('Escape')) return 'resume';
     return this.menu.update(input);

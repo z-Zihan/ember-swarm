@@ -57,6 +57,8 @@ export class MutationScreen {
   private contract: ContractId | null = null;
   /** 当前是否为竖排（手机）布局，draw 与 layout 共用 */
   private vertical = false;
+  /** 触屏设备：不画数字键帽与 Enter 键帽 */
+  private touch = false;
 
   open(offer: MutationId[], contract: ContractId | null = null): void {
     this.offer = offer;
@@ -74,6 +76,7 @@ export class MutationScreen {
 
   update(dt: number, input: Input, w: number, h: number): MutationAction | null {
     this.time += dt;
+    this.touch = input.isTouch;
     this.layout(w, h);
     if (this.time < INPUT_DELAY) {
       input.consumeClick();
@@ -290,7 +293,7 @@ export class MutationScreen {
     ctx.restore();
 
     drawTag(ctx, on ? '已启用' : '异变', narrow ? tx : x + 16, narrow ? y + 22 : y + 26, { size: 11, bg: on ? TOKENS.signal : TOKENS.steel, alpha });
-    if (!narrow) drawKey(ctx, String(i + 1), x + cw - 16, y + 26, { align: 'right', alpha, size: 11 });
+    if (!narrow && !this.touch) drawKey(ctx, String(i + 1), x + cw - 16, y + 26, { align: 'right', alpha, size: 11 });
 
     // 图标圆盘：异变色径向辉光 + 深色圆盘 + 细环
     ctx.save();
@@ -391,7 +394,7 @@ export class MutationScreen {
       color: active ? TOKENS.ink : TOKENS.bone,
       alpha,
     });
-    if (!narrow) drawKey(ctx, 'Enter', x + b.w - 12, y + b.h / 2, { align: 'right', alpha, color: active ? TOKENS.ink : TOKENS.bone });
+    if (!narrow && !this.touch) drawKey(ctx, 'Enter', x + b.w - 12, y + b.h / 2, { align: 'right', alpha, color: active ? TOKENS.ink : TOKENS.bone });
   }
 
   /**

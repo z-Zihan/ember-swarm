@@ -84,6 +84,8 @@ export class LevelUpScreen {
   private rects: Rect[] = [];
   private selected = 0;
   private time = 0;
+  /** 触屏设备：不画数字键帽（手机上没有 1/2/3 键） */
+  private touch = false;
 
   open(options: UpgradeOption[]): void {
     this.options = options;
@@ -93,6 +95,7 @@ export class LevelUpScreen {
 
   update(dt: number, input: Input, w: number, h: number): UpgradeOption | null {
     this.time += dt;
+    this.touch = input.isTouch;
     this.layout(w, h);
     if (this.time < INPUT_DELAY) {
       input.consumeClick();
@@ -248,7 +251,7 @@ export class LevelUpScreen {
 
     // ── 角标：左上品质，右上快捷键 ──
     drawTag(ctx, q.label, x + 16, y + 26, { size: 11, bg: q.color, alpha });
-    drawKey(ctx, String(i + 1), x + cw - 16, y + 26, { align: 'right', alpha, size: 11 });
+    if (!this.touch) drawKey(ctx, String(i + 1), x + cw - 16, y + 26, { align: 'right', alpha, size: 11 });
 
     // ── 图标圆盘：品质色径向辉光 + 深色圆盘 + 细环 + 放大的几何图标 ──
     // 横版卡片（手机竖排）时图标放左侧、文字放右侧；竖版卡片时图标在上方居中

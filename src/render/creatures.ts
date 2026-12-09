@@ -14,6 +14,7 @@ import { CONFIG } from '../game/config';
 import { TAU, type Vec2 } from '../game/math';
 import { mix, PALETTE, rgba, TOKENS } from './color';
 import { drawGlow } from './glow';
+import { drawEnemySprite } from './enemySprites';
 import { blitLayer, buildLayer, getLayer, type LayerSprite } from './spriteCache';
 
 /**
@@ -986,6 +987,11 @@ export function drawCreature(ctx: CanvasRenderingContext2D, e: Enemy): void {
   if (v) {
     drawAura(ctx, e, v);
     ctx.scale(v.scale, v.scale);
+  }
+  // v0.7.4：有 AI 生成贴图的种类直接用贴图（随朝向旋转，受击闪白）；其余继续矢量画法
+  if (drawEnemySprite(ctx, e)) {
+    ctx.restore();
+    return;
   }
   switch (e.def.kind) {
     case 'swarmer':

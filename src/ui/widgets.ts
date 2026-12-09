@@ -274,6 +274,8 @@ export interface MenuItem<A extends string> {
  */
 export class MenuList<A extends string> {
   selected = 0;
+  /** 触屏设备隐藏键帽提示（手机上没有 Enter / Esc） */
+  showHints = true;
   private rects: Rect[] = [];
 
   constructor(private readonly items: readonly MenuItem<A>[]) {}
@@ -313,12 +315,30 @@ export class MenuList<A extends string> {
       const h = Math.round(r.h);
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = active ? TOKENS.signal : rgba(TOKENS.ink, 0.55);
-      ctx.fillRect(x, y, w, h);
-      if (!active) {
-        ctx.strokeStyle = rgba(TOKENS.bone, 0.42);
+      if (active) {
+        // 选中：琥珀渐变实底 + 柔和外发光，文字换墨色
+        ctx.shadowColor = 'rgba(255,138,61,0.45)';
+        ctx.shadowBlur = 18;
+        const grad = ctx.createLinearGradient(0, y, 0, y + h);
+        grad.addColorStop(0, '#ffc977');
+        grad.addColorStop(1, '#ff8a3d');
+        ctx.fillStyle = grad;
+        ctx.fillRect(x, y, w, h);
+        ctx.shadowBlur = 0;
+        // 顶部一条更亮的高光线，做出厚度
+        ctx.fillStyle = 'rgba(255,255,255,0.28)';
+        ctx.fillRect(x, y, w, 1);
+      } else {
+        ctx.fillStyle = rgba(TOKENS.ink, 0.62);
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeStyle = rgba(TOKENS.bone, 0.34);
         ctx.lineWidth = 1;
         ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+        ctx.fillStyle = rgba(TOKENS.bone, 0.07);
+        ctx.fillRect(x + 1, y + 1, w - 2, 1);
+        // 左侧一小段琥珀刻线作为可点击的提示
+        ctx.fillStyle = rgba(TOKENS.signal, 0.55);
+        ctx.fillRect(x, y + h / 2 - 6, 3, 12);
       }
       ctx.restore();
       // 选中项左侧的指示刻线
@@ -331,13 +351,13 @@ export class MenuList<A extends string> {
       }
       drawText(ctx, item.label, x + 30, y + h / 2 + 1, {
         size: 15,
-        weight: 600,
+        weight: 700,
         spacing: 0.22,
         align: 'left',
         color: active ? TOKENS.ink : TOKENS.bone,
         alpha,
       });
-      if (item.hint) {
+      if (item.hint && this.showHints) {
         drawKey(ctx, item.hint, x + w - 12, y + h / 2, {
           align: 'right',
           alpha,

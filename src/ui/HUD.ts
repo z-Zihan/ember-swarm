@@ -11,7 +11,7 @@ import { WEAPON_DEFS } from '../weapons/registry';
 import { MAX_WEAPON_LEVEL } from '../weapons/Weapon';
 import { drawMutationIcon, drawUpgradeIcon } from './icons';
 import { drawIconArt } from './iconArt';
-import { drawRule, drawTag, drawText, measureText, type TextStyle } from './widgets';
+import { drawRule, drawTag, drawText, measureText, wrapText, type TextStyle } from './widgets';
 
 const PAD = 20;
 /** 血条分段数（每段 5%） */
@@ -134,27 +134,33 @@ export class HUD {
     void h;
   }
 
-  /** 触屏控件：左侧虚拟摇杆（按下时显示）+ 右上角暂停按钮 */
+  /** 触屏控件：左侧虚拟摇杆（按下时显示，刻意做淡避免遮挡视线）+ 右上角暂停按钮 */
   private drawTouch(ctx: CanvasRenderingContext2D, input: Input, w: number, h: number): void {
     const joy = input.joystick;
     if (joy) {
       ctx.save();
-      ctx.globalAlpha = 0.28;
+      // 外圈：细线 + 极淡填充
+      ctx.globalAlpha = 0.16;
       ctx.strokeStyle = TOKENS.bone;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(joy.ox, joy.oy, JOY_RADIUS, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.globalAlpha = 0.18;
+      ctx.globalAlpha = 0.05;
       ctx.fillStyle = TOKENS.bone;
       ctx.beginPath();
       ctx.arc(joy.ox, joy.oy, JOY_RADIUS, 0, Math.PI * 2);
       ctx.fill();
-      ctx.globalAlpha = 0.75;
+      // 摇杆头：小实心圆 + 细描边
+      ctx.globalAlpha = 0.55;
       ctx.fillStyle = TOKENS.signal;
       ctx.beginPath();
-      ctx.arc(joy.x, joy.y, 24, 0, Math.PI * 2);
+      ctx.arc(joy.x, joy.y, 16, 0, Math.PI * 2);
       ctx.fill();
+      ctx.globalAlpha = 0.8;
+      ctx.strokeStyle = '#fff1c9';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
       ctx.restore();
     }
     const r = pauseButtonRect(w, h);
@@ -307,6 +313,16 @@ export class HUD {
    * 血月潮期间额外叠一圈红色脉冲描边（描边是纯图形，逐帧绘制以保证脉冲流畅）。
    */
   private drawIntensityMeter(ctx: CanvasRenderingContext2D, world: World, w: number, dt: number): void {
+    // 窄屏：尸潮表会压到血条，改成屏幕顶中一条细进度条（无标签）
+    if (w < 640) {
+      const bw = 120;
+      const x = w / 2 - bw / 2;
+      ctx.fillStyle = rgba(TOKENS.ink, 0.7);
+      ctx.fillRect(x, 8, bw, 4);
+      ctx.fillStyle = world.events.bloodMoonActive ? BLOOD_MOON_COLOR : PALETTE.emberHot;
+      ctx.fillRect(x, 8, Math.max(2, bw * world.spawner.intensity), 4);
+      return;
+    }
     const dpr = ctx.getTransform().a || 1;
     this.meterTimer -= dt;
     if (!this.meterCanvas || this.meterDpr !== dpr || this.meterTimer <= 0) {
@@ -637,14 +653,23 @@ export class HUD {
     const alpha = Math.min(clamp(b.time / 0.2, 0, 1), clamp((b.duration - b.time) / 0.4, 0, 1));
     // 入场时字距由宽收紧
     const spacing = 0.2 + 0.3 * (1 - clamp(b.time / 0.3, 0, 1));
-    const titleStyle: TextStyle = { size: 22, weight: 800, spacing, color: b.color, alpha, shadow: true };
-    const subStyle: TextStyle = { size: 12, weight: 500, spacing: 0.08, color: TOKENS.bone, alpha, shadow: true };
-    const y = EVENT_BANNER_Y + 6;
+    const narrow = w < 640;
+    const titleStyle: TextStyle = { size: narrow ? 18 : 22, weight: 800, spacing, color: b.color, alpha, shadow: true };
+    const subStyle: TextStyle = { size: narrow ? 11 : 12, weight: 500, spacing: 0.08, color: TOKENS.bone, alpha, shadow: true };
+    // 窄屏：顶都被 HUD 占满，横幅下移到协同标签下方；副标题按宽度换行
+    const y = narrow ? 214 : EVENT_BANNER_Y + 6;
     drawText(ctx, b.title, w / 2, y, titleStyle);
-    drawText(ctx, b.sub, w / 2, y + 24, subStyle);
-    const rw = Math.max(measureText(ctx, b.title, titleStyle), measureText(ctx, b.sub, subStyle)) + 32;
+    let bottom = y + 24;
+    if (narrow) {
+      const lines = wrapText(ctx, b.sub, w - 48, 11).slice(0, 3);
+      lines.forEach((line, i) => drawText(ctx, line, w / 2, y + 22 + i * 16, { ...subStyle, align: 'center' }));
+      bottom = y + 22 + lines.length * 16 - 4;
+    } else {
+      drawText(ctx, b.sub, w / 2, bottom, subStyle);
+    }
+    const rw = Math.min(w - 32, Math.max(measureText(ctx, b.title, titleStyle), narrow ? 0 : measureText(ctx, b.sub, subStyle)) + 32);
     drawRule(ctx, w / 2 - rw / 2, y - 18, rw, b.color, alpha);
-    drawRule(ctx, w / 2 - rw / 2, y + 38, rw, b.color, alpha);
+    drawRule(ctx, w / 2 - rw / 2, bottom + 14, rw, b.color, alpha);
   }
 
   /** 顶部中央：波次角标 + 等宽计时 */
@@ -759,6 +784,8 @@ export class HUD {
     const alpha = Math.min(clamp(t / 0.25, 0, 1), clamp((b.duration - t) / 0.5, 0, 1));
     if (b.warn) this.drawWarn(ctx, b.warn, b.color, t, w, h);
 
+    const narrow = w < 640;
+    const bodySize = narrow ? 15 : 18;
     const cy = h * 0.78;
     // 呼叫方：信号格 + 字距标签
     const whoStyle: TextStyle = { size: 11, weight: 600, spacing: 0.34, color: b.color, shadow: true, alpha };
@@ -768,12 +795,33 @@ export class HUD {
     this.drawSignalBars(ctx, left, cy - 30, b.color, t, alpha);
     drawText(ctx, b.who, left + iconW + 8, cy - 30, { ...whoStyle, align: 'left' });
 
-    // 正文：逐字显示，打字中末尾带闪烁光标
+    // 正文：逐字显示，打字中末尾带闪烁光标；窄屏按宽度换行（逐字跨行）
     const chars = Array.from(b.line);
     const shown = clamp(Math.floor((t - TYPE_DELAY) * TYPE_CPS), 0, chars.length);
     const typing = shown < chars.length;
     const text = chars.slice(0, shown).join('');
-    const bodyStyle: TextStyle = { size: 18, weight: 500, spacing: 0.02, align: 'left', color: TOKENS.bone, alpha };
+    const bodyStyle: TextStyle = { size: bodySize, weight: 500, spacing: 0.02, align: 'left', color: TOKENS.bone, alpha };
+    if (narrow) {
+      const maxW = w - 56;
+      const lines = wrapText(ctx, b.line, maxW, bodySize);
+      const lh = bodySize + 8;
+      const bx = 28;
+      const by = cy - (lines.length * lh) / 2;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = rgba(TOKENS.ink, 0.6);
+      ctx.fillRect(bx - 10, by - lh / 2, maxW + 20, lines.length * lh);
+      ctx.fillStyle = b.color;
+      ctx.fillRect(bx - 10, by - lh / 2, 2, lines.length * lh);
+      ctx.restore();
+      let remain = shown;
+      lines.forEach((line, i) => {
+        const part = Array.from(line).slice(0, Math.max(0, remain)).join('');
+        remain -= Array.from(line).length;
+        if (part) drawText(ctx, part, bx, by + i * lh, bodyStyle);
+      });
+      return;
+    }
     const fullW = Math.min(measureText(ctx, b.line, bodyStyle), w - 40);
     const tw = measureText(ctx, text, bodyStyle);
     const bx = Math.round(w / 2 - fullW / 2);

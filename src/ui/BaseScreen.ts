@@ -38,6 +38,8 @@ const KEY_HINTS: readonly (readonly [readonly string[], string])[] = [
 export class BaseScreen {
   private focus = 0;
   private time = 0;
+  /** 触屏设备：隐藏底部键位提示 */
+  private touch = false;
   private rects: Rect[] = [];
   /** 每个节点的反馈计时与类型 */
   private readonly feedback: Partial<Record<BaseNodeId, { t: number; ok: boolean }>> = {};
@@ -60,6 +62,7 @@ export class BaseScreen {
 
   update(dt: number, input: Input, w: number, h: number): BaseAction | null {
     this.time += dt;
+    this.touch = input.isTouch;
     for (const id of BASE_NODE_IDS) {
       const fb = this.feedback[id];
       if (fb) fb.t = Math.max(0, fb.t - dt);
@@ -128,7 +131,7 @@ export class BaseScreen {
     });
 
     const label = { size: 12, weight: 500, spacing: 0.16, align: 'right', color: rgba(TOKENS.bone, 0.78), alpha: fade } as const;
-    drawKeyRow(ctx, KEY_HINTS, ix + iw, cy + CARD_H - PAD - 12, label);
+    if (!this.touch) drawKeyRow(ctx, KEY_HINTS, ix + iw, cy + CARD_H - PAD - 12, label);
   }
 
   private drawNode(ctx: CanvasRenderingContext2D, id: BaseNodeId, r: Rect, active: boolean, records: Records, alpha: number): void {
