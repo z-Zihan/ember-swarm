@@ -84,6 +84,11 @@ const MAX_PUDDLES = 24;
 const BOSS_GEM_RING = 18;
 /** 查询半径超过该值时不走网格，直接线性遍历（大半径要扫上百个格子，反而更慢） */
 const LINEAR_QUERY_RADIUS = 250;
+/** v1.2.0 Boss 分火：Boss 离玩家不超过此距离时，直射/召唤/炮台每隔一次查询优先打 Boss；玩家身边此范围内有其它敌人时让位自保 */
+const BOSS_FOCUS_RANGE = 220;
+const BOSS_SELF_DEFEND_RANGE = 64;
+/** Boss 分火交替频率（Hz）：取非整数避免与武器冷却共振 */
+const BOSS_FOCUS_HZ = 2.7;
 /** nearestEnemies 用插入法维护前 k 个的上限，超过则退回全量排序 */
 const TOP_K_MAX = 8;
 /** 投射物目标丢失后的重新索敌半径 */
@@ -278,6 +283,8 @@ export class World {
   itemOffers = 0;
   /** 上一次升级屏里出道具卡时的 levelUpCount（道具断档保护用）；-99 = 本局还没出过 */
   lastItemOfferAt = -99;
+  /** v1.2.0 初始武器升阶保底（Codex 评审）：最近一次「发出初始武器升阶卡」的升级序号，按 2 手一个窗口检查 */
+  startUpOfferHand = -1;
   chestCount = 0;
   firstEliteKilled = false;
   gateHealUsed = false;
@@ -770,6 +777,9 @@ export class World {
    * r > LINEAR_QUERY_RADIUS 时直接线性遍历本子步入网格的敌人（几百次 Map.get 不如扫一遍数组）；
    * 候选集合与网格查询相同，只有完全等距时的先后可能不同。
    */
+  /** v1.2.0 Boss 分火开关（每两次查询选一次 Boss）与贴身检查用草稿数组 */
+  private focusScratch: Enemy[] = [];
+
   enemiesNear(x: number, y: number, r: number, out: Enemy[]): Enemy[] {
     if (r > LINEAR_QUERY_RADIUS) {
       out.length = 0;
@@ -810,6 +820,17 @@ export class World {
       if (out.length > count) out.length = count;
       return out;
     }
+    if (cand.length > 0) {
+      const b = this.bossFocus(x, y, range, undefined);
+      if (b) {
+        // Boss 置于首位，其余按原距离顺序保留（多目标武器不会丢掉原来的目标）
+        const rest = cand.filter((e) => e !== b).sort((a, c) => distSq(x, y, a.x, a.y) - distSq(x, y, c.x, c.y));
+        out[0] = b;
+        for (let i = 1; i < count && i - 1 < rest.length; i++) out[i] = rest[i - 1] as Enemy;
+        out.length = Math.min(count, rest.length + 1);
+        return out;
+      }
+    }
     let n = 0;
     for (const e of cand) {
       const d = distSq(x, y, e.x, e.y);
@@ -837,6 +858,22 @@ export class World {
    * 在候选列表中找 range 内最近者。checkReach=true 时候选未经精确筛选（投射物索敌缓存），
    * 这里补做与 enemiesNear 相同的判定。
    */
+  /**
+   * v1.2.0 Boss 分火（Codex 评审：成型构筑清上千杂兵却打不到 Boss——所有直射武器永远选最近的杂兵）。
+   * Boss 存活、在 (x,y) 的射程内且离玩家 ≤ BOSS_FOCUS_RANGE 时，每隔一次查询把 Boss 作为首选目标；
+   * 玩家 BOSS_SELF_DEFEND_RANGE 内有贴身威胁时让位自保。只影响「选谁打」，不恢复弹体追踪。
+   */
+  private bossFocus(x: number, y: number, range: number, exclude: ReadonlySet<Enemy> | undefined): Enemy | null {
+    const b = this.boss;
+    if (!b || b.dead || b.phased || exclude?.has(b)) return null;
+    if (distSq(b.x, b.y, this.player.x, this.player.y) > BOSS_FOCUS_RANGE * BOSS_FOCUS_RANGE) return null;
+    if (!this.inReach(b, x, y, range)) return null;
+    const threat = this.enemiesNear(this.player.x, this.player.y, BOSS_SELF_DEFEND_RANGE, this.focusScratch);
+    for (const e of threat) if (e !== b && !e.dead && !e.phased) return null;
+    // 按时间窗口交替（约 0.37s 一换）而不是按查询次数：武器每帧都查询、只在冷却好时开火，按查询翻转会让分火比例被稀释
+    return Math.floor(this.time * BOSS_FOCUS_HZ) % 2 === 0 ? b : null;
+  }
+
   private nearestIn(
     cand: readonly Enemy[],
     x: number,
@@ -845,6 +882,10 @@ export class World {
     exclude: ReadonlySet<Enemy> | undefined,
     checkReach: boolean,
   ): Enemy | null {
+    if (!checkReach) {
+      const b = this.bossFocus(x, y, range, exclude);
+      if (b) return b;
+    }
     let best: Enemy | null = null;
     let bestD = Infinity;
     for (const e of cand) {

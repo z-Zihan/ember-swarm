@@ -73,6 +73,8 @@ const C_ITEM_SHARE = 0.5;
 const OFFER_GUARANTEE_UNTIL = 4;
 /** 道具断档保护：距上次出道具卡满这么多次升级后，强制补一张道具 */
 const ITEM_DROUGHT = 3;
+/** 初始武器升阶保底的目标等级：未到该等级前，每 2 手至少发出 1 次初始武器升阶卡 */
+const START_UP_LEVEL = 3;
 /** 满足进化条件时，每次升级出现进化卡的概率 */
 const EVOLVE_CHANCE = 0.1;
 
@@ -563,6 +565,27 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
     const pi = (a.length ? 1 : 0) + (slot === c && b.length ? 1 : 0);
     if (picks[pi] !== undefined) picks[pi] = null;
   });
+  // ④ 初始武器升阶保底（Codex 评审：38.6% 的手牌没有任何已持有武器升阶，玩家前 4 手常常升不了开局武器）：
+  //    开局武器未到 START_UP_LEVEL 时，第 1~2 手、第 3~4 手各保证发出 1 次它的升阶卡；只顶替非新卡的 B/C 位。
+  {
+    const startId = world.character.startWeapon;
+    const sw = world.getWeapon(startId);
+    const hand = world.levelUpCount;
+    const winStart = hand < 2 ? 0 : 2;
+    const isStartUp = (o: UpgradeOption | undefined): boolean => !!o && o.kind === 'weapon' && o.icon === startId && o.tag !== '新武器';
+    if (hand < 4 && sw && sw.level < START_UP_LEVEL && hand === winStart + 1 && world.startUpOfferHand < winStart && !buckets.some((bk) => bk.some(isStartUp))) {
+      const e = weaponUps.find((x) => x.value.icon === startId && !seen.has(x.value.key));
+      if (e) {
+        const slot = replaceable.find((bk) => bk.length && !freshWeapon(bk[0]) && !isItemCard(bk[0])) ?? (c.length ? c : null);
+        if (slot) {
+          slot[0] = { ...e.value, slot: slot === b ? 'B' : 'C' };
+          const pi = (a.length ? 1 : 0) + (slot === c && b.length ? 1 : 0);
+          if (picks[pi] !== undefined) picks[pi] = null;
+        }
+      }
+    }
+    if (buckets.some((bk) => bk.some(isStartUp))) world.startUpOfferHand = hand;
+  }
   if (hasWeapon()) world.newWeaponOffers++;
   if (hasItem()) {
     world.itemOffers++;

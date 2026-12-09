@@ -164,7 +164,9 @@ export const LEVELS: readonly LevelDef[] = [
 
 /** 关卡序号成长：每往上一关，敌人血量 +6%、伤害 +5%（v1.2.0：3% → 5%，后期关卡的接触伤害要追得上回血）、Boss 血量 +4% */
 export function levelScaling(index: number): Readonly<Record<string, number>> {
-  return { enemyHpMul: 1 + 0.06 * index, enemyDamageMul: 1 + 0.05 * index, bossHpMul: 1 + 0.04 * index };
+  // v1.2.0 Boss 血量成长放缓（Codex 评审 + 自动试玩：11~15 级构筑 Boss 出场后 95 秒只能打掉一半）：
+  // 关卡序号带来的 Boss 血量倍率由 +4%/关 改为 +1.6%/关（基础 4800 不变；第 9 关 10784 → 约 9200）
+  return { enemyHpMul: 1 + 0.06 * index, enemyDamageMul: 1 + 0.05 * index, bossHpMul: 1 + 0.4 * 0.04 * index };
 }
 
 /** 关卡模式撤离坚守时长（秒） */
