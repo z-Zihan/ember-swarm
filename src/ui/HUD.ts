@@ -1,13 +1,14 @@
 import { CONFIG } from '../game/config';
+
 import { clamp, formatTime } from '../game/math';
 import type { Banner, World } from '../game/World';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 import { EVAC_COLOR, type EvacBeacon } from '../systems/Evac';
 import { BLOOD_MOON_COLOR, type ArmoryChallenge, type EventBanner } from '../systems/Events';
-import { MUTATION_DEFS } from '../systems/Mutations';
+import {mutationDefOf } from '../systems/Mutations';
 import { PASSIVE_DEFS, PASSIVE_IDS, PASSIVE_MAX_LEVEL } from '../systems/Passives';
-import { JOY_RADIUS, pauseButtonRect, type Input } from '../systems/Input';
-import { WEAPON_DEFS } from '../weapons/registry';
+import { JOY_RADIUS, pauseButtonRect, skillButtonRect, type Input } from '../systems/Input';
+import { weaponDefOf } from '../weapons/registry';
 import { MAX_WEAPON_LEVEL } from '../weapons/Weapon';
 import { drawMutationIcon, drawUpgradeIcon } from './icons';
 import { drawIconArt } from './iconArt';
@@ -144,7 +145,10 @@ export class HUD {
     if (world.banner && !overlay) this.drawRadio(ctx, world.banner, w, h);
     if (!overlay) this.drawStormWarning(ctx, world, w, h);
     // 触屏：虚拟摇杆 + 暂停按钮（暂停 / 升级等叠加层由各自的菜单处理输入）
-    if (input?.isTouch && !overlay) this.drawTouch(ctx, input, w, h);
+    if (input?.isTouch && !overlay) {
+      this.drawTouch(ctx, input, w, h);
+      this.drawSkillButton(ctx, world, w, h);
+    }
   }
 
   /** 协同标签：被动栏下方一行彩色小标签，一眼看到当前激活的构筑 */
@@ -215,6 +219,64 @@ export class HUD {
     const cy = r.y + r.h / 2;
     ctx.fillRect(cx - 7, cy - 8, 5, 16);
     ctx.fillRect(cx + 2, cy - 8, 5, 16);
+    ctx.restore();
+  }
+
+  /** 触屏技能按钮：右下角圆形，就绪时琥珀光、冷却时扇形遮罩 */
+  private drawSkillButton(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): void {
+    const sk = world.skill;
+    const r = skillButtonRect(w, h);
+    const cx = r.x + r.w / 2;
+    const cy = r.y + r.h / 2;
+    const rad = r.w / 2 - 4;
+    const prog = sk.state.progress;
+    const ready = sk.state.ready;
+    ctx.save();
+    // 外圈
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = rgba(TOKENS.ink, 0.7);
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.fill();
+    // 就绪外发光
+    if (ready) {
+      ctx.shadowColor = world.character.color;
+      ctx.shadowBlur = 16;
+    }
+    ctx.strokeStyle = ready ? world.character.color : rgba(TOKENS.bone, 0.3);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    // 冷却扇形（从顶部顺时针，随进度缩小）
+    if (!ready) {
+      ctx.fillStyle = rgba(TOKENS.ink, 0.75);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, rad - 2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - prog));
+      ctx.closePath();
+      ctx.fill();
+    }
+    // 图标：主角色的小人 + 技能名首字
+    ctx.fillStyle = world.character.color;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 4, rad * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = world.character.coreColor;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 4, rad * 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    drawText(ctx, sk.spec.skill.name.slice(0, 2), cx, cy + rad * 0.55, { size: 9, weight: 800, spacing: 0.1, align: 'center', color: ready ? TOKENS.bone : TOKENS.boneDim });
+    // 就绪提示
+    if (ready) {
+      ctx.globalAlpha = 0.5 + 0.3 * Math.sin(world.time * 6);
+      ctx.strokeStyle = world.character.coreColor;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad + 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -515,7 +577,7 @@ export class HUD {
     let ix = N_PAD;
     const ws = N_WEAPON_SLOT;
     world.weapons.forEach((wpn) => {
-      const def = WEAPON_DEFS[wpn.id];
+      const def = weaponDefOf(wpn.id);
       ctx.fillStyle = rgba(TOKENS.ink, 0.6);
       ctx.fillRect(ix, N_WEAPON_ROW_Y, ws, ws);
       ctx.strokeStyle = wpn.evolved ? PALETTE.gold : rgba(TOKENS.bone, 0.24);
@@ -708,7 +770,7 @@ export class HUD {
     const y = WEAPON_ROW_Y;
     const size = WEAPON_SLOT;
     world.weapons.forEach((wpn, i) => {
-      const def = WEAPON_DEFS[wpn.id];
+      const def = weaponDefOf(wpn.id);
       const x = x0 + i * (size + 6);
       ctx.fillStyle = rgba(TOKENS.ink, 0.6);
       ctx.fillRect(x, y, size, size);
@@ -835,7 +897,7 @@ export class HUD {
       const size = 20;
       const y = h - 150;
       ids.forEach((id, i) => {
-        const def = MUTATION_DEFS[id];
+        const def = mutationDefOf(id);
         const x = N_PAD + i * (size + 4);
         ctx.fillStyle = rgba(TOKENS.ink, 0.6);
         ctx.fillRect(x, y, size, size);
@@ -850,7 +912,7 @@ export class HUD {
     const size = MUTATION_SLOT;
     const right = w - PAD;
     ids.forEach((id, i) => {
-      const def = MUTATION_DEFS[id];
+      const def = mutationDefOf(id);
       const x = right - (ids.length - i) * (size + 4) + 4;
       const y = MUTATION_ROW_Y;
       ctx.fillStyle = rgba(TOKENS.ink, 0.6);

@@ -1,3 +1,4 @@
+import type { CharacterSpec } from '../systems/Characters';
 import { CONFIG, xpToNextLevel } from '../game/config';
 import type { Vec2 } from '../game/math';
 import type { BaseLevels } from '../systems/BaseTree';
@@ -33,6 +34,8 @@ export class Player {
   base: BaseLevels | null = null;
   /** 当前激活的构筑协同（由 World 在武器变化时刷新，recalcStats 中并入 mods） */
   synergies: readonly SynergyDef[] = [];
+  /** 本局主角（属性修正在 recalcStats 中并入） */
+  character: CharacterSpec | null = null;
   /** 被动道具汇总出的属性修正（武器伤害/冷却等统一读这里） */
   mods: PlayerModifiers = computeModifiers(emptyPassiveLevels());
   /** 再生苔回复计时 */
@@ -68,6 +71,7 @@ export class Player {
     }
     this.invuln = Math.max(0, this.invuln - dt);
     this.flash = Math.max(0, this.flash - dt);
+    if (this.mods.regenPerSec > 0 && this.hp < this.maxHp) this.hp = Math.min(this.maxHp, this.hp + this.mods.regenPerSec * dt);
   }
 
   /** 推进再生苔计时，到点时回复并返回实际回复量（否则 0） */
@@ -140,7 +144,30 @@ export class Player {
   recalcStats(): void {
     const base = CONFIG.player;
     this.mods = computeModifiers(this.passiveLevels, this.mutation ?? undefined, this.base ?? undefined, this.synergies);
+    // 主角属性修正并入
+    const ch = this.character;
+    const chHp = ch?.mods.hp ?? 1;
+    const chSp = ch?.mods.speed ?? 1;
+    const chDmg = ch?.mods.damage ?? 1;
+    const chCd = ch?.mods.cooldown ?? 1;
+    const chPk = ch?.mods.pickup ?? 1;
+    const chAr = ch?.mods.armor ?? 1;
+    this.mods = {
+      ...this.mods,
+      speedMul: this.mods.speedMul * chSp,
+      damageMul: this.mods.damageMul * chDmg,
+      cooldownMul: this.mods.cooldownMul * chCd,
+      pickupMul: this.mods.pickupMul * chPk,
+      contactDamageMul: this.mods.contactDamageMul * chAr,
+    };
     this.speed = base.speed * this.mods.speedMul;
     this.pickupRange = base.pickupRange * this.mods.pickupMul;
+    // 异变的最大生命倍率：按比例调整当前血量
+    const newMax = Math.round(base.maxHp * this.mods.hpMul * chHp);
+    if (newMax !== this.maxHp) {
+      const ratio = this.maxHp > 0 ? this.hp / this.maxHp : 1;
+      this.maxHp = newMax;
+      this.hp = Math.min(this.maxHp, Math.round(this.maxHp * ratio));
+    }
   }
 }

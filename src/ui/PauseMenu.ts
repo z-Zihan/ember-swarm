@@ -1,10 +1,11 @@
 import type { World } from '../game/World';
+
 import { formatTime } from '../game/math';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
-import { MUTATION_DEFS } from '../systems/Mutations';
+import {mutationDefOf } from '../systems/Mutations';
 import { PASSIVE_DEFS, PASSIVE_IDS } from '../systems/Passives';
-import { WEAPON_DEFS } from '../weapons/registry';
+import { weaponDefOf } from '../weapons/registry';
 import { dimScreen, drawPanel, drawRule, drawText, measureText, MenuList, SHORT_H, shortScale, type TextStyle } from './widgets';
 
 export type PauseAction = 'resume' | 'quit';
@@ -135,7 +136,7 @@ export class PauseMenu {
     // 武器
     y = this.section(ctx, '武器', ix, y, iw);
     for (const wpn of world.weapons) {
-      const def = WEAPON_DEFS[wpn.id];
+      const def = weaponDefOf(wpn.id);
       ctx.fillStyle = def.color;
       ctx.fillRect(ix, y + rowH / 2 - 3, 6, 6);
       drawText(ctx, def.name, ix + 16, y + rowH / 2, { size: narrow ? 13 : 14, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone });
@@ -172,7 +173,7 @@ export class PauseMenu {
     }
     let mx = ix;
     for (const id of world.mutations) {
-      const def = MUTATION_DEFS[id];
+      const def = mutationDefOf(id);
       ctx.fillStyle = def.color;
       ctx.fillRect(mx, y + rowH / 2 - 3, 6, 6);
       const style: TextStyle = { size: narrow ? 13 : 14, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone };

@@ -112,6 +112,16 @@ export interface PlayerModifiers {
   readonly passiveSlots: number;
   /** 普通 / 大宝箱回血比例（基地「开箱技巧」） */
   readonly chestHealRatio: number;
+  /** 最大生命倍率（异变） */
+  readonly hpMul: number;
+  /** 暴击率（0~1，异变加成） */
+  readonly critAdd: number;
+  /** 吸血比例（异变加成） */
+  readonly lifestealAdd: number;
+  /** 护甲减伤（0~1，异变加成） */
+  readonly armorAdd: number;
+  /** 每秒回血（异变加成） */
+  readonly regenPerSec: number;
   readonly bigChestHealRatio: number;
   /** 范围乘区（新星 / 荆棘领域 / 环绕刃 / 榴弹），协同套装可放大 */
   readonly areaMul: number;
@@ -125,7 +135,7 @@ export interface PlayerModifiers {
  */
 export function computeModifiers(
   lv: Readonly<PassiveLevels>,
-  mutation?: Pick<MutationModifiers, 'playerDamageMul' | 'playerPickupMul'>,
+  mutation?: Partial<MutationModifiers>,
   base?: Readonly<BaseLevels>,
   synergies: readonly SynergyDef[] = [],
 ): PlayerModifiers {
@@ -140,16 +150,21 @@ export function computeModifiers(
     extraWolves += s.extraWolves ?? 0;
   }
   return {
-    speedMul: 1 + lv.swiftboots * SWIFT_STEP,
+    speedMul: (1 + lv.swiftboots * SWIFT_STEP) * (mutation?.playerSpeedMul ?? 1),
     damageMul:
       (1 + lv.power * POWER_STEP) * (mutation?.playerDamageMul ?? 1) * (1 + (base?.damage ?? 0) * CONFIG.base.damage.step) * synDamage,
-    cooldownMul: cooldownMul(lv.cooldown) * synCooldown,
+    cooldownMul: cooldownMul(lv.cooldown) * synCooldown * (mutation?.playerCooldownMul ?? 1),
     pickupMul: (1 + lv.magnet * MAGNET_STEP) * (mutation?.playerPickupMul ?? 1),
-    contactDamageMul: armorMul(lv.armor),
+    contactDamageMul: Math.max(0.1, armorMul(lv.armor) * (1 - (mutation?.playerArmorAdd ?? 0))),
     regenPerTick: regenAmount(lv.regen),
     passiveSlots: passiveSlotsAt(base?.slots ?? 0),
     chestHealRatio: chestHealRatioAt(base?.chest ?? 0),
     bigChestHealRatio: bigChestHealRatioAt(base?.chest ?? 0),
+    hpMul: mutation?.playerHpMul ?? 1,
+    critAdd: mutation?.playerCritAdd ?? 0,
+    lifestealAdd: mutation?.playerLifestealAdd ?? 0,
+    armorAdd: mutation?.playerArmorAdd ?? 0,
+    regenPerSec: mutation?.playerRegenAdd ?? 0,
     areaMul: synArea,
     extraWolves,
   };

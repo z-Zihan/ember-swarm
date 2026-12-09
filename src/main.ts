@@ -1,3 +1,5 @@
+import { CharacterScreen } from './ui/CharacterScreen';
+import { DEFAULT_CHARACTER_ID } from './systems/Characters';
 import { CONFIG } from './game/config';
 import { loadRecords, purchaseBaseNode, submitRun, type Records } from './game/save';
 import { GAME_TRANSITIONS, StateMachine, type GameState } from './game/StateMachine';
@@ -45,6 +47,9 @@ class Game {
   private world: World | null = null;
   /** 本局启用的异变：「再来一局」沿用，回标题后重新选择；只存在内存，不写存档 */
   private runMutations: readonly MutationId[] = [];
+  /** 本局主角（标题屏「选择主角」） */
+  private runCharacter = DEFAULT_CHARACTER_ID;
+  private readonly characterScreen = new CharacterScreen();
   /** 本局合约：进异变屏时随机（异变屏同屏展示），「再来一局」重新随机；只存在内存，不写存档 */
   private runContract: ContractId = rollContract();
   private records: Records = loadRecords();
@@ -153,6 +158,23 @@ class Game {
         const action = this.title.update(dt, input, w, h);
         if (action === 'start') this.openMutation();
         else if (action === 'base') this.openBase();
+        else if (action === 'character') this.openCharacter();
+        break;
+      }
+
+      case 'character': {
+        this.menuCamX += MENU_DRIFT.x * dt;
+        this.menuCamY += MENU_DRIFT.y * dt;
+        const action = this.characterScreen.update(dt, input, w, h);
+        if (action === 'back') {
+          this.audio.play('select');
+          this.fsm.go('menu');
+        } else if (action && action.kind === 'pick') {
+          this.runCharacter = action.id;
+          this.audio.play('levelup');
+          // 确认出战：回标题（标题上会显示当前主角）
+          this.fsm.go('menu');
+        }
         break;
       }
 
@@ -199,6 +221,10 @@ class Game {
         if (input.pressedAny('Escape') && !world.ended) {
           this.openPause();
           break;
+        }
+        // 主角技能：桌面 Q / 空格，触屏右下角按钮
+        if (!world.ended && (input.skillPressed || input.pressedAny('KeyQ', 'Space'))) {
+          if (world.skill.cast(world)) this.audio.play('select');
         }
         // 触屏：右上角暂停按钮（其余触点在左侧形成摇杆，不作为点击）
         if (input.isTouch && !world.ended) {
@@ -286,6 +312,12 @@ class Game {
     this.fsm.go('base');
   }
 
+  private openCharacter(): void {
+    this.characterScreen.open(this.runCharacter);
+    this.audio.play('select');
+    this.fsm.go('character');
+  }
+
   private openMutation(): void {
     this.runContract = rollContract();
     this.mutation.open(rollMutationOffer(), this.runContract);
@@ -294,7 +326,7 @@ class Game {
   }
 
   private startRun(): void {
-    const world = new World(this.audio, this.runMutations, this.records.base, this.runContract);
+    const world = new World(this.audio, this.runMutations, this.records.base, this.runContract, this.runCharacter);
     world.camera.snap(world.player.x, world.player.y);
     this.syncView(world);
     this.world = world;
@@ -358,10 +390,11 @@ class Game {
     const { ctx, width: w, height: h } = renderer;
     const state = this.fsm.state;
 
-    if (state === 'menu' || state === 'mutation' || state === 'base' || !world) {
+    if (state === 'menu' || state === 'mutation' || state === 'base' || state === 'character' || !world) {
       renderer.beginFrame(dt, this.menuCamX, this.menuCamY);
       renderer.drawAtmosphere();
       if (state === 'mutation') this.mutation.draw(ctx, w, h);
+      else if (state === 'character') this.characterScreen.draw(ctx, w, h);
       else {
         this.title.draw(ctx, w, h, this.records);
         // 基地改装叠在（静止的）标题画面之上

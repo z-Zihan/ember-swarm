@@ -22,6 +22,13 @@ export type EnemyKind =
   // v0.7.1 新敌种：织网者（边走边布减速蛛网）/ 哨戒晶（爬到射程内锚定开火）/ 跃虫（高频短跳）/ 再生蛹（掉血后自愈）
   | 'weaver'
   | 'sentry'
+  // v0.9 新 Boss：雷冠 / 冰骸 / 血侯 / 骸甲 / 焰蛹 / 烬神
+  | 'thorncrown'
+  | 'icegiant'
+  | 'bloodlord'
+  | 'bonefort'
+  | 'emberbrood'
+  | 'embergod'
   | 'leaper'
   | 'regen';
 export type EnemyShape = 'triangle' | 'hexagon' | 'diamond' | 'star' | 'blade' | 'pod';
@@ -493,6 +500,108 @@ export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
       ringLife: 4.5,
     },
   },
+  thorncrown: {
+    kind: 'thorncrown',
+    name: '雷冠',
+    hp: 12000,
+    speed: 72,
+    radius: 40,
+    damage: 26,
+    xp: 200,
+    color: '#c9b6ff',
+    shape: 'star',
+    knockbackResist: 0.95,
+    dropsChest: true,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 1,
+    isBoss: true,
+  },
+  icegiant: {
+    kind: 'icegiant',
+    name: '冰骸',
+    hp: 16000,
+    speed: 50,
+    radius: 52,
+    damage: 30,
+    xp: 260,
+    color: '#8fd3ff',
+    shape: 'hexagon',
+    knockbackResist: 0.97,
+    dropsChest: true,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 1,
+    isBoss: true,
+  },
+  bloodlord: {
+    kind: 'bloodlord',
+    name: '血侯',
+    hp: 20000,
+    speed: 66,
+    radius: 42,
+    damage: 32,
+    xp: 320,
+    color: '#ff5a6e',
+    shape: 'diamond',
+    knockbackResist: 0.95,
+    dropsChest: true,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 1,
+    isBoss: true,
+  },
+  bonefort: {
+    kind: 'bonefort',
+    name: '骸甲',
+    hp: 26000,
+    speed: 44,
+    radius: 56,
+    damage: 34,
+    xp: 380,
+    color: '#b7c2cc',
+    shape: 'hexagon',
+    knockbackResist: 0.98,
+    dropsChest: true,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 1,
+    isBoss: true,
+  },
+  emberbrood: {
+    kind: 'emberbrood',
+    name: '焰蛹',
+    hp: 32000,
+    speed: 52,
+    radius: 48,
+    damage: 30,
+    xp: 440,
+    color: '#ff8a3d',
+    shape: 'star',
+    knockbackResist: 0.95,
+    dropsChest: true,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 1,
+    isBoss: true,
+  },
+  embergod: {
+    kind: 'embergod',
+    name: '烬神',
+    hp: 48000,
+    speed: 58,
+    radius: 60,
+    damage: 38,
+    xp: 600,
+    color: '#ffd166',
+    shape: 'star',
+    knockbackResist: 0.99,
+    dropsChest: true,
+    dashInterval: 0,
+    summonInterval: 0,
+    killShake: 1.2,
+    isBoss: true,
+  },
   screamer: {
     kind: 'screamer',
     name: '尖叫者',
@@ -778,7 +887,7 @@ export class Enemy {
   dashDirX = 0;
   dashDirY = 0;
   summonTimer: number;
-  readonly dashProfile: DashProfile;
+  dashProfile: DashProfile;
   /** 织网者的布网计时（World 侧结算，见 def.trail） */
   trailTimer = 0;
   /** 自愈被压制的剩余时间：受伤时置为 regen.delay，归零后开始回血 */
@@ -819,6 +928,14 @@ export class Enemy {
    */
   chillMul = 1;
   chillTime = 0;
+  /** 击退抗性的实例级增量（异变「蜂群意志」）；结算时与 def.knockbackResist 相加后封顶 0.95 */
+  knockResistAdd = 0;
+  /** Boss 阶段移速倍率（BossSystem 写入；默认 1） */
+  bossSpeedMul = 1;
+  /** 有效击退抗性 */
+  get knockResist(): number {
+    return Math.min(0.95, this.def.knockbackResist + this.knockResistAdd);
+  }
   snareMul = 1;
   snareTime = 0;
 
@@ -982,7 +1099,7 @@ export class Enemy {
     // 锚定型（哨戒晶）：进入锚定距离后不再自主移动，原地开火（击退照常）
     if (this.def.anchor && dist < this.def.anchor.range) speed = 0;
 
-    if (this.def.dashInterval > 0) {
+    if (this.def.dashInterval > 0 || this.dashPhase !== 'idle') {
       const dash = this.dashProfile;
       switch (this.dashPhase) {
         case 'idle':
@@ -1010,14 +1127,14 @@ export class Enemy {
           this.dashTimer -= dt;
           if (this.dashTimer <= 0) {
             this.dashPhase = 'idle';
-            this.dashTimer = this.def.dashInterval * randRange(0.8, 1.2);
+            this.dashTimer = (this.def.dashInterval || 999) * randRange(0.8, 1.2);
           }
           break;
       }
     }
 
-    // 减速只作用于自主移动，不影响击退
-    speed *= this.slowMul;
+    // 减速只作用于自主移动，不影响击退；Boss 阶段移速在此乘入
+    speed *= this.slowMul * this.bossSpeedMul;
     this.x += (dirX * speed + this.vx) * dt;
     this.y += (dirY * speed + this.vy) * dt;
     const decay = Math.exp(-9 * dt);

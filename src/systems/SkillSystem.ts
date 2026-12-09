@@ -1,0 +1,496 @@
+/**
+ * 技能系统（v0.9）：执行角色的主动技能与专属被动。
+ * 主动技能 = 冷却 + 效果原语；被动 = 在 World 的关键事件（击杀/受击/拾取）上挂钩子。
+ * 所有效果都走 World 的既有 API（spawnEnemy / damageEnemy / addPuddle / projectiles），不另起一套。
+ */
+import { damageEnemy, applyBurn, killEnemy } from './Combat';
+import { ENEMY_DEFS, type Enemy } from '../entities/Enemy';
+import { Projectile } from '../entities/Projectile';
+import type { World } from '../game/World';
+import type { CharacterSpec, PassiveKey } from './Characters';
+import { randRange } from '../game/math';
+
+/** 技能运行时状态（每局一个） */
+export class SkillState {
+  cooldownLeft = 0;
+  /** 技能持续时间倒计时（buff 类） */
+  activeLeft = 0;
+  /** 技能是否正在生效 */
+  get active(): boolean {
+    return this.activeLeft > 0;
+  }
+  get ready(): boolean {
+    return this.cooldownLeft <= 0;
+  }
+  /** 冷却进度 0~1（1 = 就绪） */
+  get progress(): number {
+    const cd = this.spec.skill.cooldown;
+    return cd <= 0 ? 1 : 1 - Math.min(1, this.cooldownLeft / cd);
+  }
+  constructor(readonly spec: CharacterSpec) {}
+}
+
+/** 被动的运行时计数 */
+export class PassiveState {
+  /** killSpeed 的加速剩余时间 */
+  speedBoost = 0;
+  /** steady：静止计时 */
+  stillTime = 0;
+  /** firstHit：本波是否已用过首次免疫 */
+  firstHitUsed = false;
+  lastWave = -1;
+  /** critChain：击杀计数（每 5 次放电） */
+  killCount = 0;
+  /** regenKill：累计击杀 */
+  totalKills = 0;
+  /** speedDemon：累计加速 */
+  speedStacks = 0;
+  /** reviveOnce：是否已用 */
+  reviveUsed = false;
+  /** 战歌：范围加成剩余 */
+  rallyLeft = 0;
+  /** 匿踪：剩余 */
+  vanishLeft = 0;
+  /** 镜面：剩余 */
+  reflectLeft = 0;
+  /** 狂怒：剩余 */
+  frenzyLeft = 0;
+  /** 心静（范围减速）：剩余 */
+  slowTimeLeft = 0;
+  /** 炮塔 */
+  turrets: { x: number; y: number; life: number; tick: number; dmg: number; color: string }[] = [];
+  /** 技能召唤物（与武器的 summon 分开） */
+  minions: { x: number; y: number; life: number; tick: number; dmg: number; speed: number; color: string }[] = [];
+  /** 待爆（bomb/meteor） */
+  pending: { x: number; y: number; r: number; dmg: number; t: number; burn: boolean }[] = [];
+  /** 圣盾：剩余无敌 */
+  shieldLeft = 0;
+  /** 铁壁：剩余 */
+  fortifyLeft = 0;
+}
+
+export class SkillSystem {
+  readonly state: SkillState;
+  readonly passive = new PassiveState();
+  private readonly scratch: Enemy[] = [];
+  /** 最近一次释放的技能（供 HUD 播报） */
+  lastCastAt = -99;
+
+  constructor(readonly spec: CharacterSpec) {
+    this.state = new SkillState(spec);
+  }
+
+  /** 每帧推进 */
+  update(dt: number, world: World): void {
+    const s = this.state;
+    const p = this.passive;
+    const player = world.player;
+    s.cooldownLeft = Math.max(0, s.cooldownLeft - dt);
+    s.activeLeft = Math.max(0, s.activeLeft - dt);
+    p.speedBoost = Math.max(0, p.speedBoost - dt);
+    p.rallyLeft = Math.max(0, p.rallyLeft - dt);
+    p.vanishLeft = Math.max(0, p.vanishLeft - dt);
+    p.reflectLeft = Math.max(0, p.reflectLeft - dt);
+    p.frenzyLeft = Math.max(0, p.frenzyLeft - dt);
+    p.slowTimeLeft = Math.max(0, p.slowTimeLeft - dt);
+    p.shieldLeft = Math.max(0, p.shieldLeft - dt);
+    p.fortifyLeft = Math.max(0, p.fortifyLeft - dt);
+
+    // 行者：静止计时
+    if (this.spec.passiveKey === 'steady') {
+      p.stillTime = player.moving ? 0 : p.stillTime + dt;
+    }
+
+    // 炮塔
+    for (const t of p.turrets) {
+      t.life -= dt;
+      t.tick -= dt;
+      if (t.tick <= 0) {
+        const target = this.nearest(world, t.x, t.y, 320);
+        if (target) {
+          t.tick = 0.35;
+          const a = Math.atan2(target.y - t.y, target.x - t.x);
+          world.projectiles.push(new Projectile({ x: t.x, y: t.y, angle: a, speed: 620, damage: t.dmg, radius: 4, life: 0.8, pierce: 1, turnRate: 0, color: t.color, knockback: 40, target: null }));
+        }
+      }
+    }
+    p.turrets = p.turrets.filter((t) => t.life > 0);
+
+    // 技能随从
+    for (const m of p.minions) {
+      m.life -= dt;
+      m.tick -= dt;
+      const target = this.nearest(world, m.x, m.y, 280);
+      if (target) {
+        const dx = target.x - m.x;
+        const dy = target.y - m.y;
+        const len = Math.hypot(dx, dy) || 1;
+        m.x += (dx / len) * m.speed * dt;
+        m.y += (dy / len) * m.speed * dt;
+        if (len < 16 && m.tick <= 0) {
+          m.tick = 0.4;
+          damageEnemy(world, target, m.dmg, dx, dy, 30);
+          if (this.spec.passiveKey === 'none' && this.spec.id === 'beast') applyBurn(target, m.dmg * 0.3);
+        }
+      } else {
+        const dx = player.x - m.x;
+        const dy = player.y - m.y;
+        const len = Math.hypot(dx, dy) || 1;
+        if (len > 50) {
+          m.x += (dx / len) * m.speed * dt;
+          m.y += (dy / len) * m.speed * dt;
+        }
+      }
+    }
+    p.minions = p.minions.filter((m) => m.life > 0);
+
+    // 待爆（bomb / meteor）
+    for (const b of p.pending) {
+      b.t -= dt;
+      if (b.t <= 0) {
+        const hit = world.enemiesNear(b.x, b.y, b.r, this.scratch);
+        for (const e of hit) {
+          damageEnemy(world, e, b.dmg, e.x - b.x, e.y - b.y, 220);
+          if (b.burn) applyBurn(e, b.dmg * 0.3);
+        }
+        world.camera.shake(0.5);
+        world.particles.burst(b.x, b.y, this.spec.color, 30, 320, { life: 0.5 });
+        b.t = 99;
+      }
+    }
+    p.pending = p.pending.filter((b) => b.t < 50);
+
+    // 心静：周围敌人减速
+    if (p.slowTimeLeft > 0) {
+      const hit = world.enemiesNear(player.x, player.y, this.spec.skill.power2 ?? 260, this.scratch);
+      for (const e of hit) {
+        e.snareTime = Math.max(e.snareTime, 0.15);
+        e.snareMul = Math.min(e.snareMul, this.spec.skill.power);
+      }
+    }
+    // 圣盾回血
+    if (p.shieldLeft > 0 && this.spec.skill.kind === 'shield') {
+      player.hp = Math.min(player.maxHp, player.hp + (player.maxHp / this.spec.skill.duration!) * dt);
+    }
+    // 技能自身持续时间结束
+    if (s.active && s.activeLeft <= 0) {
+      // 匿踪结束等不需要清理
+    }
+  }
+
+  private nearest(world: World, x: number, y: number, r: number): Enemy | null {
+    return world.nearestEnemies(x, y, r, 1, this.scratch)[0] ?? null;
+  }
+
+  /** 玩家按下技能 */
+  cast(world: World): boolean {
+    const s = this.state;
+    if (!s.ready) return false;
+    const sk = this.spec.skill;
+    const p = world.player;
+    const ps = this.passive;
+    const color = this.spec.color;
+    const dmgBase = this.averageWeaponDps(world) * sk.power;
+    s.cooldownLeft = sk.cooldown;
+    this.lastCastAt = world.time;
+    switch (sk.kind) {
+      case 'nova': {
+        const r = sk.power2 ?? 150;
+        const hit = world.enemiesNear(p.x, p.y, r, this.scratch);
+        for (const e of hit) damageEnemy(world, e, dmgBase, e.x - p.x, e.y - p.y, 320);
+        world.camera.shake(0.4);
+        world.particles.burst(p.x, p.y, color, 40, 360, { life: 0.5 });
+        break;
+      }
+      case 'dash':
+      case 'blink': {
+        const d = sk.power;
+        const fx = p.facing.x;
+        const fy = p.facing.y;
+        const x0 = p.x;
+        const y0 = p.y;
+        p.x += fx * d;
+        p.y += fy * d;
+        if (sk.kind === 'dash') {
+          const hit = world.enemiesNear(x0 + (fx * d) / 2, y0 + (fy * d) / 2, d / 2 + 20, this.scratch);
+          for (const e of hit) damageEnemy(world, e, dmgBase, fx, fy, 200);
+        }
+        world.particles.burst(x0, y0, color, 20, 200, { life: 0.3 });
+        break;
+      }
+      case 'shield': {
+        ps.shieldLeft = sk.duration ?? 3;
+        p.invuln = Math.max(p.invuln, sk.duration ?? 3);
+        break;
+      }
+      case 'fortify': {
+        ps.fortifyLeft = sk.duration ?? 5;
+        break;
+      }
+      case 'slowTime': {
+        ps.slowTimeLeft = sk.duration ?? 4;
+        break;
+      }
+      case 'freeze': {
+        const r = sk.power2 ?? 200;
+        const hit = world.enemiesNear(p.x, p.y, r, this.scratch);
+        for (const e of hit) {
+          e.chillTime = Math.max(e.chillTime, sk.power);
+          e.chillMul = 0.01;
+        }
+        world.particles.burst(p.x, p.y, '#cfe8ff', 40, 300, { life: 0.6 });
+        break;
+      }
+      case 'summon': {
+        const n = sk.power2 ?? 3;
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2;
+          ps.minions.push({ x: p.x + Math.cos(a) * 24, y: p.y + Math.sin(a) * 24, life: sk.duration ?? 10, tick: 0, dmg: dmgBase / 3, speed: 240, color });
+        }
+        break;
+      }
+      case 'barrage': {
+        const n = sk.power2 ?? 16;
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2;
+          world.projectiles.push(new Projectile({ x: p.x, y: p.y, angle: a, speed: 500, damage: dmgBase / 2, radius: 5, life: 1.2, pierce: 2, turnRate: 0, color, knockback: 120, target: null }));
+        }
+        break;
+      }
+      case 'heal': {
+        const r = sk.power2 ?? 140;
+        const hit = world.enemiesNear(p.x, p.y, r, this.scratch);
+        let dealt = 0;
+        for (const e of hit) {
+          const before = e.hp;
+          damageEnemy(world, e, dmgBase, e.x - p.x, e.y - p.y, 60);
+          dealt += Math.max(0, before - e.hp);
+        }
+        p.hp = Math.min(p.maxHp, p.hp + dealt * 0.5);
+        break;
+      }
+      case 'chain': {
+        let cur = this.nearest(world, p.x, p.y, 280);
+        let d = dmgBase;
+        const seen = new Set<Enemy>();
+        let px = p.x;
+        let py = p.y;
+        for (let i = 0; i < (sk.power2 ?? 8) && cur; i++) {
+          seen.add(cur);
+          damageEnemy(world, cur, d, cur.x - px, cur.y - py, 40);
+          d *= 0.9;
+          px = cur.x;
+          py = cur.y;
+          const list = world.nearestEnemies(px, py, 200, 6, this.scratch);
+          cur = list.find((e) => !seen.has(e)) ?? null;
+        }
+        world.camera.shake(0.3);
+        break;
+      }
+      case 'pull': {
+        const r = sk.power2 ?? 240;
+        const hit = world.enemiesNear(p.x, p.y, r, this.scratch);
+        for (const e of hit) {
+          const dx = p.x - e.x;
+          const dy = p.y - e.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const pull = len * (1 - sk.power);
+          e.x += (dx / len) * pull;
+          e.y += (dy / len) * pull;
+        }
+        break;
+      }
+      case 'bomb': {
+        ps.pending.push({ x: p.x, y: p.y, r: sk.power2 ?? 200, dmg: dmgBase, t: 1, burn: false });
+        break;
+      }
+      case 'meteor': {
+        const n = sk.power2 ?? 6;
+        for (let i = 0; i < n; i++) {
+          const a = randRange(0, Math.PI * 2);
+          const r = randRange(40, 220);
+          ps.pending.push({ x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r, r: 70, dmg: dmgBase / 2, t: 0.3 + i * 0.15, burn: true });
+        }
+        break;
+      }
+      case 'frenzy': {
+        ps.frenzyLeft = sk.duration ?? 5;
+        break;
+      }
+      case 'execute': {
+        const r = sk.power2 ?? 200;
+        const hit = world.enemiesNear(p.x, p.y, r, this.scratch);
+        for (const e of hit) {
+          if (!e.def.isBoss && e.hp < e.maxHp * sk.power) damageEnemy(world, e, e.hp + 999, 0, 0, 0);
+        }
+        break;
+      }
+      case 'turret': {
+        ps.turrets.push({ x: p.x + p.facing.x * 30, y: p.y + p.facing.y * 30, life: sk.power2 ?? 12, tick: 0, dmg: this.averageWeaponDps(world) * 0.5, color });
+        break;
+      }
+      case 'vanish': {
+        ps.vanishLeft = sk.duration ?? 3;
+        break;
+      }
+      case 'rally': {
+        ps.rallyLeft = sk.duration ?? 6;
+        break;
+      }
+      case 'reflect': {
+        ps.reflectLeft = sk.duration ?? 5;
+        break;
+      }
+    }
+    return true;
+  }
+
+  /** 玩家武器平均 DPS 的粗略估计（用于技能伤害缩放） */
+  averageWeaponDps(world: World): number {
+    let sum = 0;
+    for (const w of world.weapons) {
+      const def = (world as unknown as { _defOf?: (id: string) => { stats?: { damage: readonly number[]; cooldown: readonly number[] } } })._defOf;
+      void def;
+      sum += 10 * w.level;
+    }
+    return Math.max(10, sum / Math.max(1, world.weapons.length)) * world.player.mods.damageMul;
+  }
+
+  // ───────── 被动钩子 ─────────
+  onKill(world: World, _enemy: Enemy): void {
+    const p = world.player;
+    const ps = this.passive;
+    ps.totalKills++;
+    switch (this.spec.passiveKey) {
+      case 'killHeal':
+        p.hp = Math.min(p.maxHp, p.hp + 1);
+        break;
+      case 'killSpeed':
+        ps.speedBoost = 2;
+        break;
+      case 'critChain':
+        ps.killCount++;
+        if (ps.killCount % 5 === 0) {
+          const t = this.nearest(world, p.x, p.y, 240);
+          if (t) damageEnemy(world, t, 8 * p.mods.damageMul, t.x - p.x, t.y - p.y, 20);
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  onHurt(world: World, amount: number): number {
+    const p = world.player;
+    const ps = this.passive;
+    switch (this.spec.passiveKey) {
+      case 'firstHit': {
+        const wave = world.spawner.wave;
+        if (ps.lastWave !== wave) {
+          ps.lastWave = wave;
+          ps.firstHitUsed = false;
+        }
+        if (!ps.firstHitUsed) {
+          ps.firstHitUsed = true;
+          return 0;
+        }
+        break;
+      }
+      case 'dodge':
+        if (Math.random() < 0.15) return 0;
+        break;
+      case 'thorn': {
+        const hit = world.enemiesNear(p.x, p.y, 60, this.scratch);
+        for (const e of hit) damageEnemy(world, e, amount * 0.2, e.x - p.x, e.y - p.y, 60);
+        break;
+      }
+      default:
+        break;
+    }
+    if (ps.shieldLeft > 0) return 0;
+    if (ps.fortifyLeft > 0) {
+      const hit = world.enemiesNear(p.x, p.y, 80, this.scratch);
+      for (const e of hit) damageEnemy(world, e, amount * 0.5, e.x - p.x, e.y - p.y, 80);
+      return amount * (this.spec.skill.power);
+    }
+    return amount;
+  }
+
+  /** 伤害修正（专属被动：对灼烧/冰缓/精英等） */
+  damageMulAgainst(enemy: Enemy): number {
+    let mul = 1;
+    switch (this.spec.id) {
+      case 'pyro':
+        if (enemy.burning) mul *= 1.25;
+        break;
+      case 'frostwitch':
+        if (enemy.chilled) mul *= 1.15;
+        break;
+      case 'reaper':
+        if (enemy.def.isBoss || !!enemy.affix || enemy.def.kind === 'elite') mul *= 1.35;
+        break;
+      default:
+        break;
+    }
+    if (this.spec.passiveKey === 'bossBane' && (enemy.def.isBoss || !!enemy.affix || enemy.def.kind === 'elite')) mul *= 1.35;
+    return mul;
+  }
+
+  /** 每帧的属性修正（被动/技能 buff） */
+  frameMods(world: World): { speedMul: number; damageMul: number; cooldownMul: number; areaMul: number; xpMul: number } {
+    const ps = this.passive;
+    const player = world.player;
+    let speed = 1;
+    let dmg = 1;
+    let cd = 1;
+    let area = 1;
+    let xp = 1;
+    if (ps.speedBoost > 0) speed *= 1.3;
+    if (this.spec.passiveKey === 'steady' && ps.stillTime > 1) dmg *= 1.4;
+    if (this.spec.passiveKey === 'glass' && player.hp < player.maxHp * 0.5) speed *= 1.3;
+    if (this.spec.passiveKey === 'lowHpRage' && player.hp < player.maxHp * 0.35) dmg *= 1.3;
+    if (this.spec.passiveKey === 'weaponDiversity') dmg *= 1 + 0.08 * world.weapons.length;
+    if (this.spec.passiveKey === 'speedDemon') speed *= 1 + ps.speedStacks * 0.02;
+    if (this.spec.passiveKey === 'regenKill') player.hp = Math.min(player.maxHp, player.hp + (Math.floor(ps.totalKills / 20) * 0.2) * (1 / 60));
+    if (this.spec.passiveKey === 'critChain' && this.spec.id === 'duelist') {
+      // 决斗者：暴击二连在伤害结算时处理，这里不做
+    }
+    if (ps.frenzyLeft > 0) {
+      cd *= 1 - (this.spec.skill.power ?? 0.5);
+      speed *= 1 + (this.spec.skill.power2 ?? 0.3);
+    }
+    if (ps.rallyLeft > 0) area *= 1 + (this.spec.skill.power ?? 0.5);
+    if (this.spec.id === 'vampire') {
+      // 吸血在命中时处理
+    }
+    if (this.spec.id === 'scout') xp *= 1;
+    return { speedMul: speed, damageMul: dmg, cooldownMul: cd, areaMul: area, xpMul: xp };
+  }
+
+  /** 是否敌人应该忽略玩家（匿踪） */
+  get hidden(): boolean {
+    return this.passive.vanishLeft > 0;
+  }
+
+  get passiveKey(): PassiveKey {
+    return this.spec.passiveKey;
+  }
+}
+
+/** 击杀时经验/暴击等由 World 调用 */
+export function onEnemyKilledBySkill(sys: SkillSystem, world: World, e: Enemy): void {
+  sys.onKill(world, e);
+}
+
+/** 生成一只用于「兽王」被动的临时随从（直接用 World 的 spawnEnemy 不合适，用 SkillSystem 的 minions） */
+export function spawnSkillMinion(sys: SkillSystem, x: number, y: number, life: number, dmg: number, color: string): void {
+  sys.passive.minions.push({ x, y, life, tick: 0, dmg, speed: 220, color });
+}
+
+/** 处决指定敌人（技能用） */
+export function executeEnemy(world: World, e: Enemy): void {
+  if (!e.def.isBoss) killEnemy(world, e, true);
+}
+
+/** 预热引用，避免 tree-shake 误删 */
+export const _skillRefs = { ENEMY_DEFS };

@@ -1,6 +1,7 @@
 import type { World } from '../game/World';
+
 import { PALETTE } from '../render/color';
-import { EVOLUTIONS, MAX_WEAPON_SLOTS, WEAPON_DEFS, WEAPON_IDS, type EvolutionDef } from '../weapons/registry';
+import { ALL_WEAPON_IDS, EVOLUTIONS, MAX_WEAPON_SLOTS, RARITY_WEIGHT, weaponDefOf, weaponRarity, type EvolutionDef } from '../weapons/registry';
 import { MAX_WEAPON_LEVEL, type WeaponId } from '../weapons/Weapon';
 import { FEATURED_NEW_MUL, FEATURED_PASSIVE_MUL, FEATURED_UPGRADE_MUL, isFeaturedWeapon } from './Chapters';
 import { PASSIVE_DEFS, PASSIVE_IDS, PASSIVE_MAX_LEVEL, type PassiveId } from './Passives';
@@ -60,9 +61,11 @@ function buildPool(world: World): PoolEntry[] {
   const player = world.player;
   const chapter = world.chapters.current;
 
-  for (const id of WEAPON_IDS) {
-    const def = WEAPON_DEFS[id];
+  for (const id of ALL_WEAPON_IDS) {
+    const def = weaponDefOf(id);
     const owned = world.getWeapon(id);
+    // 目录武器按稀有度加权：越稀有越少出
+    const rarityW = RARITY_WEIGHT[weaponRarity(id)] / RARITY_WEIGHT.common;
     if (owned) {
       if (owned.isMaxed) continue;
       const lv = owned.level;
@@ -83,7 +86,7 @@ function buildPool(world: World): PoolEntry[] {
       });
     } else if (!world.ownsWeaponLine(id) && world.weapons.length < MAX_WEAPON_SLOTS) {
       pool.push({
-        weight: WEIGHT_WEAPON_NEW * (isFeaturedWeapon(chapter, id) ? FEATURED_NEW_MUL : 1),
+        weight: WEIGHT_WEAPON_NEW * rarityW * (isFeaturedWeapon(chapter, id) ? FEATURED_NEW_MUL : 1),
         value: {
           key: `weapon:${id}`,
           kind: 'weapon',
@@ -130,7 +133,7 @@ export function passiveOption(id: PassiveId, lv: number): UpgradeOption {
 
 /** 强化金卡 · 武器：同一武器一次 +BOOST_LEVELS 级 */
 function boostWeaponOption(id: WeaponId, lv: number): UpgradeOption {
-  const def = WEAPON_DEFS[id];
+  const def = weaponDefOf(id);
   const to = lv + BOOST_LEVELS;
   return {
     key: `weapon:${id}`,
@@ -174,8 +177,8 @@ export function availableEvolutions(world: World): EvolutionDef[] {
 }
 
 function evolveOption(evo: EvolutionDef): UpgradeOption {
-  const from = WEAPON_DEFS[evo.from];
-  const to = WEAPON_DEFS[evo.to];
+  const from = weaponDefOf(evo.from);
+  const to = weaponDefOf(evo.to);
   return {
     key: `evolve:${evo.to}`,
     kind: 'evolve',

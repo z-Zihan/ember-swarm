@@ -127,8 +127,10 @@ function affixChance(time: number, table: AffixChanceTable): number {
   return time >= 600 ? table.late : time >= 300 ? table.mid : 0;
 }
 
-/** Boss 时间表对应的种类（与 CONFIG.waves.bossTimes 一一对应） */
-const BOSS_ORDER: readonly EnemyKind[] = ['boss', 'broodmother'];
+import { BOSSES } from './Bosses';
+
+/** Boss 时间表对应的 Boss（与 CONFIG.waves.bossTimes 一一对应；超出时循环最后一个） */
+const BOSS_ORDER = BOSSES;
 
 const HEADINGS = ['东侧', '东南方', '南侧', '西南方', '西侧', '西北方', '北侧', '东北方'] as const;
 
@@ -177,9 +179,9 @@ export class Spawner {
 
     const bossTimes = CONFIG.waves.bossTimes;
     while (this.bossIndex < bossTimes.length && world.time >= (bossTimes[this.bossIndex] ?? Infinity)) {
-      const kind = BOSS_ORDER[this.bossIndex] ?? 'boss';
+      const spec = BOSS_ORDER[Math.min(this.bossIndex, BOSS_ORDER.length - 1)] ?? BOSS_ORDER[0];
       this.bossIndex++;
-      this.spawnBoss(world, wave, kind);
+      if (spec) this.spawnBoss(world, wave, spec.def.kind);
     }
 
     const p = waveParams(wave);
@@ -189,14 +191,14 @@ export class Spawner {
     this.intensity = damp(this.intensity, raw, INTENSITY_DAMP, dt);
 
     // 血月潮等事件只放大零散刷怪速率，总量仍受 maxEnemies 硬顶
-    this.trickle += p.rate * world.events.spawnRateMul * evacMul * dt;
+    this.trickle += p.rate * world.events.spawnRateMul * evacMul * dt * (world.difficulty.enemySpawnMul ?? 1);
     while (this.trickle >= 1) {
       this.trickle -= 1;
       // 满员时这一只本来就生成不了（spawnAtEdge 会直接返回），跳过种类/词缀抽取
       if (world.enemiesFull) continue;
       const kind = Math.random() < p.newKindShare ? pickNewKind(wave) : weightedPick<EnemyKind>(this.kindWeights(wave, p));
       // 只有零散刷怪会升级为词缀精英（成群冲锋数量大，不参与）
-      const affix = Math.random() < affixChance(world.time, world.difficulty.affixChance ?? DEFAULT_AFFIX_CHANCE) ? AFFIX_IDS[randInt(0, AFFIX_IDS.length - 1)] : undefined;
+      const affix = Math.random() < affixChance(world.time, DEFAULT_AFFIX_CHANCE) * (world.difficulty.eliteChanceMul ?? 1) ? AFFIX_IDS[randInt(0, AFFIX_IDS.length - 1)] : undefined;
       this.spawnAtEdge(world, kind, randRange(0, TAU), 0, p, affix);
     }
 
@@ -238,8 +240,8 @@ export class Spawner {
   /** 下一个 Boss 的出现时间与名称（全部出场后为 null），供 HUD 倒计时 */
   get nextBoss(): { time: number; name: string } | null {
     const time = CONFIG.waves.bossTimes[this.bossIndex];
-    const kind = BOSS_ORDER[this.bossIndex];
-    return time === undefined || kind === undefined ? null : { time, name: ENEMY_DEFS[kind].name };
+    const spec = BOSS_ORDER[Math.min(this.bossIndex, BOSS_ORDER.length - 1)];
+    return time === undefined || !spec ? null : { time, name: spec.def.name };
   }
 
   /**
@@ -284,15 +286,10 @@ export class Spawner {
   private spawnBoss(world: World, wave: number, kind: EnemyKind): void {
     const def = ENEMY_DEFS[kind];
     const { x, y } = this.edgePoint(world, randRange(0, TAU), 0);
-    // 钳制后方位可能改变，播报按实际出生点相对玩家的方向
-    const angle = Math.atan2(y - world.player.y, x - world.player.x);
     const boss = world.spawnEnemy(def, x, y, 1 + wave * 0.15, 1);
     world.boss = boss;
-    const line =
-      kind === 'broodmother'
-        ? `${def.name}自${headingName(angle)}爬出巢穴，腹中满是卵——别让它孵下去！`
-        : `${def.name}自${headingName(angle)}苏醒，正朝你压过来——撑住！`;
-    world.announce('避难所 · 紧急频道', line, PALETTE.boss, 5.5, `${def.name} 降临`);
+    // 登场横幅由 BossSystem.register 统一播（含称号与台词）
+    world.bosses.register(boss, world);
     world.camera.shake(0.6);
     world.audio.play('boss');
   }

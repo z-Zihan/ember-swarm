@@ -421,14 +421,14 @@ export class Renderer {
       ctx.globalAlpha = alpha;
     }
 
-    // 非 Boss 的厚血量敌人显示小血条（Boss 血条在 HUD 中）；词缀精英常驻血条 + 词缀名
+    // v0.9：小怪不再显示血条（子涵：除了 Boss 其它都去掉）；只有词缀精英保留血条 + 词缀名（它是「小 Boss」）
     const affix = e.affix;
-    if (!e.isBoss && (affix || (e.hp < e.maxHp && def.kind !== 'swarmer'))) {
+    if (!e.isBoss && affix) {
       const w = r * 2;
       const y = e.y - r - 8;
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
       ctx.fillRect(e.x - w / 2, y, w, 3);
-      ctx.fillStyle = affix ? affix.color : color;
+      ctx.fillStyle = affix.color;
       ctx.fillRect(e.x - w / 2, y, (w * Math.max(0, e.hp)) / e.maxHp, 3);
       if (affix) {
         ctx.font = `bold 10px ${UI_FONT}`;

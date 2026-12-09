@@ -120,6 +120,12 @@ export class Input {
   readonly mouse: Vec2 = { x: -1, y: -1 };
   /** 本帧鼠标是否移动过（用于菜单在键盘/鼠标之间切换焦点） */
   mouseMoved = false;
+  /** 本帧滚轮增量（像素，向上为负） */
+  wheelY = 0;
+  /** 本帧触屏拖拽增量（触点 y 变化；用于列表滚动） */
+  dragDY = 0;
+  /** 技能按钮（触屏）：右下角 */
+  skillPressed = false;
   private gestureCallbacks: (() => void)[] = [];
   private readonly axis: Vec2 = { x: 0, y: 0 };
 
@@ -127,6 +133,7 @@ export class Input {
   private joyId: number | null = null;
   /** 触屏点按：按下时记录位置与时间，抬起时若仍在同一处且未超时才算一次点击（避免一次点按被当成两次） */
   private tapDown: { id: number; x: number; y: number; t: number } | null = null;
+  private lastDragY: number | null = null;
   private readonly TAP_MAX_MS = 400;
   private readonly TAP_SLOP = 14;
   private readonly joyOrigin: Vec2 = { x: 0, y: 0 };
@@ -160,6 +167,14 @@ export class Input {
       this.fireGesture();
     });
     target.addEventListener('contextmenu', (e) => e.preventDefault());
+    target.addEventListener(
+      'wheel',
+      (e) => {
+        this.wheelY += e.deltaY;
+        e.preventDefault();
+      },
+      { passive: false },
+    );
 
     // 触屏：统一走 Pointer 事件（iOS 13+ / Android Chrome 均支持）
     target.addEventListener(
@@ -169,10 +184,19 @@ export class Input {
         // 实际收到触摸 / 手写笔事件：无论启动时系统怎么报告，都按触屏设备处理
         this.touchSeen = true;
         this.lastTouchAt = performance.now();
+        this.lastDragY = null;
         e.preventDefault();
         this.updatePointer(e);
         this.fireGesture();
         this.tapDown = { id: e.pointerId, x: this.mouse.x, y: this.mouse.y, t: performance.now() };
+        // 技能按钮：按下即触发（不等抬起，手感更跟手）
+        const rb = target.getBoundingClientRect();
+        const sb = skillButtonRect(rb.width, rb.height);
+        if (this.mouse.x >= sb.x && this.mouse.x <= sb.x + sb.w && this.mouse.y >= sb.y && this.mouse.y <= sb.y + sb.h) {
+          this.skillPressed = true;
+          this.tapDown = null;
+          return;
+        }
         const r = target.getBoundingClientRect();
         // 只有游戏进行中才在左半屏起摇杆（菜单里按按钮不应有摇杆副作用）
         if (this.joystickEnabled && this.joyId === null && e.clientX - r.left < r.width * JOY_ZONE) {
@@ -195,7 +219,15 @@ export class Input {
     target.addEventListener(
       'pointermove',
       (e) => {
-        if (e.pointerType === 'mouse' || e.pointerId !== this.joyId) return;
+        if (e.pointerType === 'mouse') return;
+        // 非摇杆触点的拖动（列表滚动）
+        if (e.pointerId !== this.joyId) {
+          const r0 = target.getBoundingClientRect();
+          const y = e.clientY - r0.top;
+          if (this.lastDragY !== null) this.dragDY += y - this.lastDragY;
+          this.lastDragY = y;
+          return;
+        }
         e.preventDefault();
         this.updatePointer(e);
         this.joyPoint.x = this.mouse.x;
@@ -220,6 +252,7 @@ export class Input {
       { passive: false },
     );
     const end = (e: PointerEvent): void => {
+      this.lastDragY = null;
       if (e.pointerId === this.joyId) this.releaseJoystick();
       // 触屏点按在「抬起」时确认：和按下同一触点、位移小、未超时才算一次点击
       const tap = this.tapDown;
@@ -295,6 +328,9 @@ export class Input {
     this.pressed.clear();
     this.click = null;
     this.mouseMoved = false;
+    this.wheelY = 0;
+    this.dragDY = 0;
+    this.skillPressed = false;
   }
 
   private releaseJoystick(): void {
@@ -327,6 +363,12 @@ export class Input {
 export const PAUSE_BTN = { size: 40, margin: 14, top: 118 } as const;
 /** 窄屏（手机）：暂停按钮放右上角，可点区域 44px */
 export const PAUSE_BTN_NARROW = { size: 44, margin: 10, top: 10 } as const;
+
+/** 触屏技能按钮：右下角，直径 64（可点区 72） */
+export const SKILL_BTN = { size: 64, margin: 18, bottom: 28 } as const;
+export function skillButtonRect(w: number, h: number): { x: number; y: number; w: number; h: number } {
+  return { x: w - SKILL_BTN.margin - SKILL_BTN.size, y: h - SKILL_BTN.bottom - SKILL_BTN.size, w: SKILL_BTN.size, h: SKILL_BTN.size };
+}
 
 export function pauseButtonRect(w: number, _h: number): { x: number; y: number; w: number; h: number } {
   if (w < 640) {

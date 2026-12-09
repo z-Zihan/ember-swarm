@@ -10,6 +10,9 @@ import { ORBIT_COLOR, ORBIT_LABELS, ORBIT_PRIME, ORBIT_PRIME_COLOR, ORBIT_STATS,
 import { SpiritWolf, WOLF_COLOR, WOLF_LABELS, WOLF_STATS } from './SpiritWolf';
 import { Thorns, THORNS_COLOR, THORNS_LABELS, THORNS_STATS } from './Thorns';
 import { describeLevelUp, EVOLVED_WEAPON_IDS, type Weapon, type WeaponId } from './Weapon';
+import { CATALOG_WEAPONS, type CatalogWeapon } from './catalog/weapons';
+import { describeGeneric, GenericWeapon } from './catalog/GenericWeapon';
+import { RARITY_MUL, type Rarity } from './catalog/balance';
 
 /** 武器注册表：新增武器只需实现 Weapon 子类并在此登记 */
 export interface WeaponDef {
@@ -123,8 +126,45 @@ export const WEAPON_DEFS: Readonly<Record<WeaponId, WeaponDef>> = {
   },
 };
 
-/** 可在升级中作为新武器获得的基础武器（不含进化形态） */
+/** 目录武器（v0.9 的 150 把）：id → 目录项 */
+export const CATALOG_MAP: ReadonlyMap<string, CatalogWeapon> = new Map(CATALOG_WEAPONS.map((w) => [w.id, w]));
+
+/** 目录武器 def：数值描述由预算表生成，create 走通用引擎 */
+function catalogDef(c: CatalogWeapon): WeaponDef {
+  return {
+    id: c.id as WeaponId,
+    name: c.name,
+    color: c.color,
+    summary: c.summary,
+    describe: (lv, from) => describeGeneric(c, lv, from),
+    create: () => new GenericWeapon(c),
+  };
+}
+
+/** 目录武器 def 表（与 WEAPON_DEFS 合并使用） */
+export const CATALOG_DEFS: Readonly<Record<string, WeaponDef>> = Object.fromEntries(CATALOG_WEAPONS.map((c) => [c.id, catalogDef(c)]));
+
+/** 武器稀有度（目录武器有，手写武器视为 common） */
+export function weaponRarity(id: WeaponId): Rarity {
+  return CATALOG_MAP.get(id)?.rarity ?? 'common';
+}
+
+/** 稀有度在抽卡里的权重：越稀有越少见 */
+export const RARITY_WEIGHT: Readonly<Record<Rarity, number>> = { common: 100, uncommon: 60, rare: 34, epic: 16, legendary: 6 };
+
+/** 可在升级中作为新武器获得的基础武器（不含进化形态）；含目录武器 */
 export const WEAPON_IDS = (Object.keys(WEAPON_DEFS) as WeaponId[]).filter((id) => !EVOLVED_WEAPON_IDS.has(id));
+export const ALL_WEAPON_IDS: readonly WeaponId[] = [...WEAPON_IDS, ...CATALOG_WEAPONS.map((c) => c.id as WeaponId)];
+
+/** 查武器 def：先手写表，再目录表 */
+export function weaponDefOf(id: WeaponId): WeaponDef {
+  const d = WEAPON_DEFS[id as keyof typeof WEAPON_DEFS] ?? CATALOG_DEFS[id];
+  if (!d) throw new Error(`未注册的武器: ${id}`);
+  return d;
+}
+
+/** 目录武器的 5 级数值表是否被 balance 覆盖（用于控制台自检） */
+export const CATALOG_DPS_MUL = RARITY_MUL;
 
 /**
  * 进化表：基础武器满级 + 指定被动达到等级 → 可进化为超形态（替换原武器，占同一格）。

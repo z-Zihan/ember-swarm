@@ -3,7 +3,7 @@ import type { RunSubmitResult } from '../game/save';
 import { PALETTE, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
 import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
-import { MUTATION_DEFS, type MutationId } from '../systems/Mutations';
+import {type MutationId, mutationDefOf } from '../systems/Mutations';
 import { drawCreditIcon } from './icons';
 import { dimScreen, drawPanel, drawRule, drawTag, drawText, MenuList, shortScale } from './widgets';
 
@@ -218,7 +218,7 @@ export class GameOverScreen {
     });
     y += NOTE_H;
     // 本局异变（左）+ 信用点倍率（右）
-    const muts = s.mutations.map((id) => MUTATION_DEFS[id].name).join('·');
+    const muts = s.mutations.map((id) => mutationDefOf(id).name).join('·');
     const noteColor = s.mutations.length > 0 ? TOKENS.signal : TOKENS.steel;
     drawText(ctx, `异变 ${muts || '无'}`, ix, y, { size: 11, mono: true, spacing: 0.04, align: 'left', color: noteColor, alpha: fade });
     drawText(ctx, `信用点 ×${s.creditMul.toFixed(2)}`, ix + iw, y, {

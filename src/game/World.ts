@@ -1,4 +1,8 @@
+import { BossSystem } from '../systems/BossSystem';
+import { CHARACTER_BY_ID, DEFAULT_CHARACTER_ID, type CharacterSpec } from '../systems/Characters';
+import { SkillSystem } from '../systems/SkillSystem';
 import { Chest } from '../entities/Chest';
+
 import {
   BROOD_SHOT_COLOR,
   Enemy,
@@ -34,7 +38,7 @@ import { Spawner, waveParams } from '../systems/Spawner';
 import { SpatialHash } from '../systems/SpatialHash';
 import { Storm } from '../systems/Storm';
 import { activeSynergies } from '../systems/Synergies';
-import { baseWeaponOf, WEAPON_DEFS, type EvolutionDef } from '../weapons/registry';
+import { baseWeaponOf, weaponDefOf, type EvolutionDef } from '../weapons/registry';
 import type { Weapon, WeaponId } from '../weapons/Weapon';
 import { CONFIG } from './config';
 import { distSq, randInt, randRange, removeWhere, TAU, type Vec2 } from './math';
@@ -196,21 +200,32 @@ export class World {
   private retargetStep = -1;
   private readonly retargetCache: Enemy[] = [];
 
+  /** 本局主角（v0.9） */
+  readonly character: CharacterSpec;
+  /** 主角技能系统 */
+  readonly skill: SkillSystem;
+  /** Boss 阶段/技能时间轴（v0.9） */
+  readonly bosses = new BossSystem();
+
   constructor(
     readonly audio: SoundFx,
     mutations: readonly MutationId[] = [],
     base?: Readonly<BaseLevels>,
     contract: ContractId = rollContract(),
+    characterId: string = DEFAULT_CHARACTER_ID,
   ) {
     this.mutations = mutations;
     this.contract = new ContractTracker(contract);
     this.difficulty = computeMutationModifiers(mutations);
-    this.storm = new Storm(this.difficulty.stormShrinkInterval ?? undefined);
+    this.storm = new Storm(CONFIG.storm.shrinkInterval * (this.difficulty.stormShrinkMul ?? 1));
+    this.character = CHARACTER_BY_ID.get(characterId) ?? CHARACTER_BY_ID.get(DEFAULT_CHARACTER_ID)!;
+    this.skill = new SkillSystem(this.character);
     this.player.mutation = this.difficulty;
+    this.player.character = this.character;
     // 基地改装等级在开局时快照，局内不再变化
     this.player.base = base ? { ...base } : null;
     this.player.recalcStats();
-    this.addWeapon('missile');
+    this.addWeapon(this.character.startWeapon);
     // 开局预热全部敌种 × 变体的静态层贴图（全局一次），消除战斗中首次出现时的卡顿
     prewarmCreatureLayers();
   }
@@ -230,7 +245,7 @@ export class World {
    * 公式见 BaseTree.computeRunCredits
    */
   get runCredits(): number {
-    return computeRunCredits(this.player.totalXp, this.creditMul, this.time, this.contract.bonus, this.evacMul);
+    return computeRunCredits(this.player.totalXp, this.creditMul * (this.difficulty.creditMul ?? 1), this.time, this.contract.bonus, this.evacMul);
   }
 
   /** 撤离阶段刷怪强度倍率（信标部署后、撤离成功前为 1.5，Spawner 读取） */
@@ -261,7 +276,7 @@ export class World {
 
   addWeapon(id: WeaponId): void {
     if (this.ownsWeaponLine(id)) return;
-    this.weapons.push(WEAPON_DEFS[id].create());
+    this.weapons.push(weaponDefOf(id).create());
     this.refreshSynergies();
   }
 
@@ -303,10 +318,10 @@ export class World {
   evolveWeapon(evo: EvolutionDef): void {
     const i = this.weapons.findIndex((w) => w.id === evo.from);
     if (i < 0) return;
-    this.weapons[i] = WEAPON_DEFS[evo.to].create();
+    this.weapons[i] = weaponDefOf(evo.to).create();
     this.refreshSynergies();
     const { player } = this;
-    const def = WEAPON_DEFS[evo.to];
+    const def = weaponDefOf(evo.to);
     this.texts.add(player.x, player.y - 30, `进化 · ${def.name}`, PALETTE.gold, 20);
     this.particles.burst(player.x, player.y, PALETTE.gold, 50, 460, { life: 0.9, size: 2.6 });
     this.particles.ring(player.x, player.y, def.color, 220, 0.7, 5);
@@ -318,7 +333,9 @@ export class World {
   spawnEnemy(def: EnemyDef, x: number, y: number, hpMul: number, speedMul: number, affix?: EliteAffix): Enemy {
     // 异变的敌人生命/移速乘区在此统一乘入（零散/成群/精英/Boss/分裂/召唤都经过这里）
     const d = this.difficulty;
-    const e = new Enemy(def, x, y, hpMul * d.enemyHpMul, speedMul * d.enemySpeedMul, affix);
+    const bossMul = def.isBoss ? d.bossHpMul : 1;
+    const e = new Enemy(def, x, y, hpMul * d.enemyHpMul * bossMul, speedMul * d.enemySpeedMul, affix);
+    if (d.enemyKnockResistAdd > 0) e.knockResistAdd = d.enemyKnockResistAdd;
     this.enemies.push(e);
     return e;
   }
@@ -565,6 +582,11 @@ export class World {
       return;
     }
 
+    // 异变「再生潮」：受伤的敌人每秒回复
+    if (this.difficulty.enemyRegenAdd > 0) {
+      const regen = this.difficulty.enemyRegenAdd;
+      for (const e of this.enemies) if (e.hp < e.maxHp && !e.dead) e.hp = Math.min(e.maxHp, e.hp + e.maxHp * regen * dt);
+    }
     this.time += dt;
     // 先推进烬环半径，本帧的刷怪/事件落点按最新边界钳制
     this.storm.update(dt, this);
@@ -572,7 +594,12 @@ export class World {
     this.events.update(dt, this);
     this.chapters.update(dt, this);
     this.player.moveMul = this.puddleSlowAt(this.player.x, this.player.y);
+    // 主角被动的移速修正（击杀加速 / 狂怒 / 玻璃）
+    const fm = this.skill.frameMods(this);
+    this.player.moveMul *= fm.speedMul;
     this.player.update(dt, move);
+    this.skill.update(dt, this);
+    this.bosses.update(dt, this);
     this.updateRegen(dt);
 
     this.rebuildGrid();
@@ -1013,8 +1040,17 @@ export class World {
   /** 玩家受伤的统一入口（接触/子弹/爆炸），无敌帧内返回 false */
   hurtPlayer(amount: number): boolean {
     const { player } = this;
+    // 异变的敌人伤害乘区
+    amount = amount * (this.difficulty.enemyDamageMul ?? 1);
     // 撤离成功后的演出期间玩家已登机，不再受伤
-    if (this.evacuated || !player.takeDamage(amount)) return false;
+    if (this.evacuated) return false;
+    // 主角被动：首次受击免疫 / 闪避 / 铁壁减伤（反伤在钩子里做）
+    amount = this.skill.onHurt(this, amount);
+    if (amount <= 0) {
+      this.texts.add(player.x, player.y - 22, '闪避', PALETTE.xp, 13);
+      return false;
+    }
+    if (!player.takeDamage(amount)) return false;
     this.camera.shake(0.35);
     this.hitstop = Math.max(this.hitstop, 0.06);
     this.audio.play('hurt');
@@ -1031,6 +1067,7 @@ export class World {
   burnPlayer(amount: number): void {
     const { player } = this;
     if (this.evacuated) return;
+    amount = amount * (this.difficulty.stormDamageMul ?? 1);
     const dealt = player.takeTrueDamage(amount);
     if (dealt <= 0) return;
     this.camera.shake(0.12);
@@ -1060,7 +1097,7 @@ export class World {
       g.update(dt, player.x, player.y);
       if (g.magnet && distSq(g.x, g.y, player.x, player.y) < collect * collect) {
         g.dead = true;
-        player.addXp(g.value);
+        player.addXp(g.value * (this.difficulty.xpGainMul ?? 1));
         this.audio.play('pickup');
         this.particles.burst(g.x, g.y, g.color, 3, 90, { kind: 'dot', life: 0.3, size: 1.5 });
       }
@@ -1071,7 +1108,7 @@ export class World {
       const r = player.radius + c.radius;
       if (distSq(c.x, c.y, player.x, player.y) > r * r) continue;
       c.dead = true;
-      const healed = player.heal(player.maxHp * (c.big ? player.mods.bigChestHealRatio : player.mods.chestHealRatio));
+      const healed = player.heal(player.maxHp * (c.big ? player.mods.bigChestHealRatio : player.mods.chestHealRatio) * (this.difficulty.healMul ?? 1));
       // 宝箱额外效果：吸取全场经验宝石
       for (const g of this.gems) g.magnet = true;
       this.audio.play('chest');

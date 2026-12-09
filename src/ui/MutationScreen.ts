@@ -4,7 +4,7 @@ import { ASSET, drawCover, loadImage } from '../render/assets';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
 import type { Input } from '../systems/Input';
-import { CREDIT_BONUS_PER_MUTATION, creditMultiplier, MUTATION_DEFS, type MutationId } from '../systems/Mutations';
+import {CREDIT_BONUS_PER_MUTATION, creditMultiplier, type MutationId, mutationDefOf } from '../systems/Mutations';
 import { drawMutationIcon } from './icons';
 import { drawIconArt } from './iconArt';
 import { contains, dimScreen, drawEmberButton, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, wrapText, type Rect } from './widgets';
@@ -249,7 +249,7 @@ export class MutationScreen {
   private drawCard(ctx: CanvasRenderingContext2D, id: MutationId, r: Rect, i: number): void {
     const local = this.time - i * STAGGER;
     if (local <= 0) return;
-    const def = MUTATION_DEFS[id];
+    const def = mutationDefOf(id);
     const k = easeOutCubic(clamp(local / 0.35, 0, 1));
     const alpha = clamp(local / 0.2, 0, 1);
     const active = i === this.focus && this.time >= INPUT_DELAY && !(this.touch && this.focus < 0);

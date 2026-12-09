@@ -71,13 +71,21 @@ export function damageEnemy(
   if (enemy.dead || enemy.phased) return;
   const blocked = shieldBlocks(world, enemy, dirX, dirY);
   const mul = (blocked && enemy.def.shield ? enemy.def.shield.mul : 1) * armorMul(enemy);
-  const dmg = Math.max(1, Math.round(baseDamage * world.player.mods.damageMul * mul));
+  // 主角专属：对特定敌人伤害修正 + 被动的伤害乘区（行者静止/驭兽者多武器等）
+  const skillMul = world.skill ? world.skill.damageMulAgainst(enemy) * world.skill.frameMods(world).damageMul : 1;
+  let dmg = baseDamage * world.player.mods.damageMul * mul * skillMul;
+  // 暴击（角色 / 异变加成）
+  const crit = (world.player.character?.mods.crit ?? 0) + (world.player.mods.critAdd ?? 0);
+  if (crit > 0 && Math.random() < crit) dmg *= 1.6;
+  dmg = Math.max(1, Math.round(dmg));
   enemy.hp -= dmg;
+  const steal = (world.player.character?.id === 'vampire' ? 0.04 : 0) + (world.player.mods.lifestealAdd ?? 0);
+  if (steal > 0) world.player.hp = Math.min(world.player.maxHp, world.player.hp + dmg * steal);
   // 自愈型：受伤后进入压制期，期间不回血
   if (enemy.def.regen) enemy.regenHold = enemy.def.regen.delay;
   enemy.flash = 0.1;
 
-  const k = knockback * (1 - enemy.def.knockbackResist);
+  const k = knockback * (1 - enemy.knockResist);
   enemy.vx += dirX * k;
   enemy.vy += dirY * k;
 
@@ -131,6 +139,8 @@ export function tickBurn(world: World, enemy: Enemy, dt: number): void {
     if (dmg >= 1) {
       enemy.burnCarry -= dmg;
       enemy.hp -= dmg;
+  const steal = (world.player.character?.id === 'vampire' ? 0.04 : 0) + (world.player.mods.lifestealAdd ?? 0);
+  if (steal > 0) world.player.hp = Math.min(world.player.maxHp, world.player.hp + dmg * steal);
       world.texts.addDamage(enemy, TEXT_BURN, enemy.x, enemy.y - enemy.radius - 4, dmg, PALETTE.burn, 11);
       if (enemy.hp <= 0) {
         killEnemy(world, enemy);
@@ -143,6 +153,7 @@ export function tickBurn(world: World, enemy: Enemy, dt: number): void {
 
 /** 击杀敌人。dropLoot=false 时不掉经验/宝箱（如自爆蛹自爆） */
 export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
+  if (world.skill) world.skill.onKill(world, enemy);
   if (enemy.dead) return;
   enemy.dead = true;
   enemy.clearBurn();
@@ -186,7 +197,7 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
   const xp = enemy.xp * world.events.lootMul(enemy);
   if (brood) world.dropGemRing(x, y, xp);
   else world.dropXp(x, y, xp);
-  if (def.dropsChest) world.spawnChest(x, y, brood);
+  if (def.dropsChest && Math.random() < (world.difficulty.chestChanceMul ?? 1)) world.spawnChest(x, y, brood);
 
   switch (def.kind) {
     case 'elite':

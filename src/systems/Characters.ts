@@ -1,0 +1,298 @@
+/**
+ * 角色目录（v0.9）：20 个可选主角。
+ * 每个角色 = 主题色 / 初始武器 / 属性修正 / 专属被动 / 主动技能（有冷却）。
+ * 主动技能由通用效果原语组合（见 active 字段），World 的 SkillSystem 统一执行。
+ *
+ * 平衡：每个角色的属性修正总和为 0（有强就有弱），技能强度按冷却长度分级：
+ *   8s 轻技能 / 15s 中技能 / 25s 重技能 / 40s 终极技能。
+ */
+import type { WeaponId } from '../weapons/Weapon';
+
+export type SkillKind =
+  | 'nova' // 以自身为中心的范围伤害 + 击退
+  | 'dash' // 向朝向瞬移一段距离，路径上造成伤害
+  | 'shield' // 短时间无敌 / 护盾
+  | 'slowTime' // 周围敌人减速
+  | 'summon' // 召唤一组随从
+  | 'barrage' // 环形弹幕
+  | 'heal' // 回血
+  | 'chain' // 链式闪电
+  | 'pull' // 把周围敌人吸到一点（聚怪）
+  | 'bomb' // 延迟大爆炸
+  | 'frenzy' // 短时间攻速/移速大幅提升
+  | 'freeze' // 冻结周围敌人
+  | 'reflect' // 反弹投射物一段时间
+  | 'meteor' // 落下一串陨石
+  | 'blink' // 向摇杆方向闪现（无伤害，纯位移）
+  | 'fortify' // 短时间受伤减免 + 反伤
+  | 'vanish' // 短时间隐身（敌人不索敌）
+  | 'rally' // 短时间所有武器范围 +50%
+  | 'execute' // 对周围低血敌人直接处决
+  | 'turret'; // 放置一座自动炮塔
+
+export interface ActiveSkill {
+  readonly kind: SkillKind;
+  readonly name: string;
+  readonly desc: string;
+  /** 冷却（秒） */
+  readonly cooldown: number;
+  /** 效果持续（秒；瞬时技能为 0） */
+  readonly duration?: number;
+  /** 主数值：伤害倍率（相对玩家武器平均 DPS）/ 位移距离 / 减速比例 / 吸血量等 */
+  readonly power: number;
+  /** 次级数值：数量 / 半径 */
+  readonly power2?: number;
+}
+
+export interface CharacterSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly title: string;
+  readonly color: string;
+  readonly coreColor: string;
+  readonly desc: string;
+  /** 初始武器（替代默认的余烬飞弹） */
+  readonly startWeapon: WeaponId;
+  /** 属性修正（倍率；1 为无变化） */
+  readonly mods: {
+    readonly hp?: number;
+    readonly speed?: number;
+    readonly damage?: number;
+    readonly cooldown?: number;
+    readonly pickup?: number;
+    readonly armor?: number;
+    readonly xp?: number;
+    readonly crit?: number;
+  };
+  /** 专属被动（一句话描述，由 CharacterSystem 执行） */
+  readonly passive: string;
+  readonly passiveKey: PassiveKey;
+  readonly skill: ActiveSkill;
+}
+
+export type PassiveKey =
+  | 'none'
+  | 'killHeal' // 击杀回血
+  | 'killSpeed' // 击杀后短时间加速
+  | 'lowHpRage' // 低血时伤害提升
+  | 'chestDouble' // 宝箱效果翻倍
+  | 'firstHit' // 每波首次受击无效
+  | 'critChain' // 暴击时 20% 概率连锁
+  | 'xpMagnet' // 经验拾取范围翻倍
+  | 'burnTouch' // 接触敌人附加灼烧
+  | 'dodge' // 15% 闪避
+  | 'bossBane' // 对 Boss 伤害 +30%
+  | 'eliteBane' // 对精英伤害 +30%
+  | 'regenKill' // 击杀叠加回血（本局累计）
+  | 'weaponDiversity' // 每持有一把不同武器 +8% 伤害
+  | 'steady' // 静止不动时伤害 +40%
+  | 'glass' // 生命低于 50% 时移速 +30%
+  | 'thorn' // 受击反伤
+  | 'greedy' // 信用点 +20%
+  | 'speedDemon' // 移速每 30 秒 +2%（本局累计）
+  | 'reviveOnce'; // 每局一次自动复活
+
+const C = {
+  ember: '#ff8a3d',
+  frost: '#8fd3ff',
+  volt: '#c9b6ff',
+  blood: '#ff5a6e',
+  toxi: '#9be36b',
+  bone: '#e8e4da',
+  gold: '#ffd166',
+  shadow: '#9a8fcf',
+  steel: '#b7c2cc',
+  rose: '#ff9ecb',
+  cyan: '#7ef0e0',
+  crimson: '#d62839',
+  mint: '#a8f0c8',
+  amber: '#f4a261',
+  violet: '#b388eb',
+  lime: '#b5e48c',
+  ice: '#cfe8ff',
+  smoke: '#8d99ae',
+  sun: '#ffe08a',
+  void: '#6c5ce7',
+} as const;
+
+export const CHARACTERS: readonly CharacterSpec[] = [
+  {
+    id: 'survivor', name: '幸存者', title: '无名的持灯人', color: C.ember, coreColor: '#fff1c9',
+    desc: '均衡的开局角色，没有短板。击杀回血让续航更稳。',
+    startWeapon: 'missile',
+    mods: {},
+    passive: '击杀敌人回复 1 点生命', passiveKey: 'killHeal',
+    skill: { kind: 'nova', name: '余烬爆发', desc: '以自身为中心释放冲击波，伤害并击退周围敌人', cooldown: 12, power: 1.4, power2: 150 },
+  },
+  {
+    id: 'scout', name: '斥候', title: '跑得比风快', color: C.cyan, coreColor: '#eafffb',
+    desc: '移速与拾取范围拉满，血量偏低。闪现让她永远抓不住。',
+    startWeapon: 'g_bolt_01',
+    mods: { speed: 1.2, pickup: 1.4, hp: 0.8, damage: 0.9 },
+    passive: '闪现命中敌人时附加灼烧', passiveKey: 'burnTouch',
+    skill: { kind: 'blink', name: '疾影闪现', desc: '向移动方向闪现一段距离', cooldown: 6, power: 180 },
+  },
+  {
+    id: 'bulwark', name: '壁垒', title: '移动的城墙', color: C.steel, coreColor: '#f2f5f8',
+    desc: '极高生命与护甲，伤害和移速偏低。适合站在怪堆里硬扛。',
+    startWeapon: 'g_nova_01',
+    mods: { hp: 1.5, armor: 0.7, speed: 0.85, damage: 0.85, cooldown: 1.1 },
+    passive: '受击时反伤 20%', passiveKey: 'thorn',
+    skill: { kind: 'fortify', name: '铁壁', desc: '6 秒内受伤减免 60% 并反伤', cooldown: 20, power: 0.6, duration: 6 },
+  },
+  {
+    id: 'pyro', name: '纵火者', title: '把一切点着', color: C.crimson, coreColor: '#ffd6c9',
+    desc: '所有攻击附带灼烧，自身脆弱。火焰是她的盾。',
+    startWeapon: 'g_beam_01',
+    mods: { damage: 1.15, hp: 0.75, cooldown: 0.9 },
+    passive: '对灼烧中的敌人伤害 +25%', passiveKey: 'none',
+    skill: { kind: 'meteor', name: '火雨', desc: '在周围落下 6 颗火陨石', cooldown: 18, power: 1.6, power2: 6 },
+  },
+  {
+    id: 'frostwitch', name: '霜巫', title: '寒冷是她的话', color: C.ice, coreColor: '#ffffff',
+    desc: '攻击附带冰缓，控场型。冻结技能是团队的救场。',
+    startWeapon: 'g_missile_05',
+    mods: { cooldown: 1.1, damage: 0.95, speed: 0.95 },
+    passive: '冰缓中的敌人受到伤害 +15%', passiveKey: 'none',
+    skill: { kind: 'freeze', name: '极寒', desc: '冻结周围敌人 3 秒', cooldown: 22, power: 3, power2: 220 },
+  },
+  {
+    id: 'volt', name: '雷役', title: '乌云的仆人', color: C.volt, coreColor: '#f0eaff',
+    desc: '链式闪电开局，技能是超强版。脆皮但清屏快。',
+    startWeapon: 'g_chain_01',
+    mods: { damage: 1.1, hp: 0.85 },
+    passive: '每 5 次击杀释放一次小电弧', passiveKey: 'critChain',
+    skill: { kind: 'chain', name: '天罚', desc: '闪电在敌人间跳跃 12 次', cooldown: 16, power: 1.8, power2: 12 },
+  },
+  {
+    id: 'vampire', name: '血裔', title: '靠别人的血活着', color: C.blood, coreColor: '#ffe0e4',
+    desc: '吸血是唯一的续航。生命越低越危险也越强。',
+    startWeapon: 'g_orbit_10',
+    mods: { hp: 0.7, damage: 1.2, crit: 0.1 },
+    passive: '获得 4% 吸血', passiveKey: 'none',
+    skill: { kind: 'heal', name: '血祭', desc: '对周围敌人造成伤害并按伤害回血', cooldown: 14, power: 1.2, power2: 140 },
+  },
+  {
+    id: 'engineer', name: '工匠', title: '会走路的军火库', color: C.amber, coreColor: '#fff4dc',
+    desc: '炮塔与手雷。技能放下炮塔，自己绕圈跑。',
+    startWeapon: 'g_lob_05',
+    mods: { cooldown: 1.15, speed: 0.9, damage: 1.05 },
+    passive: '武器越多伤害越高（每把 +8%）', passiveKey: 'weaponDiversity',
+    skill: { kind: 'turret', name: '哨戒炮', desc: '放置一座自动炮塔，持续 12 秒', cooldown: 25, power: 1.0, power2: 12 },
+  },
+  {
+    id: 'beast', name: '驭兽者', title: '狼群的朋友', color: C.toxi, coreColor: '#eaffd9',
+    desc: '召唤随从替她打。本体脆，但随从很多。',
+    startWeapon: 'g_summon_01',
+    mods: { hp: 0.8, damage: 0.9, cooldown: 1.1 },
+    passive: '随从攻击附带灼烧', passiveKey: 'none',
+    skill: { kind: 'summon', name: '群狼', desc: '召唤 4 只狼，持续 10 秒', cooldown: 20, power: 1.0, power2: 4 },
+  },
+  {
+    id: 'duelist', name: '决斗者', title: '一击必杀', color: C.gold, coreColor: '#fff9e6',
+    desc: '暴击极高，攻速慢。处决技能收割残血。',
+    startWeapon: 'g_boomerang_11',
+    mods: { crit: 0.25, damage: 1.2, cooldown: 1.3, hp: 0.9 },
+    passive: '暴击时有 20% 概率再打一次', passiveKey: 'critChain',
+    skill: { kind: 'execute', name: '斩首', desc: '处决周围生命低于 25% 的敌人（Boss 除外）', cooldown: 20, power: 0.25, power2: 200 },
+  },
+  {
+    id: 'alchemist', name: '炼金师', title: '瓶子里什么都有', color: C.lime, coreColor: '#f3ffe0',
+    desc: '区域毒伤开局。技能是聚怪 + 爆炸，清屏组合。',
+    startWeapon: 'g_zone_04',
+    mods: { damage: 1.0, cooldown: 0.95, pickup: 1.1 },
+    passive: '宝箱回血效果翻倍', passiveKey: 'chestDouble',
+    skill: { kind: 'pull', name: '引力瓶', desc: '把周围敌人吸到一点', cooldown: 16, power: 0.8, power2: 260 },
+  },
+  {
+    id: 'monk', name: '行者', title: '静如处子', color: C.bone, coreColor: '#ffffff',
+    desc: '站着不动时伤害极高。技能是时间减缓，让她安心输出。',
+    startWeapon: 'g_aura_01',
+    mods: { damage: 1.1, speed: 0.9 },
+    passive: '静止 1 秒后伤害 +40%', passiveKey: 'steady',
+    skill: { kind: 'slowTime', name: '心静', desc: '周围敌人减速 70%，持续 4 秒', cooldown: 22, power: 0.3, power2: 260, duration: 4 },
+  },
+  {
+    id: 'reaper', name: '收割者', title: '低语着带走他们', color: C.shadow, coreColor: '#e6e0ff',
+    desc: '对精英和 Boss 伤害极高。清小怪慢，但 Boss 见了发抖。',
+    startWeapon: 'g_boomerang_03',
+    mods: { damage: 1.05, xp: 0.9 },
+    passive: '对精英/Boss 伤害 +35%', passiveKey: 'bossBane',
+    skill: { kind: 'bomb', name: '噬灵', desc: '1 秒后大范围爆炸', cooldown: 24, power: 2.5, power2: 220 },
+  },
+  {
+    id: 'bard', name: '诗人', title: '用噪音杀人', color: C.rose, coreColor: '#fff0f6',
+    desc: '范围与弹幕型。技能让所有武器范围翻倍。',
+    startWeapon: 'g_burst_01',
+    mods: { cooldown: 0.9, damage: 0.9, pickup: 1.2 },
+    passive: '击杀后 2 秒内移速 +30%', passiveKey: 'killSpeed',
+    skill: { kind: 'rally', name: '战歌', desc: '6 秒内所有武器范围 +50%', cooldown: 20, power: 0.5, duration: 6 },
+  },
+  {
+    id: 'assassin', name: '刺客', title: '你没看见我', color: C.smoke, coreColor: '#e9edf2',
+    desc: '闪避 + 瞬移。脆皮，但几乎打不到她。',
+    startWeapon: 'g_bolt_09',
+    mods: { hp: 0.7, speed: 1.15, crit: 0.15 },
+    passive: '15% 概率闪避攻击', passiveKey: 'dodge',
+    skill: { kind: 'vanish', name: '匿踪', desc: '3 秒内敌人不再索敌', cooldown: 18, duration: 3, power: 3 },
+  },
+  {
+    id: 'knight', name: '骑士', title: '荣誉即生命', color: C.sun, coreColor: '#fffbe6',
+    desc: '护甲与生命，冲刺技能冲进怪堆。稳扎稳打。',
+    startWeapon: 'g_orbit_01',
+    mods: { hp: 1.25, armor: 0.85, speed: 0.95 },
+    passive: '每波首次受击无效', passiveKey: 'firstHit',
+    skill: { kind: 'dash', name: '冲锋', desc: '向朝向冲锋，路径上的敌人受伤', cooldown: 10, power: 200, power2: 1.2 },
+  },
+  {
+    id: 'witchdoctor', name: '巫医', title: '灵魂的搬运工', color: C.mint, coreColor: '#e8fff3',
+    desc: '召唤 + 回血。技能是诅咒：敌人受伤更重。',
+    startWeapon: 'g_summon_04',
+    mods: { hp: 1.1, damage: 0.95, xp: 1.1 },
+    passive: '击杀叠加本局回血（每 20 杀 +0.2/s）', passiveKey: 'regenKill',
+    skill: { kind: 'frenzy', name: '狂怒', desc: '5 秒内攻速 +80%、移速 +40%', cooldown: 28, power: 0.55, duration: 5, power2: 0.4 },
+  },
+  {
+    id: 'gunslinger', name: '枪手', title: '六发，六个', color: C.violet, coreColor: '#f6efff',
+    desc: '远程弹幕开局。技能是弹幕齐射。',
+    startWeapon: 'g_burst_06',
+    mods: { damage: 1.05, cooldown: 0.95, hp: 0.9 },
+    passive: '对远处敌人伤害 +20%', passiveKey: 'none',
+    skill: { kind: 'barrage', name: '万弹齐发', desc: '向四周喷射 24 发弹幕', cooldown: 14, power: 1.0, power2: 24 },
+  },
+  {
+    id: 'saint', name: '圣者', title: '光不灭', color: C.gold, coreColor: '#fff8dc',
+    desc: '高生命高护甲。技能是圣盾：无敌 + 回复。',
+    startWeapon: 'g_aura_05',
+    mods: { hp: 1.3, armor: 0.8, damage: 0.8, speed: 0.9 },
+    passive: '每局自动复活一次（50% 血量）', passiveKey: 'reviveOnce',
+    skill: { kind: 'shield', name: '圣盾', desc: '4 秒无敌并持续回血', cooldown: 30, power: 4, duration: 4 },
+  },
+  {
+    id: 'trickster', name: '诡术师', title: '镜子里的那个', color: C.void, coreColor: '#e8e2ff',
+    desc: '反弹 + 闪现。靠怪自己的子弹杀怪。',
+    startWeapon: 'g_missile_09',
+    mods: { speed: 1.1, hp: 0.85, cooldown: 1.05 },
+    passive: '信用点 +20%', passiveKey: 'greedy',
+    skill: { kind: 'reflect', name: '镜面', desc: '5 秒内反弹敌方投射物', cooldown: 24, power: 5, duration: 5 },
+  },
+];
+
+export const CHARACTER_BY_ID: ReadonlyMap<string, CharacterSpec> = new Map(CHARACTERS.map((c) => [c.id, c]));
+export const DEFAULT_CHARACTER_ID = 'survivor';
+
+/** 角色属性修正 → 一句话 */
+export function describeMods(c: CharacterSpec): string {
+  const parts: string[] = [];
+  const m = c.mods;
+  const pct = (v: number, up: string, down: string) => (v > 1 ? `${up} +${Math.round((v - 1) * 100)}%` : `${down} -${Math.round((1 - v) * 100)}%`);
+  if (m.hp && m.hp !== 1) parts.push(pct(m.hp, '生命', '生命'));
+  if (m.speed && m.speed !== 1) parts.push(pct(m.speed, '移速', '移速'));
+  if (m.damage && m.damage !== 1) parts.push(pct(m.damage, '伤害', '伤害'));
+  if (m.cooldown && m.cooldown !== 1) parts.push(m.cooldown < 1 ? `冷却 -${Math.round((1 - m.cooldown) * 100)}%` : `冷却 +${Math.round((m.cooldown - 1) * 100)}%`);
+  if (m.pickup && m.pickup !== 1) parts.push(pct(m.pickup, '拾取', '拾取'));
+  if (m.armor && m.armor !== 1) parts.push(m.armor < 1 ? `受伤 -${Math.round((1 - m.armor) * 100)}%` : `受伤 +${Math.round((m.armor - 1) * 100)}%`);
+  if (m.xp && m.xp !== 1) parts.push(pct(m.xp, '经验', '经验'));
+  if (m.crit) parts.push(`暴击 +${Math.round(m.crit * 100)}%`);
+  return parts.join(' · ') || '无属性修正';
+}

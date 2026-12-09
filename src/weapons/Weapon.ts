@@ -13,7 +13,9 @@ export type WeaponId =
   | 'thorns'
   // 进化形态（武器满级 + 指定被动达标后替换原武器）
   | 'missile_prime'
-  | 'orbit_prime';
+  | 'orbit_prime'
+  // v0.9：目录武器（catalog/weapons.ts 的 150 把），id 形如 g_<archetype>_<n>
+  | (string & {});
 export type WeaponLayer = 'under' | 'over';
 
 export const MAX_WEAPON_LEVEL = 5;

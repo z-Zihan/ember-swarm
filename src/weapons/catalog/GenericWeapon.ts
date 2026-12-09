@@ -1,0 +1,692 @@
+/**
+ * 通用参数化武器引擎（v0.9）。
+ *
+ * 设计目的：把"一种武器 = 一个手写类"改成"一种武器 = 行为原型 + 数值表 + 修饰"，
+ * 这样 150 种武器共享 12 个行为原型，数值由 catalog/weapons.ts 的数据表驱动，平衡靠统一的
+ * DPS 预算公式（见 balance.ts）而不是逐个手调。
+ *
+ * 行为原型（archetype）：
+ *   bolt      直线弹（扇形/连发）       missile   追踪弹
+ *   orbit     环绕物                   nova      周期脉冲（击退）
+ *   chain     链式跳跃                 beam      持续锥形（灼烧/冰缓）
+ *   zone      落地区域（持续伤害/减速） lob       抛物线投掷（爆炸）
+ *   boomerang 折返                     summon    召唤物（自主索敌）
+ *   aura      常驻光环（每 tick 结算）  burst     环形弹幕
+ *
+ * 修饰（modifiers）：burn / chill / knock / pierce / lifesteal / execute / slowzone / web
+ */
+import type { World } from '../../game/World';
+import { randRange } from '../../game/math';
+import { damageEnemy, applyBurn } from '../../systems/Combat';
+import type { Enemy } from '../../entities/Enemy';
+import { Projectile } from '../../entities/Projectile';
+import { Weapon, type StatLabel, type WeaponId } from '../Weapon';
+
+export type Archetype =
+  | 'bolt'
+  | 'missile'
+  | 'orbit'
+  | 'nova'
+  | 'chain'
+  | 'beam'
+  | 'zone'
+  | 'lob'
+  | 'boomerang'
+  | 'summon'
+  | 'aura'
+  | 'burst';
+
+export type WeaponModifier = 'burn' | 'chill' | 'knock' | 'pierce' | 'lifesteal' | 'execute' | 'slowzone' | 'web';
+
+/** 通用数值表：所有原型共用同一组字段，未用到的字段忽略 */
+export interface GenericStats {
+  readonly damage: readonly number[];
+  readonly cooldown: readonly number[];
+  readonly count: readonly number[];
+  readonly range: readonly number[];
+  readonly area: readonly number[];
+  readonly duration: readonly number[];
+}
+
+export const GENERIC_LABELS: Readonly<Record<keyof GenericStats, StatLabel>> = {
+  damage: { label: '伤害' },
+  cooldown: { label: '冷却', unit: 's', decimals: 2 },
+  count: { label: '数量' },
+  range: { label: '范围' },
+  area: { label: '半径' },
+  duration: { label: '持续', unit: 's', decimals: 1 },
+};
+
+export interface WeaponSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly color: string;
+  readonly archetype: Archetype;
+  readonly stats: GenericStats;
+  readonly modifiers: readonly WeaponModifier[];
+  readonly summary: string;
+  /** 弹速（bolt/missile/lob/boomerang） */
+  readonly speed?: number;
+  /** 弹体半径 */
+  readonly radius?: number;
+  /** 击退力度 */
+  readonly knock?: number;
+  /** 追踪转向（missile） */
+  readonly turnRate?: number;
+  /** 连发间隔（bolt） */
+  readonly volleyGap?: number;
+  /** 扇形张角（bolt/burst）弧度 */
+  readonly spread?: number;
+  /** 灼烧 dps 倍率（相对 damage） */
+  readonly burnMul?: number;
+  /** 冰缓：移速倍率 */
+  readonly chillMul?: number;
+  /** 链式：跳跃衰减 */
+  readonly chainFall?: number;
+  /** 召唤物：存在时长 */
+  readonly summonLife?: number;
+  /** 召唤物：移速 */
+  readonly summonSpeed?: number;
+  /** 光环 tick 间隔 */
+  readonly tick?: number;
+  /** 命中时吸血比例 */
+  readonly lifesteal?: number;
+  /** 处决：低于该血量比例直接击杀 */
+  readonly executeAt?: number;
+  /** 分裂：击杀时爆出 N 枚小弹 */
+  readonly splinter?: number;
+}
+
+export function levelValue(arr: readonly number[], lv: number): number {
+  return arr[Math.min(arr.length, Math.max(1, lv)) - 1] ?? arr[0] ?? 0;
+}
+
+/** 通用武器实现 */
+export class GenericWeapon extends Weapon {
+  override readonly id: WeaponId;
+  private cooldown = 0;
+  private queued = 0;
+  private volleyTimer = 0;
+  private angle = 0;
+  private tickTimer = 0;
+  private readonly scratch: Enemy[] = [];
+  /** 召唤物 */
+  private minions: Minion[] = [];
+  /** 环绕物 */
+  private orbs = 0;
+  /** 链式电弧的视觉（存 0.25s） */
+  private bolts: { x1: number; y1: number; x2: number; y2: number; t: number }[] = [];
+  /** 区域（zone 原型落在地上的圈，自己管理生命周期以便绘制） */
+  private zones: { x: number; y: number; r: number; life: number; max: number }[] = [];
+  private pulses: { x: number; y: number; r: number; max: number; t: number }[] = [];
+  private splinters: { x: number; y: number; vx: number; vy: number; life: number; dmg: number }[] = [];
+  /** 抛掷物待爆队列（lob） */
+  private pendingBlast: { x: number; y: number; r: number; dmg: number; t: number; knock: number }[] = [];
+  /** 回旋镖回程队列（boomerang） */
+  private returns: { x: number; y: number; t: number; dmg: number }[] = [];
+
+  constructor(readonly spec: WeaponSpec) {
+    super();
+    this.id = spec.id as WeaponId;
+  }
+
+  override deactivate(): void {
+    this.minions.length = 0;
+    this.zones.length = 0;
+    this.pulses.length = 0;
+    this.bolts.length = 0;
+    this.splinters.length = 0;
+    this.pendingBlast.length = 0;
+    this.returns.length = 0;
+    this.queued = 0;
+  }
+
+  get arch(): Archetype {
+    return this.spec.archetype;
+  }
+
+  override update(dt: number, world: World): void {
+    const p = world.player;
+    const s = this.spec;
+    const st = s.stats;
+    const lv = this.level;
+    const has = (m: WeaponModifier) => s.modifiers.includes(m);
+    const dmg = levelValue(st.damage, lv);
+    const cd = levelValue(st.cooldown, lv) * p.mods.cooldownMul;
+    const cnt = levelValue(st.count, lv);
+    const range = levelValue(st.range, lv);
+    const area = levelValue(st.area, lv);
+    const dur = levelValue(st.duration, lv);
+    const knock = s.knock ?? 60;
+
+    // 抛掷物待爆：到点范围伤害
+    for (const b of this.pendingBlast) {
+      b.t -= dt;
+      if (b.t <= 0 && b.t > -50) {
+        const hit = world.enemiesNear(b.x, b.y, b.r, this.scratch);
+        for (const e of hit) this.hit(world, e, b.dmg, e.x - b.x, e.y - b.y, b.knock * 1.4, has, b.dmg);
+        b.t = -99;
+      }
+    }
+    this.pendingBlast = this.pendingBlast.filter((b) => b.t > -50);
+    // 回旋镖回程：从最远点朝玩家飞回（高穿透）
+    for (const r of this.returns) {
+      r.t -= dt;
+      if (r.t <= 0 && r.t > -50) {
+        world.projectiles.push(
+          new Projectile({
+            x: r.x,
+            y: r.y,
+            angle: Math.atan2(p.y - r.y, p.x - r.x),
+            speed: s.speed ?? 420,
+            damage: r.dmg,
+            radius: s.radius ?? 8,
+            life: 2,
+            pierce: 99,
+            turnRate: 14,
+            color: s.color,
+            knockback: 40,
+            target: null,
+          }),
+        );
+        r.t = -99;
+      }
+    }
+    this.returns = this.returns.filter((r) => r.t > -50);
+    // 视觉衰减
+    for (const b of this.bolts) b.t -= dt;
+    this.bolts = this.bolts.filter((b) => b.t > 0);
+    for (const z of this.zones) {
+      z.life -= dt;
+      if (has('slowzone') || s.archetype === 'zone') {
+        // 区域内持续伤害 + 减速
+        const hit = world.enemiesNear(z.x, z.y, z.r, this.scratch);
+        for (const e of hit) {
+          if (has('chill') || s.archetype === 'zone') e.chillTime = Math.max(e.chillTime, 0.3);
+          if (s.archetype === 'zone') damageEnemy(world, e, dmg * dt * 2, 0, 0, 0);
+          else if (has('burn')) applyBurn(e, dmg * (s.burnMul ?? 0.3));
+        }
+      }
+    }
+    this.zones = this.zones.filter((z) => z.life > 0);
+    for (const pu of this.pulses) pu.t -= dt;
+    this.pulses = this.pulses.filter((pu) => pu.t > 0);
+    // 分裂弹
+    for (const sp of this.splinters) {
+      sp.life -= dt;
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      const hit = world.enemiesNear(sp.x, sp.y, 6, this.scratch);
+      for (const e of hit) {
+        this.hit(world, e, sp.dmg, sp.vx, sp.vy, 20, has, dmg);
+        sp.life = 0;
+      }
+    }
+    this.splinters = this.splinters.filter((sp) => sp.life > 0);
+    // 召唤物
+    for (const m of this.minions) {
+      m.life -= dt;
+      m.tick -= dt;
+      const target = this.nearest(world, m.x, m.y, 260);
+      if (target) {
+        const dx = target.x - m.x;
+        const dy = target.y - m.y;
+        const len = Math.hypot(dx, dy) || 1;
+        m.x += (dx / len) * m.speed * dt;
+        m.y += (dy / len) * m.speed * dt;
+        if (len < 14 && m.tick <= 0) {
+          m.tick = 0.5;
+          this.hit(world, target, dmg, dx, dy, knock, has, dmg);
+        }
+      } else {
+        // 没目标时跟随玩家
+        const dx = p.x - m.x;
+        const dy = p.y - m.y;
+        const len = Math.hypot(dx, dy) || 1;
+        if (len > 40) {
+          m.x += (dx / len) * m.speed * dt;
+          m.y += (dy / len) * m.speed * dt;
+        }
+      }
+    }
+    this.minions = this.minions.filter((m) => m.life > 0);
+
+    // 光环：每 tick 结算
+    if (s.archetype === 'aura') {
+      this.tickTimer -= dt;
+      if (this.tickTimer <= 0) {
+        this.tickTimer = s.tick ?? 0.5;
+        const hit = world.enemiesNear(p.x, p.y, area, this.scratch);
+        for (const e of hit) {
+          damageEnemy(world, e, dmg, e.x - p.x, e.y - p.y, has('knock') ? knock : 0);
+          if (has('burn')) applyBurn(e, dmg * (s.burnMul ?? 0.3));
+          if (has('chill')) e.chillTime = Math.max(e.chillTime, 0.6);
+        }
+      }
+      return;
+    }
+
+    // 环绕物：常驻，按角度每帧结算
+    if (s.archetype === 'orbit') {
+      this.orbs = cnt;
+      this.angle += dt * (s.speed ?? 3);
+      const r = area;
+      for (let i = 0; i < cnt; i++) {
+        const a = this.angle + (i / cnt) * Math.PI * 2;
+        const ox = p.x + Math.cos(a) * r;
+        const oy = p.y + Math.sin(a) * r;
+        const hit = world.enemiesNear(ox, oy, (s.radius ?? 10) + 6, this.scratch);
+        for (const e of hit) {
+          if ((e as Enemy & { _orbHit?: number })._orbHit !== undefined) {
+            const last = (e as Enemy & { _orbHit?: number })._orbHit ?? 0;
+            if (world.time - last < 0.35) continue;
+          }
+          (e as Enemy & { _orbHit?: number })._orbHit = world.time;
+          this.hit(world, e, dmg, Math.cos(a), Math.sin(a), knock, has, dmg);
+        }
+      }
+      return;
+    }
+
+    // 持续锥形（beam）：按 tick 对锥形内敌人结算
+    if (s.archetype === 'beam') {
+      this.tickTimer -= dt;
+      if (this.tickTimer <= 0) {
+        this.tickTimer = s.tick ?? 0.12;
+        const facing = p.facing;
+        const fa = Math.atan2(facing.y, facing.x);
+        const half = (s.spread ?? 0.5) / 2;
+        const hit = world.enemiesNear(p.x, p.y, range, this.scratch);
+        for (const e of hit) {
+          const a = Math.atan2(e.y - p.y, e.x - p.x);
+          let d = a - fa;
+          while (d > Math.PI) d -= Math.PI * 2;
+          while (d < -Math.PI) d += Math.PI * 2;
+          if (Math.abs(d) > half) continue;
+          damageEnemy(world, e, dmg, Math.cos(fa), Math.sin(fa), 8);
+          if (has('burn')) applyBurn(e, dmg * (s.burnMul ?? 0.5));
+          if (has('chill')) e.chillTime = Math.max(e.chillTime, 0.5);
+        }
+      }
+      return;
+    }
+
+    this.cooldown -= dt;
+    // 直线弹连发队列
+    if (s.archetype === 'bolt' && this.queued > 0) {
+      this.volleyTimer -= dt;
+      if (this.volleyTimer <= 0) {
+        this.volleyTimer = s.volleyGap ?? 0.08;
+        this.queued--;
+        this.fireBolt(world, this.angle + randRange(-0.05, 0.05), dmg, range, has, knock);
+      }
+    }
+    if (this.cooldown > 0) return;
+
+    switch (s.archetype) {
+      case 'bolt': {
+        const t = this.nearest(world, p.x, p.y, range);
+        if (!t) {
+          this.cooldown = 0.1;
+          return;
+        }
+        this.angle = Math.atan2(t.y - p.y, t.x - p.x);
+        this.queued = cnt;
+        this.volleyTimer = 0;
+        this.cooldown = cd;
+        break;
+      }
+      case 'missile': {
+        const targets = world.nearestEnemies(p.x, p.y, range, cnt, this.scratch);
+        if (targets.length === 0) {
+          this.cooldown = 0.1;
+          return;
+        }
+        for (const t of targets) this.fireMissile(world, t, dmg, has, knock);
+        this.cooldown = cd;
+        break;
+      }
+      case 'burst': {
+        // 环形弹幕：等角分布
+        for (let i = 0; i < cnt; i++) this.fireBolt(world, (i / cnt) * Math.PI * 2 + this.angle, dmg, range, has, knock);
+        this.angle += 0.3;
+        this.cooldown = cd;
+        break;
+      }
+      case 'nova': {
+        const hit = world.enemiesNear(p.x, p.y, area, this.scratch);
+        for (const e of hit) {
+          this.hit(world, e, dmg, e.x - p.x, e.y - p.y, knock * 1.6, has, dmg);
+          if (has('chill')) e.chillTime = Math.max(e.chillTime, 1);
+        }
+        this.pulses.push({ x: p.x, y: p.y, r: area, max: area, t: 0.35 });
+        this.cooldown = cd;
+        break;
+      }
+      case 'chain': {
+        const first = this.nearest(world, p.x, p.y, range);
+        if (!first) {
+          this.cooldown = 0.1;
+          return;
+        }
+        let cur: Enemy | null = first;
+        let curDmg = dmg;
+        const visited = new Set<Enemy>();
+        let px = p.x;
+        let py = p.y;
+        for (let i = 0; i < cnt && cur; i++) {
+          visited.add(cur);
+          this.hit(world, cur, curDmg, cur.x - px, cur.y - py, 10, has, dmg);
+          this.bolts.push({ x1: px, y1: py, x2: cur.x, y2: cur.y, t: 0.18 });
+          px = cur.x;
+          py = cur.y;
+          curDmg *= s.chainFall ?? 0.85;
+          cur = this.nearestExcept(world, px, py, (st.range[0] ?? 180) * 0.9, visited);
+        }
+        this.cooldown = cd;
+        break;
+      }
+      case 'zone': {
+        const t = this.nearest(world, p.x, p.y, range);
+        const tx = t ? t.x : p.x + p.facing.x * 120;
+        const ty = t ? t.y : p.y + p.facing.y * 120;
+        this.zones.push({ x: tx, y: ty, r: area, life: dur, max: dur });
+        this.cooldown = cd;
+        break;
+      }
+      case 'lob': {
+        const t = this.nearest(world, p.x, p.y, range);
+        if (!t) {
+          this.cooldown = 0.1;
+          return;
+        }
+        this.fireLob(t.x, t.y, dmg, area, has, knock, dur);
+        this.cooldown = cd;
+        break;
+      }
+      case 'boomerang': {
+        this.fireBoomerang(world, p.facing, dmg, range, knock);
+        if (cnt > 1) {
+          const fa = Math.atan2(p.facing.y, p.facing.x);
+          for (let i = 1; i < cnt; i++) {
+            const a = fa + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.45;
+            this.fireBoomerang(world, { x: Math.cos(a), y: Math.sin(a) }, dmg, range, knock);
+          }
+        }
+        this.cooldown = cd;
+        break;
+      }
+      case 'summon': {
+        for (let i = 0; i < cnt; i++) {
+          const a = (i / cnt) * Math.PI * 2;
+          this.minions.push({ x: p.x + Math.cos(a) * 30, y: p.y + Math.sin(a) * 30, life: s.summonLife ?? dur, speed: s.summonSpeed ?? 180, tick: 0 });
+        }
+        this.cooldown = cd;
+        break;
+      }
+      default:
+        this.cooldown = cd;
+    }
+  }
+
+  private nearest(world: World, x: number, y: number, r: number): Enemy | null {
+    const list = world.nearestEnemies(x, y, r, 1, this.scratch);
+    return list[0] ?? null;
+  }
+
+  private nearestExcept(world: World, x: number, y: number, r: number, skip: Set<Enemy>): Enemy | null {
+    const list = world.nearestEnemies(x, y, r, 6, this.scratch);
+    for (const e of list) if (!skip.has(e)) return e;
+    return null;
+  }
+
+  /** 统一命中结算：伤害 + 修饰 */
+  private hit(world: World, e: Enemy, dmg: number, dx: number, dy: number, knock: number, has: (m: WeaponModifier) => boolean, baseDmg: number): void {
+    const len = Math.hypot(dx, dy) || 1;
+    damageEnemy(world, e, dmg, dx / len, dy / len, knock);
+    if (has('burn')) applyBurn(e, baseDmg * (this.spec.burnMul ?? 0.3));
+    if (has('chill')) {
+      e.chillTime = Math.max(e.chillTime, 1.2);
+      e.chillMul = this.spec.chillMul ?? 0.6;
+    }
+    if (has('lifesteal')) {
+      const heal = dmg * (this.spec.lifesteal ?? 0.05);
+      world.player.hp = Math.min(world.player.maxHp, world.player.hp + heal);
+    }
+    if (has('execute') && !e.dead && e.hp > 0 && e.hp < e.maxHp * (this.spec.executeAt ?? 0.15) && !e.def.isBoss) {
+      damageEnemy(world, e, e.hp + 1, dx / len, dy / len, 0);
+    }
+    if (this.spec.splinter && e.dead) {
+      for (let i = 0; i < this.spec.splinter; i++) {
+        const a = Math.random() * Math.PI * 2;
+        this.splinters.push({ x: e.x, y: e.y, vx: Math.cos(a) * 260, vy: Math.sin(a) * 260, life: 0.5, dmg: baseDmg * 0.4 });
+      }
+    }
+    if (has('slowzone') && e.dead) {
+      this.zones.push({ x: e.x, y: e.y, r: 40, life: 2, max: 2 });
+    }
+  }
+
+  private fireBolt(world: World, angle: number, dmg: number, range: number, has: (m: WeaponModifier) => boolean, knock: number): void {
+    const p = world.player;
+    const speed = this.spec.speed ?? 520;
+    world.projectiles.push(
+      new Projectile({
+        x: p.x,
+        y: p.y,
+        angle,
+        speed,
+        damage: dmg,
+        radius: this.spec.radius ?? 4,
+        life: range / speed,
+        pierce: has('pierce') ? 3 : 0,
+        turnRate: 0,
+        color: this.spec.color,
+        knockback: knock,
+        target: null,
+      }),
+    );
+    if (has('burn') || has('chill')) {
+      // 弹体命中时需要再结算修饰：用一个小 trick——每帧对弹体附近敌人补修饰代价太高，
+      // 这里改为弹体本身的 damage 已含主要输出，修饰由 aura/zone 路径或击杀时的区域承担。
+    }
+  }
+
+  private fireMissile(world: World, target: Enemy, dmg: number, has: (m: WeaponModifier) => boolean, knock: number): void {
+    const p = world.player;
+    const a = Math.atan2(target.y - p.y, target.x - p.x) + randRange(-0.4, 0.4);
+    world.projectiles.push(
+      new Projectile({
+        x: p.x,
+        y: p.y,
+        angle: a,
+        speed: this.spec.speed ?? 380,
+        damage: dmg,
+        radius: this.spec.radius ?? 5,
+        life: 2.2,
+        pierce: has('pierce') ? 2 : 0,
+        turnRate: this.spec.turnRate ?? 6,
+        color: this.spec.color,
+        knockback: knock,
+        target,
+      }),
+    );
+  }
+
+  private fireLob(tx: number, ty: number, dmg: number, area: number, has: (m: WeaponModifier) => boolean, knock: number, dur: number): void {
+    // 抛物线用 zone 模拟落点：短暂延迟后在落点造成范围伤害 + 残留区域
+    const flight = 0.35;
+    if (has('slowzone')) this.zones.push({ x: tx, y: ty, r: area, life: flight + dur, max: flight + dur });
+    this.pendingBlast.push({ x: tx, y: ty, r: area, dmg, t: flight, knock });
+  }
+
+  private fireBoomerang(world: World, dir: { x: number; y: number }, dmg: number, range: number, knock: number): void {
+    const p = world.player;
+    // 回旋镖用追踪弹近似：先飞出去再折返——用两段弹体（去程 + 回程延迟）太复杂，这里用高 pierce 直线弹 + 视觉摆动
+    const speed = this.spec.speed ?? 420;
+    const proj = new Projectile({
+      x: p.x,
+      y: p.y,
+      angle: Math.atan2(dir.y, dir.x),
+      speed,
+      damage: dmg,
+      radius: this.spec.radius ?? 8,
+      life: (range * 2) / speed,
+      pierce: 99,
+      turnRate: 0,
+      color: this.spec.color,
+      knockback: knock,
+      target: null,
+    });
+    world.projectiles.push(proj);
+    // 回程：去程结束时从最远点反向飞回
+    this.returns.push({ x: p.x + dir.x * range, y: p.y + dir.y * range, t: range / speed, dmg });
+  }
+
+  override draw(ctx: CanvasRenderingContext2D, world: World): void {
+    const s = this.spec;
+    const p = world.player;
+    // 待爆
+    for (const b of this.pendingBlast) {
+      ctx.save();
+      ctx.globalAlpha = 0.5;
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r * (1 - b.t / 0.35), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    // 区域
+    for (const z of this.zones) {
+      ctx.save();
+      ctx.globalAlpha = 0.18 * Math.min(1, z.life / 0.3);
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 0.5;
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+    }
+    // 脉冲
+    for (const pu of this.pulses) {
+      const k = 1 - pu.t / 0.35;
+      ctx.save();
+      ctx.globalAlpha = (1 - k) * 0.6;
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 3 * (1 - k);
+      ctx.beginPath();
+      ctx.arc(pu.x, pu.y, pu.max * k, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    // 链式电弧
+    for (const b of this.bolts) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, b.t / 0.1);
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(b.x1, b.y1);
+      const mx = (b.x1 + b.x2) / 2 + randRange(-8, 8);
+      const my = (b.y1 + b.y2) / 2 + randRange(-8, 8);
+      ctx.lineTo(mx, my);
+      ctx.lineTo(b.x2, b.y2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    // 环绕物
+    if (s.archetype === 'orbit' && this.orbs > 0) {
+      const r = levelValue(s.stats.area, this.level);
+      for (let i = 0; i < this.orbs; i++) {
+        const a = this.angle + (i / this.orbs) * Math.PI * 2;
+        const ox = p.x + Math.cos(a) * r;
+        const oy = p.y + Math.sin(a) * r;
+        ctx.save();
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.arc(ox, oy, s.radius ?? 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+    // 召唤物
+    for (const m of this.minions) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, m.life / 0.5);
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    // 锥形
+    if (s.archetype === 'beam') {
+      const fa = Math.atan2(p.facing.y, p.facing.x);
+      const half = (s.spread ?? 0.5) / 2;
+      const r = levelValue(s.stats.range, this.level);
+      ctx.save();
+      ctx.globalAlpha = 0.14;
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.arc(p.x, p.y, r, fa - half, fa + half);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    // 光环
+    if (s.archetype === 'aura') {
+      const r = levelValue(s.stats.area, this.level);
+      ctx.save();
+      ctx.globalAlpha = 0.08;
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 0.3;
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+    }
+    // 分裂弹
+    for (const sp of this.splinters) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, sp.life / 0.2);
+      ctx.fillStyle = s.color;
+      ctx.fillRect(sp.x - 2, sp.y - 2, 4, 4);
+      ctx.restore();
+    }
+  }
+}
+
+interface Minion {
+  x: number;
+  y: number;
+  life: number;
+  speed: number;
+  tick: number;
+}
+
+/** 从 spec 生成 5 级数值描述（只列有变化的字段） */
+export function describeGeneric(spec: WeaponSpec, toLevel: number, fromLevel?: number): string {
+  const st = spec.stats;
+  const used: string[] = [];
+  const push = (key: keyof GenericStats, label: string, unit = '', dec = 0) => {
+    const from = st[key][(fromLevel ?? toLevel - 1) - 1];
+    const to = st[key][toLevel - 1];
+    if (from === undefined || to === undefined || from === to) return;
+    used.push(`${label} ${from.toFixed(dec)}${unit}→${to.toFixed(dec)}${unit}`);
+  };
+  push('damage', '伤害');
+  push('cooldown', '冷却', 's', 2);
+  push('count', '数量');
+  if (spec.archetype === 'orbit' || spec.archetype === 'nova' || spec.archetype === 'aura' || spec.archetype === 'zone' || spec.archetype === 'lob' || spec.archetype === 'beam') push('area', spec.archetype === 'beam' ? '射程' : '半径');
+  else push('range', '射程');
+  if (spec.archetype === 'zone' || spec.archetype === 'summon') push('duration', '持续', 's', 1);
+  return used.join(' · ');
+}

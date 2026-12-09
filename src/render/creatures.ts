@@ -301,6 +301,12 @@ const HEAD_X: Readonly<Record<EnemyKind, number>> = {
   sentry: 0.3,
   leaper: 0.78,
   regen: 0.2,
+  thorncrown: 0.6,
+  icegiant: 0.62,
+  bloodlord: 0.58,
+  bonefort: 0.7,
+  emberbrood: 0.62,
+  embergod: 0.66,
 };
 
 /** 变体角刺：头顶一对前弯角 + 中央冠刺，烘焙进变体的静态层 */
@@ -1042,6 +1048,24 @@ export function drawCreature(ctx: CanvasRenderingContext2D, e: Enemy): void {
       break;
     case 'broodmother':
       drawBroodmother(ctx, e);
+      break;
+    case 'thorncrown':
+      drawThornCrown(ctx, e);
+      break;
+    case 'icegiant':
+      drawIceGiant(ctx, e);
+      break;
+    case 'bloodlord':
+      drawBloodLord(ctx, e);
+      break;
+    case 'bonefort':
+      drawBoneFort(ctx, e);
+      break;
+    case 'emberbrood':
+      drawEmberBrood(ctx, e);
+      break;
+    case 'embergod':
+      drawEmberGod(ctx, e);
       break;
     case 'screamer':
       ctx.rotate(e.angle);
@@ -2504,4 +2528,272 @@ export function prewarmCreatureLayers(): void {
   }
   paint(new Enemy(SPLITTER_MINI, 0, 0));
   paint(new Enemy(WISP_MINI, 0, 0));
+}
+
+// ───────────────────────── v0.9 新 Boss 造型 ─────────────────────────
+// 思路：身体复用烬王/孕巢虫的烘焙层（省去为每种 Boss 再烘焙一张），外面加各自独特的饰物做辨识度。
+
+/** 雷冠：身体 + 环绕电弧（3 条随机折线，随时间抖动）+ 顶部王冠尖刺 */
+function drawThornCrown(ctx: CanvasRenderingContext2D, e: Enemy): void {
+  const r = e.def.radius;
+  const color = e.def.color;
+  const flash = e.flash > 0;
+  const breath = 1 + Math.sin(e.age * 2.4) * 0.03;
+  // 电弧环
+  if (!flash) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    for (let k = 0; k < 3; k++) {
+      const base = e.age * 2.5 + (k / 3) * TAU;
+      ctx.beginPath();
+      for (let i = 0; i <= 8; i++) {
+        const a = base + (i / 8) * 0.9;
+        const d = (1.35 + (i % 2) * 0.12) * r * breath;
+        const px = Math.cos(a) * d;
+        const py = Math.sin(a) * d;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  // 王冠尖刺（朝上，独立于朝向）
+  ctx.save();
+  ctx.fillStyle = flash ? WHITE : DARK_SHADE[e.def.kind];
+  ctx.strokeStyle = flash ? WHITE : color;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let i = -2; i <= 2; i++) {
+    const bx = i * 0.26 * r;
+    const h = (0.5 - Math.abs(i) * 0.08) * r;
+    ctx.moveTo(bx - 0.1 * r, -0.7 * r * breath);
+    ctx.lineTo(bx, -0.7 * r * breath - h);
+    ctx.lineTo(bx + 0.1 * r, -0.7 * r * breath);
+  }
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+  // 身体
+  blitLayer(ctx, bodyLayer(e, 'boss', 0.82 * r, paintBoss), flash, breath, breath);
+  if (!flash) {
+    glow(ctx, color, 0.4 * r, 0, r * 0.5, 0.8);
+  }
+  ctx.fillStyle = flash ? WHITE : HOT_WHITE;
+  ctx.beginPath();
+  ctx.ellipse(0.42 * r, -0.16 * r, 0.07 * r, 0.05 * r, 0, 0, TAU);
+  ctx.ellipse(0.42 * r, 0.16 * r, 0.07 * r, 0.05 * r, 0, 0, TAU);
+  ctx.fill();
+}
+
+/** 冰骸：六边形冰晶身体 + 6 根冰棘 + 脚下冰圈 */
+function drawIceGiant(ctx: CanvasRenderingContext2D, e: Enemy): void {
+  const r = e.def.radius;
+  const color = e.def.color;
+  const flash = e.flash > 0;
+  const breath = 1 + Math.sin(e.age * 1.4) * 0.025;
+  // 脚下冰圈
+  ctx.save();
+  ctx.globalAlpha *= 0.25;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, r * 1.4, r * 0.8, 0, 0, TAU);
+  ctx.stroke();
+  ctx.restore();
+  // 冰棘：六角向外
+  ctx.save();
+  ctx.fillStyle = flash ? WHITE : DARK_SHADE[e.def.kind];
+  ctx.strokeStyle = flash ? WHITE : color;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * TAU + e.age * 0.15;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    ctx.moveTo(ca * 0.8 * r - sa * 0.14 * r, sa * 0.8 * r + ca * 0.14 * r);
+    ctx.lineTo(ca * 1.45 * r * breath, sa * 1.45 * r * breath);
+    ctx.lineTo(ca * 0.8 * r + sa * 0.14 * r, sa * 0.8 * r - ca * 0.14 * r);
+  }
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+  // 六边形身体（自绘，不用烘焙）
+  ctx.save();
+  ctx.fillStyle = flash ? WHITE : DARK_SHADE[e.def.kind];
+  ctx.strokeStyle = flash ? WHITE : color;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * TAU + Math.PI / 6;
+    const px = Math.cos(a) * r * 0.82 * breath;
+    const py = Math.sin(a) * r * 0.82 * breath;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // 内层冰芯
+  ctx.fillStyle = flash ? WHITE : mix(color, HOT_WHITE, 0.6);
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * TAU + Math.PI / 6 + e.age * 0.3;
+    const px = Math.cos(a) * r * 0.42;
+    const py = Math.sin(a) * r * 0.42;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  if (!flash) glow(ctx, color, 0, 0, r * 0.9, 0.5);
+}
+
+/** 血侯：身体 + 血雾光环 + 两枚血滴触须 */
+function drawBloodLord(ctx: CanvasRenderingContext2D, e: Enemy): void {
+  const r = e.def.radius;
+  const color = e.def.color;
+  const flash = e.flash > 0;
+  const breath = 1 + Math.sin(e.age * 3) * 0.04;
+  // 血雾（脉动）
+  if (!flash) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const pulse = 0.35 + 0.25 * Math.sin(e.age * 3);
+    ctx.globalAlpha *= pulse;
+    glow(ctx, color, 0, 0, r * 1.6, 1);
+    ctx.restore();
+  }
+  // 血滴触须：绕身体逆时针
+  ctx.save();
+  ctx.fillStyle = flash ? WHITE : mix(color, TOKENS.ink, 0.25);
+  ctx.strokeStyle = flash ? WHITE : color;
+  ctx.lineWidth = 1.5;
+  const spin = -e.age * 1.3;
+  for (let i = 0; i < 3; i++) {
+    const a = spin + (i / 3) * TAU;
+    const cx = Math.cos(a) * r * 1.25 * breath;
+    const cy = Math.sin(a) * r * 1.25 * breath;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * 0.18 * r, cy + Math.sin(a) * 0.18 * r);
+    ctx.quadraticCurveTo(cx - Math.sin(a) * 0.12 * r, cy + Math.cos(a) * 0.12 * r, cx - Math.cos(a) * 0.1 * r, cy - Math.sin(a) * 0.1 * r);
+    ctx.quadraticCurveTo(cx + Math.sin(a) * 0.12 * r, cy - Math.cos(a) * 0.12 * r, cx + Math.cos(a) * 0.18 * r, cy + Math.sin(a) * 0.18 * r);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+  blitLayer(ctx, bodyLayer(e, 'boss', 0.85 * r, paintBoss), flash, breath, breath);
+  if (!flash) {
+    glow(ctx, color, 0.4 * r, -0.18 * r, r * 0.4, 1);
+    glow(ctx, color, 0.4 * r, 0.18 * r, r * 0.4, 1);
+  }
+  ctx.fillStyle = flash ? WHITE : HOT_WHITE;
+  ctx.beginPath();
+  ctx.ellipse(0.4 * r, -0.18 * r, 0.07 * r, 0.06 * r, 0, 0, TAU);
+  ctx.ellipse(0.4 * r, 0.18 * r, 0.07 * r, 0.06 * r, 0, 0, TAU);
+  ctx.fill();
+}
+
+/** 骸甲：身体 + 6 块旋转盾板（受击时盾板亮） */
+function drawBoneFort(ctx: CanvasRenderingContext2D, e: Enemy): void {
+  const r = e.def.radius;
+  const color = e.def.color;
+  const flash = e.flash > 0;
+  const breath = 1 + Math.sin(e.age * 1.8) * 0.02;
+  // 盾板
+  ctx.save();
+  ctx.fillStyle = flash ? WHITE : DARK_SHADE[e.def.kind];
+  ctx.strokeStyle = flash ? WHITE : color;
+  ctx.lineWidth = 2;
+  const spin = e.age * 0.5;
+  for (let i = 0; i < 6; i++) {
+    const a = spin + (i / 6) * TAU;
+    ctx.save();
+    ctx.rotate(a);
+    ctx.translate(r * 1.05 * breath, 0);
+    ctx.beginPath();
+    ctx.moveTo(-0.12 * r, -0.3 * r);
+    ctx.lineTo(0.14 * r, -0.22 * r);
+    ctx.lineTo(0.14 * r, 0.22 * r);
+    ctx.lineTo(-0.12 * r, 0.3 * r);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+  blitLayer(ctx, bodyLayer(e, 'boss', 0.95 * r, paintBoss), flash, breath, breath);
+  if (!flash) glow(ctx, color, 0.4 * r, 0, r * 0.45, 0.7);
+  ctx.fillStyle = flash ? WHITE : PALETTE.gold;
+  ctx.beginPath();
+  ctx.ellipse(0.45 * r, -0.17 * r, 0.08 * r, 0.06 * r, 0, 0, TAU);
+  ctx.ellipse(0.45 * r, 0.17 * r, 0.08 * r, 0.06 * r, 0, 0, TAU);
+  ctx.fill();
+}
+
+/** 焰蛹：孕巢虫身体 + 背上火焰卵囊（脉动发亮） */
+function drawEmberBrood(ctx: CanvasRenderingContext2D, e: Enemy): void {
+  const r = e.def.radius;
+  const color = e.def.color;
+  const flash = e.flash > 0;
+  const breath = 1 + Math.sin(e.age * 2) * 0.04; // 卵囊脉动用 breath
+  void breath;
+  // 卵囊火光
+  if (!flash) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 4; i++) {
+      const a = e.age * 0.8 + (i / 4) * TAU;
+      const px = Math.cos(a) * r * 0.55;
+      const py = Math.sin(a) * r * 0.4 - r * 0.1;
+      const pulse = 0.5 + 0.4 * Math.sin(e.age * 6 + i * 1.7);
+      glow(ctx, i % 2 ? PALETTE.emberHot : color, px, py, r * 0.28, pulse);
+    }
+    ctx.restore();
+  }
+  drawBroodmother(ctx, e);
+}
+
+/** 烬神：三层日冕 + 王体 + 环绕余烬 */
+function drawEmberGod(ctx: CanvasRenderingContext2D, e: Enemy): void {
+  const r = e.def.radius;
+  const color = e.def.color;
+  const flash = e.flash > 0;
+  const breath = 1 + Math.sin(e.age * 1.6) * 0.03;
+  // 三层日冕
+  if (!flash) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let layer = 0; layer < 3; layer++) {
+      const spin = e.age * (0.6 + layer * 0.4) * (layer % 2 ? -1 : 1);
+      const n = 12 + layer * 4;
+      ctx.strokeStyle = layer === 0 ? color : layer === 1 ? PALETTE.emberHot : PALETTE.hp;
+      ctx.globalAlpha = 0.7 - layer * 0.2;
+      ctx.lineWidth = 2 - layer * 0.5;
+      ctx.beginPath();
+      for (let i = 0; i <= n; i++) {
+        const a = spin + (i / n) * TAU;
+        const d = (1.25 + layer * 0.22 + (i % 2) * 0.1) * r * breath;
+        const px = Math.cos(a) * d;
+        const py = Math.sin(a) * d;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  blitLayer(ctx, bodyLayer(e, 'boss', 1.1 * r, paintBoss), flash, breath, breath);
+  if (!flash) {
+    glow(ctx, color, 0.42 * r, 0, r * 0.9, 1);
+  }
+  ctx.fillStyle = flash ? WHITE : HOT_WHITE;
+  ctx.beginPath();
+  ctx.ellipse(0.44 * r, -0.2 * r, 0.1 * r, 0.07 * r, 0, 0, TAU);
+  ctx.ellipse(0.44 * r, 0.2 * r, 0.1 * r, 0.07 * r, 0, 0, TAU);
+  ctx.fill();
 }
