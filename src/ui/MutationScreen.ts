@@ -203,7 +203,7 @@ export class MutationScreen {
       });
     }
     drawText(ctx, runLabel, labelX, tagY, fitTextStyle(ctx, runLabel, labelMaxW, labelStyle, 10));
-    drawText(ctx, '选择本局异变', titleX, titleY, {
+    drawText(ctx, '选择这班的异变', titleX, titleY, {
       size: TYPE.title,
       weight: 900,
       spacing: 0.16,
@@ -238,7 +238,7 @@ export class MutationScreen {
     const def = CONTRACT_DEFS[this.contract];
     const y = this.button.y + this.button.h + (narrow ? 14 : 22);
     const size = narrow ? 11 : 12;
-    const tagW = measureText(ctx, '本局合约', { size: 11, weight: 800, spacing: 0.06 }) + 11;
+    const tagW = measureText(ctx, '本班合约', { size: 11, weight: 800, spacing: 0.06 }) + 11;
     const style = { size, weight: 500, spacing: 0.06, align: 'left', color: TOKENS.bone, alpha } as const;
     const text = narrow ? `${def.name} · ${def.description}` : `${def.name} · ${def.description} · 达成信用点 +${CONFIG.contract.bonus}`;
     const maxTextW = w - 24 - tagW - 10;
@@ -246,14 +246,14 @@ export class MutationScreen {
     if (narrow) {
       const total = Math.min(w - 24, tagW + 10 + Math.max(...lines.map((l) => measureText(ctx, l, style))));
       const x0 = w / 2 - total / 2;
-      drawTag(ctx, '本局合约', x0, y, { size: 11, bg: PALETTE.gold, variant: 'outline', h: TAG_H, alpha });
+      drawTag(ctx, '本班合约', x0, y, { size: 11, bg: PALETTE.gold, variant: 'outline', h: TAG_H, alpha });
       lines.forEach((l, i) => drawText(ctx, l, x0 + tagW + 10, y + i * 16, style));
       drawText(ctx, `达成信用点 +${CONFIG.contract.bonus}`, x0 + tagW + 10, y + lines.length * 16, { ...style, color: PALETTE.gold });
       return;
     }
     const total = tagW + 10 + measureText(ctx, text, style);
     const x0 = w / 2 - total / 2;
-    drawTag(ctx, '本局合约', x0, y, { size: 11, bg: PALETTE.gold, variant: 'outline', h: TAG_H, alpha });
+    drawTag(ctx, '本班合约', x0, y, { size: 11, bg: PALETTE.gold, variant: 'outline', h: TAG_H, alpha });
     drawText(ctx, text, x0 + tagW + 10, y, style);
   }
 

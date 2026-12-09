@@ -33,7 +33,7 @@ interface Runtime {
  * 本关只有一位关主、或这句拆不开：整句；幕终关两位（bosses 长度 2，按 bossTimes 分先后）：各取半句。
  */
 function bossStoryLine(spec: BossSpec, level: LevelDef | null): string {
-  const line = level?.story.bossLine ?? '';
+  const line = level?.story?.bossLine ?? '';
   if (!line) return spec.intro;
   const at = BOSSES.indexOf(spec);
   const slot = at >= 0 ? level!.bosses.indexOf(at) : -1;
@@ -382,13 +382,20 @@ export class BossSystem {
 
 export type { BossPhase };
 
+/** Boss 召唤只许普通怪：关主与精英（kind 'elite'）都不在名单里，缺定义的种类也不要 */
+function isSummonableKind(kind: EnemyKind): boolean {
+  return kind !== 'elite' && !ENEMY_DEFS[kind]?.isBoss;
+}
+
 /**
  * Boss 这一招召哪些小怪（v1.3）：取本关敌人表里「已经到时间」的种类（虫群沿旧线搬家，召来的就是这条街上的虫）；
  * 本关一种都没到（空集，或没有关卡）时回退到脚本里写死的 fallback。
+ * 主池与回退池都只许普通怪：回退池同样滤掉关主与精英（评审：主池有过滤、回退池没有）。
  */
 export function bossSummonKinds(world: World, fallback: readonly EnemyKind[]): readonly EnemyKind[] {
   const lv = world.level;
-  if (!lv) return fallback;
-  const pool = lv.enemies.filter((e) => world.time >= e.from && !ENEMY_DEFS[e.kind].isBoss).map((e) => e.kind);
-  return pool.length ? pool : fallback;
+  const safeFallback = fallback.filter(isSummonableKind);
+  if (!lv) return safeFallback;
+  const pool = lv.enemies.filter((e) => world.time >= e.from && isSummonableKind(e.kind)).map((e) => e.kind);
+  return pool.length ? pool : safeFallback;
 }

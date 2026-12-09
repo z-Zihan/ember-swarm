@@ -15,10 +15,13 @@ import type { Archetype, WeaponModifier, WeaponSpec } from './GenericWeapon';
 /** 生成描述要读的字段（buildCatalog 在 summary 生成前还没有 summary，所以不要求完整的 WeaponSpec） */
 export type DescribableSpec = Pick<WeaponSpec, 'id' | 'archetype' | 'modifiers' | 'stats' | 'summonLife'>;
 
+/** 出处幕：0~4 = 那一幕的班组打的，-1 = 还没归幕（只在分配途中出现；查不到出处的武器也是 -1） */
+export type WeaponAct = 0 | 1 | 2 | 3 | 4 | -1;
+
 /** 武器出处：哪一幕的班组打的 */
 export interface WeaponOrigin {
-  /** 出处幕（0~4） */
-  readonly act: number;
+  /** 出处幕（0~4；-1 = 查不到） */
+  readonly act: WeaponAct;
   /** 打这把武器的班组（卡面角标「盐与铁 · 车场班组打的」） */
   readonly maker: string;
 }
@@ -65,9 +68,9 @@ const MOD_PHRASE: Readonly<Record<WeaponModifier, string>> = {
 };
 
 /** 按名字关键词归幕；归不进返回 -1 */
-export function actByName(name: string): number {
+export function actByName(name: string): WeaponAct {
   for (let act = 0; act < ACT_KEYWORDS.length; act++) {
-    if ((ACT_KEYWORDS[act] ?? []).some((k) => name.includes(k))) return act;
+    if ((ACT_KEYWORDS[act] ?? []).some((k) => name.includes(k))) return act as 0 | 1 | 2 | 3 | 4;
   }
   return -1;
 }
@@ -151,9 +154,9 @@ export function assignOrigins(specs: readonly WeaponSpec[]): void {
     let rotate = 0;
     for (const s of list) {
       if ((s.origin?.act ?? -1) >= 0) continue;
-      let act = 0;
-      for (let a = 1; a < counts.length; a++) if ((counts[a] ?? 0) < (counts[act] ?? 0)) act = a;
-      if ((counts[act] ?? 0) >= 3) act = rotate++ % ACT_MAKER.length; // 各幕都够数了，剩下的轮流分
+      let act: 0 | 1 | 2 | 3 | 4 = 0;
+      for (let a = 1; a < counts.length; a++) if ((counts[a] ?? 0) < (counts[act] ?? 0)) act = a as 0 | 1 | 2 | 3 | 4;
+      if ((counts[act] ?? 0) >= 3) act = (rotate++ % ACT_MAKER.length) as 0 | 1 | 2 | 3 | 4; // 各幕都够数了，剩下的轮流分
       counts[act] = (counts[act] ?? 0) + 1;
       (s as { origin?: WeaponOrigin }).origin = { act, maker: ACT_MAKER[act] ?? '' };
     }

@@ -1094,7 +1094,7 @@ export class World {
     this.announce(
       '避难所 · 值班台',
       // v1.3：回执里写这一关「通了什么」（story.clearLine）；没有关卡文案时回退旧句
-      this.level.story.clearLine ? `回执已送达。${this.level.story.clearLine}` : '撤离成功。欢迎回家，幸存者。',
+      this.level?.story?.clearLine ? `回执已送达。${this.level.story.clearLine}` : '撤离成功。欢迎回家，幸存者。',
       EVAC_COLOR,
       5,
       '撤离成功',

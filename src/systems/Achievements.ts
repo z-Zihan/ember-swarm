@@ -36,9 +36,9 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
   { id: 'kills100', name: '虫群清道夫', desc: '累计击杀 100 只', reward: 80, group: 'combat' },
   { id: 'kills1000', name: '烬海屠夫', desc: '累计击杀 1,000 只', reward: 200, group: 'combat' },
   { id: 'kills10000', name: '灭绝者', desc: '累计击杀 10,000 只', reward: 600, group: 'combat' },
-  { id: 'survive10', name: '守住夜色', desc: '单局存活 10 分钟', reward: 100, group: 'survival' },
-  { id: 'survive15', name: '守了长班', desc: '单局存活 15 分钟', reward: 150, group: 'survival' },
-  { id: 'survive20', name: '不肯离去', desc: '单局存活 20 分钟', reward: 250, group: 'survival' },
+  { id: 'survive10', name: '守住夜色', desc: '一班守满 10 分钟', reward: 100, group: 'survival' },
+  { id: 'survive15', name: '守了长班', desc: '一班守满 15 分钟', reward: 150, group: 'survival' },
+  { id: 'survive20', name: '不肯离去', desc: '一班守满 20 分钟', reward: 250, group: 'survival' },
   { id: 'firstEvac', name: '活着回来', desc: '第一次撤离成功', reward: 200, group: 'survival' },
   { id: 'firstBoss', name: '巨兽倒下', desc: '击败第一个 Boss', reward: 80, group: 'boss' },
   { id: 'bosses5', name: '猎兽人', desc: '累计击败 5 个 Boss', reward: 150, group: 'boss' },
@@ -57,7 +57,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
   { id: 'credits5000', name: '小有积蓄', desc: '累计获得 5,000 信用点', reward: 100, group: 'base' },
   { id: 'credits20000', name: '富甲一方', desc: '累计获得 20,000 信用点', reward: 400, group: 'base' },
   { id: 'loneWolf', name: '独狼', desc: '只用 1 把武器存活 10 分钟', reward: 200, group: 'special' },
-  { id: 'noDamage', name: '无伤', desc: '单局存活 5 分钟且未受伤', reward: 300, group: 'special' },
+  { id: 'noDamage', name: '无伤', desc: '一班守满 5 分钟且未受伤', reward: 300, group: 'special' },
 ];
 
 export const ACHIEVEMENT_BY_ID: ReadonlyMap<string, AchievementDef> = new Map(ACHIEVEMENTS.map((a) => [a.id, a]));

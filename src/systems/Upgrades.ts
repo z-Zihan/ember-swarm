@@ -112,7 +112,11 @@ function buildPool(world: World): PoolEntry[] {
   const pool: PoolEntry[] = [];
   // v1.3 出处：本关所属幕；出处幕 = 本幕的武器与道具权重 ×2
   const act = world.level?.act ?? -1;
-  const homeMul = (id: WeaponId): number => (weaponOriginOf(id).act === act ? HOME_ACT_MUL : 1);
+  // 查不到出处的武器（act = -1）不参与本幕加权：否则没有关卡时两个 -1 会误配成 ×2
+  const homeMul = (id: WeaponId): number => {
+    const originAct = weaponOriginOf(id).act;
+    return originAct >= 0 && originAct === act ? HOME_ACT_MUL : 1;
+  };
   const player = world.player;
   const chapter = world.chapters.current;
 
@@ -172,7 +176,7 @@ function buildPool(world: World): PoolEntry[] {
     if (lv >= d.max) continue;
     const needs = itemNeeds(d, world);
     const w = WEIGHT_ITEM * (RARITY_WEIGHT[ITEM_RARITY_NAME[d.rarity - 1] ?? 'common'] / RARITY_WEIGHT.common) * (prefNow !== 'free' && d.pref === prefNow ? 2 : 1)
-      * (lv > 0 ? HELD_ITEM_UPGRADE_MUL : 1) * (needs ? NO_BENEFICIARY_MUL : 1) * (d.homeAct === act ? HOME_ACT_MUL : 1);
+      * (lv > 0 ? HELD_ITEM_UPGRADE_MUL : 1) * (needs ? NO_BENEFICIARY_MUL : 1) * (d.homeAct >= 0 && d.homeAct === act ? HOME_ACT_MUL : 1);
     pool.push({ value: itemOption(d, lv, needs), weight: w, baseWeight: w });
   }
   // 被动栏位已满时只能升级已有被动（栏位上限受基地「扩容背包」影响）
@@ -217,6 +221,16 @@ export function itemOption(def: ItemDef, lv: number, needs = ''): UpgradeOption 
 /** 已持有道具的升级卡（新道具卡不算） */
 function isHeldItemUpgrade(o: Pick<UpgradeOption, 'key' | 'tag'>): boolean {
   return isItemCard(o) && o.tag !== '新道具';
+}
+
+/** 新武器卡 */
+function isFreshWeapon(o: Pick<UpgradeOption, 'kind' | 'tag'>): boolean {
+  return o.kind === 'weapon' && o.tag === '新武器';
+}
+
+/** 「新卡」= 新武器或新道具（已持有道具的升级卡不算：它不给玩家新的东西） */
+function isFreshCard(o: UpgradeOption | undefined): boolean {
+  return !!o && (isFreshWeapon(o) || (isItemCard(o) && o.tag === '新道具'));
 }
 
 /** 道具卡的主效果键（同一次升级里不重复）；不是道具卡返回 '' */
@@ -355,12 +369,16 @@ function injectRarityBoost(world: World, result: UpgradeOption[], picks: (PoolEn
     slot = drawn[Math.floor(Math.random() * drawn.length)] ?? 0;
     boost = picks[slot]?.boost;
   } else {
-    // 补位：从未抽中（key 不在 result 里）的可强化项里抽，避免同 key 并列
+    // 补位：从未抽中（key 不在 result 里）的可强化项里抽，避免同 key 并列；末位起找，但跳过手里唯一的新卡
     boost = drawOne(rest.filter((p) => p.boost && !result.some((r) => r.key === p.value.key)))?.boost;
-    for (let i = result.length - 1; i >= 0; i--) {
-      if (result[i]?.kind !== 'evolve') {
-        slot = i;
-        break;
+    if (boost) {
+      const fresh = result.filter(isFreshCard).length;
+      for (let i = result.length - 1; i >= 0; i--) {
+        const r = result[i];
+        if (r?.kind !== 'evolve' && !(fresh === 1 && isFreshCard(r))) {
+          slot = i;
+          break;
+        }
       }
     }
   }
@@ -388,7 +406,8 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   const oldPassives = pool.filter((e) => e.value.key.startsWith('passive:'));
   const items = pool.filter((e) => isItemCard(e.value));
   // v1.3 道具两条规矩：一次升级最多 1 张「已持有道具的升级卡」；同手道具卡主效果键不重复。
-  // 抽到一张后就把它挡掉的卡从道具桶里拿走（保底补卡也从同一个桶里拿），末尾再兜底查一遍。
+  // 抽到一张后就把它挡掉的卡从道具桶里拿走（保底补卡也从同一个桶里拿）；
+  // 钉卡、保底换卡等直接赋值的路径绕过了这层登记，所以发牌中途和末尾各整理一次手牌（见 tidyHand）。
   let heldTaken = false;
   const itemKeys = new Set<string>();
   const itemAllowed = (o: UpgradeOption): boolean => !(isHeldItemUpgrade(o) && heldTaken) && !itemKeys.has(itemCardKey(o));
@@ -400,6 +419,44 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
       const it = items[i];
       if (it && !itemAllowed(it.value)) items.splice(i, 1);
     }
+  };
+  /** 还没进过手牌的新武器 / 新道具 */
+  const freshEntry = (e: PoolEntry): boolean => !seen.has(e.value.key) && (e.value.tag === '新武器' || e.value.tag === '新道具');
+  /**
+   * 整理一手牌（原地改，返回被换掉的桶下标）：守住两条规矩——最多 1 张已持有道具的升级卡、同手道具卡主效果键不重复。
+   * keepKey 那张（书签钉住的卡）先登记，犯规的是别的卡；犯规的卡先换成池子里还合法的新道具 / 新武器
+   * （经 noteItem 登记，并从桶里拿走），都换不到才用恢复卡。整理后把整手道具卡重新登记一遍，后面的抽取才知道手牌里有什么。
+   */
+  const tidyHand = (hands: UpgradeOption[][], keepKey: string | null): number[] => {
+    const swapped: number[] = [];
+    const pos: [number, number][] = [];
+    hands.forEach((bk, bi) => bk.forEach((_, ci) => pos.push([bi, ci])));
+    // 被钉的卡排最前：它是玩家点名要的，冲突时留它
+    pos.sort((p, q) => Number(hands[q[0]]?.[q[1]]?.key === keepKey) - Number(hands[p[0]]?.[p[1]]?.key === keepKey));
+    let held = false;
+    const keys = new Set<string>();
+    for (const [bi, ci] of pos) {
+      const o = hands[bi]?.[ci];
+      if (!o || !isItemCard(o)) continue;
+      const k = itemCardKey(o);
+      if (!(isHeldItemUpgrade(o) && held) && !keys.has(k)) {
+        if (isHeldItemUpgrade(o)) held = true;
+        keys.add(k);
+        continue;
+      }
+      const item = takeWeighted(items.filter((e) => e.value.tag === '新道具' && freshEntry(e) && !keys.has(itemCardKey(e.value))));
+      const e = item ?? takeWeighted(weaponNew.filter(freshEntry));
+      const hand = hands[bi];
+      if (!hand) continue;
+      hand[ci] = e ? { ...e.value, slot: o.slot } : healOption();
+      if (e) seen.add(e.value.key);
+      swapped.push(bi);
+    }
+    for (const [bi, ci] of pos) {
+      const o = hands[bi]?.[ci];
+      if (o) noteItem(o);
+    }
+    return swapped;
   };
 
   const take = <T,>(arr: T[]): T | null => (arr.length ? (arr.splice(Math.floor(Math.random() * arr.length), 1)[0] as T) : null);
@@ -543,6 +600,7 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   }
   // 灰烬书签：钉住的卡这次必出现（占 B 位）；v1.2 保底不顶掉被钉的卡，所以先记下这次是否钉在 B
   const pinnedNow = !!(rs.pinned && !seen.has(rs.pinned.key));
+  const pinnedKey = pinnedNow ? (rs.pinned?.key ?? null) : null;
   if (rs.pinned && !seen.has(rs.pinned.key)) {
     b.length = 0;
     push(b, { ...rs.pinned, slot: 'B' });
@@ -575,6 +633,15 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
     push(c, healOption());
   }
   picks.push(c.length ? cEntry : null);
+  // v1.3 评审：保底之前先整理一次 a / b / c。书签钉住的旧道具卡、保底替换等直接赋值的路径可能带进
+  // 第 2 张已持有道具的升级卡或同主效果键的道具卡；在这里换成合法的新卡，后面的保底看到的就是整理后的手牌。
+  {
+    const hands: UpgradeOption[][] = [a, b, c];
+    for (const bi of tidyHand(hands, pinnedKey)) {
+      const pi = hands.slice(0, bi).filter((bk) => bk.length).length;
+      if (picks[pi] !== undefined) picks[pi] = null;
+    }
+  }
   // A7 旧梦匣：每局一次，多一张候选（四选一）
   const extra: UpgradeOption[] = [];
   if (rs.extraOption > 0) {
@@ -589,25 +656,34 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   // ② 本局前 OFFER_GUARANTEE_UNTIL 次升级里保证出过 1 次新武器和 1 次道具：到第 4 次（最后机会）还缺哪种就强制补哪种。
   // 只顶替 B / C（B 被书签钉住时只动 C），进化卡所在的 A 位不动；武器格已满时「新武器」由道具顶上。
   // ③ 道具断档保护：出过道具后，连续 ITEM_DROUGHT 次升级都没再出道具卡时，这次 B/C 补一张道具。
-  const freshWeapon = (o: UpgradeOption | undefined): boolean => !!o && o.kind === 'weapon' && o.tag === '新武器';
   const buckets: UpgradeOption[][] = [a, b, c];
+  const freshWeapon = (o: UpgradeOption | undefined): boolean => !!o && isFreshWeapon(o);
   const hasWeapon = (): boolean => buckets.some((bk) => bk.some(freshWeapon));
   const hasItem = (): boolean => buckets.some((bk) => bk.some(isItemCard));
+  const hasNewItem = (): boolean => buckets.some((bk) => bk.some(isFreshCard));
   const lastChance = world.levelUpCount + 1 === OFFER_GUARANTEE_UNTIL;
+  // 补的卡只取「新武器 / 新道具」；新道具都发完了（道具断档保护）才退到任意一张合法的道具卡
   const takeFresh = (asWeapon: boolean): UpgradeOption | null => {
-    const src = asWeapon ? weaponNew : items;
-    const e = takeWeighted(src.filter((x) => !seen.has(x.value.key))) ?? takeWeighted((asWeapon ? items : weaponNew).filter((x) => !seen.has(x.value.key)));
+    const e =
+      takeWeighted((asWeapon ? weaponNew : items).filter(freshEntry)) ??
+      takeWeighted((asWeapon ? items : weaponNew).filter(freshEntry)) ??
+      takeWeighted(items.filter((x) => !seen.has(x.value.key) && itemAllowed(x.value)));
+    if (e) seen.add(e.value.key);
     return e ? { ...e.value } : null;
   };
   const want: boolean[] = [];
   if (lastChance && world.newWeaponOffers === 0 && !hasWeapon()) want.push(true);
   if (lastChance && world.itemOffers === 0 && !hasItem()) want.push(false);
   if (want.length === 0 && world.itemOffers > 0 && !hasItem() && world.levelUpCount - world.lastItemOfferAt >= ITEM_DROUGHT) want.push(false);
-  if (want.length === 0 && !hasWeapon() && !hasItem()) want.push(Math.random() < 0.5);
+  // 池里还有新武器 / 新道具时，这一手至少留 1 张新卡（已持有道具的升级卡不算新卡）
+  if (want.length === 0 && !hasWeapon() && !hasNewItem()) want.push(Math.random() < 0.5);
+  // 被钉的卡这一手自己抽到了（key 已在 seen 里，上面没走「占 B 位」那支）：保底同样不顶掉它，去换别的位
+  const pinnedDrawn = rs.pinned?.key ?? null;
+  const holdsPinned = (bk: UpgradeOption[]): boolean => !!pinnedDrawn && bk[0]?.key === pinnedDrawn;
   const replaceable: UpgradeOption[][] = pinnedNow ? [] : [b];
   replaceable.push(c);
   want.forEach((asWeapon, i) => {
-    const slot = replaceable[i];
+    const slot = replaceable.filter((bk) => bk.length && !holdsPinned(bk))[i];
     if (!slot || !slot.length) return;
     const forced = takeFresh(asWeapon);
     if (!forced) return;
@@ -626,7 +702,11 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
     if (hand < 4 && sw && sw.level < START_UP_LEVEL && hand === winStart + 1 && world.startUpOfferHand < winStart && !buckets.some((bk) => bk.some(isStartUp))) {
       const e = weaponUps.find((x) => x.value.icon === startId && !seen.has(x.value.key));
       if (e) {
-        const slot = replaceable.find((bk) => bk.length && !freshWeapon(bk[0]) && !isItemCard(bk[0])) ?? (c.length ? c : null);
+        const freshLeft = buckets.reduce((n, bk) => n + bk.filter(isFreshCard).length, 0);
+        // 兜底也不顶掉手里唯一的新卡（评审：升阶保底换掉唯一新卡后，这一手就没有新卡了）；被钉的卡同样不动
+        const slot =
+          replaceable.find((bk) => bk.length && !holdsPinned(bk) && !freshWeapon(bk[0]) && !isItemCard(bk[0])) ??
+          (c.length && !holdsPinned(c) && !(isFreshCard(c[0]) && freshLeft === 1) ? c : null);
         if (slot) {
           slot[0] = { ...e.value, slot: slot === b ? 'B' : 'C' };
           const pi = (a.length ? 1 : 0) + (slot === c && b.length ? 1 : 0);
@@ -644,17 +724,9 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
 
   const result = [...a, ...b, ...c, ...extra];
   injectRarityBoost(world, result, picks, pool);
-  // v1.3 兜底：保底换卡等直接赋值的路径也守住「最多 1 张已持有道具升级卡、主效果键不重复」，犯规的换成恢复卡
-  const finalHeld = { n: 0 };
-  const finalKeys = new Set<string>();
-  const out = result.map((o) => {
-    if (!isItemCard(o)) return o;
-    const k = itemCardKey(o);
-    if ((isHeldItemUpgrade(o) && finalHeld.n++ > 0) || finalKeys.has(k)) return healOption();
-    finalKeys.add(k);
-    return o;
-  });
-  return out.slice(0, count + extra.length);
+  // 末尾兜底：四选一的 extra、强化金卡补位之后再看一眼，犯规的同样「先换合法的新卡、换不到才用恢复卡」
+  tidyHand([result], pinnedKey);
+  return result.slice(0, count + extra.length);
 }
 
 /**

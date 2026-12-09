@@ -4,7 +4,7 @@
  * - 主效果键 = effects 里第一个「流派效果键」（没有则取第一个键，即纯通用件）；
  *   名字、来历、归属幕、受益对象、「需要」都按它定；
  * - 受益对象分 6 组要先有东西接：炮塔 / 随从 / 反伤来源 / 近战武器 / 区域武器 / 灼烧或冰缓武器；
- *   升级池里当前没有这东西时，这张道具卡权重 ×0.25，卡面写「需要：炮塔」（见 Upgrades）；
+ *   升级池里当前没有这东西时，这张道具卡权重 ×0.25，卡面写「需要：炮塔」；只缺其中一条效果时写「炮塔伤害部分需要：炮塔」（见 Upgrades）；
  * - 其余流派键（击退、弹速、暴击…）写「全部武器」，纯属性键写「自身」。
  *
  * 本文件不在模块顶层 import 运行时模块（只用类型），和 Items.ts 一样不参与 Rewards / Combat / 注册表的模块环。
@@ -16,6 +16,17 @@ import type { Archetype } from '../weapons/catalog/GenericWeapon';
 /** 受益对象文案 */
 export const BENEFIT_SELF = '自身';
 export const BENEFIT_ALL = '全部武器';
+
+/** 效果键 → 卡面文案里的名字（道具描述与「X部分需要」都用它；放在这里是因为 Items.ts 要在模块顶层调用本文件的函数，不能反向 import） */
+export const ITEM_EFFECT_NAME: Readonly<Record<ItemEffectKey, string>> = {
+  playerDamageMul: '伤害', playerSpeedMul: '移速', playerCooldownMul: '冷却', playerPickupMul: '拾取范围', playerHpMul: '生命上限',
+  playerCritAdd: '暴击率', playerLifestealAdd: '吸血', playerArmorAdd: '护甲', playerRegenAdd: '生命再生',
+  xpGainMul: '经验收益', creditMul: '信用点收益', chestChanceMul: '宝箱出现率', healMul: '治疗量', dodgeAdd: '闪避率',
+  summonDamageMul: '随从伤害', summonSpeedMul: '随从移速', summonCountAdd: '召唤名额', turretDamageMul: '炮塔伤害', turretFireRateMul: '炮塔射击间隔',
+  thornsMul: '反伤', meleeAreaMul: '近战范围', knockMul: '击退', projSpeedMul: '弹速', projSizeMul: '弹体大小', critDamageMul: '暴击伤害',
+  burnMul: '灼烧', chillMul: '冰缓', zoneAreaMul: '区域范围',
+  enemySpeedMul: '敌人移速', eliteChanceMul: '精英出现率', enemyKnockResistAdd: '敌人击退抗性', hordeIntervalMul: '虫潮间隔',
+};
 
 /** 流派效果键 → 受益对象（缺省 = 自身） */
 export const BENEFIT_BY_KEY: Readonly<Record<ItemEffectKey, string>> = {
@@ -116,9 +127,13 @@ export function hasBeneficiary(world: World, key: ItemEffectKey): boolean {
   }
 }
 
-/** 缺的受益对象（'' = 不缺）。升级池用它给权重打折，卡面用它写「需要：X」 */
+/** 缺的受益对象（'' = 不缺）。升级池用它给权重打折，卡面用它写「需要：X」。
+ * 一件道具带几条效果、只缺主效果这一条的受益对象时（其余几条现在就生效）：写明是哪一部分需要，如「炮塔伤害部分需要：炮塔」，不把整件说成没用。 */
 export function itemNeeds(def: ItemDef, world: World): string {
   const key = itemPrimaryKey(def);
   if (hasBeneficiary(world, key)) return '';
-  return NEEDS_BY_KEY[key] ?? '';
+  const target = NEEDS_BY_KEY[key] ?? '';
+  const keys = Object.keys(def.effects) as ItemEffectKey[];
+  const onlyThisMissing = keys.length > 1 && keys.every((k) => k === key || hasBeneficiary(world, k));
+  return target && onlyThisMissing ? `${ITEM_EFFECT_NAME[key]}部分需要：${target}` : target;
 }

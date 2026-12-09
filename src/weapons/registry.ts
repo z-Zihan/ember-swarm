@@ -178,7 +178,7 @@ const LEGACY_ORIGIN: Readonly<Record<string, WeaponOrigin>> = (() => {
   let rotate = 0;
   for (const id of WEAPON_IDS) {
     const act = actByName(WEAPON_DEFS[id]?.name ?? '');
-    const a = act >= 0 ? act : rotate++ % ACT_MAKER.length;
+    const a: 0 | 1 | 2 | 3 | 4 = act !== -1 ? act : ((rotate++ % ACT_MAKER.length) as 0 | 1 | 2 | 3 | 4);
     out[id] = { act: a, maker: ACT_MAKER[a] ?? '' };
   }
   return out;

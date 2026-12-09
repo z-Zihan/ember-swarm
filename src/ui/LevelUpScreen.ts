@@ -12,7 +12,7 @@ import { ITEM_KEY_PREFIX, isItemCard } from '../systems/Upgrades';
 import type { World } from '../game/World';
 import { drawUpgradeIcon } from './icons';
 import { drawIconArt } from './iconArt';
-import { contains, dimScreen, drawEmberButton, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, MIN_TOUCH, RARITY_HEX, TAG_H, TYPE, wrapText, type Rect, type TextStyle } from './widgets';
+import { contains, dimScreen, drawEmberButton, drawKey, drawKeyRow, drawRule, drawTag, drawText, fitTextStyle, measureText, MIN_TOUCH, RARITY_HEX, TAG_H, TYPE, wrapText, type Rect, type TextStyle } from './widgets';
 
 /** 卡片基准尺寸（1280×800 下）；窄屏按可用宽度缩窄，矮屏按高度压缩 */
 const CARD_W = 300;
@@ -50,10 +50,15 @@ interface Quality {
  * v1.3 武器卡的出处角标：「幕名 · 出处」（哪一幕的班组打的，见 describe.ts 的 origin）。
  * 只有武器卡（kind = weapon）且查得到出处时返回，稀有度仍由角标颜色表示。
  */
+/** 幕名；通用件 / 查不到出处（-1）返回 '' */
+function actName(act: number): string {
+  return act >= 0 ? ACT_NAMES[act] ?? '' : '';
+}
+
 function weaponOriginLabel(opt: UpgradeOption): string {
   if (opt.kind !== 'weapon' || typeof opt.icon !== 'string') return '';
   const o = weaponOriginOf(opt.icon as never);
-  const act = ACT_NAMES[o.act] ?? '';
+  const act = actName(o.act);
   return act && o.maker ? `${act} · ${o.maker}` : '';
 }
 
@@ -100,6 +105,37 @@ function qualityOf(opt: UpgradeOption): Quality {
 
 /** 联动提示前缀（Upgrades.withSynergyHint 追加在简介末尾） */
 const LINK_MARK = '联动 → ';
+
+/** 稀有度色（角标用实底的判断）；原来是每张卡每帧 Object.values(RARITY_HEX) 一次 */
+const RARITY_COLORS: ReadonlySet<string> = new Set(Object.values(RARITY_HEX));
+
+/** 卡面上只取决于这张卡本身的文字：发牌后算一次并缓存（WeakMap 以卡为键），不再每帧重拼 */
+interface CardText {
+  q: Quality;
+  body: string;
+  synergy: string | null;
+  links: string | null;
+  /** 只有道具卡有：来历一句 + 底行「出处 · 受益」+「需要」标签（缺省 ''） */
+  item?: { flavor: string; meta: string; need: string };
+}
+const CARD_TEXT = new WeakMap<UpgradeOption, CardText>();
+
+function cardTextOf(opt: UpgradeOption): CardText {
+  const hit = CARD_TEXT.get(opt);
+  if (hit) return hit;
+  const t: CardText = { q: qualityOf(opt), ...splitSynergy(opt.description) };
+  if (isItemCard(opt)) {
+    const def = ITEM_BY_ID.get(opt.key.slice(ITEM_KEY_PREFIX.length));
+    if (def) {
+      const origin = actName(def.homeAct) || '通用';
+      // 「X部分需要：Y」（只缺一条效果的受益对象）自带说法，不再套「需要：」
+      const need = opt.needs ? (opt.needs.includes('部分需要：') ? opt.needs : `需要：${opt.needs}`) : '';
+      t.item = { flavor: def.flavor, meta: `${origin} · 受益：${def.benefit}`, need };
+    }
+  }
+  CARD_TEXT.set(opt, t);
+  return t;
+}
 
 /** 把简介拆成「正文」「协同提示」「联动提示」（若有）；多条联动去掉重复前缀，用「 / 」连接 */
 function splitSynergy(description: string): { body: string; synergy: string | null; links: string | null } {
@@ -380,7 +416,8 @@ export class LevelUpScreen {
     const k = easeOutCubic(clamp(local / 0.35, 0, 1));
     const alpha = clamp(local / 0.2, 0, 1);
     const active = i === this.selected && this.time >= INPUT_DELAY && !(this.touch && this.tapped === null);
-    const q = qualityOf(opt);
+    const text = cardTextOf(opt);
+    const q = text.q;
     const evolve = opt.kind === 'evolve';
     // 进化卡与强化金卡共用金色描边视觉，靠角标文字（进化 / 强化）区分
     const golden = evolve || opt.kind === 'boost';
@@ -390,7 +427,7 @@ export class LevelUpScreen {
     const cw = Math.round(r.w);
     const ch = Math.round(r.h);
     const narrow = cw < CARD_W - 40 || ch < CARD_H - 40;
-    const { body, synergy, links } = splitSynergy(opt.description);
+    const { body, synergy, links } = text;
 
     // ── 底板：竖向渐变 + 选中时的品质色外发光 ──
     ctx.save();
@@ -456,7 +493,7 @@ export class LevelUpScreen {
 
     // ── 角标：左上品质，右上快捷键 ──
     // 角标：稀有度色与进化/强化金卡才用实底；恢复、被动、挑战等一律描边
-    const solidTag = golden || evolve || (Object.values(RARITY_HEX) as string[]).includes(q.color);
+    const solidTag = golden || evolve || RARITY_COLORS.has(q.color);
     const tagW = drawTag(ctx, q.label, x + 16, y + 26, { size: 11, bg: q.color, variant: solidTag ? 'solid' : 'outline', h: TAG_H, alpha });
     // v1.3 武器卡：出处角标后补一枚「新武器」小标（描边，不占琥珀实底）
     if (q.extra) drawTag(ctx, q.extra, x + 16 + tagW + 6, y + 26, { size: 11, bg: q.color, variant: 'outline', h: TAG_H, alpha });
@@ -552,20 +589,27 @@ export class LevelUpScreen {
     const lh = compact ? 18 : 20;
     // v1.3 道具卡底部要多一行「出处 · 受益」，竖排矮卡里简介最多留 3 行，不压到底部那一行
     const maxLines = isItemCard(opt) && compact ? 3 : compact ? 4 : 5;
+    // v1.3 道具卡预选（手指点选 / 高亮）时，底行上面多给一行来历（flavor）；放不下时简介少显示一行，不压底行
+    const flavor = active ? (text.item?.flavor ?? '') : '';
+    const flavorY = flavor ? y + ch - 24 - lh : Number.POSITIVE_INFINITY;
+    const firstLineY = ruleY + (compact ? 18 : 22);
     lines.slice(0, maxLines).forEach((line, li) => {
-      drawText(ctx, line, tx, ruleY + (compact ? 18 : 22) + li * lh, { size: bodySize, align: 'left', color: TOKENS.boneDim, alpha });
+      const ly = firstLineY + li * lh;
+      if (ly > flavorY - (lh - 4)) return;
+      drawText(ctx, line, tx, ly, { size: bodySize, align: 'left', color: TOKENS.boneDim, alpha });
     });
+    if (flavor) {
+      drawText(ctx, flavor, tx, flavorY, fitTextStyle(ctx, flavor, tw, { size: 12, weight: 600, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha }));
+    }
     // 协同 / 联动提示：卡片底部各一枚标签（v1.0.6：联动提示不再挤在简介末尾）
     let tagX = tx;
     // v1.3 道具卡：底部一行「出处 · 受益：X」；场上还没有东西接它的，再标「需要：X」（Upgrades.itemNeeds）
-    const itemDef = isItemCard(opt) ? ITEM_BY_ID.get(opt.key.slice(ITEM_KEY_PREFIX.length)) : undefined;
-    if (itemDef) {
-      const origin = itemDef.homeAct >= 0 ? ACT_NAMES[itemDef.homeAct] ?? '通用' : '通用';
-      const meta = `${origin} · 受益：${itemDef.benefit}`;
+    const item = text.item;
+    if (item) {
       const metaStyle: TextStyle = { size: TYPE.note, weight: 600, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha };
-      drawText(ctx, meta, tx, y + ch - 24, metaStyle);
-      tagX += measureText(ctx, meta, metaStyle) + 10;
-      if (opt.needs) tagX += drawTag(ctx, `需要：${opt.needs}`, tagX, y + ch - 24, { size: TYPE.note, bg: PALETTE.gold, variant: 'outline', h: TAG_H, alpha }) + 6;
+      drawText(ctx, item.meta, tx, y + ch - 24, metaStyle);
+      tagX += measureText(ctx, item.meta, metaStyle) + 10;
+      if (item.need) tagX += drawTag(ctx, item.need, tagX, y + ch - 24, { size: TYPE.note, bg: PALETTE.gold, variant: 'outline', h: TAG_H, alpha }) + 6;
     }
     if (synergy) tagX += drawTag(ctx, `⚡ 协同 → ${synergy}`, tagX, y + ch - 24, { size: 11, bg: '#ffe27a', variant: 'outline', h: TAG_H, alpha }) + 6;
     if (links && tagX < x + cw - 60) drawTag(ctx, `联动 → ${links}`, tagX, y + ch - 24, { size: 11, bg: TOKENS.signal, variant: 'outline', h: TAG_H, alpha });

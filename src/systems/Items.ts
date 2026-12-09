@@ -13,7 +13,7 @@
  * Items.ts 的数据层只引类型与 ItemBenefit.ts（后者也只引类型），避免和 Rewards / Combat / 注册表形成模块环。
  */
 import type { BuildPref } from './BuildPrefs';
-import { BENEFIT_BY_KEY, BENEFIT_SELF, itemPrimaryKeyOf } from './ItemBenefit';
+import { BENEFIT_BY_KEY, BENEFIT_SELF, ITEM_EFFECT_NAME, itemPrimaryKeyOf } from './ItemBenefit';
 
 export type ItemEffectKey =
   | 'playerDamageMul' | 'playerSpeedMul' | 'playerCooldownMul' | 'playerPickupMul' | 'playerHpMul'
@@ -46,6 +46,8 @@ export const ITEM_ADD_KEYS: ReadonlySet<string> = new Set<ItemEffectKey>([
 export const ITEM_WORLD_KEYS: readonly ItemEffectKey[] = ['xpGainMul', 'creditMul', 'chestChanceMul', 'hordeIntervalMul', 'eliteChanceMul', 'enemySpeedMul', 'enemyKnockResistAdd'];
 
 export type ItemRarity = 1 | 2 | 3 | 4 | 5;
+/** 道具的出处幕：0~4 = 这一幕出，-1 = 通用件 */
+export type ItemAct = 0 | 1 | 2 | 3 | 4 | -1;
 
 export interface ItemDef {
   readonly id: string;
@@ -62,7 +64,7 @@ export interface ItemDef {
   /** 卡面主色（按稀有度） */
   readonly color: string;
   /** 出处幕（0~4）；-1 = 通用件，每一幕的升级池都出 */
-  readonly homeAct: number;
+  readonly homeAct: ItemAct;
   /** 物件来历：街坊班组撤走前留下的东西，一句话 */
   readonly flavor: string;
   /** 受益对象（炮塔 / 随从 / 反伤来源 / 近战武器 / 区域武器 / 灼烧武器 / 冰缓武器 / 全部武器 / 自身） */
@@ -439,20 +441,10 @@ function effectText(k: ItemEffectKey, v: number): string {
   return `${pct >= 0 ? '+' : ''}${pct}%`;
 }
 
-const ITEM_EFFECT_NAME: Readonly<Record<ItemEffectKey, string>> = {
-  playerDamageMul: '伤害', playerSpeedMul: '移速', playerCooldownMul: '冷却', playerPickupMul: '拾取范围', playerHpMul: '生命上限',
-  playerCritAdd: '暴击率', playerLifestealAdd: '吸血', playerArmorAdd: '护甲', playerRegenAdd: '生命再生',
-  xpGainMul: '经验收益', creditMul: '信用点收益', chestChanceMul: '宝箱出现率', healMul: '治疗量', dodgeAdd: '闪避率',
-  summonDamageMul: '随从伤害', summonSpeedMul: '随从移速', summonCountAdd: '召唤名额', turretDamageMul: '炮塔伤害', turretFireRateMul: '炮塔射击间隔',
-  thornsMul: '反伤', meleeAreaMul: '近战范围', knockMul: '击退', projSpeedMul: '弹速', projSizeMul: '弹体大小', critDamageMul: '暴击伤害',
-  burnMul: '灼烧', chillMul: '冰缓', zoneAreaMul: '区域范围',
-  enemySpeedMul: '敌人移速', eliteChanceMul: '精英出现率', enemyKnockResistAdd: '敌人击退抗性', hordeIntervalMul: '虫潮间隔',
-};
-
 // ───────────────────────── 出处（v1.3）─────────────────────────
 
 /** 流派效果键 → 归属幕（五幕轮流认领：烬土=火与巢，盐与铁=铁与撞，霜与瓷=冰与区域，炉火=炮塔与泵，环城=税关与准星）；通用键不在此表，记 -1 */
-const KEY_ACT: Readonly<Partial<Record<ItemEffectKey, number>>> = {
+const KEY_ACT: Readonly<Partial<Record<ItemEffectKey, 0 | 1 | 2 | 3 | 4>>> = {
   burnMul: 0, summonDamageMul: 0, summonSpeedMul: 0, summonCountAdd: 0,
   meleeAreaMul: 1, thornsMul: 1, knockMul: 1, enemyKnockResistAdd: 1,
   chillMul: 2, zoneAreaMul: 2, projSizeMul: 2,
@@ -565,7 +557,7 @@ function finalizeItems(rows: readonly ItemRow[]): ItemDef[] {
   const out: ItemDef[] = [];
   for (const r of kept.values()) {
     const key = itemPrimaryKeyOf(r.effects);
-    const act = KEY_ACT[key] ?? -1;
+    const act: ItemAct = KEY_ACT[key] ?? -1;
     const slot = `${act}:${key}`;
     const n = used.get(slot) ?? 0;
     used.set(slot, n + 1);
@@ -634,7 +626,7 @@ export function itemLevelDesc(def: ItemDef, toLevel: number): string {
     if (v === undefined) continue;
     const key = k as ItemEffectKey;
     if (key === 'summonCountAdd') {
-      parts.push(`${ITEM_EFFECT_NAME[key]}：${summonSlotsText(v, toLevel, def.max)}`);
+      parts.push(summonSlotsText(v));
       continue;
     }
     parts.push(`${ITEM_EFFECT_NAME[key]} ${effectText(key, v)}／级，升后累计 ${effectText(key, total[key])}`);
@@ -648,18 +640,14 @@ function effectsDesc(effects: ItemEffects): string {
   for (const [k, v] of Object.entries(effects)) {
     if (v === undefined) continue;
     const key = k as ItemEffectKey;
-    parts.push(key === 'summonCountAdd' ? `${ITEM_EFFECT_NAME[key]}：${summonSlotsText(v, 1, ITEM_MAX_LEVEL)}` : `${ITEM_EFFECT_NAME[key]} ${effectText(key, v)}／级`);
+    parts.push(key === 'summonCountAdd' ? summonSlotsText(v) : `${ITEM_EFFECT_NAME[key]} ${effectText(key, v)}／级`);
   }
   return parts.join(' · ');
 }
 
-/** 召唤名额：按等级累加、满 1 个多一只，所以写「再升 N 级多 1 只」 */
-function summonSlotsText(add: number, level: number, max: number): string {
-  const have = Math.floor(add * level + 1e-9);
-  const needLevel = Math.ceil((have + 1) / add - 1e-9);
-  const more = needLevel - level;
-  if (more <= 0 || needLevel > max) return `${max} 级共多 ${Math.floor(add * max + 1e-9)} 只`;
-  return `再升 ${more} 级多 1 只`;
+/** 召唤名额：按全部道具的召唤名额合计、每满 1 个多一只（见 GenericWeapon 的 Math.floor），所以只写每级加多少，不按单件报「再升 N 级多 1 只」 */
+function summonSlotsText(add: number): string {
+  return `每级 +${+add.toFixed(3)} 召唤名额，合计每满 1 多 1 只`;
 }
 
 /** 世界侧乘区（交给 Mutations.applyDifficultyTier 叠到 difficulty 上） */
