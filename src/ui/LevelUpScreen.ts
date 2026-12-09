@@ -5,7 +5,7 @@ import type { Input } from '../systems/Input';
 import type { UpgradeOption } from '../systems/Upgrades';
 import { drawUpgradeIcon } from './icons';
 import { drawIconArt } from './iconArt';
-import { contains, dimScreen, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, wrapText, type Rect } from './widgets';
+import { contains, dimScreen, drawEmberButton, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, wrapText, type Rect } from './widgets';
 
 /** 卡片基准尺寸（1280×800 下）；窄屏按可用宽度缩窄，矮屏按高度压缩 */
 const CARD_W = 300;
@@ -87,8 +87,10 @@ export class LevelUpScreen {
   /** 触屏设备：不画数字键帽（手机上没有 1/2/3 键） */
   private touch = false;
 
-  /** 触屏：第一次点卡片只选中（高亮），再点同一张才确认；记录已点选的那张 */
+  /** 触屏：点卡片只预选（高亮），底部具名确认键提交（Codex：避免"同一目标点一次不执行"的困惑） */
   private tapped: UpgradeOption | null = null;
+  /** 底部确认键（触屏） */
+  private confirmRect: Rect | null = null;
 
   open(options: UpgradeOption[]): void {
     this.options = options;
@@ -100,7 +102,6 @@ export class LevelUpScreen {
   update(dt: number, input: Input, w: number, h: number): UpgradeOption | null {
     this.time += dt;
     this.touch = !input.showKeyHints;
-    this.confirmHint = Math.max(0, this.confirmHint - dt);
     this.layout(w, h);
     if (this.time < INPUT_DELAY) {
       input.consumeClick();
@@ -123,25 +124,25 @@ export class LevelUpScreen {
     if (input.pressedAny('Enter', 'Space', 'NumpadEnter')) return this.options[this.selected] ?? null;
     const click = input.consumeClick();
     if (click) {
+      // 触屏：底部确认键提交
+      if (this.touch && this.confirmRect && contains(this.confirmRect, click)) {
+        if (this.tapped) return this.tapped;
+        return null;
+      }
       const i = this.rects.findIndex((r) => contains(r, click));
       if (i < 0) return null;
       const opt = this.options[i] ?? null;
       if (!opt) return null;
-      // 触屏：第一次点只选中并高亮「再点一次确认」，第二次点同一张才生效
       if (this.touch) {
-        if (this.tapped === opt) return opt;
+        // 只预选：高亮 + 底部按钮亮起
         this.tapped = opt;
         this.selected = i;
-        this.confirmHint = 1.2;
         return null;
       }
       return opt;
     }
     return null;
   }
-
-  /** 「再点一次确认」提示的剩余时间（触屏，第一次点中卡片后短暂显示） */
-  private confirmHint = 0;
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number, level: number): void {
     this.layout(w, h);
@@ -202,6 +203,14 @@ export class LevelUpScreen {
     });
 
     drawKeyRow(ctx, w >= 640 && !this.touch ? KEY_HINTS : [], right, top - 54, { size: 11, weight: 600, spacing: 0.2, align: 'right', color: TOKENS.steel, alpha: fade });
+    // 触屏：底部具名确认键（Codex：点卡只预选，点按钮才提交）
+    if (this.touch && this.confirmRect) {
+      const c = this.confirmRect;
+      const ready = this.tapped !== null;
+      const label = ready ? `▶ 强化：${this.tapped?.title ?? ''}` : '先点选一张卡';
+      drawEmberButton(ctx, c, ready, fade, { cut: 10 });
+      drawText(ctx, label, c.x + c.w / 2, c.y + c.h / 2 + 1, { size: 15, weight: 700, spacing: 0.16, align: 'center', color: ready ? TOKENS.ink : TOKENS.boneDim, alpha: fade });
+    }
   }
 
   private drawCard(ctx: CanvasRenderingContext2D, opt: UpgradeOption, r: Rect, i: number): void {
@@ -287,11 +296,7 @@ export class LevelUpScreen {
     // ── 角标：左上品质，右上快捷键 ──
     drawTag(ctx, q.label, x + 16, y + 26, { size: 11, bg: q.color, alpha });
     if (!this.touch) drawKey(ctx, String(i + 1), x + cw - 16, y + 26, { align: 'right', alpha, size: 11 });
-    // 触屏：第一次点中后，右上角提示「再点一次确认」
-    if (this.touch && this.tapped === opt && this.confirmHint > 0) {
-      const ha = Math.min(1, this.confirmHint / 0.3) * alpha;
-      drawTag(ctx, '再点一次确认', x + cw - 16, y + 26, { size: 10, bg: q.color, align: 'right', alpha: ha });
-    }
+
 
     // ── 图标圆盘：品质色径向辉光 + 深色圆盘 + 细环 + 放大的几何图标 ──
     // 横版卡片（手机竖排）时图标放左侧、文字放右侧；竖版卡片时图标在上方居中
@@ -387,16 +392,19 @@ export class LevelUpScreen {
   private layout(w: number, h: number): void {
     const n = Math.max(1, this.options.length);
     if (w < 640) {
-      // 手机竖排：卡片高度上限 176（原来 232，三张卡几乎占满全屏，看不到游戏画面）
+      // 手机竖排：卡片高度上限 160，底部留 60 给确认键
       const gap = 10;
       const side = 12;
       const cw = w - side * 2;
-      const ch = Math.min(176, (h - 124 - 30 - gap * (n - 1)) / n);
+      const confirmH = this.touch ? 64 : 0;
+      const ch = Math.min(160, (h - 118 - confirmH - 20 - gap * (n - 1)) / n);
       const total = ch * n + gap * (n - 1);
-      const y0 = Math.max(118, (h - total) / 2 + 16);
+      const y0 = Math.max(112, (h - confirmH - total) / 2 + 8);
       this.rects = this.options.map((_, i) => ({ x: side, y: y0 + i * (ch + gap), w: cw, h: ch }));
+      this.confirmRect = this.touch ? { x: side, y: h - confirmH - 12, w: cw, h: 52 } : null;
       return;
     }
+    this.confirmRect = this.touch ? { x: w - 280, y: h - 70, w: 260, h: 52 } : null;
     const sidePad = 40;
     const cw = Math.min(CARD_W, (w - sidePad * 2 - CARD_GAP * (n - 1)) / n);
     // 顶部 130 给标题区，底部留 36；矮屏时卡片高度按剩余空间收缩

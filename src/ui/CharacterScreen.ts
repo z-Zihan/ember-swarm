@@ -15,7 +15,6 @@ const SIDE = 14;
 
 export class CharacterScreen {
   private selected = DEFAULT_CHARACTER_ID;
-  private confirmed: string | null = null;
   private time = 0;
   private cells: Rect[] = [];
   private startRect: Rect | null = null;
@@ -24,26 +23,15 @@ export class CharacterScreen {
   private contentH = 0;
   private dragStartY: number | null = null;
   private dragStartScroll = 0;
-  private touch = false;
-  /** 触屏两段式：第一次点选出详情，点「出战」确认 */
-  private hint = 0;
 
   open(current: string): void {
     this.selected = current;
-    this.confirmed = null;
     this.time = 0;
     this.scroll = 0;
   }
 
-  confirm(id: string): void {
-    this.confirmed = id;
-    this.hint = 1.2;
-  }
-
   update(dt: number, input: Input, w: number, h: number): CharacterAction | null {
     this.time += dt;
-    this.touch = !input.showKeyHints;
-    this.hint = Math.max(0, this.hint - dt);
     this.layout(w, h);
     if (this.time < 0.25) {
       input.consumeClick();
@@ -64,10 +52,8 @@ export class CharacterScreen {
     if (click) {
       if (this.backRect && contains(this.backRect, click)) return 'back';
       if (this.startRect && contains(this.startRect, click)) {
-        if (this.confirmed === this.selected) return { kind: 'pick', id: this.selected };
-        this.confirmed = this.selected;
-        this.hint = 1.2;
-        return null;
+        // Codex：点头像只预览，点具名按钮直接出战（不再"再点一次"）
+        return { kind: 'pick', id: this.selected };
       }
       const cy = click.y + this.scroll;
       for (let i = 0; i < this.cells.length; i++) {
@@ -75,10 +61,7 @@ export class CharacterScreen {
         if (!r) continue;
         if (click.x >= r.x && click.x <= r.x + r.w && cy >= r.y && cy <= r.y + r.h) {
           const c = CHARACTERS[i];
-          if (c && c.id !== this.selected) {
-            this.selected = c.id;
-            this.confirmed = null;
-          }
+          if (c && c.id !== this.selected) this.selected = c.id;
           return null;
         }
       }
@@ -88,18 +71,12 @@ export class CharacterScreen {
     if (input.pressedAny('ArrowRight', 'KeyD')) {
       const n = CHARACTERS[(idx + 1) % CHARACTERS.length];
       if (n) this.selected = n.id;
-      this.confirmed = null;
     }
     if (input.pressedAny('ArrowLeft', 'KeyA')) {
       const n = CHARACTERS[(idx - 1 + CHARACTERS.length) % CHARACTERS.length];
       if (n) this.selected = n.id;
-      this.confirmed = null;
     }
-    if (input.pressedAny('Enter', 'Space')) {
-      if (this.confirmed === this.selected) return { kind: 'pick', id: this.selected };
-      this.confirmed = this.selected;
-      this.hint = 1.2;
-    }
+    if (input.pressedAny('Enter', 'Space')) return { kind: 'pick', id: this.selected };
     return null;
   }
 
@@ -151,7 +128,7 @@ export class CharacterScreen {
     drawText(ctx, '第七避难所 · 出击名单', SIDE, 22, { size: 10, weight: 600, spacing: 0.28, align: 'left', color: TOKENS.steel, alpha: fade });
     drawText(ctx, '选择主角', SIDE - 1, 56, { size: portrait ? 30 : 40, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: fade });
     const cur = CHARACTER_BY_ID.get(this.selected);
-    if (cur) drawText(ctx, `当前出战：${cur.name}`, portrait ? w - SIDE - 64 : SIDE + 220, 56, { size: 11, weight: 600, spacing: 0.12, align: portrait ? 'right' : 'left', color: TOKENS.signal, alpha: fade });
+    if (cur) drawText(ctx, `已选：${cur.name}`, portrait ? w - SIDE - 64 : SIDE + 220, 56, { size: 11, weight: 600, spacing: 0.12, align: portrait ? 'right' : 'left', color: TOKENS.signal, alpha: fade });
     // 返回
     const b = this.backRect;
     if (b) {
@@ -253,12 +230,8 @@ export class CharacterScreen {
     // 出战按钮
     const s = this.startRect;
     if (s) {
-      const ready = this.confirmed === this.selected;
-      drawEmberButton(ctx, s, ready, fade, { cut: 10 });
-      drawText(ctx, ready ? `▶ ${cur?.name ?? ''}，出战！` : `出战：${cur?.name ?? ''}`, s.x + s.w / 2, s.y + s.h / 2 + 1, { size: 15, weight: 700, spacing: 0.2, align: 'center', color: ready ? TOKENS.ink : TOKENS.bone, alpha: fade });
-      if (this.touch && this.hint > 0 && !ready) {
-        drawText(ctx, '再点一次确认', s.x + s.w / 2, s.y - 12, { size: 10, weight: 600, spacing: 0.2, align: 'center', color: TOKENS.signal, alpha: fade * Math.min(1, this.hint / 0.3) });
-      }
+      drawEmberButton(ctx, s, true, fade, { cut: 10 });
+      drawText(ctx, `▶ 以${cur?.name ?? ''}出战`, s.x + s.w / 2, s.y + s.h / 2 + 1, { size: 15, weight: 700, spacing: 0.2, align: 'center', color: TOKENS.ink, alpha: fade });
     }
   }
 

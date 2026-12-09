@@ -258,16 +258,21 @@ export class HUD {
       ctx.closePath();
       ctx.fill();
     }
-    // 图标：主角色的小人 + 技能名首字
-    ctx.fillStyle = world.character.color;
-    ctx.beginPath();
-    ctx.arc(cx, cy - 4, rad * 0.42, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = world.character.coreColor;
-    ctx.beginPath();
-    ctx.arc(cx, cy - 4, rad * 0.2, 0, Math.PI * 2);
-    ctx.fill();
-    drawText(ctx, sk.spec.skill.name.slice(0, 2), cx, cy + rad * 0.55, { size: 9, weight: 800, spacing: 0.1, align: 'center', color: ready ? TOKENS.bone : TOKENS.boneDim });
+    if (ready) {
+      // 图标：主角色的小人
+      ctx.fillStyle = world.character.color;
+      ctx.beginPath();
+      ctx.arc(cx, cy - 4, rad * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = world.character.coreColor;
+      ctx.beginPath();
+      ctx.arc(cx, cy - 4, rad * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      drawText(ctx, '可用', cx, cy + rad * 0.58, { size: 9, weight: 800, spacing: 0.2, align: 'center', color: TOKENS.bone });
+    } else {
+      // Codex：冷却时中央画整数秒
+      drawText(ctx, String(Math.ceil(sk.state.cooldownLeft)), cx, cy, { size: 22, weight: 800, mono: true, align: 'center', color: TOKENS.bone });
+    }
     // 就绪提示
     if (ready) {
       ctx.globalAlpha = 0.5 + 0.3 * Math.sin(world.time * 6);
@@ -544,7 +549,7 @@ export class HUD {
     // ── 第 1 行：等级 + 血条 + HP 数字 ──
     const tw = drawTag(ctx, `LV ${p.level}`, N_PAD, y1, { size: 10, mono: true });
     const barX = N_PAD + tw + 8;
-    const barW = Math.max(60, rightLimit - barX - 54);
+    const barW = Math.max(60, rightLimit - barX - 76);
     const segW = Math.max(3, Math.floor((barW - (HP_SEGMENTS - 1) * 2) / HP_SEGMENTS));
     const barRight = barX + segW * HP_SEGMENTS + (HP_SEGMENTS - 1) * 2;
     for (let i = 0; i < HP_SEGMENTS; i++) {
@@ -552,18 +557,21 @@ export class HUD {
       const lo = i / HP_SEGMENTS;
       const lag = clamp((this.lagHp - lo) * HP_SEGMENTS, 0, 1);
       const cur = clamp((this.displayHp - lo) * HP_SEGMENTS, 0, 1);
-      ctx.fillStyle = rgba(TOKENS.ink, 0.6);
+      // Codex：空槽用明确的深灰（不再像"剩余血量"），实血珊瑚红
+      ctx.fillStyle = '#30343A';
       ctx.fillRect(sx, y1 - 3, segW, 6);
       if (lag > 0) {
         ctx.fillStyle = rgba(TOKENS.bone, 0.75);
         ctx.fillRect(sx, y1 - 3, segW * lag, 6);
       }
       if (cur > 0) {
-        ctx.fillStyle = crit ? PALETTE.hp : PALETTE.hp;
+        ctx.fillStyle = '#FF6B5A';
         ctx.fillRect(sx, y1 - 3, segW * cur, 6);
       }
     }
-    drawText(ctx, `${Math.ceil(p.hp)}`, barRight + 8, y1 + 1, {
+    // Codex：HP 标签 + 当前/上限，等宽，掉血不挤动
+    drawText(ctx, 'HP', barRight + 6, y1 + 1, { size: 9, weight: 700, spacing: 0.2, align: 'left', color: TOKENS.steel });
+    drawText(ctx, `${Math.ceil(p.hp)}/${p.maxHp}`, barRight + 20, y1 + 1, {
       size: 13,
       weight: 700,
       mono: true,

@@ -456,7 +456,9 @@ export class MutationScreen {
     const x = Math.round(b.x);
     const y = Math.round(b.y);
     const n = this.chosen.size;
-    const label = n === 0 ? '直接出发' : `携 ${n} 项异变出发`;
+    // 倍率与右上角读数同源（按异变难度档：温和 15% / 普通 25% / 激进 40%）
+    const mul = creditMultiplier(this.selected);
+    const label = n === 0 ? `无异变出发 · ×1.00` : `携 ${n} 项出发 · ×${mul.toFixed(2)}`;
     drawEmberButton(ctx, { x, y, w: b.w, h: b.h }, active, alpha, { cut: 12 });
     // 文字前加一个「▶」出发符号（触屏上也保留，作为方向感）
     const sym = active ? TOKENS.ink : TOKENS.signal;
