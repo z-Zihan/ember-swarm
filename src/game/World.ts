@@ -32,7 +32,8 @@ import { FloatingTexts } from '../render/FloatingText';
 import { ParticleSystem } from '../render/Particles';
 import type { SoundFx } from '../systems/Audio';
 import { damageEnemy, emitShards, killEnemy, tickBurn } from '../systems/Combat';
-import { computeRunCredits, type BaseLevels } from '../systems/BaseTree';
+import { computeRunCredits, type BaseLevels, type BaseNodeId } from '../systems/BaseTree';
+import { CATALOG_BY_ID } from '../weapons/catalog/weapons';
 import { ChapterTracker } from '../systems/Chapters';
 import { ContractTracker, rollContract, type ContractId } from '../systems/Contracts';
 import { EVAC_COLOR, EvacBeacon } from '../systems/Evac';
@@ -231,6 +232,209 @@ export class World {
   readonly banished = new Set<string>();
   /** 折角地图：焦土 */
   emberPatches: { x: number; y: number; r: number; life: number; tick: number }[] = [];
+  // ── 基地节点运行时（v1.0.4；等级从 player.base 读，局内不变） ──
+  /** 经济类节点追加的信用点（不吃倍率） */
+  baseBonus = 0;
+  /** E1 口袋账册：本局击败过的 Boss 种类 */
+  readonly bossKinds = new Set<string>();
+  /** S7 纸壳替身 */
+  decoy: { x: number; y: number; left: number } | null = null;
+  decoyCd = 0;
+  /** A2 冷灰步：灰印 */
+  ashPatches: { x: number; y: number; r: number; life: number }[] = [];
+  ashWalk = 0;
+  /** A8 灰身 */
+  ashLeft = 0;
+  ashUsed = false;
+  /** S4 安全线：限时护盾 */
+  shieldTimed: { amount: number; left: number } | null = null;
+  safeLineUsed = false;
+  /** T5 维修蜂巢 */
+  regenBee: { left: number; perSec: number } | null = null;
+  /** S3 随身药格：剩余自动药贴 */
+  autoPatch = 0;
+  /** 本局升级次数（E5 / L4 / L8） */
+  levelUpCount = 0;
+  chestCount = 0;
+  firstEliteKilled = false;
+  gateHealUsed = false;
+  banishCount = 0;
+  stretcherUsed = false;
+  /** S8 临终礼炮清除数（结算页显示，不计收益） */
+  lastStandKills = 0;
+  /** F7 试射票：临时试用武器（不占格） */
+  trialWeapon: { id: WeaponId; left: number } | null = null;
+  /** F9 遗物军械柜 */
+  armoryUsed = false;
+
+  /** 基地节点等级（未改装 = 0） */
+  base(id: BaseNodeId): number {
+    return this.player.base?.[id] ?? 0;
+  }
+
+  /** 开局 30 秒内的武器伤害乘区（F1 热机床） */
+  get baseOpeningDamageMul(): number {
+    const r = this.base('F1');
+    return r > 0 && this.time < 30 ? 1 + 0.08 * r : 1;
+  }
+
+  /** 不含试用武器的武器数（占格判定） */
+  get ownedWeaponCount(): number {
+    return this.weapons.length - (this.trialWeapon ? 1 : 0);
+  }
+
+  /** 开局生效的基地效果 */
+  private applyBaseOpening(): void {
+    const rs = this.rewards;
+    rs.rerolls += this.base('L2');
+    if (this.base('T7') > 0) this.banishPending = true;
+    if (this.base('S3') > 0) this.autoPatch = 1;
+    if (this.base('A7') > 0) rs.extraOption = 1;
+    // T3 缓存晶片：技能开局需充能 60%，每级 -20%（3 级 = 开局即可用）
+    const sk = this.skill.spec.skill;
+    this.skill.state.cooldownLeft = sk.cooldown * Math.max(0, 0.6 - 0.2 * this.base('T3'));
+    // F7 试射票：随机稀有武器试用
+    const f7 = this.base('F7');
+    if (f7 > 0) {
+      const cand = [...CATALOG_BY_ID.values()].filter((c) => c.rarity === 'rare' && !this.ownsWeaponLine(c.id as WeaponId));
+      const pick = cand[Math.floor(Math.random() * cand.length)];
+      if (pick) {
+        this.weapons.push(weaponDefOf(pick.id as WeaponId).create());
+        this.trialWeapon = { id: pick.id as WeaponId, left: 12 + 6 * f7 };
+        this.refreshSynergies();
+        this.announce('试射票', `试用 ${pick.name}（${12 + 6 * f7} 秒，不占格）`, PALETTE.gold, 3);
+      }
+    }
+    // F9 遗物军械柜：脚边的柜子，碰到才换
+    if (this.base('F9') > 0) this.spawnArmory(this.player.x + 70, this.player.y);
+  }
+
+  private spawnArmory(x: number, y: number): void {
+    const c = new Chest(x, y, false);
+    c.armory = true;
+    this.chests.push(c);
+  }
+
+  /** 试用武器到点回收 */
+  private expireTrialWeapon(): void {
+    const t = this.trialWeapon;
+    if (!t) return;
+    this.trialWeapon = null;
+    const i = this.weapons.findIndex((w) => w.id === t.id);
+    if (i >= 0) {
+      const name = weaponDefOf(t.id).name;
+      this.weapons.splice(i, 1);
+      this.refreshSynergies();
+      this.announce('试射票', `${name} 试用结束`, PALETTE.steel, 2);
+    }
+  }
+
+  /** Boss 登场（BossSystem.register 调用）：F4 醒炉钟 / S5 遮风墙 / T8 热插拔 */
+  onBossArrive(): void {
+    const p = this.player;
+    if (this.base('F4') > 0) {
+      const w0 = this.weapons[0];
+      const r = (w0 as unknown as { resetCooldown?: () => void } | undefined)?.resetCooldown;
+      if (typeof r === 'function') r();
+      else if (w0) (w0 as unknown as { cooldown: number }).cooldown = 0;
+    }
+    const s5 = this.base('S5');
+    if (s5 > 0) {
+      const fl = Math.hypot(p.facing.x, p.facing.y) || 1;
+      this.walls.push({ x: p.x - (p.facing.x / fl) * 46, y: p.y - (p.facing.y / fl) * 46, w: 120, life: 3 + s5, max: 3 + s5 });
+      this.announce('遮风墙', '身后立起挡弹板', PALETTE.steel, 2);
+    }
+    if (this.base('T8') > 0 && this.skill.state.cooldownLeft > 0) {
+      this.skill.state.cooldownLeft = 0;
+      this.announce('热插拔', '主动技能已就绪', '#83C9BC', 2);
+    }
+  }
+
+  /** Boss 倒下（Combat.killEnemy 调用）：T5 维修蜂 / E1 记账 */
+  onBossKilled(kind: string): void {
+    this.bossKinds.add(kind);
+    const t5 = this.base('T5');
+    if (t5 > 0) this.regenBee = { left: 4, perSec: t5 };
+  }
+
+  /** 每帧推进的基地效果 */
+  private updateBasePerFrame(dt: number): void {
+    const p = this.player;
+    const rs = this.rewards;
+    // A1 感烬触须 / A5 情绪灯：拾取距离
+    p.pickupRange = CONFIG.player.pickupRange * p.mods.pickupMul + 6 * this.base('A1') + (p.hp < p.maxHp * 0.5 ? 10 * this.base('A5') : 0);
+    // S4 安全线：第一次低于 20% 给限时护盾
+    if (!this.safeLineUsed && this.base('S4') > 0 && p.hp > 0 && p.hp < p.maxHp * 0.2) {
+      this.safeLineUsed = true;
+      const amt = 4 * this.base('S4');
+      p.shield = (p.shield ?? 0) + amt;
+      this.shieldTimed = { amount: amt, left: 5 };
+      this.texts.add(p.x, p.y - 40, `安全线 +${amt} 盾`, PALETTE.steel, 13);
+    }
+    if (this.shieldTimed) {
+      this.shieldTimed.left -= dt;
+      if (this.shieldTimed.left <= 0) {
+        p.shield = Math.max(0, (p.shield ?? 0) - this.shieldTimed.amount);
+        this.shieldTimed = null;
+      }
+    }
+    // T5 维修蜂
+    if (this.regenBee) {
+      this.regenBee.left -= dt;
+      p.heal(this.regenBee.perSec * dt);
+      if (this.regenBee.left <= 0) this.regenBee = null;
+    }
+    // A8 灰身：首次低于 10%（先于药贴判定，否则药贴会把血线拉回去）
+    if (!this.ashUsed && this.base('A8') > 0 && p.hp > 0 && p.hp < p.maxHp * 0.1) {
+      this.ashUsed = true;
+      this.ashLeft = 3;
+      this.announce('灰身', '化为灰影——3 秒内不攻击、不受伤', '#cfd6dc', 2.5);
+    }
+    // S3 随身药格
+    if (this.autoPatch > 0 && p.hp > 0 && p.hp < p.maxHp * 0.4) {
+      this.autoPatch--;
+      p.heal(18);
+      this.texts.add(p.x, p.y - 40, '随身药格 +18', PALETTE.heal, 13);
+    }
+    // A2 冷灰步
+    const a2 = this.base('A2');
+    if (a2 > 0 && p.moving) {
+      this.ashWalk += p.speed * p.moveMul * dt;
+      if (this.ashWalk >= 240) {
+        this.ashWalk -= 240;
+        if (this.ashPatches.length < 6) this.ashPatches.push({ x: p.x, y: p.y, r: 26, life: 2 });
+      }
+    }
+    for (let i = this.ashPatches.length - 1; i >= 0; i--) {
+      const z = this.ashPatches[i];
+      if (!z) continue;
+      z.life -= dt;
+      if (z.life <= 0) { this.ashPatches.splice(i, 1); continue; }
+      const e = this.enemiesNear(z.x, z.y, z.r, this.scratch).find((o) => !o.dead && !o.def.isBoss);
+      if (e) {
+        e.chillTime = Math.max(e.chillTime, 2);
+        e.chillMul = Math.min(e.chillMul, 1 - 0.15 * a2);
+        this.particles.burst(z.x, z.y, '#9aa3a8', 6, 90, { kind: 'dot', life: 0.4, size: 2 });
+        this.ashPatches.splice(i, 1);
+      }
+    }
+    // S7 纸壳替身
+    this.decoyCd = Math.max(0, this.decoyCd - dt);
+    if (this.decoy) {
+      this.decoy.left -= dt;
+      if (this.decoy.left <= 0) this.decoy = null;
+    }
+    if (this.ashLeft > 0) {
+      this.ashLeft = Math.max(0, this.ashLeft - dt);
+      if (this.ashLeft <= 0) this.announce('灰身', '灰影散去', '#cfd6dc', 1.5);
+    }
+    // F7 试用武器计时
+    if (this.trialWeapon) {
+      this.trialWeapon.left -= dt;
+      if (this.trialWeapon.left <= 0) this.expireTrialWeapon();
+    }
+    void rs;
+  }
   /** 挡弹板 */
   readonly walls: { x: number; y: number; w: number; life: number; max: number }[] = [];
   /** 静电围裙放电请求（Combat 消费） */
@@ -275,6 +479,7 @@ export class World {
     this.spawner.rangedAdd = this.difficulty.rangedEnemyChanceAdd ?? 0;
     // 开局预热全部敌种 × 变体的静态层贴图（全局一次），消除战斗中首次出现时的卡顿
     prewarmCreatureLayers();
+    this.applyBaseOpening();
   }
 
   /** 本局结算信用点倍率（每个异变 +25%，Phase G 信用点系统读取） */
@@ -296,8 +501,12 @@ export class World {
     // 中章胜利 +180（继续远征也保留；远征全胜撤离时 evacMul×2 覆盖）
     // 中章胜利同样受「有效局」门槛约束（30 秒 5 杀不该白拿 180）
     const valid = this.time >= CONFIG.credits.validSeconds || this.kills >= CONFIG.credits.validKills;
-    const mid = this.midChapterWon && !this.evacuated && valid ? 180 : 0;
-    return computeRunCredits(this.player.totalXp, this.creditMul * (this.difficulty.creditMul ?? 1) * greedy, this.time, this.contract.bonus, this.evacMul) + mid + this.rewards.pactCredits;
+    const e7 = this.midChapterWon && !this.evacuated && valid ? 80 * this.base('E7') : 0;
+    const mid = (this.midChapterWon && !this.evacuated && valid ? 180 : 0) + e7;
+    // 经济类节点追加（不吃倍率）：E1 不同 Boss 记账 / L7 没用重掷 / 局内追加
+    const e1 = 6 * this.base('E1') * this.bossKinds.size;
+    const l7 = valid && this.base('L7') > 0 && this.rewards.rerollsUsed === 0 ? 25 * this.base('L7') : 0;
+    return computeRunCredits(this.player.totalXp, this.creditMul * (this.difficulty.creditMul ?? 1) * greedy, this.time, this.contract.bonus, this.evacMul) + mid + this.rewards.pactCredits + e1 + l7 + this.baseBonus;
   }
 
   /** 撤离阶段刷怪强度倍率（信标部署后、撤离成功前为 1.5，Spawner 读取） */
@@ -394,6 +603,9 @@ export class World {
     const bossMul = def.isBoss ? d.bossHpMul : 1;
     const e = new Enemy(def, x, y, hpMul * d.enemyHpMul * bossMul, speedMul * d.enemySpeedMul, affix);
     if (d.enemyKnockResistAdd > 0) e.knockResistAdd = d.enemyKnockResistAdd;
+    // T6 校验灯：精英一出现就被标记
+    const t6 = this.base('T6');
+    if (affix && !def.isBoss && t6 > 0) { e.marked = 3 * t6; e.markBonus = 0.2; }
     this.enemies.push(e);
     return e;
   }
@@ -406,12 +618,17 @@ export class World {
   /** 掉落经验：大额拆成多颗，超出上限时合并进最早的宝石 */
   dropXp(x: number, y: number, total: number): void {
     let remaining = total;
+    const e3 = this.base('E3');
     while (remaining > 0) {
-      const value = Math.min(remaining, MAX_GEM_VALUE);
+      let value = Math.min(remaining, MAX_GEM_VALUE);
       remaining -= value;
+      // E3 分拣盘：每 20 枚击杀经验里的最后一枚 +r
+      this.gemDropCount = (this.gemDropCount + 1) % 20;
+      if (e3 > 0 && this.gemDropCount === 0) value += e3;
       this.pushGem(x, y, value);
     }
   }
+  private gemDropCount = 0;
 
   /** 在 (x, y) 周围炸出一圈宝石（Boss 掉落 / 补给宝石雨），总经验平分到每颗 */
   dropGemRing(x: number, y: number, total: number, count: number = BOSS_GEM_RING): void {
@@ -670,6 +887,7 @@ export class World {
     this.bosses.update(dt, this);
     updateRewards(dt, this);
     updateBossProps(this, dt);
+    this.updateBasePerFrame(dt);
     if (this.timeStopLeft > 0) this.timeStopLeft = Math.max(0, this.timeStopLeft - dt);
     for (const wall of this.walls) wall.life -= dt;
     removeWhere(this.walls, (x) => x.life <= 0);
@@ -683,11 +901,13 @@ export class World {
 
     this.rebuildGrid();
     this.updateEnemies(dt);
-    for (const w of this.weapons) {
-      const n0 = this.projectiles.length;
-      w.update(dt, this);
-      // v1.0.3：开火钩子（新增弹体 = 这一轮）
-      if (this.projectiles.length > n0) onVolley(this, w, n0);
+    if (this.ashLeft <= 0) {
+      for (const w of this.weapons) {
+        const n0 = this.projectiles.length;
+        w.update(dt, this);
+        // v1.0.3：开火钩子（新增弹体 = 这一轮）
+        if (this.projectiles.length > n0) onVolley(this, w, n0);
+      }
     }
     this.updateProjectiles(dt);
     this.updateEnemyProjectiles(dt);
@@ -784,6 +1004,7 @@ export class World {
       if (e.dead) continue;
       // 匿踪（刺客技能）：敌人朝反方向追一个虚拟目标
       if (this.skill.hidden) e.update(dt, player.x - (player.x - e.x) * 0.5, player.y - (player.y - e.y) * 0.5);
+      else if (this.decoy && !e.def.isBoss) e.update(dt, this.decoy.x, this.decoy.y); // S7 纸壳替身
       else e.update(dt, player.x, player.y);
 
       // 分离：把重叠的邻居推开，避免怪物挤成一个点；只移动自己，邻居会在它自己的回合处理
@@ -1159,6 +1380,7 @@ export class World {
   /** 玩家受伤的统一入口（接触/子弹/爆炸），无敌帧内返回 false；source='bullet' 为普通敌弹（黑玻雨伞只挡这种） */
   hurtPlayer(amount: number, source: 'contact' | 'bullet' | 'blast' | 'zone' = 'contact'): boolean {
     const { player } = this;
+    if (this.ashLeft > 0) return false; // A8 灰身：不受伤
     if (this.rewards.phaseLeft > 0 && source === 'contact') return false; // 折返脚跟：穿身
     // 异变的敌人伤害乘区
     amount = amount * (this.difficulty.enemyDamageMul ?? 1);
@@ -1196,7 +1418,24 @@ export class World {
     this.audio.play('hurt');
     this.particles.burst(player.x, player.y, PALETTE.hp, 14, 260, { life: 0.4 });
     if (amount > 0) this.texts.add(player.x, player.y - 22, `-${amount}`, PALETTE.hp, 16);
+    // S7 纸壳替身：每 90 秒内的第一次受击留假人
+    const s7 = this.base('S7');
+    if (s7 > 0 && this.decoyCd <= 0 && !player.dead) {
+      this.decoyCd = 90;
+      this.decoy = { x: player.x, y: player.y, left: 1 + s7 };
+      this.texts.add(player.x, player.y - 44, '纸壳替身', '#d8cbb0', 13);
+    }
     if (player.dead) {
+      // S9 门内担架：每局一次致命伤改 15 生命（替身工牌已在前面优先消耗）
+      if (!this.stretcherUsed && this.base('S9') > 0) {
+        this.stretcherUsed = true;
+        player.dead = false;
+        player.hp = 15;
+        player.invuln = 2;
+        this.announce('门内担架', '抬回来一条命——剩 15 生命', PALETTE.gold, 3, '保命');
+        this.particles.ring(player.x, player.y, PALETTE.gold, 240, 0.7, 6);
+        return false;
+      }
       // 复活：圣者被动（每局一次 50%）/ 异变 secondWind（额外 1 次）
       if (canSaint || canWind) {
         if (canSaint) this.skill.passive.reviveUsed = true;
@@ -1238,6 +1477,20 @@ export class World {
 
   private onPlayerDeath(): void {
     const { player } = this;
+    // S8 临终礼炮：清除周围 100 内的普通敌（不掉落、不计收益）
+    if (this.base('S8') > 0) {
+      let n = 0;
+      for (const e of this.enemiesNear(player.x, player.y, 100, this.scratch)) {
+        if (e.dead || e.def.isBoss) continue;
+        killEnemy(this, e, false);
+        n++;
+      }
+      this.lastStandKills = n;
+      if (n > 0) {
+        this.particles.ring(player.x, player.y, PALETTE.emberHot, 100, 0.6, 8);
+        this.particles.burst(player.x, player.y, PALETTE.emberHot, 40, 420, { life: 0.8, size: 3 });
+      }
+    }
     this.deathTimer = DEATH_DURATION;
     this.hitstop = 0.2;
     this.camera.shake(0.9);
@@ -1278,9 +1531,30 @@ export class World {
       const r = player.radius + c.radius;
       if (distSq(c.x, c.y, player.x, player.y) > r * r) continue;
       c.dead = true;
+      // F9 遗物军械柜：用随机传说武器替换初武（每局一次）
+      if (c.armory) {
+        if (this.armoryUsed) continue;
+        this.armoryUsed = true;
+        const cand = [...CATALOG_BY_ID.values()].filter((x) => x.rarity === 'legendary' && x.id !== this.weapons[0]?.id && !this.ownsWeaponLine(x.id as WeaponId));
+        const pick = cand[Math.floor(Math.random() * cand.length)];
+        if (pick) {
+          const old = this.weapons[0] ? weaponDefOf(this.weapons[0].id).name : '';
+          if (this.weapons[0]) this.weapons.splice(0, 1);
+          this.weapons.unshift(weaponDefOf(pick.id as WeaponId).create());
+          this.refreshSynergies();
+          this.announce('遗物军械柜', `${old} → ${pick.name}（传说）`, PALETTE.gold, 4, '换装');
+          this.particles.ring(this.player.x, this.player.y, PALETTE.gold, 200, 0.7, 6);
+        }
+        continue;
+      }
+      this.chestCount++;
       onChest(this, c.x, c.y);
+      // L3 不空手：第一个宝箱额外回 18
+      const l3 = this.chestCount === 1 && this.base('L3') > 0 ? 18 : 0;
+      // L1 摸彩布：额外掉 4 经验
+      if (this.base('L1') > 0 && Math.random() < 0.08 * this.base('L1')) this.dropXp(c.x, c.y, 4);
       const chestMul = this.character.passiveKey === 'chestDouble' ? 2 : 1;
-      const healed = player.heal(player.maxHp * (c.big ? player.mods.bigChestHealRatio : player.mods.chestHealRatio) * (this.difficulty.healMul ?? 1) * chestMul);
+      const healed = player.heal(player.maxHp * (c.big ? player.mods.bigChestHealRatio : player.mods.chestHealRatio) * (this.difficulty.healMul ?? 1) * chestMul + 2 * this.base('S6') + l3);
       // 宝箱额外效果：吸取全场经验宝石
       for (const g of this.gems) g.magnet = true;
       this.audio.play('chest');

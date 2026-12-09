@@ -53,6 +53,10 @@ export class OrbitBlades extends Weapon {
   private cleanupTimer = 0;
   /** 范围乘区（协同「刃舞」），每帧从玩家乘区同步 */
   private areaMul = 1;
+  /** F5 磨边台 / F6 碎星夹 */
+  private edgeMul = 1;
+  private pushForce = 0;
+  private readonly pushCd = new Map<import('../entities/Enemy').Enemy, number>();
   /** 合页背心 P28：低血时轨道收紧 / 转速翻倍 */
   private tightMul = 1;
   private fastMul = 1;
@@ -88,6 +92,8 @@ export class OrbitBlades extends Weapon {
     const player = world.player;
     // 协同「刃舞」的范围乘区
     this.areaMul = player.mods.areaMul;
+    this.edgeMul = 1 + 0.06 * world.base('F5');
+    this.pushForce = 8 * world.base('F6');
     const tight = world.rewards.orbitTightenLeft > 0;
     this.tightMul = tight ? 1 - (world.rewards.owned.has('P28') ? 0.4 : 0) : 1;
     this.fastMul = tight ? 2 : 1;
@@ -113,7 +119,13 @@ export class OrbitBlades extends Weapon {
         const dx = e.x - player.x;
         const dy = e.y - player.y;
         const d = Math.hypot(dx, dy) || 1;
-        damageEnemy(world, e, damage, dx / d, dy / d, KNOCKBACK);
+        // F6 碎星夹：首次碰到普通敌时推开 8r（同一敌 4 秒内不重复）
+        if (this.pushForce > 0 && !e.def.isBoss && world.time - (this.pushCd.get(e) ?? -1e9) > 4) {
+          this.pushCd.set(e, world.time);
+          e.vx += (dx / d) * this.pushForce * 9;
+          e.vy += (dy / d) * this.pushForce * 9;
+        }
+        damageEnemy(world, e, damage * this.edgeMul, dx / d, dy / d, KNOCKBACK);
       }
     }
 
@@ -122,6 +134,7 @@ export class OrbitBlades extends Weapon {
     if (this.cleanupTimer <= 0) {
       this.cleanupTimer = 2;
       for (const e of this.nextHit.keys()) if (e.dead) this.nextHit.delete(e);
+      for (const e of this.pushCd.keys()) if (e.dead) this.pushCd.delete(e);
     }
   }
 

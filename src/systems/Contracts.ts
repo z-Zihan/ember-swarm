@@ -106,6 +106,8 @@ export class ContractTracker {
     if (!this.def.done(world)) return;
     this.done = true;
     const p = world.player;
+    // E6 合约公章：达成合约追加信用点（不吃倍率）
+    if (world.base('E6') > 0) world.baseBonus += 10 * world.base('E6');
     world.texts.add(p.x, p.y - 44, `合约达成 · 信用点 +${C.bonus}`, PALETTE.gold, 20);
     world.particles.ring(p.x, p.y, PALETTE.gold, 160, 0.6, 4);
     world.audio.play('chest');

@@ -46,6 +46,8 @@ export class BossSystem {
 
   /** Boss 登场：登记运行时（由 Spawner.spawnBoss 调用） */
   register(boss: Enemy, world: World): void {
+    // 基地节点：F4 醒炉钟 / S5 遮风墙 / T8 热插拔
+    world.onBossArrive();
     const list = BOSS_BY_KIND.get(boss.def.kind);
     // 同 kind 多个 Boss 时按名字匹配
     const spec = list?.find((b) => b.def.name === boss.def.name) ?? list?.[0];

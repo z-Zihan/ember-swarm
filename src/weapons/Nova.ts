@@ -48,6 +48,8 @@ export class Nova extends Weapon {
   override readonly id = 'nova' as const;
   override readonly layer: WeaponLayer = 'under';
   private cooldown = 1;
+  /** A3 回响洞：脉冲计数 */
+  private pulseCount = 0;
   private readonly waves: Shockwave[] = [];
   private readonly scratch: Enemy[] = [];
 
@@ -70,6 +72,15 @@ export class Nova extends Weapon {
         hit: new Set(),
         counted: false,
       });
+      // A3 回响洞：每第 8 次脉冲追加一发 30% 伤害的回声
+      const a3 = world.base('A3');
+      if (a3 > 0) {
+        this.pulseCount = (this.pulseCount + 1) % 8;
+        if (this.pulseCount === 0) {
+          const w0 = this.waves[this.waves.length - 1];
+          if (w0) this.waves.push({ x: w0.x, y: w0.y, r: 0, maxR: w0.maxR * 0.7, damage: w0.damage * 0.3, fade: w0.fade, hit: new Set(), counted: true });
+        }
+      }
       world.camera.shake(0.12);
       world.audio.play('nova');
       world.particles.burst(player.x, player.y, NOVA_COLOR, 18, 380, { life: 0.4 });

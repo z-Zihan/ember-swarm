@@ -198,6 +198,58 @@ export class Renderer {
     ctx.translate(-Math.round(cam.x), -Math.round(cam.y));
 
     for (const pd of world.puddles) if (this.visible(pd.x, pd.y, pd.radius)) this.drawPuddle(pd);
+    // v1.0.3/4 地面物：焦土（折角地图）/ 灰印（冷灰步）/ 挡弹板（地契碎角、遮风墙）
+    for (const z of world.emberPatches) {
+      if (!this.visible(z.x, z.y, z.r)) continue;
+      ctx.save();
+      ctx.globalAlpha = 0.5 * Math.min(1, z.life / 0.6);
+      const g = ctx.createRadialGradient(z.x, z.y, 4, z.x, z.y, z.r);
+      g.addColorStop(0, rgba(PALETTE.emberHot, 0.55));
+      g.addColorStop(1, rgba(PALETTE.emberHot, 0));
+      ctx.fillStyle = g;
+      ctx.fillRect(z.x - z.r, z.y - z.r, z.r * 2, z.r * 2);
+      ctx.restore();
+    }
+    for (const z of world.ashPatches) {
+      if (!this.visible(z.x, z.y, z.r)) continue;
+      ctx.save();
+      ctx.globalAlpha = 0.45 * Math.min(1, z.life / 0.5);
+      ctx.fillStyle = '#9aa3a8';
+      ctx.beginPath();
+      ctx.ellipse(z.x, z.y, z.r, z.r * 0.7, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+    for (const wl of world.walls) {
+      if (!this.visible(wl.x, wl.y, wl.w)) continue;
+      const k = Math.min(1, wl.life / 0.6);
+      ctx.save();
+      ctx.globalAlpha = 0.25 + 0.6 * k;
+      ctx.fillStyle = '#c9b78f';
+      ctx.fillRect(wl.x - wl.w / 2, wl.y - 7, wl.w, 14);
+      ctx.fillStyle = rgba(TOKENS.ink, 0.35);
+      for (let i = 1; i < 4; i++) ctx.fillRect(wl.x - wl.w / 2 + (wl.w / 4) * i - 1, wl.y - 7, 2, 14);
+      ctx.strokeStyle = rgba('#e8dcb8', 0.8 * k);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(wl.x - wl.w / 2 + 0.5, wl.y - 6.5, wl.w - 1, 13);
+      ctx.restore();
+    }
+    // S7 纸壳替身
+    const dc = world.decoy;
+    if (dc) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, dc.left / 0.4) * 0.9;
+      const wob = Math.sin(this.time * 9) * 2;
+      ctx.fillStyle = '#d8cbb0';
+      ctx.beginPath();
+      ctx.arc(dc.x + wob, dc.y - 10, 6, 0, TAU);
+      ctx.fill();
+      ctx.fillRect(dc.x - 6 + wob, dc.y - 4, 12, 16);
+      ctx.strokeStyle = rgba(TOKENS.ink, 0.5);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(dc.x - 6 + wob, dc.y - 4, 12, 16);
+      ctx.restore();
+    }
     const evac = world.evac;
     if (evac && this.visible(evac.x, evac.y, evac.radius)) this.drawEvacZone(evac);
     ctx.globalCompositeOperation = 'lighter';
@@ -257,6 +309,7 @@ export class Renderer {
     for (const p of world.projectiles) this.drawProjectile(p);
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
+    this.ashForm = world.ashLeft > 0;
     if (!world.player.dead) this.drawPlayer(world.player);
     // 敌方子弹画在玩家之上，保证始终可见
     ctx.globalCompositeOperation = 'lighter';
@@ -588,6 +641,8 @@ export class Renderer {
     return x + r > this.viewL && x - r < this.viewR && y + r > this.viewT && y - r < this.viewB;
   }
 
+  private ashForm = false;
+
   private drawPlayer(p: Player): void {
     const ctx = this.ctx;
     const t = this.time;
@@ -599,14 +654,15 @@ export class Renderer {
     ctx.arc(p.x, p.y, p.pickupRange, 0, TAU);
     ctx.stroke();
 
-    // 无敌帧闪烁
+    // 无敌帧闪烁；灰身（A8）期间整体半透明
     const blink = p.invuln > 0 && Math.floor(p.invuln * 20) % 2 === 0;
-    ctx.globalAlpha = blink ? 0.35 : 1;
+    const ash = this.ashForm;
+    ctx.globalAlpha = ash ? 0.3 : blink ? 0.35 : 1;
 
     ctx.globalCompositeOperation = 'lighter';
     drawGlow(ctx, PALETTE.player, p.x, p.y - 3, p.radius * 4 + Math.sin(t * 4) * 2, 0.45 * (blink ? 0.35 : 1));
     ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = blink ? 0.35 : 1;
+    ctx.globalAlpha = ash ? 0.3 : blink ? 0.35 : 1;
 
     // 本体：兜帽斗篷剪影（含核心呼吸灯）
     drawPlayerFigure(ctx, p, t);
@@ -978,15 +1034,22 @@ export class Renderer {
     const h = c.radius * 1.2;
     const y = c.y + Math.sin(c.age * 3) * 2;
     ctx.globalCompositeOperation = 'lighter';
-    drawGlow(ctx, PALETTE.gold, c.x, y, c.radius * 3.5, pulse);
+    drawGlow(ctx, c.armory ? '#C9A6F1' : PALETTE.gold, c.x, y, c.radius * (c.armory ? 5 : 3.5), pulse);
     ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = '#2a1f12';
-    ctx.strokeStyle = PALETTE.gold;
+    ctx.fillStyle = c.armory ? '#241a30' : '#2a1f12';
+    ctx.strokeStyle = c.armory ? '#C9A6F1' : PALETTE.gold;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.roundRect(c.x - w / 2, y - h / 2, w, h, 3);
     ctx.fill();
     ctx.stroke();
+    if (c.armory) {
+      ctx.fillStyle = '#C9A6F1';
+      ctx.font = 'bold 10px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('军械柜', c.x, y - h / 2 - 12);
+    }
     // 箱盖与锁扣
     ctx.beginPath();
     ctx.moveTo(c.x - w / 2, y - h / 6);

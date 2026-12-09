@@ -190,6 +190,7 @@ export class LevelUpScreen {
     const w = this.world;
     if (!w || w.rewards.rerolls <= 0 || !this.onReroll) return false;
     w.rewards.rerolls--;
+    w.rewards.rerollsUsed++;
     this.open(this.onReroll(), w);
     return true;
   }
@@ -211,6 +212,13 @@ export class LevelUpScreen {
     }
     w.banished.add(opt.key);
     w.banishPending = false;
+    // E4 旧物置换：每局第一次放逐返信用点（不吃倍率）
+    w.banishCount++;
+    const e4 = w.base('E4');
+    if (w.banishCount === 1 && e4 > 0) {
+      w.baseBonus += 15 * e4;
+      w.texts.add(w.player.x, w.player.y - 44, `旧物置换 +${15 * e4} 信用点`, '#ffd878', 13);
+    }
     this.options.splice(i, 1);
     this.selected = Math.max(0, Math.min(this.selected, this.options.length - 1));
     this.tapped = null;

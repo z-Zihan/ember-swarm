@@ -22,7 +22,6 @@ export class CharacterScreen {
   private scroll = 0;
   private contentH = 0;
   private dragStartY: number | null = null;
-  private dragStartScroll = 0;
 
   open(current: string): void {
     this.selected = current;
@@ -41,12 +40,14 @@ export class CharacterScreen {
     // 滚动：鼠标滚轮 / 触屏拖动
     const maxScroll = Math.max(0, this.contentH - this.gridH);
     if (input.wheelY !== 0) this.scroll = clamp(this.scroll + input.wheelY * 0.6, 0, maxScroll);
-    if (input.dragDY !== 0 && this.dragStartY === null) {
-      this.dragStartY = 0;
-      this.dragStartScroll = this.scroll;
-    }
-    if (input.dragDY !== 0) this.scroll = clamp(this.dragStartScroll - input.dragDY, 0, maxScroll);
-    else this.dragStartY = null;
+    // dragDY 是「本帧」的位移（Input.endFrame 每帧清零），必须逐帧累加；
+    // 原来用「起点 − 本帧位移」会把滚动拉回起点，表现为手机上滑不动
+    if (input.dragDY !== 0) {
+      if (this.dragStartY === null) {
+        this.dragStartY = 0;
+      }
+      this.scroll = clamp(this.scroll - input.dragDY, 0, maxScroll);
+    } else this.dragStartY = null;
 
     const click = input.consumeClick();
     if (click) {

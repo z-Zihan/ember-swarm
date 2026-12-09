@@ -192,6 +192,14 @@ export class RewardState {
   storedReplay: { def: RewardDef; at: number } | null = null;
   /** 双栏账本：未选武器卡的笔数 */
   skipTally = 0;
+  /** A7 旧梦匣：本次升级多一张候选（四选一） */
+  extraOption = 0;
+  /** 本局用过的重掷次数（L7 留门票判定） */
+  rerollsUsed = 0;
+  /** F3 尾针槽：初武轮数计数 */
+  tailVolleys = 0;
+  /** F8 火漆封名：免费重掷是否已发 */
+  primeMaxGiven = false;
   /** 灰烬书签：钉住的卡 + 是哪场 Boss 战钉的 */
   pinned: import('./Upgrades').UpgradeOption | null = null;
   pinnedFrom: unknown = null;
@@ -264,7 +272,7 @@ export function replaySupply(def: RewardDef, w: World): boolean {
     case 'bulletShield': rs.bulletShieldCharges = a[1] ?? 3; rs.bulletShieldLeft = a[0] ?? 4; return true;
     case 'magnetAll': for (const g of w.gems) g.magnet = true; return true;
     case 'timeStop': w.timeStopLeft = a[0] ?? 3; return true;
-    case 'airdrop': w.airdropPending = { t: 2, hp: a[0] ?? 12, xp: a[1] ?? 20, shield: a[2] ?? 6 }; return true;
+    case 'airdrop': w.airdropPending = { t: Math.max(0.5, 2 - 0.35 * w.base('E2')), hp: a[0] ?? 12, xp: a[1] ?? 20, shield: a[2] ?? 6 }; return true;
     case 'tempSummon': w.skill.passive.minions.push({ x: p.x, y: p.y, life: a[0] ?? 12, tick: 0, dmg: 15, speed: 220, color: '#83C9BC' }); return true;
     case 'echoShots': rs.echoShotsLeft = a[0] ?? 3; return true;
     case 'healOnLow': rs.healOnLowLeft = a[0] ?? 8; return true;

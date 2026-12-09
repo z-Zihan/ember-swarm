@@ -161,6 +161,12 @@ export function updateStormGates(w: World, dt: number): void {
     const inside = pd < R;
     const ok = g.side === 0 ? inside : !inside;
     if (!ok) w.hurtPlayer(16);
+    // A6 环行证：每局第一次走对回复生命
+    else if (w.base('A6') > 0 && !w.gateHealUsed) {
+      w.gateHealUsed = true;
+      w.player.heal(3 * w.base('A6'));
+      w.texts.add(p.x, p.y - 44, `环行证 +${3 * w.base('A6')}`, '#8fd0a8', 13);
+    }
     w.announce('环钥女爵', ok ? '落脚正确' : '错侧 · 受罚', ok ? PALETTE.gold : PALETTE.hp, 2);
     w.stormGate = null;
   }

@@ -10,7 +10,7 @@
  * 读档时对每个字段做容错，未知/非法的武器 id 会被映射或丢弃，绝不抛错。
  */
 import { CONFIG } from './config';
-import { BASE_NODE_IDS, baseNodeMaxLevel, baseNodePrice, emptyBaseLevels, type BaseLevels, type BaseNodeId } from '../systems/BaseTree';
+import { BASE_NODE_IDS, baseNodeMaxLevel, baseNodePrice, basePrereqMet, emptyBaseLevels, type BaseLevels, type BaseNodeId } from '../systems/BaseTree';
 import { WEAPON_DEFS } from '../weapons/registry';
 import { EVOLVED_WEAPON_IDS, type WeaponId } from '../weapons/Weapon';
 
@@ -38,6 +38,8 @@ export interface Records {
   base: BaseLevels;
   /** 撤离成功（通关）次数 */
   evacs: number;
+  /** E8 周转金：上次领取每日首场奖励的日期（YYYY-MM-DD，本地时区）；旧档缺失 */
+  daily?: string;
 }
 
 function empty(): Records {
@@ -165,7 +167,14 @@ function loadFrom(data: Partial<Record<keyof Records, unknown>>): Records {
     credits: Math.floor(readCount(data.credits)),
     base: readBase(data.base),
     evacs: Math.floor(readCount(data.evacs)),
+    ...(typeof data.daily === 'string' ? { daily: data.daily } : {}),
   };
+}
+
+/** 本地日期（YYYY-MM-DD） */
+function todayKey(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 export interface RunSubmitResult {
@@ -201,13 +210,17 @@ export function submitRun(
 ): RunSubmitResult {
   const prev = loadRecords();
   const bossBonus = Math.floor(readCount(bossesKilled)) * CONFIG.credits.perBoss;
-  const earned = Math.floor(readCount(credits)) + bossBonus;
   const valid = time >= CONFIG.credits.validSeconds || kills >= CONFIG.credits.validKills;
   const floor = valid ? CONFIG.credits.guaranteeRun : CONFIG.credits.guaranteeShort;
+  // E8 周转金：每天第一场有效结算 +100（按本地日期，一天一次）
+  const today = todayKey();
+  const daily = valid && (prev.base.E8 ?? 0) > 0 && prev.daily !== today ? 100 : 0;
+  const earned = Math.floor(readCount(credits)) + bossBonus + daily;
   const gained = Math.max(floor, earned);
   const guarantee = gained - earned;
   const records: Records = {
     version: SAVE_VERSION,
+    ...(daily > 0 ? { daily: today } : prev.daily ? { daily: prev.daily } : {}),
     bestTime: Math.max(prev.bestTime, time),
     bestKills: Math.max(prev.bestKills, kills),
     runs: prev.runs + 1,
@@ -235,7 +248,8 @@ export function purchaseBaseNode(id: BaseNodeId): Records | null {
   const prev = loadRecords();
   const lv = prev.base[id];
   const price = baseNodePrice(id, lv);
-  if (price === null || prev.credits < price) return null;
+  // 前置未满足 / 已满级 / 信用点不足：存档不变
+  if (price === null || prev.credits < price || !basePrereqMet(id, prev.base)) return null;
   const records: Records = { ...prev, credits: prev.credits - price, base: { ...prev.base, [id]: lv + 1 } };
   persist(records);
   return records;

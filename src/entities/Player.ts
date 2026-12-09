@@ -114,7 +114,8 @@ export class Player {
     }
     if (this.dead || this.invuln > 0) return false;
     this.hp = Math.max(0, this.hp - amount);
-    this.invuln = CONFIG.player.invulnTime;
+    // S2 缓冲跟：受击保护延长 0.06s×r
+    this.invuln = CONFIG.player.invulnTime + 0.06 * (this.base?.S2 ?? 0);
     this.flash = 0.12;
     if (this.hp <= 0) this.dead = true;
     return true;
@@ -194,7 +195,8 @@ export class Player {
     this.baseCooldownMul = this.mods.cooldownMul;
     this.baseAreaMul = this.mods.areaMul;
     // 异变的最大生命倍率：按比例调整当前血量
-    const newMax = Math.round(base.maxHp * this.mods.hpMul * chHp);
+    // S1 厚帆布：最大生命 +5×r
+    const newMax = Math.round(base.maxHp * this.mods.hpMul * chHp) + 5 * (this.base?.S1 ?? 0);
     if (newMax !== this.maxHp) {
       const ratio = this.maxHp > 0 ? this.hp / this.maxHp : 1;
       this.maxHp = newMax;

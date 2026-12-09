@@ -13,6 +13,7 @@ import type { Weapon } from '../weapons/Weapon';
 import { damageEnemy } from './Combat';
 import { PALETTE } from '../render/color';
 import { REWARD_BY_ID } from './Rewards';
+import { CATALOG_BY_ID } from '../weapons/catalog/weapons';
 
 const scratch: Enemy[] = [];
 
@@ -76,6 +77,30 @@ export function onVolley(world: World, weapon: Weapon, start: number): void {
     const lifeMul = 1 + arg('P17', 0, 0.35);
     for (const q of volley) {
       if ((q.vx * fx + q.vy * fy) / (q.speed || 1) < -0.2) q.life *= lifeMul;
+    }
+  }
+  // F2 加长夹具：直射 / 穿透类射程 +
+  const f2 = world.base('F2');
+  if (f2 > 0) {
+    const cat = CATALOG_BY_ID.get(weapon.id);
+    // 直射（bolt 原型）或穿透（手写飞弹及其进化 / 目录 pierce 修饰）；不 import Links 以免模块环
+    if (cat?.archetype === 'bolt' || cat?.modifiers.includes('pierce') || weapon.id === 'missile' || weapon.id === 'missile_prime') {
+      const lifeMul = 1 + 0.05 * f2;
+      for (const q of volley) q.life *= lifeMul;
+    }
+  }
+  // F3 尾针槽：初武每第 (7-r) 轮追加一枚 35% 尾针
+  const f3 = world.base('F3');
+  if (f3 > 0 && primary) {
+    rs.tailVolleys = (rs.tailVolleys + 1) % (7 - f3);
+    if (rs.tailVolleys === 0) {
+      const src = volley[0];
+      if (src) {
+        const a = Math.atan2(src.vy, src.vx) + 0.18;
+        const c = new Projectile({ x: src.x, y: src.y, angle: a, speed: src.speed, damage: src.damage * 0.35, radius: src.radius, life: src.life, pierce: src.pierce, turnRate: src.turnRate, color: '#ffd878', knockback: src.knockback, target: src.target ?? null });
+        c.echo = true;
+        world.projectiles.push(c);
+      }
     }
   }
   // 空仓铃：只有一把武器时每第三轮重放 50%
@@ -201,7 +226,13 @@ export function onShieldBreak(world: World): void {
 /** 主动技能使用后：换班哨 P21（僚机立刻攻击一次） */
 export function onSkillCast(world: World): void {
   const rs = world.rewards;
-  if (!rs.owned.has('P21') || rs.summonAttackCd > 0) return;
+  const hasP21 = rs.owned.has('P21');
+  if (!hasP21 && world.base('A4') === 0) return;
+  if (hasP21 && rs.summonAttackCd > 0) { if (world.base('A4') > 0) world.rewards.phaseLeft = Math.max(world.rewards.phaseLeft, 0.3 * world.base('A4')); return; }
+  // A4 灰影墙：技能使用后短暂穿身（不需要持有 P21）
+  const a4 = world.base('A4');
+  if (a4 > 0) world.rewards.phaseLeft = Math.max(world.rewards.phaseLeft, 0.3 * a4);
+  if (!hasP21) return;
   rs.summonAttackCd = REWARD_BY_ID.get('P21')?.icd ?? 5;
   const dmg = Math.max(8, world.skill.averageWeaponDps(world) * 0.5);
   for (const m of world.skill.passive.minions) {

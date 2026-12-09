@@ -75,8 +75,11 @@ function buildPool(world: World): PoolEntry[] {
   for (const id of ALL_WEAPON_IDS) {
     const def = weaponDefOf(id);
     const owned = world.getWeapon(id);
-    // 目录武器按稀有度加权：越稀有越少出
-    const rarityW = RARITY_WEIGHT[weaponRarity(id)] / RARITY_WEIGHT.common;
+    // 试射票的临时武器不进升级池（到点就回收）
+    if (world.trialWeapon?.id === id) continue;
+    // 目录武器按稀有度加权：越稀有越少出；L5 偏心骰把稀有以上的权重拉高
+    const rarity = weaponRarity(id);
+    const rarityW = (RARITY_WEIGHT[rarity] / RARITY_WEIGHT.common) * (rarity !== 'common' ? 1 + 0.25 * world.base('L5') : 1);
     if (owned) {
       if (owned.isMaxed) continue;
       const lv = owned.level;
@@ -95,7 +98,7 @@ function buildPool(world: World): PoolEntry[] {
           apply: (w) => w.getWeapon(id)?.levelUp(),
         },
       });
-    } else if (!world.ownsWeaponLine(id) && world.weapons.length < MAX_WEAPON_SLOTS) {
+    } else if (!world.ownsWeaponLine(id) && world.ownedWeaponCount < MAX_WEAPON_SLOTS) {
       pool.push({
         weight: WEIGHT_WEAPON_NEW * rarityW * (isFeaturedWeapon(chapter, id) ? FEATURED_NEW_MUL : 1),
         value: {
@@ -375,15 +378,43 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
     picks[1] = null;
     rs.pinned = null;
   }
+  // L4 好预兆：每局第 3 次升级，惊喜位最低稀有
+  if (world.levelUpCount + 1 === 3 && cPick && (cPick.rarity ?? 1) < 3) {
+    const r3 = take([...supplies, ...newPassives].filter((r) => r.rarity >= 3));
+    if (r3) {
+      cPick = rewardOption(r3, 'C');
+      cEntry = null;
+    }
+  }
+  // L8 幸运橱窗：每局第 8 次升级，惊喜位给一把可用的传说武器；没有则给金色票根
+  if (world.levelUpCount + 1 === 8 && world.base('L8') > 0) {
+    const leg = take(pool.filter((e) => e.value.kind === 'weapon' && e.value.tag === '新武器' && weaponRarity(e.value.icon as WeaponId) === 'legendary' && !world.ownsWeaponLine(e.value.icon as WeaponId)));
+    const u15 = leg ? null : supplies.find((r) => r.id === 'U15') ?? null;
+    if (leg) {
+      cPick = { ...leg.value, slot: 'C' };
+      cEntry = leg;
+    } else if (u15) {
+      cPick = rewardOption(u15, 'C');
+      cEntry = null;
+    }
+  }
   if (!push(c, cPick)) {
     cEntry = null;
     push(c, healOption());
   }
   picks.push(c.length ? cEntry : null);
+  // A7 旧梦匣：每局一次，多一张候选（四选一）
+  const extra: UpgradeOption[] = [];
+  if (rs.extraOption > 0) {
+    rs.extraOption--;
+    const e = take(weaponUps) ?? take(weaponNew) ?? take(supplies) ?? take(newPassives) ?? take(oldPassives);
+    const x = e ? ('value' in e ? { ...e.value, slot: 'C' as const } : rewardOption(e, 'C')) : healOption();
+    if (push(extra, x)) picks.push(null);
+  }
 
-  const result = [...a, ...b, ...c];
+  const result = [...a, ...b, ...c, ...extra];
   injectRarityBoost(world, result, picks, pool);
-  return result.slice(0, count);
+  return result.slice(0, count + extra.length);
 }
 
 /** 奖励 → 升级卡 */

@@ -272,6 +272,19 @@ class Game {
         if (!picked) break;
         picked.apply(world);
         world.player.pendingLevelUps--;
+        world.levelUpCount++;
+        // E5 加餐票：每 4 次升级送一碗热汤（回 6）
+        if (world.levelUpCount % 4 === 0 && world.base('E5') > 0) {
+          world.player.heal(6);
+          world.texts.add(world.player.x, world.player.y - 44, '热汤 +6', '#8fd0a8', 13);
+        }
+        // F8 火漆封名：初武升到 V 送 1 次免费重掷
+        const w0 = world.weapons[0];
+        if ((picked.kind === 'weapon' || picked.kind === 'boost' || picked.kind === 'evolve') && w0?.isMaxed && world.base('F8') > 0 && !world.rewards.primeMaxGiven) {
+          world.rewards.primeMaxGiven = true;
+          world.rewards.rerolls++;
+          world.texts.add(world.player.x, world.player.y - 56, '火漆封名 · 重掷 +1', '#ffd878', 13);
+        }
         // 双栏账本 P23：没选武器卡记一笔，两笔换 1 次免费重掷
         if (world.rewards.owned.has('P23') && picked.kind !== 'weapon' && picked.kind !== 'evolve' && picked.kind !== 'boost') {
           world.rewards.skipTally++;

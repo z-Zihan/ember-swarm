@@ -8,6 +8,8 @@ export class Chest {
   readonly radius: number;
   dead = false;
   age = 0;
+  /** F9 遗物军械柜：碰到即用随机传说武器替换初武 */
+  armory = false;
 
   constructor(
     public x: number,

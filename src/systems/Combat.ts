@@ -77,7 +77,7 @@ export function damageEnemy(
   const mul = (blocked && enemy.def.shield ? enemy.def.shield.mul : 1) * armorMul(enemy);
   // 主角专属：对特定敌人伤害修正 + 被动的伤害乘区（行者静止/驭兽者多武器等）
   const skillMul = world.skill ? world.skill.damageMulAgainst(enemy) * world.skill.frameMods(world).damageMul : 1;
-  let dmg = baseDamage * world.player.mods.damageMul * mul * skillMul * pactDamageMul(world);
+  let dmg = baseDamage * world.player.mods.damageMul * mul * skillMul * pactDamageMul(world) * world.baseOpeningDamageMul;
   // 标记粉：首次命中 +50%
   if ((enemy as Enemy & { marked?: number }).marked) { dmg *= 1 + ((enemy as Enemy & { markBonus?: number }).markBonus ?? 0.5); (enemy as Enemy & { marked?: number }).marked = 0; }
   // 蜂蜡保险 P03：每场 Boss 首次受伤封顶为 4
@@ -185,6 +185,13 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
     // 单挑契：任何 Boss 倒下即兑现（+80 信用点）；精英掉落钩子（烫手纪念币 / 开裂瓷釉）
     if (world.rewards.pact?.def.op === 'pactDuel') endPact(world, true);
     onEnemyKilled(world, enemy, true);
+    world.onBossKilled(enemy.def.kind); // T5 维修蜂 / E1 记账
+  }
+  // L6 换色油：每局第一次击败精英掉幸运币（+12 信用点，不吃倍率）
+  if (!enemy.def.isBoss && (enemy.def.kind === 'elite' || enemy.affix) && !world.firstEliteKilled && world.base('L6') > 0) {
+    world.firstEliteKilled = true;
+    world.baseBonus += 12;
+    world.texts.add(enemy.x, enemy.y - enemy.radius - 26, '幸运币 +12', '#ffd878', 13);
   }
   // 红线账本：挑战期间每 15 杀记 12 信用点
   const rs = world.rewards;

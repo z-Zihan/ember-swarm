@@ -63,7 +63,7 @@ export class PassiveState {
   /** 炮塔 */
   turrets: { x: number; y: number; life: number; tick: number; dmg: number; color: string }[] = [];
   /** 技能召唤物（与武器的 summon 分开） */
-  minions: { x: number; y: number; life: number; tick: number; dmg: number; speed: number; color: string }[] = [];
+  minions: { x: number; y: number; life: number; tick: number; dmg: number; speed: number; color: string; swings?: number }[] = [];
   /** 待爆（bomb/meteor） */
   pending: { x: number; y: number; r: number; dmg: number; t: number; burn: boolean }[] = [];
   /** 圣盾：剩余无敌 */
@@ -132,20 +132,27 @@ export class SkillSystem {
     removeWhere(p.turrets, (t) => t.life <= 0);
 
     // 技能随从
+    // T2 备用导轨：僚机移速 +8%×r
+    const minionSpeedMul = 1 + 0.08 * world.base('T2');
     for (const m of p.minions) {
       m.life -= dt;
       m.tick -= dt;
       const target = this.nearest(world, m.x, m.y, 280);
+      const mSpeed = m.speed * minionSpeedMul;
       if (target) {
         const dx = target.x - m.x;
         const dy = target.y - m.y;
         const len = Math.hypot(dx, dy) || 1;
-        m.x += (dx / len) * m.speed * dt;
-        m.y += (dy / len) * m.speed * dt;
+        m.x += (dx / len) * mSpeed * dt;
+        m.y += (dy / len) * mSpeed * dt;
         if (len < 16 && m.tick <= 0) {
-          m.tick = 0.4;
+          // T1 随身扳手：僚机攻击间隔 -4%×r
+          m.tick = 0.4 * (1 - 0.04 * world.base('T1'));
+          m.swings = (m.swings ?? 0) + 1;
           damageEnemy(world, target, m.dmg, dx, dy, 30);
           if (this.spec.passiveKey === 'none' && this.spec.id === 'beast') applyBurn(target, m.dmg * 0.3, world);
+          // T4 双头插座：僚机每第 4 次攻击附带灼烧
+          if (world.base('T4') > 0 && (m.swings ?? 0) % 4 === 0) applyBurn(target, m.dmg * 0.15 * world.base('T4'), world);
           world.links.fire('summonFifth', target, target.x, target.y);
         }
       } else {
@@ -153,8 +160,8 @@ export class SkillSystem {
         const dy = player.y - m.y;
         const len = Math.hypot(dx, dy) || 1;
         if (len > 50) {
-          m.x += (dx / len) * m.speed * dt;
-          m.y += (dy / len) * m.speed * dt;
+          m.x += (dx / len) * mSpeed * dt;
+          m.y += (dy / len) * mSpeed * dt;
         }
       }
     }
