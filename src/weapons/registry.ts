@@ -12,6 +12,7 @@ import { Thorns, THORNS_COLOR, THORNS_LABELS, THORNS_STATS } from './Thorns';
 import { describeLevelUp, EVOLVED_WEAPON_IDS, type Weapon, type WeaponId } from './Weapon';
 import { CATALOG_WEAPONS, type CatalogWeapon } from './catalog/weapons';
 import { V12_WEAPONS } from './catalog/weapons-v12';
+import { V12_SPRITE_IDS } from './catalog/weapons-v12-art';
 import { describeGeneric, GenericWeapon } from './catalog/GenericWeapon';
 import { ACT_MAKER, actByName, assignOrigins, describeWeapon, type WeaponOrigin } from './catalog/describe';
 import { RARITY_MUL, type Rarity } from './catalog/balance';
@@ -139,10 +140,10 @@ assignOrigins(ALL_CATALOG);
 /** 目录武器（全部 550 把）：id → 目录项 */
 export const CATALOG_MAP: ReadonlyMap<string, CatalogWeapon> = new Map(ALL_CATALOG.map((w) => [w.id, w]));
 /**
- * 有专属图标（public/weapons/<id>.webp）的目录武器 = v0.9 的 156 把。
- * v1.2 的 400 把还没有出图，图标层据此直接回退到原型母模，不再对每个 id 请求一张不存在的图。
+ * 有专属图标（public/weapons/<id>.webp）的目录武器 = v0.9 的 156 把 + weapons-v12 里已出图的 120 把（V12_SPRITE_IDS）。
+ * 其余 280 把 v1.2 武器还没有出图，图标层回退到母模组合，不对每个 id 请求一张不存在的图。
  */
-export const CATALOG_SPRITE_IDS: ReadonlySet<string> = new Set(CATALOG_WEAPONS.map((w) => w.id));
+export const CATALOG_SPRITE_IDS: ReadonlySet<string> = new Set([...CATALOG_WEAPONS.map((w) => w.id), ...V12_SPRITE_IDS]);
 
 /** 目录武器 def：数值描述由预算表生成，create 走通用引擎 */
 function catalogDef(c: CatalogWeapon): WeaponDef {
