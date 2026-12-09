@@ -128,6 +128,9 @@ export class World {
   readonly eggs: Egg[] = [];
   readonly weapons: Weapon[] = [];
 
+  /** 本局结束时是否已停用武器（只做一次） */
+  private weaponsDeactivated = false;
+
   /** 连杀计数（爽感反馈）：COMBO_WINDOW 秒内没有新击杀就清零 */
   combo = 0;
   comboTimer = 0;
@@ -540,6 +543,13 @@ export class World {
     }
 
     if (this.ended) {
+      // 本局结束的那一帧：停用所有武器（清掉弹体 / 火焰 / 电弧等残留，停止开火），再清空场上我方投射物与待爆物
+      if (!this.weaponsDeactivated) {
+        this.weaponsDeactivated = true;
+        for (const w of this.weapons) w.deactivate(this);
+        this.projectiles.length = 0;
+        this.blasts.length = 0;
+      }
       // 死亡 / 撤离演出：怪物继续围上来，粒子继续飞，然后进入结算（撤离后玩家不再受伤，见 hurtPlayer）
       if (this.evacuated) this.outroTimer -= dt;
       else this.deathTimer -= dt;

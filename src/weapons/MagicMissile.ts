@@ -64,6 +64,11 @@ export class MagicMissile extends Weapon {
     if (prime) this.level = MAX_WEAPON_LEVEL;
   }
 
+  override deactivate(): void {
+    this.queued = 0;
+    this.volleyTimer = 0;
+  }
+
   override update(dt: number, world: World): void {
     const player = world.player;
     this.cooldown -= dt;

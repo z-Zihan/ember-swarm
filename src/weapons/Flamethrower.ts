@@ -50,6 +50,11 @@ export class Flamethrower extends Weapon {
   private readonly flames: Flame[] = [];
   private readonly scratch: Enemy[] = [];
 
+  override deactivate(): void {
+    this.flames.length = 0;
+    this.timer = 0;
+  }
+
   override update(dt: number, world: World): void {
     const player = world.player;
     this.timer -= dt;

@@ -48,6 +48,10 @@ export class Nova extends Weapon {
   private readonly waves: Shockwave[] = [];
   private readonly scratch: Enemy[] = [];
 
+  override deactivate(): void {
+    this.waves.length = 0;
+  }
+
   override update(dt: number, world: World): void {
     const player = world.player;
     this.cooldown -= dt;

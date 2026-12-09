@@ -46,6 +46,10 @@ export class ChainArc extends Weapon {
   /** 本次链条已命中的敌人，保证同一条链不会重复结算 */
   private readonly chained = new Set<Enemy>();
 
+  override deactivate(): void {
+    this.bolts.length = 0;
+  }
+
   override update(dt: number, world: World): void {
     for (const b of this.bolts) b.life -= dt;
     removeWhere(this.bolts, (b) => b.life <= 0);

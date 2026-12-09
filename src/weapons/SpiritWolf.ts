@@ -82,6 +82,10 @@ export class SpiritWolf extends Weapon {
   private readonly claimed = new Set<Enemy>();
   private readonly scratch: Enemy[] = [];
 
+  override deactivate(): void {
+    this.wolves.length = 0;
+  }
+
   override update(dt: number, world: World): void {
     const player = world.player;
     const count = Math.min(MAX_WOLVES, levelValue(WOLF_STATS.count, this.level) + world.player.mods.extraWolves);

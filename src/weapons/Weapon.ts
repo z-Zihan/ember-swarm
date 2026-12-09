@@ -79,6 +79,12 @@ export abstract class Weapon {
 
   abstract update(dt: number, world: World): void;
 
+  /**
+   * 本局结束（死亡 / 撤离）时调用一次：清掉武器内部的弹体、火焰、电弧等残留并停止开火。
+   * 不实现的话，残留会冻结在结算屏背后的世界里，看起来像「游戏结束了还在开火」。
+   */
+  deactivate(_world: World): void {}
+
   /** 在世界坐标系中绘制武器自身的视觉（投射物由渲染器统一绘制） */
   draw(_ctx: CanvasRenderingContext2D, _world: World): void {}
 }

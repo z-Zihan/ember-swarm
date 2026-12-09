@@ -53,6 +53,10 @@ export class Grenade extends Weapon {
   private readonly targets: Enemy[] = [];
   private readonly scratch: Enemy[] = [];
 
+  override deactivate(): void {
+    this.shells.length = 0;
+  }
+
   override update(dt: number, world: World): void {
     const player = world.player;
     this.cooldown -= dt;

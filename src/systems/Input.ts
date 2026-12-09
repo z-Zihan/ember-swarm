@@ -1,3 +1,4 @@
+import { CONFIG } from '../game/config';
 import type { Vec2 } from '../game/math';
 
 const MOVE_UP = ['KeyW', 'ArrowUp'];
@@ -139,8 +140,9 @@ export class Input {
           this.joyPoint.y = this.joyOrigin.y + dy;
         }
         const mag = Math.min(1, len / JOY_RADIUS);
-        // 死区内视为不动；超出死区后线性放大到 0~1（模拟量：轻推慢走、推满快跑）
-        const strength = mag < JOY_DEADZONE ? 0 : (mag - JOY_DEADZONE) / (1 - JOY_DEADZONE);
+        // 死区内视为不动；超出死区后放大到 0~maxMul，并按 gamma 压曲线（手机：轻推即接近全速，推满略快于桌面）
+        const linear = mag < JOY_DEADZONE ? 0 : (mag - JOY_DEADZONE) / (1 - JOY_DEADZONE);
+        const strength = Math.pow(linear, CONFIG.touchMove.gamma) * CONFIG.touchMove.maxMul;
         const norm = len > 0.0001 ? 1 / len : 0;
         this.joyVec.x = dx * norm * strength;
         this.joyVec.y = dy * norm * strength;

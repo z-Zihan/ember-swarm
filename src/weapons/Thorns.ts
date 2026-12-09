@@ -44,6 +44,10 @@ export class Thorns extends Weapon {
   private pulse = 0;
   private readonly scratch: Enemy[] = [];
 
+  override deactivate(): void {
+    this.pulse = 0;
+  }
+
   override update(dt: number, world: World): void {
     const player = world.player;
     const radius = levelValue(THORNS_STATS.radius, this.level) * player.mods.areaMul;

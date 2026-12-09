@@ -65,6 +65,10 @@ export class Boomerang extends Weapon {
   private readonly rangs: Rang[] = [];
   private readonly scratch: Enemy[] = [];
 
+  override deactivate(): void {
+    this.rangs.length = 0;
+  }
+
   override update(dt: number, world: World): void {
     const player = world.player;
     this.cooldown -= dt;

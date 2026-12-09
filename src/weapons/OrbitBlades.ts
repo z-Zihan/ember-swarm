@@ -76,6 +76,11 @@ export class OrbitBlades extends Weapon {
     return BLADE_RADIUS * (this.prime ? ORBIT_PRIME.bladeScale : 1);
   }
 
+  override deactivate(): void {
+    this.blades.length = 0;
+    this.nextHit.clear();
+  }
+
   override update(dt: number, world: World): void {
     const player = world.player;
     // 协同「刃舞」的范围乘区

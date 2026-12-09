@@ -57,6 +57,10 @@ export class Frost extends Weapon {
   private readonly spikes: Spike[] = [];
   private readonly scratch: Enemy[] = [];
 
+  override deactivate(): void {
+    this.spikes.length = 0;
+  }
+
   override update(dt: number, world: World): void {
     const player = world.player;
     this.cooldown -= dt;
