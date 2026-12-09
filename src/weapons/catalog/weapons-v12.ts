@@ -6,6 +6,7 @@
  *  - CC 批 200 把：13 个原型全覆盖、6 个流派（含「自由」）数量均衡，手感曲线取自 weapons.ts 同原型的范围。
  * id 接着已有目录往后排：g_<原型>_<序号>，序号 = 已有把数 + 1（Codex 批）→ 再接 CC 批，不与已有 id 冲突。
  * 每把带 pref（流派归属）：升级池里玩家选了该流派时，这张「新武器」卡权重 ×2（见 Upgrades.weaponPrefMul）。
+ * v1.3：简介与出处（origin）和 v0.9 的 156 把一样由 buildCatalog 生成（describe.ts）；归不进幕的出处在 registry.ts 汇总时统一补齐。
  */
 import { C, CD_DOWN, CNT, CNT_UP, LIN, buildCatalog, type CatalogRow, type CatalogWeapon } from './weapons';
 import type { Archetype } from './GenericWeapon';

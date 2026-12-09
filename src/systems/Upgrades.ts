@@ -3,9 +3,10 @@ import { ALL_REWARDS, PASSIVE_REWARDS, PACT_REWARDS, RARITY_NAME, RARITY_COLOR, 
 import type { World } from '../game/World';
 
 import { PALETTE } from '../render/color';
-import { ALL_WEAPON_IDS, EVOLUTIONS, MAX_WEAPON_SLOTS, RARITY_WEIGHT, weaponDefOf, weaponPrefMul, weaponRarity, type EvolutionDef } from '../weapons/registry';
+import { ALL_WEAPON_IDS, EVOLUTIONS, MAX_WEAPON_SLOTS, RARITY_WEIGHT, weaponDefOf, weaponOriginOf, weaponPrefMul, weaponRarity, type EvolutionDef } from '../weapons/registry';
 import type { BuildPref } from './BuildPrefs';
-import { ITEM_DEFS, itemHash, itemLevelDesc, type ItemDef } from './Items';
+import { ITEM_BY_ID, ITEM_DEFS, itemHash, itemLevelDesc, type ItemDef } from './Items';
+import { itemNeeds, itemPrimaryKey } from './ItemBenefit';
 import { MAX_WEAPON_LEVEL, type WeaponId } from '../weapons/Weapon';
 import { FEATURED_NEW_MUL, FEATURED_PASSIVE_MUL, FEATURED_UPGRADE_MUL, isFeaturedWeapon } from './Chapters';
 import { PASSIVE_DEFS, PASSIVE_IDS, passiveMaxLevel, type PassiveId } from './Passives';
@@ -35,6 +36,8 @@ export interface UpgradeOption {
   readonly rarity?: 1 | 2 | 3 | 4 | 5;
   /** v1.0：是否为惊喜位（C 桶） */
   readonly slot?: 'A' | 'B' | 'C';
+  /** v1.3：这张卡要场上先有东西接才生效，缺的是这个（卡面写「需要：炮塔」）；缺省 = 不缺 */
+  readonly needs?: string;
 }
 
 /** 抽卡权重：优先给已有武器升级，其次新武器，被动兜底 */
@@ -54,6 +57,12 @@ function withSynergyHint(world: World, id: WeaponId, summary: string): string {
 const WEIGHT_PASSIVE_NEW = 1.4;
 /** v1.2 道具：每张道具卡在道具桶里的基础权重（再乘稀有度权重与流派 ×2） */
 const WEIGHT_ITEM = 1;
+/** v1.3：已持有道具的升级卡权重倍数（原来 ×40：道具池缩小后不用再硬抬，且一次升级最多出 1 张） */
+const HELD_ITEM_UPGRADE_MUL = 3;
+/** v1.3：当前没有受益对象（没炮塔 / 没随从 / 没反伤来源…）的道具权重倍数 */
+const NO_BENEFICIARY_MUL = 0.25;
+/** v1.3：出处幕 = 本幕的武器与道具，权重倍数 */
+const HOME_ACT_MUL = 2;
 /** 道具稀有度（1~5）→ 武器稀有度名，复用 RARITY_WEIGHT（越稀有越少出） */
 const ITEM_RARITY_NAME = ['common', 'uncommon', 'rare', 'epic', 'legendary'] as const;
 /** v1.2 道具卡的 key 前缀 */
@@ -101,6 +110,9 @@ const RARE_PASSIVE_WEIGHT = 0.6;
  */
 function buildPool(world: World): PoolEntry[] {
   const pool: PoolEntry[] = [];
+  // v1.3 出处：本关所属幕；出处幕 = 本幕的武器与道具权重 ×2
+  const act = world.level?.act ?? -1;
+  const homeMul = (id: WeaponId): number => (weaponOriginOf(id).act === act ? HOME_ACT_MUL : 1);
   const player = world.player;
   const chapter = world.chapters.current;
 
@@ -117,7 +129,7 @@ function buildPool(world: World): PoolEntry[] {
       const lv = owned.level;
       const next = lv + 1;
       pool.push({
-        weight: WEIGHT_WEAPON_UPGRADE * (isFeaturedWeapon(chapter, id) ? FEATURED_UPGRADE_MUL : 1),
+        weight: WEIGHT_WEAPON_UPGRADE * (isFeaturedWeapon(chapter, id) ? FEATURED_UPGRADE_MUL : 1) * homeMul(id),
         boost: lv + BOOST_LEVELS <= MAX_WEAPON_LEVEL ? () => boostWeaponOption(id, lv) : undefined,
         value: {
           key: `weapon:${id}`,
@@ -133,7 +145,7 @@ function buildPool(world: World): PoolEntry[] {
     } else if (!world.ownsWeaponLine(id) && world.ownedWeaponCount < MAX_WEAPON_SLOTS) {
       pool.push({
         // v1.0.8 流派偏好：只加权「新武器」候选，本系 ×2 其它 ×1（不惩罚非本系）
-        weight: WEIGHT_WEAPON_NEW * rarityW * (isFeaturedWeapon(chapter, id) ? FEATURED_NEW_MUL : 1) * weaponPrefMul(id, buildPrefOf(world)),
+        weight: WEIGHT_WEAPON_NEW * rarityW * (isFeaturedWeapon(chapter, id) ? FEATURED_NEW_MUL : 1) * weaponPrefMul(id, buildPrefOf(world)) * homeMul(id),
         baseWeight: WEIGHT_WEAPON_NEW * rarityW * (isFeaturedWeapon(chapter, id) ? FEATURED_NEW_MUL : 1),
         value: {
           key: `weapon:${id}`,
@@ -151,13 +163,17 @@ function buildPool(world: World): PoolEntry[] {
 
   // v1.2 道具：每件未满级的道具一张卡（新道具 / 升级），不占武器格与被动栏；
   // 权重 = 稀有度权重 × 流派（道具 pref 与玩家所选流派相同则 ×2，与武器的做法一致）
+  // v1.3：① 只出本幕件与通用件；② 已持有道具的升级卡 ×3（每次升级最多 1 张，见 rollUpgrades）；
+  //       ③ 场上没有受益对象的道具 ×0.25，卡面写「需要：X」；④ 本幕道具 ×2
   const prefNow = buildPrefOf(world);
   for (const d of ITEM_DEFS) {
+    if (d.homeAct >= 0 && d.homeAct !== act) continue;
     const lv = player.items[d.id] ?? 0;
     if (lv >= d.max) continue;
-    // v1.2.0（CC 试玩：132 张道具卡里升级卡 0 次）：已持有道具的升级卡权重 ×40（道具池有 400 件，×6 时仍只占 1.5%），否则几乎永远抽不到
-    const w = WEIGHT_ITEM * (RARITY_WEIGHT[ITEM_RARITY_NAME[d.rarity - 1] ?? 'common'] / RARITY_WEIGHT.common) * (prefNow !== 'free' && d.pref === prefNow ? 2 : 1) * (lv > 0 ? 40 : 1);
-    pool.push({ value: itemOption(d, lv), weight: w, baseWeight: w });
+    const needs = itemNeeds(d, world);
+    const w = WEIGHT_ITEM * (RARITY_WEIGHT[ITEM_RARITY_NAME[d.rarity - 1] ?? 'common'] / RARITY_WEIGHT.common) * (prefNow !== 'free' && d.pref === prefNow ? 2 : 1)
+      * (lv > 0 ? HELD_ITEM_UPGRADE_MUL : 1) * (needs ? NO_BENEFICIARY_MUL : 1) * (d.homeAct === act ? HOME_ACT_MUL : 1);
+    pool.push({ value: itemOption(d, lv, needs), weight: w, baseWeight: w });
   }
   // 被动栏位已满时只能升级已有被动（栏位上限受基地「扩容背包」影响）
   const slotsFull = player.passiveCount >= player.mods.passiveSlots;
@@ -182,8 +198,8 @@ function buildPrefOf(world: World): BuildPref {
   return (world as World & { buildPref?: BuildPref }).buildPref ?? 'free';
 }
 
-/** v1.2 道具卡：以「道具」类卡出现（kind 复用 passive，key = item:<id>），角标带稀有度与等级 */
-export function itemOption(def: ItemDef, lv: number): UpgradeOption {
+/** v1.2 道具卡：以「道具」类卡出现（kind 复用 passive，key = item:<id>），角标带稀有度与等级；needs = 卡面「需要：X」 */
+export function itemOption(def: ItemDef, lv: number, needs = ''): UpgradeOption {
   return {
     key: `${ITEM_KEY_PREFIX}${def.id}`,
     kind: 'passive',
@@ -193,8 +209,21 @@ export function itemOption(def: ItemDef, lv: number): UpgradeOption {
     color: def.color,
     icon: `${ITEM_KEY_PREFIX}${def.id}` as UpgradeIcon,
     rarity: def.rarity,
+    needs: needs || undefined,
     apply: (w) => w.addItem(def.id),
   };
+}
+
+/** 已持有道具的升级卡（新道具卡不算） */
+function isHeldItemUpgrade(o: Pick<UpgradeOption, 'key' | 'tag'>): boolean {
+  return isItemCard(o) && o.tag !== '新道具';
+}
+
+/** 道具卡的主效果键（同一次升级里不重复）；不是道具卡返回 '' */
+function itemCardKey(o: Pick<UpgradeOption, 'key'>): string {
+  if (!isItemCard(o)) return '';
+  const def = ITEM_BY_ID.get(o.key.slice(ITEM_KEY_PREFIX.length));
+  return def ? String(itemPrimaryKey(def)) : o.key;
 }
 
 /** 被动升级卡 */
@@ -358,6 +387,20 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   const weaponNew = pool.filter((e) => e.value.kind === 'weapon' && e.value.tag === '新武器');
   const oldPassives = pool.filter((e) => e.value.key.startsWith('passive:'));
   const items = pool.filter((e) => isItemCard(e.value));
+  // v1.3 道具两条规矩：一次升级最多 1 张「已持有道具的升级卡」；同手道具卡主效果键不重复。
+  // 抽到一张后就把它挡掉的卡从道具桶里拿走（保底补卡也从同一个桶里拿），末尾再兜底查一遍。
+  let heldTaken = false;
+  const itemKeys = new Set<string>();
+  const itemAllowed = (o: UpgradeOption): boolean => !(isHeldItemUpgrade(o) && heldTaken) && !itemKeys.has(itemCardKey(o));
+  const noteItem = (o: UpgradeOption): void => {
+    if (!isItemCard(o)) return;
+    if (isHeldItemUpgrade(o)) heldTaken = true;
+    itemKeys.add(itemCardKey(o));
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it && !itemAllowed(it.value)) items.splice(i, 1);
+    }
+  };
 
   const take = <T,>(arr: T[]): T | null => (arr.length ? (arr.splice(Math.floor(Math.random() * arr.length), 1)[0] as T) : null);
   // 按 PoolEntry.weight 加权抽取并移除（v1.0.8，Codex 评审：原来武器桶用 take 均匀抽，buildPool 算的稀有度/章节/L5 权重根本没被消费）
@@ -371,9 +414,15 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
     for (let i = 0; i < arr.length; i++) {
       const ei = arr[i];
       r -= ei ? wOf(ei) : 0;
-      if (r <= 0) return arr.splice(i, 1)[0] ?? null;
+      if (r <= 0) {
+        const got = arr.splice(i, 1)[0] ?? null;
+        if (got) noteItem(got.value);
+        return got;
+      }
     }
-    return arr.pop() ?? null;
+    const last = arr.pop() ?? null;
+    if (last) noteItem(last.value);
+    return last;
   };
   const push = (bucket: UpgradeOption[], o: UpgradeOption | null) => {
     if (!o || seen.has(o.key)) return false;
@@ -595,7 +644,17 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
 
   const result = [...a, ...b, ...c, ...extra];
   injectRarityBoost(world, result, picks, pool);
-  return result.slice(0, count + extra.length);
+  // v1.3 兜底：保底换卡等直接赋值的路径也守住「最多 1 张已持有道具升级卡、主效果键不重复」，犯规的换成恢复卡
+  const finalHeld = { n: 0 };
+  const finalKeys = new Set<string>();
+  const out = result.map((o) => {
+    if (!isItemCard(o)) return o;
+    const k = itemCardKey(o);
+    if ((isHeldItemUpgrade(o) && finalHeld.n++ > 0) || finalKeys.has(k)) return healOption();
+    finalKeys.add(k);
+    return o;
+  });
+  return out.slice(0, count + extra.length);
 }
 
 /**

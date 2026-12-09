@@ -24,6 +24,7 @@ import { Projectile } from '../../entities/Projectile';
 import { resolveBulletLook, type BulletVisual } from '../../render/bulletLook';
 import { drawSummonSprite } from '../../render/summonSprites';
 import { Weapon, type StatLabel, type WeaponId } from '../Weapon';
+import { describeWeaponUpgrade, type WeaponOrigin } from './describe';
 
 export type Archetype =
   | 'bolt'
@@ -101,6 +102,8 @@ export interface WeaponSpec {
   readonly executeAt?: number;
   /** 分裂：击杀时爆出 N 枚小弹 */
   readonly splinter?: number;
+  /** 出处（v1.3）：哪一幕的班组打的；升级池给本幕武器加权、卡面角标用 */
+  readonly origin?: WeaponOrigin;
 }
 
 export function levelValue(arr: readonly number[], lv: number): number {
@@ -840,25 +843,9 @@ interface Minion {
 }
 
 /**
- * 从 spec 生成升级描述（Codex：玩家一眼看到"变了什么"，先说身份变化再列数值）。
- * 五级曲线：I 就绪 / II 分叉 +k / III 快循环 射速 / IV 越界 射程 / V 完全展开 +k
+ * 从 spec 生成升级描述（v1.3）：出手句 + 升级前后的实际数值（见 describe.ts 的 describeWeaponUpgrade）。
+ * 玩家一眼看到"变了什么"。
  */
 export function describeGeneric(spec: WeaponSpec, toLevel: number, fromLevel?: number): string {
-  const st = spec.stats;
-  const from = fromLevel ?? toLevel - 1;
-  const n = (lv: number) => Math.round(st.count[Math.min(lv, st.count.length) - 1] ?? 1);
-  const cd = (lv: number) => st.cooldown[Math.min(lv, st.count.length - 1) - 1] ?? 1;
-  const sz = (lv: number) => st.range[Math.min(lv, st.range.length) - 1] ?? st.area[Math.min(lv, st.area.length) - 1] ?? 0;
-  const parts: string[] = [];
-  if (toLevel === 1) return '点火。主型已就绪。';
-  if (toLevel === 2) return `分叉：每轮多出 ${n(2) - n(1)} 个副体。`;
-  if (toLevel === 3) return `快循环：攻击间隔 ${cd(2).toFixed(2)}s → ${cd(3).toFixed(2)}s。`;
-  if (toLevel === 4) return `越界：作用距离 ${Math.round(sz(3))} → ${Math.round(sz(4))}。`;
-  if (toLevel === 5) return `完全展开：再增加 ${n(5) - n(4)} 个副体。`;
-  // 非标准跳级（强化金卡跨两级）：列数值
-  void from;
-  parts.push(`数量 ${n(from)}→${n(toLevel)}`);
-  if (cd(from) !== cd(toLevel)) parts.push(`间隔 ${cd(from).toFixed(2)}s→${cd(toLevel).toFixed(2)}s`);
-  if (sz(from) !== sz(toLevel)) parts.push(`距离 ${Math.round(sz(from))}→${Math.round(sz(toLevel))}`);
-  return parts.join(' · ');
+  return describeWeaponUpgrade(spec, toLevel, fromLevel);
 }

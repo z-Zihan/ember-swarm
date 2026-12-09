@@ -4,6 +4,9 @@
  * 技能原语复用 Enemy 既有机制：dash（冲锋）/ summon（召小怪）/ ring（环形弹）/ eggs（产卵）/ scream（尖啸召潮）
  * / barrage（瞄准弹）/ slam（落地冲击波）/ heal（回血）/ phase（虚化）。
  * 世界侧由 BossSystem 按时间轴驱动；Enemy 原有 dash/summonInterval 置 0，避免双触发。
+ *
+ * 谱系（v1.3，世界圣经）：每个 Boss 归一个派系（faction），登场横幅写「烬王 · 热窝 · 虫群的第一位王」；
+ * 召唤的小怪取本关已到场的敌人（BossSystem.bossSummonKinds），虫群沿旧线搬家，召来的就是这条街上的虫。
  */
 import { ENEMY_DEFS, type EnemyDef, type EnemyKind } from '../entities/Enemy';
 
@@ -43,10 +46,15 @@ export interface BossPhase {
   readonly speedMul?: number;
 }
 
+/** Boss 派系 */
+export type BossFaction = '热窝' | '铁甲' | '瓷霜' | '炉税' | '环闸';
+
 export interface BossSpec {
   readonly kind: EnemyKind;
   readonly name: string;
   readonly title: string;
+  /** 谱系（v1.3）：登场横幅「名字 · 派系 · 头衔」 */
+  readonly faction: BossFaction;
   readonly def: EnemyDef;
   readonly phases: readonly BossPhase[];
   /** 登场台词（HUD 横幅） */
@@ -59,7 +67,8 @@ export const BOSSES: readonly BossSpec[] = [
   // ───── 1. 烬王（5:00）：基础冲锋 + 召小怪 + 三阶段弹环 ─────
   {
     kind: 'boss',
-    name: '烬王',
+name: '烬王',
+    faction: '热窝',
     title: '虫群的第一位王',
     def: ENEMY_DEFS.boss,
     intro: '地面在震——烬王来了',
@@ -73,7 +82,8 @@ export const BOSSES: readonly BossSpec[] = [
   // ───── 2. 烬之母（10:00）：产卵 + 环弹，三阶段孵化加速 ─────
   {
     kind: 'broodmother',
-    name: '烬之母',
+name: '烬之母',
+    faction: '热窝',
     title: '万卵之源',
     def: ENEMY_DEFS.broodmother,
     intro: '她在产卵——别让卵孵化',
@@ -87,7 +97,8 @@ export const BOSSES: readonly BossSpec[] = [
   // ───── 3. 雷冠（新增）：弹幕 + 冲锋 + 雨点 ─────
   {
     kind: 'thorncrown',
-    name: '雷冠',
+name: '雷冠',
+    faction: '热窝',
     title: '带电的王',
     def: ENEMY_DEFS.thorncrown,
     intro: '空气在嗡鸣——雷冠降临',
@@ -101,7 +112,8 @@ export const BOSSES: readonly BossSpec[] = [
   // ───── 4. 冰骸（新增）：减速 + 冲击波 + 冰环 ─────
   {
     kind: 'icegiant',
-    name: '冰骸',
+name: '冰骸',
+    faction: '瓷霜',
     title: '冻住的巨人',
     def: ENEMY_DEFS.icegiant,
     intro: '温度骤降——冰骸苏醒',
@@ -115,7 +127,8 @@ export const BOSSES: readonly BossSpec[] = [
   // ───── 5. 血侯（新增）：吸血 + 拉拽 + 回血 ─────
   {
     kind: 'bloodlord',
-    name: '血侯',
+name: '血侯',
+    faction: '炉税',
     title: '饮血的贵族',
     def: ENEMY_DEFS.bloodlord,
     intro: '血腥味——血侯在找你',
@@ -129,7 +142,8 @@ export const BOSSES: readonly BossSpec[] = [
   // ───── 6. 骸甲（新增）：护盾 + 召唤盾兵 + 冲击 ─────
   {
     kind: 'bonefort',
-    name: '骸甲',
+name: '骸甲',
+    faction: '铁甲',
     title: '走动的堡垒',
     def: ENEMY_DEFS.bonefort,
     intro: '沉重的脚步——骸甲来了',
@@ -143,7 +157,8 @@ export const BOSSES: readonly BossSpec[] = [
   // ───── 7. 焰蛹（新增）：尖啸召潮 + 产卵 + 火雨 ─────
   {
     kind: 'emberbrood',
-    name: '焰蛹',
+name: '焰蛹',
+    faction: '热窝',
     title: '燃烧的巢',
     def: ENEMY_DEFS.emberbrood,
     intro: '巢在烧——焰蛹醒了',
@@ -157,10 +172,11 @@ export const BOSSES: readonly BossSpec[] = [
   // ───── 8. 烬神（最终）：全部招式 ─────
   {
     kind: 'embergod',
-    name: '烬神',
+name: '烬神',
+    faction: '热窝',
     title: '虫群的意志',
     def: ENEMY_DEFS.embergod,
-    intro: '天亮了——但烬神挡在路上',
+    intro: '灯快亮了——烬神趴在主线上',
     phaseLines: ['烬神：第一阶段', '烬神：终焉'],
     phases: [
       { hpAbove: 0.66, cycle: 8, timeline: [{ at: 0.5, move: { kind: 'storm', rings: 3, interval: 0.6, count: 16, speed: 170, damage: 16 } }, { at: 4, move: { kind: 'summon', count: 8, kinds: ['brute', 'shieldbearer'], spread: 160 } }, { at: 6, move: { kind: 'dash', windup: 0.5, duration: 0.5, speedMul: 4 } }] },
@@ -170,7 +186,7 @@ export const BOSSES: readonly BossSpec[] = [
   },
   // ───────────────────────── v1.0 外环远征（Codex 设计） ─────────────────────────
   {
-    kind: 'foldbeast', name: '折脊兽', title: '活地籍', def: ENEMY_DEFS.foldbeast,
+    kind: 'foldbeast', name: '折脊兽', faction: '铁甲', title: '活地籍', def: ENEMY_DEFS.foldbeast,
     intro: '地面在动——它把地图折起来',
     phaseLines: ['折脊兽：墙变厚了', '折脊兽：三面合围'],
     phases: [
@@ -180,7 +196,7 @@ export const BOSSES: readonly BossSpec[] = [
     ],
   },
   {
-    kind: 'tracemoth', name: '拾迹螟', title: '昨日的脚印', def: ENEMY_DEFS.tracemoth,
+    kind: 'tracemoth', name: '拾迹螟', faction: '铁甲', title: '昨日的脚印', def: ENEMY_DEFS.tracemoth,
     intro: '它在收集你走过的路',
     phaseLines: ['拾迹螟：脚印更密了', '拾迹螟：别回头'],
     phases: [
@@ -190,7 +206,7 @@ export const BOSSES: readonly BossSpec[] = [
     ],
   },
   {
-    kind: 'louverbeetle', name: '百叶圣甲', title: '日蚀看守', def: ENEMY_DEFS.louverbeetle,
+    kind: 'louverbeetle', name: '百叶圣甲', faction: '铁甲', title: '日蚀看守', def: ENEMY_DEFS.louverbeetle,
     intro: '灯亮了——站到影子里',
     phaseLines: ['百叶圣甲：光更亮了', '百叶圣甲：最后一盏'],
     phases: [
@@ -200,7 +216,7 @@ export const BOSSES: readonly BossSpec[] = [
     ],
   },
   {
-    kind: 'keyduchess', name: '环钥女爵', title: '灰界司阀', def: ENEMY_DEFS.keyduchess,
+    kind: 'keyduchess', name: '环钥女爵', faction: '瓷霜', title: '灰界司阀', def: ENEMY_DEFS.keyduchess,
     intro: '她握着烬环的门',
     phaseLines: ['环钥女爵：门开了', '环钥女爵：换边'],
     phases: [
@@ -210,7 +226,7 @@ export const BOSSES: readonly BossSpec[] = [
     ],
   },
   {
-    kind: 'weaverwidow', name: '经纬寡妇', title: '缝城人', def: ENEMY_DEFS.weaverwidow,
+    kind: 'weaverwidow', name: '经纬寡妇', faction: '瓷霜', title: '缝城人', def: ENEMY_DEFS.weaverwidow,
     intro: '她在布线——别碰',
     phaseLines: ['经纬寡妇：线多了', '经纬寡妇：找白线头'],
     phases: [
@@ -220,7 +236,7 @@ export const BOSSES: readonly BossSpec[] = [
     ],
   },
   {
-    kind: 'scalearbiter', name: '秤腹仲裁者', title: '步税官', def: ENEMY_DEFS.scalearbiter,
+    kind: 'scalearbiter', name: '秤腹仲裁者', faction: '炉税', title: '步税官', def: ENEMY_DEFS.scalearbiter,
     intro: '它在数你的脚步',
     phaseLines: ['仲裁者：税更重了', '仲裁者：停一步'],
     phases: [
@@ -230,7 +246,7 @@ export const BOSSES: readonly BossSpec[] = [
     ],
   },
   {
-    kind: 'sealpriest', name: '封瓷祭主', title: '三印之壳', def: ENEMY_DEFS.sealpriest,
+    kind: 'sealpriest', name: '封瓷祭主', faction: '瓷霜', title: '三印之壳', def: ENEMY_DEFS.sealpriest,
     intro: '壳上有三道印',
     phaseLines: ['祭主：顺序变了', '祭主：最后一把'],
     phases: [
@@ -240,7 +256,7 @@ export const BOSSES: readonly BossSpec[] = [
     ],
   },
   {
-    kind: 'jawemperor', name: '铰冠帝蠊', title: '落幕剪', def: ENEMY_DEFS.jawemperor,
+    kind: 'jawemperor', name: '铰冠帝蠊', faction: '环闸', title: '落幕剪', def: ENEMY_DEFS.jawemperor,
     intro: '剪颚张开了',
     phaseLines: ['帝蠊：剪更快了', '帝蠊：三连剪'],
     phases: [

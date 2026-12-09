@@ -183,7 +183,7 @@ export class Spawner {
     if (wave !== this.wave) {
       this.wave = wave;
       const from = headingName(this.groupAngle);
-      if (wave === 0) world.announce('避难所呼叫', '信号已接通。虫群正在集结——坚持住，撑到天亮。', PALETTE.emberHot, 5);
+      if (wave === 0) world.announce('避难所呼叫', '信号已接通。虫群正在集结——坚持住，撑到换班。', PALETTE.emberHot, 5);
       else world.announce('避难所呼叫', `第 ${wave + 1} 波 · 虫群自${from}逼近`, PALETTE.emberHot, 4.2);
     }
 

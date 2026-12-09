@@ -1,0 +1,165 @@
+/**
+ * 武器的一句话描述 + 出处（v1.3，plan-final 第 1 节「武器描述 + origin」）。
+ *
+ * - describeWeapon(spec, lv)：13 个原型各 3 种出手句式（按 id 哈希选一种），修饰各接一个短句，
+ *   末尾是这一级的实际数值（「每 0.9 秒打 1 枚」「一轮 4 枚」「留 4 秒」）；
+ * - describeWeaponUpgrade(spec, to, from)：升级卡用，前面带同一句出手句，后面是升级前后的实际数值；
+ * - origin：每把武器的出处幕（0~4）与打它的班组。按名字关键词归幕，归不进的按序号补到人最少的幕，
+ *   保证每幕每个原型至少 3 把（assignOrigins 在 registry.ts 里对全部目录武器统一跑一次）。
+ *
+ * 本文件只引类型与 Items.itemHash，不参与武器类的模块环。
+ */
+import { itemHash } from '../../systems/Items';
+import type { Archetype, WeaponModifier, WeaponSpec } from './GenericWeapon';
+
+/** 生成描述要读的字段（buildCatalog 在 summary 生成前还没有 summary，所以不要求完整的 WeaponSpec） */
+export type DescribableSpec = Pick<WeaponSpec, 'id' | 'archetype' | 'modifiers' | 'stats' | 'summonLife'>;
+
+/** 武器出处：哪一幕的班组打的 */
+export interface WeaponOrigin {
+  /** 出处幕（0~4） */
+  readonly act: number;
+  /** 打这把武器的班组（卡面角标「盐与铁 · 车场班组打的」） */
+  readonly maker: string;
+}
+
+/** 每幕打武器的班组 */
+export const ACT_MAKER: readonly string[] = ['哨站班组打的', '车场班组打的', '渠务班组打的', '泵站班组打的', '税关班组打的'];
+
+/** 名字关键词 → 出处幕（按幕的顺序找，先找到的算） */
+const ACT_KEYWORDS: readonly (readonly string[])[] = [
+  ['烬', '焰', '火', '燃', '焦', '炭', '煤', '硫', '蛾', '巢', '哨'],
+  ['盐', '铁', '钢', '铜', '铅', '锡', '铆', '钉', '锈', '轴', '簧', '发条', '骨'],
+  ['霜', '冰', '瓷', '陶', '寒', '冻', '雪', '釉', '玻璃', '水银'],
+  ['炉', '泵', '汽', '阀', '管', '渣', '糖', '蜡', '钟'],
+  ['税', '环城', '闸', '印', '关', '城', '巡', '夜', '曜'],
+];
+
+/** 每个原型的 3 种出手句式（按 id 哈希选一种） */
+const ACTION: Readonly<Record<Archetype, readonly [string, string, string]>> = {
+  bolt: ['朝最近的虫直着打钉', '照着最近那只虫直打', '抬手就是一发直弹'],
+  missile: ['朝虫群放出飞弹', '把飞弹撂进虫堆', '朝虫多的方向甩飞弹'],
+  orbit: ['放出护身刃贴身转', '几片刃围着你打转', '身侧一圈刃自己转'],
+  nova: ['从脚边震开一圈', '跺一下脚，震开一圈', '脚底下炸出一圈气浪'],
+  chain: ['电弧先咬最近的一只', '一道电弧窜出去咬虫', '电弧从手边跳出去'],
+  beam: ['朝移动方向持续喷', '走哪边就往哪边喷', '对着面前一直喷'],
+  zone: ['在虫脚下留一块地', '把一块烫地丢在虫脚下', '虫脚下铺开一块地'],
+  lob: ['往虫堆里扔', '把手里的家伙撂进虫堆', '朝虫多的地方抛一个'],
+  boomerang: ['甩出去再飞回来', '扔出去，转一圈回来', '丢出去又绕回手里'],
+  summon: ['叫帮手跟着你', '吹一声，帮手就跟上来', '放几个帮手替你咬'],
+  turret: ['在前方支一挺枪', '往前面地上一墩，支起枪', '在前头架起一挺枪'],
+  aura: ['身周常带一圈', '身边一直罩着一圈', '靠近你的一圈都算数'],
+  burst: ['朝四面八方同时撒', '绕着一圈一起打出去', '四面一起撒弹'],
+};
+
+/** 修饰短句 */
+const MOD_PHRASE: Readonly<Record<WeaponModifier, string>> = {
+  burn: '挨到的虫接着烧',
+  chill: '挨到的虫走慢',
+  knock: '撞得远',
+  pierce: '穿过前排继续走',
+  lifesteal: '打中回血',
+  execute: '残血的直接带走',
+  slowzone: '留一段走不快的地',
+  web: '留下粘网',
+};
+
+/** 按名字关键词归幕；归不进返回 -1 */
+export function actByName(name: string): number {
+  for (let act = 0; act < ACT_KEYWORDS.length; act++) {
+    if ((ACT_KEYWORDS[act] ?? []).some((k) => name.includes(k))) return act;
+  }
+  return -1;
+}
+
+/** 关键词归幕的出处（归不进的先记 -1，由 assignOrigins 补） */
+export function originByName(name: string): WeaponOrigin {
+  return { act: actByName(name), maker: '' };
+}
+
+function actionOf(spec: DescribableSpec): string {
+  const a = ACTION[spec.archetype] ?? ACTION.bolt;
+  return a[itemHash(spec.id) % a.length] ?? a[0] ?? '';
+}
+
+function at(arr: readonly number[] | undefined, lv: number): number {
+  if (!arr || arr.length === 0) return 0;
+  return arr[Math.min(Math.max(1, lv), arr.length) - 1] ?? 0;
+}
+
+/** 数值去掉多余的 0：0.90 → 0.9，6.00 → 6 */
+function num(v: number): string {
+  return String(+v.toFixed(2));
+}
+
+/** 这一级的实际数值一句话；withDamage = 升级卡带上伤害（伤害每级都会涨） */
+function statLine(spec: DescribableSpec, lv: number, withDamage: boolean): string {
+  const st = spec.stats;
+  const cd = num(at(st.cooldown, lv));
+  const cnt = Math.round(at(st.count, lv));
+  const range = Math.round(at(st.range, lv));
+  const area = Math.round(at(st.area, lv));
+  const dur = num(at(st.duration, lv));
+  const life = num(Math.max(spec.summonLife ?? at(st.duration, lv), at(st.cooldown, lv)));
+  let s: string;
+  switch (spec.archetype) {
+    case 'bolt': s = `每 ${cd} 秒打 ${cnt} 枚`; break;
+    case 'missile': s = `一轮 ${cnt} 枚`; break;
+    case 'orbit': s = `半径 ${area}`; break;
+    case 'nova': s = `每 ${cd} 秒震一次，波及半径 ${area}`; break;
+    case 'chain': s = `连跳 ${cnt} 次`; break;
+    case 'beam': s = `照到 ${range} 远`; break;
+    case 'zone': s = `留 ${dur} 秒`; break;
+    case 'lob': s = `炸开半径 ${area}`; break;
+    case 'boomerang': s = `每 ${cd} 秒一轮`; break;
+    case 'summon': s = cnt > 1 ? `一次 ${cnt} 个，跟 ${life} 秒` : `跟 ${life} 秒`; break;
+    case 'turret': s = `同时 ${cnt} 座`; break;
+    case 'aura': s = `半径 ${area}`; break;
+    case 'burst': s = `一圈 ${cnt} 发`; break;
+    default: s = `每 ${cd} 秒 ${cnt} 个`;
+  }
+  return withDamage ? `伤害 ${Math.round(at(st.damage, lv))} · ${s}` : s;
+}
+
+/** 武器一句话：出手句（3 选 1）+ 修饰短句 + 这一级的实际数值 */
+export function describeWeapon(spec: DescribableSpec, lv = 1): string {
+  const mods = spec.modifiers.map((m) => MOD_PHRASE[m]).filter(Boolean);
+  const head = mods.length ? `${actionOf(spec)}，${mods.join('，')}` : actionOf(spec);
+  return `${head}。${statLine(spec, lv, false)}`;
+}
+
+/** 升级卡文案：出手句 + 升级前后的实际数值 */
+export function describeWeaponUpgrade(spec: DescribableSpec, toLevel: number, fromLevel?: number): string {
+  if (toLevel <= 1) return describeWeapon(spec, 1);
+  const from = Math.max(1, fromLevel ?? toLevel - 1);
+  return `${actionOf(spec)}。${statLine(spec, from, true)} → ${statLine(spec, toLevel, true)}`;
+}
+
+/**
+ * 补齐出处：归不进幕的（origin.act < 0）按序号补到该原型里把数最少的幕，保证每幕每原型都有够数的武器。
+ * 直接写在传入对象的 origin 上（只在注册表汇总时对各批目录武器跑一次）。
+ */
+export function assignOrigins(specs: readonly WeaponSpec[]): void {
+  const byArch = new Map<string, WeaponSpec[]>();
+  for (const s of specs) byArch.set(s.archetype, [...(byArch.get(s.archetype) ?? []), s]);
+  for (const [, list] of byArch) {
+    const counts = [0, 0, 0, 0, 0];
+    for (const s of list) {
+      const act = s.origin?.act ?? -1;
+      if (act >= 0) counts[act] = (counts[act] ?? 0) + 1;
+    }
+    let rotate = 0;
+    for (const s of list) {
+      if ((s.origin?.act ?? -1) >= 0) continue;
+      let act = 0;
+      for (let a = 1; a < counts.length; a++) if ((counts[a] ?? 0) < (counts[act] ?? 0)) act = a;
+      if ((counts[act] ?? 0) >= 3) act = rotate++ % ACT_MAKER.length; // 各幕都够数了，剩下的轮流分
+      counts[act] = (counts[act] ?? 0) + 1;
+      (s as { origin?: WeaponOrigin }).origin = { act, maker: ACT_MAKER[act] ?? '' };
+    }
+    for (const s of list) {
+      const act = s.origin?.act ?? -1;
+      if (act >= 0 && !s.origin?.maker) (s as { origin?: WeaponOrigin }).origin = { act, maker: ACT_MAKER[act] ?? '' };
+    }
+  }
+}

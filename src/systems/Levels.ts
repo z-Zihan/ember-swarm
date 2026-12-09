@@ -44,6 +44,11 @@ export interface LevelDef {
   readonly bossTimes: readonly number[];
   /** 关卡规则一句话（关卡屏展示） */
   readonly rule: string;
+  /**
+   * 这一关的三句话（v1.3，世界圣经见 plan-final 第 0 节；每句 ≤18 字）：
+   * brief = 这条街坏在哪；bossLine = 关主是谁、为什么在这；clearLine = 通了什么。
+   */
+  readonly story: LevelStory;
   /** 关卡规则修正（并入 MutationModifiers，与难度档、异变叠加） */
   readonly mods: Readonly<Record<string, number>>;
   /** 远程混编加成（难度档之外） */
@@ -79,7 +84,76 @@ export const DIFFICULTIES: readonly DifficultyDef[] = [
 /** 幕名（每幕 5 关） */
 export const ACT_NAMES = ['烬土', '盐与铁', '霜与瓷', '炉火', '环城'] as const;
 
-export const LEVELS: readonly LevelDef[] = [
+/** 一幕是什么、谁统治、为什么打它（世界圣经，v1.3；选关页与升级卡出处共用） */
+export interface ActInfo {
+  readonly name: string;
+  /** 这条线是什么样的地方 */
+  readonly what: string;
+  /** 谁统治这一段 */
+  readonly who: string;
+  /** 为什么打它 */
+  readonly why: string;
+  /** 幕色 */
+  readonly color: string;
+}
+
+export const ACT_INFO: readonly ActInfo[] = [
+  { name: '烬土', what: '城边旧哨站，地还烫', who: '烬王占巢，雷冠看门', why: '换班哨哑了，接班的人听不见', color: '#ffb454' },
+  { name: '盐与铁', what: '盐田、车场、隘口', who: '骸甲堵路，百叶圣甲守车场', why: '车过不来，避难所没盐没铁', color: '#d8c8a0' },
+  { name: '霜与瓷', what: '水渠和瓷宫', who: '封瓷祭主封渠，环钥女爵握闸', why: '渠水进不来，水线一天比一天低', color: '#a8d8e8' },
+  { name: '炉火', what: '泵站和管道', who: '秤腹仲裁者按脚步收税', why: '泵站不回，灯油送不到外面四段', color: '#ff8a3c' },
+  { name: '环城', what: '税关、吊桥、内廷', who: '铰冠帝蠊坐在总闸上', why: '合上总闸，整条环线一起亮', color: '#e05a8a' },
+];
+
+/** 一关的三句话 */
+export interface LevelStory {
+  readonly brief: string;
+  readonly bossLine: string;
+  readonly clearLine: string;
+}
+
+/**
+ * 每关三句话：按关卡 id 写在表里（与关卡顺序无关）。
+ * 写 bossLine 前对照 bosses 下标：幕终关两位关主都要点到（BOSSES 顺序见 Bosses.ts）。
+ */
+const STORY: Readonly<Record<string, LevelStory>> = {
+  // ── 一 烬土：烬王占巢，雷冠看门；换班哨哑了 ──
+  l01: { brief: '换班哨哑了，哨外全是虫窝。', bossLine: '焰蛹把哨站当巢，在这里下卵。', clearLine: '哨站回讯了，接班的人听见了。' },
+  l02: { brief: '小径上的信标灭了，焰魄成群。', bossLine: '雷冠带电守门，替烬王看着巢。', clearLine: '小径的信标重新亮了。' },
+  l03: { brief: '裂角兽在坡上冲人，路断了。', bossLine: '烬之母在坡后下卵，虫越打越多。', clearLine: '坡道通了，下一班能走这条线。' },
+  l04: { brief: '谷里全是自爆蛹，落脚就炸。', bossLine: '骸甲从盐场挪窝，堵在谷口收路。', clearLine: '谷里的虫窝拔了，路又通了。' },
+  l05: { brief: '巢口的中继灯灭了，把它撑到回讯。', bossLine: '雷冠先到，烬王在巢里等着。', clearLine: '烬王倒了，烬环第一段亮了。' },
+  // ── 二 盐与铁：骸甲堵路，百叶圣甲守车场；车过不来 ──
+  l06: { brief: '盐路的哨站被远程虫压着，车不敢过。', bossLine: '冰骸从水渠爬来，冻住了盐路。', clearLine: '前哨的炮哑了，盐车可以走了。' },
+  l07: { brief: '盐田里全是网，走一步慢一步。', bossLine: '折脊兽把盐田折起来，给骸甲占着。', clearLine: '盐田的网清了，这一段能晒盐。' },
+  l08: { brief: '隘口被盾兵堵死，后头还有虫回血。', bossLine: '血侯守隘口收血，车一辆没过。', clearLine: '隘口的墙倒了，铁料车过得去了。' },
+  l09: { brief: '车场的轨道歪了，虫从缺口往里冲。', bossLine: '拾迹螟跟着你的脚印摸进车场。', clearLine: '轨道拨正了，车场重新发车。' },
+  l10: { brief: '车场灯全灭，装甲虫把车围在里头。', bossLine: '骸甲先堵门，百叶圣甲守着灯。', clearLine: '车场的灯亮了，盐和铁上车了。' },
+  // ── 三 霜与瓷：封瓷祭主封渠，环钥女爵握闸；水线一天比一天低 ──
+  l11: { brief: '瓷渠没水了，渠底全是冻住的虫。', bossLine: '环钥女爵握着闸，不放水进渠。', clearLine: '渠里来水了，这一段水线回来了。' },
+  l12: { brief: '温室里的虫打不死，倒下又爬起。', bossLine: '经纬寡妇在温室牵线，替祭主看渠。', clearLine: '温室的线断了，虫不再爬起来。' },
+  l13: { brief: '回廊的冰化不了，幻影贴墙穿行。', bossLine: '封瓷祭主把回廊封了，一滴水不放。', clearLine: '回廊的印解了，冰开始化了。' },
+  l14: { brief: '温室的虫多得踩不完，脚都被粘住。', bossLine: '冰骸没死在盐路，退到温室再堵。', clearLine: '温室的虫清空了，渠边能走人。' },
+  l15: { brief: '瓷宫的水闸关着，宫里干得发白。', bossLine: '封瓷祭主封宫，烬神趴在水线上。', clearLine: '瓷宫的闸开了，水重新流进渠。' },
+  // ── 四 炉火：秤腹仲裁者按脚步收税；泵站不回，灯油送不到外面四段 ──
+  l16: { brief: '泵站不回话，灯油压不到外线。', bossLine: '仲裁者守着泵，走一步都要收税。', clearLine: '泵重新转了，灯油送到外面一段。' },
+  l17: { brief: '管道一路是爆点，虫贴着管子下蛋。', bossLine: '折脊兽卡在管道里，把路折成死弯。', clearLine: '管道的爆点清了，油能流过去。' },
+  l18: { brief: '市场的大钟倒了，暗处全是眼睛。', bossLine: '雷冠没死在烬土，退到市场抢线。', clearLine: '市场的灯接上了，这一段有油。' },
+  l19: { brief: '集市的虫不散，血腥味引来更多。', bossLine: '血侯在集市开席，按脚步收血。', clearLine: '集市散了，送油的班组敢过去了。' },
+  l20: { brief: '炉心熄着，四段线都分不到灯油。', bossLine: '百叶圣甲守门，秤腹仲裁者坐炉心。', clearLine: '炉心点着了，外面四段都有油了。' },
+  // ── 五 环城：铰冠帝蠊坐在总闸上；合上总闸，整条环线一起亮 ──
+  l21: { brief: '税关层层设卡，回执送不进内城。', bossLine: '女爵守税关，要你交了票才放行。', clearLine: '税关放行了，回执往总闸送去。' },
+  l22: { brief: '吊桥的线被虫牵住，桥放不下来。', bossLine: '寡妇在桥上牵线，吊桥只听她的。', clearLine: '吊桥放下了，队伍进了外环。' },
+  l23: { brief: '外环的齿缺了口，远程虫占满缺口。', bossLine: '烬王没死在巢穴，它退到了外环。', clearLine: '缺齿补上了，外环这一站通了。' },
+  l24: { brief: '内廷暗处全是眼，虫从暗处往外扑。', bossLine: '祭主退进内廷，把门一扇扇封上。', clearLine: '内廷的门开了，总闸就在前面。' },
+  l25: { brief: '总闸开着缝，帝蠊坐在闸柄上。', bossLine: '秤腹仲裁者拦路，铰冠帝蠊咬着闸。', clearLine: '总闸合上了，烬环二十五站全亮。' },
+};
+
+/** 每句文案的字数上限 */
+export const STORY_MAX_LEN = 18;
+
+/** 关卡的数值行（三句话按 id 另写在 STORY 里） */
+const LEVEL_ROWS: readonly Omit<LevelDef, 'story'>[] = [
   // ── 第 1 幕 · 烬土 ──
   { id: 'l01', act: 0, name: '哨站外围', sub: '虫群的起点', biome: 1, color: '#ffb454', pref: 'free',
     rule: '焰魄会追人，别直线跑', enemies: [{ kind: 'wisp', from: 30, weight: 0.5 }], bosses: [6], bossTimes: [105], mods: {}, rangedMixAdd: 0,
@@ -161,6 +235,9 @@ export const LEVELS: readonly LevelDef[] = [
     rule: '1:00 秤腹仲裁者、2:00 铰冠帝蠊；信用点 +50%', enemies: [{ kind: 'brute', from: 0, weight: 0.6 }, { kind: 'charger', from: 20, weight: 0.7 }, { kind: 'spitter', from: 40, weight: 0.6 }, { kind: 'phantom', from: 60, weight: 0.6 }, { kind: 'screamer', from: 80, weight: 0.5 }], bosses: [13, 15], bossTimes: [60, 120], mods: { creditMul: 1.5 }, rangedMixAdd: 0.2,
     weapons: ['missile', 'grenade', 'wolf'], passives: ['power', 'armor'] },
 ];
+
+/** 关卡表（按 id 挂上三句话） */
+export const LEVELS: readonly LevelDef[] = LEVEL_ROWS.map((l) => ({ ...l, story: STORY[l.id] ?? { brief: l.rule, bossLine: l.sub, clearLine: '' } }));
 
 /** 关卡序号成长：每往上一关，敌人血量 +6%、伤害 +5%（v1.2.0：3% → 5%，后期关卡的接触伤害要追得上回血）、Boss 血量 +4% */
 export function levelScaling(index: number): Readonly<Record<string, number>> {

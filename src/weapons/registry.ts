@@ -13,6 +13,7 @@ import { describeLevelUp, EVOLVED_WEAPON_IDS, type Weapon, type WeaponId } from 
 import { CATALOG_WEAPONS, type CatalogWeapon } from './catalog/weapons';
 import { V12_WEAPONS } from './catalog/weapons-v12';
 import { describeGeneric, GenericWeapon } from './catalog/GenericWeapon';
+import { ACT_MAKER, actByName, assignOrigins, describeWeapon, type WeaponOrigin } from './catalog/describe';
 import { RARITY_MUL, type Rarity } from './catalog/balance';
 import { buildWeightMul, type BuildPref } from '../systems/BuildPrefs';
 
@@ -25,6 +26,8 @@ export interface WeaponDef {
   readonly summary: string;
   /** 升到 toLevel 时的描述（fromLevel 缺省为 toLevel - 1） */
   describe(toLevel: number, fromLevel?: number): string;
+  /** 出处（v1.3）：目录武器带在目录项上；手写武器见 LEGACY_ORIGIN */
+  readonly origin?: WeaponOrigin;
   create(): Weapon;
 }
 
@@ -131,6 +134,8 @@ export const WEAPON_DEFS: Readonly<Record<WeaponId, WeaponDef>> = {
 /** v1.2 新增的 400 把目录武器（weapons-v12.ts：Codex 200 + CC 200） */
 /** 全部数据驱动目录武器（v0.9 的 156 把 + v1.2 的 400 把） */
 const ALL_CATALOG: readonly CatalogWeapon[] = [...CATALOG_WEAPONS, ...V12_WEAPONS];
+// v1.3 出处：关键词归不进幕的补到各原型把数最少的幕，保证每幕每原型 ≥3 把（只在汇总时跑一次）
+assignOrigins(ALL_CATALOG);
 /** 目录武器（全部 550 把）：id → 目录项 */
 export const CATALOG_MAP: ReadonlyMap<string, CatalogWeapon> = new Map(ALL_CATALOG.map((w) => [w.id, w]));
 /**
@@ -145,8 +150,9 @@ function catalogDef(c: CatalogWeapon): WeaponDef {
     id: c.id as WeaponId,
     name: c.name,
     color: c.color,
-    summary: c.summary,
+    summary: describeWeapon(c, 1),
     describe: (lv, from) => describeGeneric(c, lv, from),
+    origin: c.origin,
     create: () => new GenericWeapon(c),
   };
 }
@@ -165,6 +171,22 @@ export const RARITY_WEIGHT: Readonly<Record<Rarity, number>> = { common: 100, un
 /** 可在升级中作为新武器获得的基础武器（不含进化形态）；含目录武器 */
 export const WEAPON_IDS = (Object.keys(WEAPON_DEFS) as WeaponId[]).filter((id) => !EVOLVED_WEAPON_IDS.has(id));
 export const ALL_WEAPON_IDS: readonly WeaponId[] = [...WEAPON_IDS, ...ALL_CATALOG.map((c) => c.id as WeaponId)];
+
+/** 手写武器的出处：按名字关键词归幕，归不进的轮流分 */
+const LEGACY_ORIGIN: Readonly<Record<string, WeaponOrigin>> = (() => {
+  const out: Record<string, WeaponOrigin> = {};
+  let rotate = 0;
+  for (const id of WEAPON_IDS) {
+    const act = actByName(WEAPON_DEFS[id]?.name ?? '');
+    const a = act >= 0 ? act : rotate++ % ACT_MAKER.length;
+    out[id] = { act: a, maker: ACT_MAKER[a] ?? '' };
+  }
+  return out;
+})();
+/** 武器的出处幕（升级池给本幕武器 ×2；卡面角标写「幕 · 出处」） */
+export function weaponOriginOf(id: WeaponId): WeaponOrigin {
+  return CATALOG_MAP.get(id)?.origin ?? LEGACY_ORIGIN[id] ?? { act: -1, maker: '' };
+}
 
 /**
  * v1.2：某把「新武器」在给定流派下的权重倍率（本系 ×2，其它 ×1）。

@@ -4,7 +4,7 @@
  * - 每阶段一条时间轴（cycle 秒循环），到点释放 move
  * - move 直接操作 Enemy 状态（dashPhase）/ World API（spawnEnemy / enemyProjectiles / eggs / announce）
  */
-import { ENEMY_DEFS, type Enemy } from '../entities/Enemy';
+import { ENEMY_DEFS, type Enemy, type EnemyKind } from '../entities/Enemy';
 import { EnemyBullet } from '../entities/EnemyBullet';
 import type { World } from '../game/World';
 import { randRange, removeWhere, TAU } from '../game/math';
@@ -55,7 +55,8 @@ export class BossSystem {
     this.runtimes.set(boss, { boss, spec, phaseIndex: 0, fired: new Set(), cycleT: 0, rain: [], stormQueue: [], phaseShift: 0 });
     this.phaseOf.set(boss, 0);
     // 登场演出：横幅 + 震屏 + 短暂定格
-    world.announce('避难所 · 紧急频道', `${spec.name} · ${spec.title} —— ${spec.intro}`, PALETTE.boss, 5.5, `${spec.name} 降临`);
+    // v1.3：横幅写「烬王 · 热窝 · 虫群的第一位王」（名字 · 派系 · 头衔）
+    world.announce('避难所 · 紧急频道', `${spec.name} · ${spec.faction} · ${spec.title} —— ${spec.intro}`, PALETTE.boss, 5.5, `${spec.name} 降临`);
     world.camera.shake(0.8);
   }
 
@@ -137,10 +138,12 @@ export class BossSystem {
     const p = world.player;
     switch (move.kind) {
       case 'summon': {
+        // v1.3：召的是本关已经到场的虫（虫群沿旧线搬家）；本关一种都没到时才回退到脚本里写死的种类
+        const kinds = bossSummonKinds(world, move.kinds);
         for (let i = 0; i < move.count; i++) {
           if (world.enemiesFull) break;
           const a = (i / move.count) * TAU + randRange(-0.3, 0.3);
-          const kind = move.kinds[i % move.kinds.length] ?? 'swarmer';
+          const kind = kinds[i % kinds.length] ?? 'swarmer';
           const d = randRange(60, 60 + move.spread);
           const x = boss.x + Math.cos(a) * d;
           const y = boss.y + Math.sin(a) * d;
@@ -178,10 +181,11 @@ export class BossSystem {
         break;
       }
       case 'scream': {
+        const kinds = bossSummonKinds(world, move.kinds);
         for (let i = 0; i < move.count; i++) {
           if (world.enemiesFull) break;
           const a = (i / move.count) * TAU;
-          const kind = move.kinds[i % move.kinds.length] ?? 'swarmer';
+          const kind = kinds[i % kinds.length] ?? 'swarmer';
           const ring = Math.hypot(world.viewW, world.viewH) / 2 + 40;
           world.spawnEnemy(ENEMY_DEFS[kind], p.x + Math.cos(a) * ring, p.y + Math.sin(a) * ring, 1, 1.15);
         }
@@ -357,3 +361,14 @@ export class BossSystem {
 }
 
 export type { BossPhase };
+
+/**
+ * Boss 这一招召哪些小怪（v1.3）：取本关敌人表里「已经到时间」的种类（虫群沿旧线搬家，召来的就是这条街上的虫）；
+ * 本关一种都没到（空集，或没有关卡）时回退到脚本里写死的 fallback。
+ */
+export function bossSummonKinds(world: World, fallback: readonly EnemyKind[]): readonly EnemyKind[] {
+  const lv = world.level;
+  if (!lv) return fallback;
+  const pool = lv.enemies.filter((e) => world.time >= e.from && !ENEMY_DEFS[e.kind].isBoss).map((e) => e.kind);
+  return pool.length ? pool : fallback;
+}

@@ -54,6 +54,13 @@ export interface CharacterSpec {
   readonly color: string;
   readonly coreColor: string;
   readonly desc: string;
+  /**
+   * 出身幕（v1.3，0~4）：在出身幕出勤时，开局播一句 homeLine，并送一件本幕的普通道具
+   * （选角页显示「出身：烬土」；接线在 main.ts / 选角页）。
+   */
+  readonly homeAct: number;
+  /** 在出身幕开局时播的一句台词（≤16 字） */
+  readonly homeLine: string;
   /** 初始武器（替代默认的余烬飞弹） */
   readonly startWeapon: WeaponId;
   /**
@@ -125,7 +132,8 @@ const C = {
 
 export const CHARACTERS: readonly CharacterSpec[] = [
   {
-    id: 'survivor', name: '幸存者', title: '无名的持灯人', color: C.ember, coreColor: '#fff1c9',
+    id: 'survivor', homeAct: 0, homeLine: '这条线我走过，灯还认得我。',
+    name: '幸存者', title: '无名的持灯人', color: C.ember, coreColor: '#fff1c9',
     desc: '均衡的开局角色，没有短板。击杀回血让续航更稳。',
     startWeapon: 'missile',
     affinity: 'free',
@@ -134,7 +142,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'nova', name: '余烬爆发', desc: '以自身为中心释放冲击波，伤害并击退周围敌人', cooldown: 12, power: 1.4, power2: 150 },
   },
   {
-    id: 'scout', name: '斥候', title: '跑得比风快', color: C.cyan, coreColor: '#eafffb',
+    id: 'scout', homeAct: 0, homeLine: '先跑一圈，看看哪段线还通。',
+    name: '斥候', title: '跑得比风快', color: C.cyan, coreColor: '#eafffb',
     desc: '移速与拾取范围拉满，血量偏低。闪现让她永远抓不住。',
     startWeapon: 'g_bolt_01',
     affinity: 'ranged',
@@ -143,7 +152,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'blink', name: '疾影闪现', desc: '向移动方向闪现一段距离', cooldown: 6, power: 180 },
   },
   {
-    id: 'bulwark', name: '壁垒', title: '移动的城墙', color: C.steel, coreColor: '#f2f5f8',
+    id: 'bulwark', homeAct: 1, homeLine: '隘口我来堵，你们先过去。',
+    name: '壁垒', title: '移动的城墙', color: C.steel, coreColor: '#f2f5f8',
     desc: '极高生命与护甲，伤害和移速偏低。适合站在怪堆里硬扛。',
     startWeapon: 'g_nova_01',
     affinity: 'melee',
@@ -152,7 +162,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'fortify', name: '铁壁', desc: '6 秒内受伤减免 60% 并反伤', cooldown: 20, power: 0.6, duration: 6 },
   },
   {
-    id: 'pyro', name: '纵火者', title: '把一切点着', color: C.crimson, coreColor: '#ffd6c9',
+    id: 'pyro', homeAct: 0, homeLine: '地是烫的，正好省我的火柴。',
+    name: '纵火者', title: '把一切点着', color: C.crimson, coreColor: '#ffd6c9',
     desc: '所有攻击附带灼烧，自身脆弱。火焰是她的盾。',
     startWeapon: 'g_beam_01',
     affinity: 'element',
@@ -161,7 +172,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'meteor', name: '火雨', desc: '在周围落下 6 颗火陨石', cooldown: 18, power: 1.6, power2: 6 },
   },
   {
-    id: 'frostwitch', name: '霜巫', title: '寒冷是她的话', color: C.ice, coreColor: '#ffffff',
+    id: 'frostwitch', homeAct: 2, homeLine: '渠里没水了，冰先替我说话。',
+    name: '霜巫', title: '寒冷是她的话', color: C.ice, coreColor: '#ffffff',
     desc: '攻击附带冰缓，控场型。冻结技能是团队的救场。',
     startWeapon: 'g_missile_05',
     affinity: 'element',
@@ -170,7 +182,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'freeze', name: '极寒', desc: '冻结周围敌人 3 秒', cooldown: 22, power: 3, power2: 220 },
   },
   {
-    id: 'volt', name: '雷役', title: '乌云的仆人', color: C.volt, coreColor: '#f0eaff',
+    id: 'volt', homeAct: 3, homeLine: '泵站的电还通着，借我用用。',
+    name: '雷役', title: '乌云的仆人', color: C.volt, coreColor: '#f0eaff',
     desc: '链式闪电开局，技能是超强版。脆皮但清屏快。',
     startWeapon: 'g_chain_01',
     affinity: 'element',
@@ -179,7 +192,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'chain', name: '天罚', desc: '闪电在敌人间跳跃 12 次', cooldown: 16, power: 1.8, power2: 12 },
   },
   {
-    id: 'vampire', name: '血裔', title: '靠别人的血活着', color: C.blood, coreColor: '#ffe0e4',
+    id: 'vampire', homeAct: 3, homeLine: '管道是热的，虫血也是热的。',
+    name: '血裔', title: '靠别人的血活着', color: C.blood, coreColor: '#ffe0e4',
     desc: '吸血是唯一的续航。生命越低越危险也越强。',
     startWeapon: 'g_orbit_10',
     affinity: 'melee',
@@ -188,7 +202,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'heal', name: '血祭', desc: '对周围敌人造成伤害并按伤害回血', cooldown: 14, power: 1.2, power2: 140 },
   },
   {
-    id: 'engineer', name: '工匠', title: '会走路的军火库', color: C.amber, coreColor: '#fff4dc',
+    id: 'engineer', homeAct: 1, homeLine: '车场的扳手还挂在我腰上。',
+    name: '工匠', title: '会走路的军火库', color: C.amber, coreColor: '#fff4dc',
     desc: '炮塔与手雷。技能放下炮塔，自己绕圈跑。',
     startWeapon: 'g_lob_05',
     affinity: 'engineer',
@@ -197,7 +212,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'turret', name: '哨戒炮', desc: '放置一座自动炮塔，持续 12 秒', cooldown: 25, power: 1.0, power2: 12 },
   },
   {
-    id: 'beast', name: '驭兽者', title: '狼群的朋友', color: C.toxi, coreColor: '#eaffd9',
+    id: 'beast', homeAct: 0, homeLine: '哨站是老地方，狼也熟。',
+    name: '驭兽者', title: '狼群的朋友', color: C.toxi, coreColor: '#eaffd9',
     desc: '召唤随从替她打。本体脆，但随从很多。',
     startWeapon: 'g_summon_01',
     affinity: 'summon',
@@ -206,7 +222,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'summon', name: '群狼', desc: '召唤 4 只狼，持续 10 秒', cooldown: 20, power: 1.0, power2: 4 },
   },
   {
-    id: 'duelist', name: '决斗者', title: '一击必杀', color: C.gold, coreColor: '#fff9e6',
+    id: 'duelist', homeAct: 1, homeLine: '车场的账，今天一并算清。',
+    name: '决斗者', title: '一击必杀', color: C.gold, coreColor: '#fff9e6',
     desc: '暴击极高，攻速慢。处决技能收割残血。',
     startWeapon: 'g_boomerang_11',
     affinity: 'melee',
@@ -215,7 +232,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'execute', name: '斩首', desc: '处决周围生命低于 25% 的敌人（Boss 除外）', cooldown: 20, power: 0.25, power2: 200 },
   },
   {
-    id: 'alchemist', name: '炼金师', title: '瓶子里什么都有', color: C.lime, coreColor: '#f3ffe0',
+    id: 'alchemist', homeAct: 2, homeLine: '渠边的水样，我拿去验一验。',
+    name: '炼金师', title: '瓶子里什么都有', color: C.lime, coreColor: '#f3ffe0',
     desc: '区域毒伤开局。技能是聚怪 + 爆炸，清屏组合。',
     startWeapon: 'g_zone_04',
     affinity: 'element',
@@ -224,7 +242,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'pull', name: '引力瓶', desc: '把周围敌人吸到一点', cooldown: 16, power: 0.8, power2: 260 },
   },
   {
-    id: 'monk', name: '行者', title: '静如处子', color: C.bone, coreColor: '#ffffff',
+    id: 'monk', homeAct: 4, homeLine: '内廷太吵，我先静一静。',
+    name: '行者', title: '静如处子', color: C.bone, coreColor: '#ffffff',
     desc: '站着不动时伤害极高。技能是时间减缓，让她安心输出。',
     startWeapon: 'g_aura_01',
     affinity: 'engineer',
@@ -233,7 +252,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'slowTime', name: '心静', desc: '周围敌人减速 70%，持续 4 秒', cooldown: 22, power: 0.3, power2: 260, duration: 4 },
   },
   {
-    id: 'reaper', name: '收割者', title: '低语着带走他们', color: C.shadow, coreColor: '#e6e0ff',
+    id: 'reaper', homeAct: 3, homeLine: '这一段的路，由我来收尾。',
+    name: '收割者', title: '低语着带走他们', color: C.shadow, coreColor: '#e6e0ff',
     desc: '对精英和 Boss 伤害极高。清小怪慢，但 Boss 见了发抖。',
     startWeapon: 'g_boomerang_03',
     affinity: 'melee',
@@ -242,8 +262,9 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'bomb', name: '噬灵', desc: '1 秒后大范围爆炸', cooldown: 24, power: 2.5, power2: 220 },
   },
   {
-    id: 'bard', name: '诗人', title: '用噪音杀人', color: C.rose, coreColor: '#fff0f6',
-    desc: '范围与弹幕型。技能让所有武器范围翻倍。',
+    id: 'bard', homeAct: 3, homeLine: '泵一响，这街就有了节拍。',
+    name: '诗人', title: '用噪音杀人', color: C.rose, coreColor: '#fff0f6',
+    desc: '范围与弹幕型。技能让所有武器范围 +50%。',
     startWeapon: 'g_burst_01',
     affinity: 'ranged',
     mods: { cooldown: 0.9, damage: 0.9, pickup: 1.2 },
@@ -251,8 +272,9 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'rally', name: '战歌', desc: '6 秒内所有武器范围 +50%', cooldown: 20, power: 0.5, duration: 6 },
   },
   {
-    id: 'assassin', name: '刺客', title: '你没看见我', color: C.smoke, coreColor: '#e9edf2',
-    desc: '闪避 + 瞬移。脆皮，但几乎打不到她。',
+    id: 'assassin', homeAct: 4, homeLine: '税关的眼线多，跟紧我的影子。',
+    name: '刺客', title: '你没看见我', color: C.smoke, coreColor: '#e9edf2',
+    desc: '闪避 + 匿踪。脆皮，虫一会儿看不见她。',
     startWeapon: 'g_bolt_09',
     affinity: 'ranged',
     mods: { hp: 0.7, speed: 1.15, crit: 0.15 },
@@ -260,7 +282,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'vanish', name: '匿踪', desc: '3 秒内敌人不再索敌', cooldown: 18, duration: 3, power: 3 },
   },
   {
-    id: 'knight', name: '骑士', title: '荣誉即生命', color: C.sun, coreColor: '#fffbe6',
+    id: 'knight', homeAct: 1, homeLine: '这段路我巡过班，跟我走。',
+    name: '骑士', title: '荣誉即生命', color: C.sun, coreColor: '#fffbe6',
     desc: '护甲与生命，冲刺技能冲进怪堆。稳扎稳打。',
     startWeapon: 'g_orbit_01',
     affinity: 'melee',
@@ -269,8 +292,9 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'dash', name: '冲锋', desc: '向朝向冲锋，路径上的敌人受伤', cooldown: 10, power: 200, power2: 1.2 },
   },
   {
-    id: 'witchdoctor', name: '巫医', title: '灵魂的搬运工', color: C.mint, coreColor: '#e8fff3',
-    desc: '召唤 + 回血。技能是诅咒：敌人受伤更重。',
+    id: 'witchdoctor', homeAct: 2, homeLine: '这渠的虫我认得，别踩它的卵。',
+    name: '巫医', title: '灵魂的搬运工', color: C.mint, coreColor: '#e8fff3',
+    desc: '召唤 + 回血。技能是狂怒：短时间攻速、移速大涨。',
     startWeapon: 'g_summon_04',
     affinity: 'summon',
     mods: { hp: 1.1, damage: 0.95, xp: 1.1 },
@@ -278,7 +302,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'frenzy', name: '狂怒', desc: '5 秒内攻速 +80%、移速 +40%', cooldown: 28, power: 0.45, duration: 5, power2: 0.4 },
   },
   {
-    id: 'gunslinger', name: '枪手', title: '六发，六个', color: C.violet, coreColor: '#f6efff',
+    id: 'gunslinger', homeAct: 4, homeLine: '环城的路我熟，六发就够。',
+    name: '枪手', title: '六发，六个', color: C.violet, coreColor: '#f6efff',
     desc: '远程弹幕开局。技能是弹幕齐射。',
     startWeapon: 'g_burst_06',
     affinity: 'ranged',
@@ -287,7 +312,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'barrage', name: '万弹齐发', desc: '向四周喷射 24 发弹幕', cooldown: 14, power: 1.0, power2: 24 },
   },
   {
-    id: 'saint', name: '圣者', title: '光不灭', color: C.gold, coreColor: '#fff8dc',
+    id: 'saint', homeAct: 2, homeLine: '瓷宫的灯灭了，我来点回去。',
+    name: '圣者', title: '光不灭', color: C.gold, coreColor: '#fff8dc',
     desc: '高生命高护甲。技能是圣盾：无敌 + 回复。',
     startWeapon: 'g_aura_05',
     affinity: 'engineer',
@@ -296,7 +322,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     skill: { kind: 'shield', name: '圣盾', desc: '4 秒无敌并持续回血', cooldown: 30, power: 4, duration: 4 },
   },
   {
-    id: 'trickster', name: '诡术师', title: '镜子里的那个', color: C.void, coreColor: '#e8e2ff',
+    id: 'trickster', homeAct: 4, homeLine: '总闸的钥匙，镜子里有把一样的。',
+    name: '诡术师', title: '镜子里的那个', color: C.void, coreColor: '#e8e2ff',
     desc: '反弹 + 闪现。靠怪自己的子弹杀怪。',
     startWeapon: 'g_missile_09',
     affinity: 'ranged',

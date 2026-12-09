@@ -8,6 +8,7 @@
 import { statsFromBudget, type Rarity } from './balance';
 import type { BuildPref } from '../../systems/BuildPrefs';
 import type { Archetype, WeaponModifier, WeaponSpec } from './GenericWeapon';
+import { describeWeapon, originByName } from './describe';
 
 /** 一行目录数据（weapons.ts 与 weapons-v12.ts 共用） */
 export interface CatalogRow {
@@ -301,32 +302,6 @@ function slugify(_name: string, archetype: Archetype, i: number): string {
   return `g_${archetype}_${String(i).padStart(2, '0')}`;
 }
 
-export const SUMMARY: Readonly<Record<Archetype, string>> = {
-  bolt: '朝最近的敌人发射直线弹',
-  missile: '发射飞弹（默认直线；追踪仪被动使其转弯）',
-  orbit: '环绕自身的物体持续切割近身敌人',
-  nova: '周期性释放冲击波，伤害并击退周围敌人',
-  chain: '电弧在附近敌人间连续跳跃',
-  beam: '朝移动方向持续喷射锥形气流',
-  zone: '在敌人脚下投下持续伤害区域',
-  lob: '向远处敌人投掷爆炸物',
-  boomerang: '掷出飞去又飞回的回旋武器',
-  summon: '召唤自主索敌的随从',
-  turret: '部署一座定点炮台，自动射击射程内的敌人',
-  aura: '常驻光环，周期性伤害靠近的敌人',
-  burst: '向四周环形喷射弹幕',
-};
-export const MOD_TEXT: Readonly<Record<WeaponModifier, string>> = {
-  burn: '附加灼烧',
-  chill: '冰缓',
-  knock: '强击退',
-  pierce: '穿透',
-  lifesteal: '命中吸血',
-  execute: '低血处决',
-  slowzone: '留下减速区域',
-  web: '留下蛛网',
-};
-
 export interface CatalogWeapon extends WeaponSpec {
   readonly rarity: Rarity;
 }
@@ -363,8 +338,8 @@ export function buildCatalog(rows: readonly CatalogRow[], firstIndexByArch: Read
     });
     const hue = ARCH_HUE[row.archetype] + (i - 1) * 6;
     const color = hsl(hue, RARITY_SAT[row.rarity], RARITY_LIGHT[row.rarity]);
-    const modList = row.mods.map((m) => MOD_TEXT[m]).join(' · ');
-    out.push({
+    // v1.3：简介由 describeWeapon 生成（出手句 + 修饰短句 + 一级实际数值）；出处先按名字关键词归幕，registry.ts 再统一补齐
+    const base = {
       id: slugify(row.name, row.archetype, i),
       name: row.name,
       color,
@@ -372,7 +347,6 @@ export function buildCatalog(rows: readonly CatalogRow[], firstIndexByArch: Read
       stats,
       modifiers: row.mods,
       pref: row.pref,
-      summary: modList ? `${SUMMARY[row.archetype]}，${modList}` : SUMMARY[row.archetype],
       speed: row.speed,
       radius: row.radius,
       knock: row.knock,
@@ -387,7 +361,9 @@ export function buildCatalog(rows: readonly CatalogRow[], firstIndexByArch: Read
       splinter: row.splinter,
       summonSpeed: row.summonSpeed,
       rarity: row.rarity,
-    });
+      origin: originByName(row.name),
+    };
+    out.push({ ...base, summary: describeWeapon(base, 1), rarity: row.rarity });
   }
   return out;
 }
