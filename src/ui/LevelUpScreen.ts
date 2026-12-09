@@ -1,16 +1,18 @@
+import { ACT_NAMES } from '../systems/Levels';
+import { ITEM_BY_ID } from '../systems/Items';
 import { RARITY_NAME, RARITY_COLOR } from '../systems/Rewards';
 import { clamp, easeOutCubic } from '../game/math';
 import { ASSET, drawCover, loadImage } from '../render/assets';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
 import type { UpgradeOption } from '../systems/Upgrades';
-import { weaponRarity } from '../weapons/registry';
+import { weaponOriginOf, weaponRarity } from '../weapons/registry';
 import { drawItemArt, itemIcon } from '../systems/Items';
 import { ITEM_KEY_PREFIX, isItemCard } from '../systems/Upgrades';
 import type { World } from '../game/World';
 import { drawUpgradeIcon } from './icons';
 import { drawIconArt } from './iconArt';
-import { contains, dimScreen, drawEmberButton, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, MIN_TOUCH, RARITY_HEX, TAG_H, TYPE, wrapText, type Rect } from './widgets';
+import { contains, dimScreen, drawEmberButton, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, MIN_TOUCH, RARITY_HEX, TAG_H, TYPE, wrapText, type Rect, type TextStyle } from './widgets';
 
 /** 卡片基准尺寸（1280×800 下）；窄屏按可用宽度缩窄，矮屏按高度压缩 */
 const CARD_W = 300;
@@ -40,6 +42,19 @@ const KEY_HINTS: readonly (readonly [readonly string[], string])[] = [
 interface Quality {
   label: string;
   color: string;
+  /** 角标右侧再补的一枚小标（如新武器的「新武器」） */
+  extra?: string;
+}
+
+/**
+ * v1.3 武器卡的出处角标：「幕名 · 出处」（哪一幕的班组打的，见 describe.ts 的 origin）。
+ * 只有武器卡（kind = weapon）且查得到出处时返回，稀有度仍由角标颜色表示。
+ */
+function weaponOriginLabel(opt: UpgradeOption): string {
+  if (opt.kind !== 'weapon' || typeof opt.icon !== 'string') return '';
+  const o = weaponOriginOf(opt.icon as never);
+  const act = ACT_NAMES[o.act] ?? '';
+  return act && o.maker ? `${act} · ${o.maker}` : '';
 }
 
 /** 稀有度 I～V（与 RARITY_NAME 一起显示） */
@@ -61,6 +76,9 @@ function qualityOf(opt: UpgradeOption): Quality {
       if (opt.kind === 'weapon' && opt.icon) {
         const r = weaponRarity(opt.icon as never);
         const lv = RARITY_OF[r];
+        // v1.3：角标改写「幕名 · 出处」；新武器另补一枚描边小标
+        const origin = weaponOriginLabel(opt);
+        if (origin) return lv ? { label: origin, color: RARITY_COLOR[lv], extra: opt.tag === '新武器' ? '新武器' : undefined } : { label: origin, color: TOKENS.signal, extra: opt.tag === '新武器' ? '新武器' : undefined };
         if (lv) return opt.tag === '新武器' ? { label: `新武器 · ${RARITY_NAME[lv]}`, color: RARITY_COLOR[lv] } : { label: `${RARITY_NAME[lv]} ${ROMAN[lv]}`, color: RARITY_COLOR[lv] };
       }
       return opt.tag === '新武器' ? { label: '新武器', color: TOKENS.signal } : { label: '武器强化', color: TOKENS.bone };
@@ -439,7 +457,9 @@ export class LevelUpScreen {
     // ── 角标：左上品质，右上快捷键 ──
     // 角标：稀有度色与进化/强化金卡才用实底；恢复、被动、挑战等一律描边
     const solidTag = golden || evolve || (Object.values(RARITY_HEX) as string[]).includes(q.color);
-    drawTag(ctx, q.label, x + 16, y + 26, { size: 11, bg: q.color, variant: solidTag ? 'solid' : 'outline', h: TAG_H, alpha });
+    const tagW = drawTag(ctx, q.label, x + 16, y + 26, { size: 11, bg: q.color, variant: solidTag ? 'solid' : 'outline', h: TAG_H, alpha });
+    // v1.3 武器卡：出处角标后补一枚「新武器」小标（描边，不占琥珀实底）
+    if (q.extra) drawTag(ctx, q.extra, x + 16 + tagW + 6, y + 26, { size: 11, bg: q.color, variant: 'outline', h: TAG_H, alpha });
     if (!this.touch) drawKey(ctx, String(i + 1), x + cw - 16, y + 26, { align: 'right', alpha, size: 11 });
 
 
@@ -530,11 +550,23 @@ export class LevelUpScreen {
     const bodySize = TYPE.body;
     const lines = wrapSegments(ctx, body, tw, bodySize);
     const lh = compact ? 18 : 20;
-    lines.slice(0, compact ? 4 : 5).forEach((line, li) => {
+    // v1.3 道具卡底部要多一行「出处 · 受益」，竖排矮卡里简介最多留 3 行，不压到底部那一行
+    const maxLines = isItemCard(opt) && compact ? 3 : compact ? 4 : 5;
+    lines.slice(0, maxLines).forEach((line, li) => {
       drawText(ctx, line, tx, ruleY + (compact ? 18 : 22) + li * lh, { size: bodySize, align: 'left', color: TOKENS.boneDim, alpha });
     });
     // 协同 / 联动提示：卡片底部各一枚标签（v1.0.6：联动提示不再挤在简介末尾）
     let tagX = tx;
+    // v1.3 道具卡：底部一行「出处 · 受益：X」；场上还没有东西接它的，再标「需要：X」（Upgrades.itemNeeds）
+    const itemDef = isItemCard(opt) ? ITEM_BY_ID.get(opt.key.slice(ITEM_KEY_PREFIX.length)) : undefined;
+    if (itemDef) {
+      const origin = itemDef.homeAct >= 0 ? ACT_NAMES[itemDef.homeAct] ?? '通用' : '通用';
+      const meta = `${origin} · 受益：${itemDef.benefit}`;
+      const metaStyle: TextStyle = { size: TYPE.note, weight: 600, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha };
+      drawText(ctx, meta, tx, y + ch - 24, metaStyle);
+      tagX += measureText(ctx, meta, metaStyle) + 10;
+      if (opt.needs) tagX += drawTag(ctx, `需要：${opt.needs}`, tagX, y + ch - 24, { size: TYPE.note, bg: PALETTE.gold, variant: 'outline', h: TAG_H, alpha }) + 6;
+    }
     if (synergy) tagX += drawTag(ctx, `⚡ 协同 → ${synergy}`, tagX, y + ch - 24, { size: 11, bg: '#ffe27a', variant: 'outline', h: TAG_H, alpha }) + 6;
     if (links && tagX < x + cw - 60) drawTag(ctx, `联动 → ${links}`, tagX, y + ch - 24, { size: 11, bg: TOKENS.signal, variant: 'outline', h: TAG_H, alpha });
   }

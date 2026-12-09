@@ -57,7 +57,7 @@ export interface BossSpec {
   readonly faction: BossFaction;
   readonly def: EnemyDef;
   readonly phases: readonly BossPhase[];
-  /** 登场台词（HUD 横幅） */
+  /** 登场兜底台词：本关没有 story.bossLine 时才播（v1.3 起横幅正文用 bossLine，见 BossSystem） */
   readonly intro: string;
   /** 阶段切换台词 */
   readonly phaseLines: readonly string[];

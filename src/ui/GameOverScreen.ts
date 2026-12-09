@@ -30,6 +30,8 @@ export interface RunSummary {
   /** v1.1.0 通关：打掉本关 3 个 Boss（第 15 分钟的通关 Boss 倒地即通关） */
   levelCleared?: boolean;
   levelName?: string;
+  /** v1.3：这一关「通了什么」（story.clearLine），通关时写在简报里 */
+  clearLine?: string;
   /** 撤离信用点倍率（撤离成功为 2，否则 1） */
   evacMul?: number;
   /** 本局合约与达成状态（bonus 为已计入信用点的奖励） */
@@ -47,11 +49,12 @@ const CARD_W = 430;
 
 /** 按存活时间给出的评级（纯展示） */
 function ratingOf(time: number): { name: string; sub: string } {
-  if (time >= 480) return { name: '破晓者', sub: '你见到了天亮' };
+  // v1.3 世界圣经：「天亮」= 二十五站全亮，单局只是「一班」——这里按守了多久给说法，不写天亮
+  if (time >= 480) return { name: '守夜班', sub: '灯芯烧满才交班' };
   if (time >= 300) return { name: '老兵', sub: '虫群记住了你' };
   if (time >= 180) return { name: '坚守者', sub: '信号还在' };
   if (time >= 60) return { name: '初燃', sub: '火种未灭' };
-  return { name: '余烬', sub: '下一次会更好' };
+  return { name: '余烬', sub: '下一班再回来' };
 }
 
 /** 结算界面（v0.9.3 重做）：评级为主视觉 + 三块数据卡 + 信用点入账 + 异变/合约标签 + 按钮 */
@@ -215,6 +218,10 @@ export class GameOverScreen {
       ctx.fill();
       ctx.restore();
       drawText(ctx, `${ch.name} · ${ch.title}`, ix + 20, ay, { size: 10, weight: 500, spacing: 0.12, align: 'left', color: ch.color, alpha: fade });
+    }
+    // v1.3：通关简报写这一关通了什么（撤离广播播的是同一句）
+    if (s.levelCleared && s.clearLine) {
+      drawText(ctx, s.clearLine, ix, y + 52, { size: TYPE.body, weight: 600, spacing: 0.04, align: 'left', color: accent, alpha: fade * clamp((t - 0.1) / 0.3, 0, 1) });
     }
     y += portrait ? 86 : 80;
     drawRule(ctx, ix, y, iw, rgba(TOKENS.bone, 0.16), fade);

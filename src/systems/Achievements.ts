@@ -37,7 +37,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
   { id: 'kills1000', name: '烬海屠夫', desc: '累计击杀 1,000 只', reward: 200, group: 'combat' },
   { id: 'kills10000', name: '灭绝者', desc: '累计击杀 10,000 只', reward: 600, group: 'combat' },
   { id: 'survive10', name: '守住夜色', desc: '单局存活 10 分钟', reward: 100, group: 'survival' },
-  { id: 'survive15', name: '活到黎明', desc: '单局存活 15 分钟', reward: 150, group: 'survival' },
+  { id: 'survive15', name: '守了长班', desc: '单局存活 15 分钟', reward: 150, group: 'survival' },
   { id: 'survive20', name: '不肯离去', desc: '单局存活 20 分钟', reward: 250, group: 'survival' },
   { id: 'firstEvac', name: '活着回来', desc: '第一次撤离成功', reward: 200, group: 'survival' },
   { id: 'firstBoss', name: '巨兽倒下', desc: '击败第一个 Boss', reward: 80, group: 'boss' },

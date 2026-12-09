@@ -1,12 +1,13 @@
 /**
  * 关卡选择屏（v1.1.1，子涵：「25 关，每关 3 分钟，每一关都仔细设计」）：
- * 顶部 5 个幕标签（每幕 5 关）→ 当前幕的 5 张关卡卡（地图缩略 / 名称 / 规则 / 推荐流派 / 三颗星）
+ * 顶部 5 个幕标签（每幕 5 关）→ 当前幕的 5 张关卡卡（地图缩略 / 名称 / 这条街坏在哪（story.brief）/ 规则 / 推荐流派 / 三颗星；
+ * 每幕第 5 关是幕终关，底部另标这一幕「谁统治」（ACT_INFO.who））
  * → 底部难度三选一 + 出征 + 改装基地。竖屏 390×844 优先。
  * 解锁规则：通关上一关（任意难度）解锁下一关；通关 N 档解锁本关 N+1 档。
  */
 import { clamp } from '../game/math';
 import type { Input } from '../systems/Input';
-import { ACT_NAMES, DIFFICULTIES, LEVELS, difficultyOf, type DifficultyTier } from '../systems/Levels';
+import { ACT_INFO, ACT_NAMES, DIFFICULTIES, LEVELS, difficultyOf, type DifficultyTier } from '../systems/Levels';
 import { BUILD_PREF_BY_ID } from '../systems/BuildPrefs';
 import { contains, dimScreen, drawBackButton, drawEmberButton, backRectFor, drawTag, drawText, fitTextStyle, MIN_TOUCH, TAG_H, TYPE, type Rect } from './widgets';
 import { PALETTE, rgba, TOKENS } from '../render/color';
@@ -238,16 +239,23 @@ export class LevelScreen {
       const textMaxW = r.x + r.w - 49 - 10 - tx;
       const name = `${idx + 1}. ${lv.name}`;
       drawText(ctx, name, tx, r.y + 22, fitTextStyle(ctx, name, textMaxW, { size: TYPE.cardTitle, weight: 800, align: 'left', color: open ? TOKENS.bone : TOKENS.boneDim, alpha: fade }));
-      // 规则（卡片的「一句」）：单行不换行。可用宽度 = 卡片右内边线（右留 12px）− 文字起点；
-      // 最长 24 个汉字在 360 宽下放不进 13px 时自动缩小字号（下限 9.5），绝不溢出
-      const ruleText = open ? lv.rule : '通关上一关解锁';
-      drawText(ctx, ruleText, tx, r.y + 43, fitTextStyle(ctx, ruleText, r.x + r.w - 12 - tx, { size: TYPE.body, align: 'left', color: open ? TOKENS.boneDim : TOKENS.steel, alpha: fade }, 9.5));
+      // v1.3 关名下三行：这条街坏在哪（story.brief）→ 规则（缩小一号，保留）→ 底部标签行。
+      // 可用宽度 = 卡片右内边线（右留 12px）− 文字起点；放不下时自动缩小字号，绝不溢出
+      const textRight = r.x + r.w - 12;
+      const storyText = open ? lv.story.brief : '通关上一关解锁';
+      drawText(ctx, storyText, tx, r.y + 40, fitTextStyle(ctx, storyText, textRight - tx, { size: TYPE.body, align: 'left', color: open ? TOKENS.boneDim : TOKENS.steel, alpha: fade }, 9.5));
+      const ruleText = lv.rule;
+      drawText(ctx, ruleText, tx, r.y + 56, fitTextStyle(ctx, ruleText, textRight - tx, { size: 11, align: 'left', color: TOKENS.steel, alpha: fade }, 8.5));
       // 卡片底部一行：推荐标签与「3:00 · 1 Boss」在同一条中线上，标签右侧留 10px 再排时长
-      const by = r.y + r.h - 15;
+      const by = r.y + r.h - 13;
       let bx = tx;
       if (pref) bx += drawTag(ctx, `推荐 · ${pref.name}`, tx, by, { size: TYPE.note, bg: pref.color, variant: 'outline', h: TAG_H, alpha: fade }) + 10;
-      const dur = `3:00 · ${lv.bosses.length} Boss`;
-      drawText(ctx, dur, bx, by + 0.5, fitTextStyle(ctx, dur, r.x + r.w - 12 - bx, { size: TYPE.note, align: 'left', color: TOKENS.steel, alpha: fade }, 8.5));
+      // v1.3 幕终关（每幕第 5 关）：再标一句这一幕「谁统治」（ACT_INFO.who），接在推荐标签右侧
+      const who = i === PER_ACT - 1 ? ACT_INFO[lv.act]?.who ?? '' : '';
+      if (who) bx += drawTag(ctx, `幕终 · ${who}`, bx, by, { size: TYPE.note, bg: lv.color, variant: 'outline', h: TAG_H, alpha: fade }) + 10;
+      // 时长写在幕终标签右侧；幕终行要放下「谁统治」，时长只留 Boss 数（每关 3 分钟写在副标题里）
+      const dur = who ? `${lv.bosses.length} Boss` : `3:00 · ${lv.bosses.length} Boss`;
+      drawText(ctx, dur, bx, by + 0.5, fitTextStyle(ctx, dur, textRight - bx, { size: TYPE.note, align: 'left', color: TOKENS.steel, alpha: fade }, 8.5));
       // 进度：三颗星
       let sx = r.x + r.w - 16;
       for (let k = 2; k >= 0; k--) {

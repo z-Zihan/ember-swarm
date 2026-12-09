@@ -7,6 +7,7 @@ import { clamp, easeOutCubic } from '../game/math';
 import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/heroSprites';
 import type { Input } from '../systems/Input';
 import { CHARACTERS, CHARACTER_BY_ID, DEFAULT_CHARACTER_ID, describeMods, type CharacterSpec } from '../systems/Characters';
+import { ACT_INFO } from '../systems/Levels';
 import { backRectFor, drawBackButton, drawEmberButton, drawRule, drawTag, drawText, measureText, TAG_H, TYPE, wrapText, type Rect, type TextStyle } from './widgets';
 import { AFFINITY_DAMAGE_MUL, BUILD_PREF_BY_ID } from '../systems/BuildPrefs';
 import { weaponDefOf } from '../weapons/registry';
@@ -101,7 +102,7 @@ export class CharacterScreen {
     const cell = Math.floor((gridW - (cols - 1) * 10) / cols);
     const rows = Math.ceil(CHARACTERS.length / cols);
     this.contentH = rows * (cell + 10) - 10;
-    // 竖屏：20 个头像共 4 行，放得下（不超过屏高 56%）就整排露出，不再只露 3 行半；放不下才滚动
+    // 竖屏：20 个头像共 5 行，放得下时整排露出 4 行，不再只露 3 行半；放不下才滚动
     const full = this.contentH;
     this.gridH = portrait ? Math.min(full, Math.max(cell + 10, Math.round(h * 0.56) - top)) : h - top - 120;
     this.scroll = clamp(this.scroll, 0, Math.max(0, this.contentH - this.gridH));
@@ -112,7 +113,7 @@ export class CharacterScreen {
       const c = i % cols;
       return { x: x0 + c * (cell + 10), y: y0 + r * (cell + 10), w: cell, h: cell };
     });
-    this.detailY = portrait ? top + this.gridH + 14 : top;
+    this.detailY = portrait ? top + this.gridH + 10 : top;
     const dx = portrait ? side : 32 + gridW + 28;
     const dw = portrait ? w - side * 2 : w - dx - 32;
     const dh = portrait ? h - this.detailY - 84 : h - top - 120;
@@ -275,7 +276,7 @@ export class CharacterScreen {
       ctx.restore();
       drawHeroSprite(ctx, c.id, r.x + r.w - pad - ps / 2, r.y + pad + ps / 2 + 2, ps, HERO_PORTRAIT_FRAME, 0);
     }
-    let y = r.y + 16;
+    let y = r.y + 13;
     // 详情面板压缩后（竖屏 4 行头像全露出时约 250~282 高）：正文 13 号、行高 16，
     // 逐行按卡片底边做预算，放不下的行直接省略，绝不画出卡片外
     const lh = 16;
@@ -310,9 +311,13 @@ export class CharacterScreen {
     const nw = measureText(ctx, c.name, { size: TYPE.cardTitle, weight: 900, spacing: 0.1 });
     drawText(ctx, c.title, x + nw + 12, y + 1, { size: TYPE.note, weight: 500, spacing: 0.2, align: 'left', color: c.color, alpha: fade });
     y += lh + 6;
+    // v1.3 出身：这一幕来的（homeAct），附一句在出身幕开局会播的 homeLine
+    // （多出的这一行靠收紧面板内边距腾位置：顶边 16→13、简介后 6→2、属性后 8→4、分隔线前后 22→18）
+    const home = ACT_INFO[c.homeAct];
+    tagRow(`出身 · ${home?.name ?? ''}`, home?.color ?? TOKENS.steel, c.homeLine, TOKENS.bone, 2);
     // 简介（最多 2 行）
     wrapped(c.desc, iw, dim, 2);
-    y += 6;
+    y += 2;
     // v1.3 初始武器：开局自带的那一把
     tagRow('初始武器', TOKENS.bone, weaponDefOf(c.startWeapon).name, TOKENS.bone, 1);
     // v1.2.0 擅长流派：异变屏默认选中它，用本系武器伤害 +10%
@@ -322,15 +327,14 @@ export class CharacterScreen {
       tagRow('擅长', pref.color, `${pref.name}${extra}`, pref.color, 2);
     }
     if (y + 14 > bottom) return;
-    y += 2;
     drawRule(ctx, x, y, iw, rgba(TOKENS.bone, 0.2), fade);
-    y += 20;
+    y += 18;
     // 属性
     if (line('属性', x, { size: TYPE.note, weight: 600, spacing: 0.3, align: 'left', color: TOKENS.steel, alpha: fade })) {
       y += lh;
       wrapped(describeMods(c), iw, { ...dim, color: TOKENS.bone }, 2);
     }
-    y += 8;
+    y += 4;
     // 被动
     tagRow('被动', TOKENS.steel, c.passive, TOKENS.bone, 2);
     // 技能

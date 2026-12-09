@@ -40,7 +40,7 @@ import { EVAC_COLOR, EvacBeacon } from '../systems/Evac';
 import { EventDirector } from '../systems/Events';
 import { LEVEL_EVAC_HOLD, LEVEL_EVENT_INTERVAL, LEVEL_EVENT_START, levelScaling } from '../systems/Levels';
 import { applyDifficultyTier, computeMutationModifiers, creditMultiplier, type MutationId, type MutationModifiers } from '../systems/Mutations';
-import { itemBonuses, itemWorldEffects, type ItemBonuses } from '../systems/Items';
+import { itemBonuses, itemWorldEffects, itemsForAct, type ItemBonuses } from '../systems/Items';
 import { difficultyOf, levelAt, type DifficultyTier, type LevelDef } from '../systems/Levels';
 import { Spawner, waveParams } from '../systems/Spawner';
 import { SpatialHash } from '../systems/SpatialHash';
@@ -95,6 +95,8 @@ const TOP_K_MAX = 8;
 const RETARGET_RANGE = 320;
 /** 粒子视口剔除的额外边距（与 Renderer 的剔除边距一致，覆盖震屏偏移） */
 const PARTICLE_VIEW_MARGIN = 80;
+/** v1.3 出身幕开局的 homeLine 广播排在开局呼叫（Spawner 第 0 波，5 秒）之后 */
+const HOME_LINE_AT = 5.3;
 
 /** 冰蛞蝓死后留下的减速水洼 */
 export interface Puddle {
@@ -200,6 +202,10 @@ export class World {
   /** 顿帧剩余时间：大于 0 时冻结模拟，强化打击感 */
   hitstop = 0;
   banner: Banner | null = null;
+  /** v1.3 出身幕开局：homeLine 广播的倒计时；null = 本局不播（不在出身幕出勤，或已播过） */
+  private homeLineDelay: number | null = null;
+  /** v1.3 出身幕开局送出的那件本幕普通道具（名字，用于浮字提示） */
+  private homeGiftName = '';
   boss: Enemy | null = null;
   /** 当前视口尺寸（CSS 像素），由 Game 在每帧同步，用于刷怪距离计算 */
   viewW = 1280;
@@ -533,6 +539,19 @@ export class World {
     // 开局预热全部敌种 × 变体的静态层贴图（全局一次），消除战斗中首次出现时的卡顿
     prewarmCreatureLayers();
     this.applyBaseOpening();
+    this.applyHomeActOpening();
+  }
+
+  /**
+   * v1.3 出身幕开局：角色在这一幕出勤（homeAct = 本关所属幕）时，送一件本幕的普通道具（稀有度 1），
+   * 并在开局呼叫播完后播一句 homeLine。在别的幕出勤不触发。
+   */
+  private applyHomeActOpening(): void {
+    if (this.character.homeAct !== this.level.act) return;
+    const gifts = itemsForAct(this.level.act, true).filter((d) => d.rarity === 1);
+    const gift = gifts.length ? gifts[randInt(0, gifts.length - 1)] : undefined;
+    if (gift && this.addItem(gift.id)) this.homeGiftName = gift.name;
+    this.homeLineDelay = HOME_LINE_AT;
   }
 
   /** 本局结算信用点倍率（每个异变 +25%，Phase G 信用点系统读取） */
@@ -931,6 +950,16 @@ export class World {
     const vh = this.viewH / 2 + PARTICLE_VIEW_MARGIN;
     this.particles.setView(this.camera.x - vw, this.camera.y - vh, this.camera.x + vw, this.camera.y + vh);
     this.updateBanner(dt);
+    // v1.3 出身幕开局：等开局的「避难所呼叫」（5 秒）播完，再播 homeLine 并提示班组留下的道具
+    if (this.homeLineDelay !== null) {
+      this.homeLineDelay -= dt;
+      if (this.homeLineDelay <= 0) {
+        this.homeLineDelay = null;
+        const c = this.character;
+        this.announce(c.name, c.homeLine, c.color, 4.5);
+        if (this.homeGiftName) this.texts.add(this.player.x, this.player.y - 44, `班组留下的：${this.homeGiftName}`, PALETTE.gold, 13);
+      }
+    }
 
     // 顿帧：只让相机继续震动，其余全部冻结
     if (this.hitstop > 0) {
@@ -1062,7 +1091,14 @@ export class World {
     this.evacuated = true;
     this.outroTimer = CONFIG.evac.outroTime;
     const p = this.player;
-    this.announce('避难所 · 撤离频道', '撤离成功。欢迎回家，幸存者。', EVAC_COLOR, 4, '撤离成功');
+    this.announce(
+      '避难所 · 值班台',
+      // v1.3：回执里写这一关「通了什么」（story.clearLine）；没有关卡文案时回退旧句
+      this.level.story.clearLine ? `回执已送达。${this.level.story.clearLine}` : '撤离成功。欢迎回家，幸存者。',
+      EVAC_COLOR,
+      5,
+      '撤离成功',
+    );
     this.texts.add(p.x, p.y - 30, `撤离奖励 ×${CONFIG.evac.creditMul}`, PALETTE.gold, 20);
     this.particles.burst(evac.x, evac.y, EVAC_COLOR, 60, 520, { life: 1.1, size: 3 });
     this.particles.ring(evac.x, evac.y, PALETTE.gold, 320, 0.9, 6);

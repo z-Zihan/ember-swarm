@@ -466,6 +466,7 @@ class Game {
       evacuated: world.evacuated,
       levelCleared: world.bossesKilled >= world.level.bosses.length,
       levelName: world.level?.name,
+      clearLine: world.level?.story.clearLine,
       evacMul: world.evacMul,
       contract: { id: world.contract.id, done: world.contract.done, bonus: world.contract.bonus },
       // 结算页把倍率拆开写：「难度 ×」= 难度档，「异变 ×」= 本局异变加成

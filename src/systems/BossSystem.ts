@@ -9,7 +9,8 @@ import { EnemyBullet } from '../entities/EnemyBullet';
 import type { World } from '../game/World';
 import { randRange, removeWhere, TAU } from '../game/math';
 import { PALETTE } from '../render/color';
-import { BOSS_BY_KIND, type BossMove, type BossPhase, type BossSpec } from './Bosses';
+import { BOSSES, BOSS_BY_KIND, type BossMove, type BossPhase, type BossSpec } from './Bosses';
+import type { LevelDef } from './Levels';
 import { disposeEncounter } from './BossProps';
 
 interface Runtime {
@@ -25,6 +26,24 @@ interface Runtime {
   readonly stormQueue: { count: number; speed: number; dmg: number; t: number }[];
   /** 阶段切换的无敌演出 */
   phaseShift: number;
+}
+
+/**
+ * 这位关主登场时播的那一句（本关 story.bossLine，v1.3 接线）。
+ * 本关只有一位关主、或这句拆不开：整句；幕终关两位（bosses 长度 2，按 bossTimes 分先后）：各取半句。
+ */
+function bossStoryLine(spec: BossSpec, level: LevelDef | null): string {
+  const line = level?.story.bossLine ?? '';
+  if (!line) return spec.intro;
+  const at = BOSSES.indexOf(spec);
+  const slot = at >= 0 ? level!.bosses.indexOf(at) : -1;
+  const two = !!level && level.bosses.length === 2 && level.bossTimes.length === 2;
+  if (slot < 0 || !two) return line;
+  const first = (level!.bossTimes[0] ?? 0) <= (level!.bossTimes[1] ?? 0) ? 0 : 1;
+  const ci = line.indexOf('，');
+  if (ci < 0) return line;
+  const half = slot === first ? line.slice(0, ci) : line.slice(ci + 1);
+  return /[。！？]$/.test(half) ? half : `${half}。`;
 }
 
 export class BossSystem {
@@ -55,8 +74,9 @@ export class BossSystem {
     this.runtimes.set(boss, { boss, spec, phaseIndex: 0, fired: new Set(), cycleT: 0, rain: [], stormQueue: [], phaseShift: 0 });
     this.phaseOf.set(boss, 0);
     // 登场演出：横幅 + 震屏 + 短暂定格
-    // v1.3：横幅写「烬王 · 热窝 · 虫群的第一位王」（名字 · 派系 · 头衔）
-    world.announce('避难所 · 紧急频道', `${spec.name} · ${spec.faction} · ${spec.title} —— ${spec.intro}`, PALETTE.boss, 5.5, `${spec.name} 降临`);
+    // v1.3：小字一行写「名字 · 派系 · 头衔」，正文播这一关的 story.bossLine（它是谁、为什么在这）；
+    // 幕终关两位关主：先到的那位用前半句，后到的用后半句
+    world.announce(`${spec.name} · ${spec.faction} · ${spec.title}`, bossStoryLine(spec, world.spawner.level), PALETTE.boss, 5.5, `${spec.name} 降临`);
     world.camera.shake(0.8);
   }
 
