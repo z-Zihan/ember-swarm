@@ -11,8 +11,10 @@ import { SpiritWolf, WOLF_COLOR, WOLF_LABELS, WOLF_STATS } from './SpiritWolf';
 import { Thorns, THORNS_COLOR, THORNS_LABELS, THORNS_STATS } from './Thorns';
 import { describeLevelUp, EVOLVED_WEAPON_IDS, type Weapon, type WeaponId } from './Weapon';
 import { CATALOG_WEAPONS, type CatalogWeapon } from './catalog/weapons';
+import { V12_WEAPONS } from './catalog/weapons-v12';
 import { describeGeneric, GenericWeapon } from './catalog/GenericWeapon';
 import { RARITY_MUL, type Rarity } from './catalog/balance';
+import { buildWeightMul, type BuildPref } from '../systems/BuildPrefs';
 
 /** 武器注册表：新增武器只需实现 Weapon 子类并在此登记 */
 export interface WeaponDef {
@@ -126,8 +128,16 @@ export const WEAPON_DEFS: Readonly<Record<WeaponId, WeaponDef>> = {
   },
 };
 
-/** 目录武器（v0.9 的 150 把）：id → 目录项 */
-export const CATALOG_MAP: ReadonlyMap<string, CatalogWeapon> = new Map(CATALOG_WEAPONS.map((w) => [w.id, w]));
+/** v1.2 新增的 400 把目录武器（weapons-v12.ts：Codex 200 + CC 200） */
+/** 全部数据驱动目录武器（v0.9 的 156 把 + v1.2 的 400 把） */
+const ALL_CATALOG: readonly CatalogWeapon[] = [...CATALOG_WEAPONS, ...V12_WEAPONS];
+/** 目录武器（全部 550 把）：id → 目录项 */
+export const CATALOG_MAP: ReadonlyMap<string, CatalogWeapon> = new Map(ALL_CATALOG.map((w) => [w.id, w]));
+/**
+ * 有专属图标（public/weapons/<id>.webp）的目录武器 = v0.9 的 156 把。
+ * v1.2 的 400 把还没有出图，图标层据此直接回退到原型母模，不再对每个 id 请求一张不存在的图。
+ */
+export const CATALOG_SPRITE_IDS: ReadonlySet<string> = new Set(CATALOG_WEAPONS.map((w) => w.id));
 
 /** 目录武器 def：数值描述由预算表生成，create 走通用引擎 */
 function catalogDef(c: CatalogWeapon): WeaponDef {
@@ -142,7 +152,7 @@ function catalogDef(c: CatalogWeapon): WeaponDef {
 }
 
 /** 目录武器 def 表（与 WEAPON_DEFS 合并使用） */
-export const CATALOG_DEFS: Readonly<Record<string, WeaponDef>> = Object.fromEntries(CATALOG_WEAPONS.map((c) => [c.id, catalogDef(c)]));
+export const CATALOG_DEFS: Readonly<Record<string, WeaponDef>> = Object.fromEntries(ALL_CATALOG.map((c) => [c.id, catalogDef(c)]));
 
 /** 武器稀有度（目录武器有，手写武器视为 common） */
 export function weaponRarity(id: WeaponId): Rarity {
@@ -154,7 +164,35 @@ export const RARITY_WEIGHT: Readonly<Record<Rarity, number>> = { common: 100, un
 
 /** 可在升级中作为新武器获得的基础武器（不含进化形态）；含目录武器 */
 export const WEAPON_IDS = (Object.keys(WEAPON_DEFS) as WeaponId[]).filter((id) => !EVOLVED_WEAPON_IDS.has(id));
-export const ALL_WEAPON_IDS: readonly WeaponId[] = [...WEAPON_IDS, ...CATALOG_WEAPONS.map((c) => c.id as WeaponId)];
+export const ALL_WEAPON_IDS: readonly WeaponId[] = [...WEAPON_IDS, ...ALL_CATALOG.map((c) => c.id as WeaponId)];
+
+/**
+ * v1.2：某把「新武器」在给定流派下的权重倍率（本系 ×2，其它 ×1）。
+ * 两个来源取较大者：原型标签（BuildPrefs.buildWeightMul：环绕=近战、带灼烧/冰缓=元素…）与武器自身的 pref。
+ */
+export function weaponPrefMul(id: WeaponId, pref: BuildPref): number {
+  const c = CATALOG_MAP.get(id);
+  const byArch = buildWeightMul(c?.archetype ?? LEGACY_ARCH_OF(id), c?.modifiers ?? [], pref);
+  const byPref = pref !== 'free' && c?.pref === pref ? 2 : 1;
+  return Math.max(byArch, byPref);
+}
+
+/** 旧版手写武器的原型（流派加权用） */
+function LEGACY_ARCH_OF(id: WeaponId): string {
+  switch (id) {
+    case 'missile': return 'missile';
+    case 'orbit': return 'orbit';
+    case 'boomerang': return 'boomerang';
+    case 'nova': return 'nova';
+    case 'arc': return 'chain';
+    case 'frost': return 'bolt';
+    case 'flamethrower': return 'beam';
+    case 'grenade': return 'lob';
+    case 'thorns': return 'aura';
+    case 'wolf': return 'summon';
+    default: return '';
+  }
+}
 
 /** 查武器 def：先手写表，再目录表 */
 export function weaponDefOf(id: WeaponId): WeaponDef {

@@ -6,12 +6,16 @@
  * 命名规则：余烬世界观的材质/意象 + 行为动词，颜色按原型偏色相。
  */
 import { statsFromBudget, type Rarity } from './balance';
+import type { BuildPref } from '../../systems/BuildPrefs';
 import type { Archetype, WeaponModifier, WeaponSpec } from './GenericWeapon';
 
-interface Row {
+/** 一行目录数据（weapons.ts 与 weapons-v12.ts 共用） */
+export interface CatalogRow {
   readonly name: string;
   readonly archetype: Archetype;
   readonly rarity: Rarity;
+  /** 流派归属（v1.2）：选了该流派时新武器权重 ×2；缺省 / 'free' = 只按原型标签加权 */
+  readonly pref?: BuildPref;
   readonly mods: readonly WeaponModifier[];
   /** 冷却曲线（5 级） */
   readonly cd: readonly number[];
@@ -36,16 +40,16 @@ interface Row {
 }
 
 /** 常数曲线（5 级同值） */
-const C = (_cd: number, _cnt: number, _size: number): readonly number[] => [1, 1, 1, 1, 1];
+export const C = (_cd: number, _cnt: number, _size: number): readonly number[] => [1, 1, 1, 1, 1];
 /** 线性插值（5 级），用于冷却/范围等连续量 */
-const LIN = (a: number, b: number): readonly number[] => [a, a + (b - a) * 0.25, a + (b - a) * 0.5, a + (b - a) * 0.75, b];
+export const LIN = (a: number, b: number): readonly number[] => [a, a + (b - a) * 0.25, a + (b - a) * 0.5, a + (b - a) * 0.75, b];
 /** 数量曲线：线性插值后取整，保证每级都是整数（否则 DPS 按小数算、实际多发） */
-const CNT = (a: number, b: number): readonly number[] => LIN(a, b).map((v) => Math.round(v));
-const CD_DOWN = (a: number, b: number): readonly number[] => LIN(a, b);
-const CNT_UP = (n: number, extra = 0): readonly number[] => (extra ? [n, n, n + (extra > 1 ? 1 : 0), n + (extra > 1 ? 1 : 0), n + extra] : [n, n, n, n, n]);
+export const CNT = (a: number, b: number): readonly number[] => LIN(a, b).map((v) => Math.round(v));
+export const CD_DOWN = (a: number, b: number): readonly number[] => LIN(a, b);
+export const CNT_UP = (n: number, extra = 0): readonly number[] => (extra ? [n, n, n + (extra > 1 ? 1 : 0), n + (extra > 1 ? 1 : 0), n + extra] : [n, n, n, n, n]);
 
 // ───────────────────────── bolt（直线弹）13 ─────────────────────────
-const bolt: Row[] = [
+const bolt: CatalogRow[] = [
   { name: '锈钉枪', archetype: 'bolt', rarity: 'common', mods: [], cd: CD_DOWN(0.9, 0.6), cnt: CNT_UP(1), size: LIN(300, 380), speed: 560 },
   { name: '燧石短铳', archetype: 'bolt', rarity: 'common', mods: [], cd: CD_DOWN(1.1, 0.8), cnt: CNT(1, 3), size: LIN(240, 300), speed: 480, spread: 0.35 },
   { name: '骨片喷射', archetype: 'bolt', rarity: 'common', mods: [], cd: CD_DOWN(0.7, 0.45), cnt: CNT(1, 2), size: LIN(260, 320), speed: 620, radius: 3 },
@@ -62,7 +66,7 @@ const bolt: Row[] = [
 ];
 
 // ───────────────────────── missile（追踪弹）13 ─────────────────────────
-const missile: Row[] = [
+const missile: CatalogRow[] = [
   { name: '火星飞镖', archetype: 'missile', rarity: 'common', mods: [], cd: CD_DOWN(1.0, 0.7), cnt: CNT(1, 2), size: LIN(320, 400), speed: 360, turnRate: 6 },
   { name: '灰蛾弹', archetype: 'missile', rarity: 'common', mods: [], cd: CD_DOWN(0.8, 0.55), cnt: CNT_UP(1), size: LIN(300, 360), speed: 300, turnRate: 9 },
   { name: '碎骨哨箭', archetype: 'missile', rarity: 'common', mods: [], cd: CD_DOWN(1.2, 0.9), cnt: CNT(2, 3), size: LIN(280, 340), speed: 420, turnRate: 5 },
@@ -79,7 +83,7 @@ const missile: Row[] = [
 ];
 
 // ───────────────────────── orbit（环绕）12 ─────────────────────────
-const orbit: Row[] = [
+const orbit: CatalogRow[] = [
   { name: '石片环', archetype: 'orbit', rarity: 'common', mods: [], cd: C(1, 1, 0), cnt: CNT(2, 3), size: LIN(58, 68), speed: 2.4, radius: 7 },
   { name: '铁屑轮', archetype: 'orbit', rarity: 'common', mods: [], cd: C(1, 1, 0), cnt: CNT(3, 4), size: LIN(52, 60), speed: 3.2, radius: 6 },
   { name: '燧石齿', archetype: 'orbit', rarity: 'common', mods: [], cd: C(1, 1, 0), cnt: CNT_UP(2), size: LIN(70, 84), speed: 2.0, radius: 9 },
@@ -95,7 +99,7 @@ const orbit: Row[] = [
 ];
 
 // ───────────────────────── nova（脉冲）13 ─────────────────────────
-const nova: Row[] = [
+const nova: CatalogRow[] = [
   { name: '尘爆', archetype: 'nova', rarity: 'common', mods: [], cd: CD_DOWN(2.2, 1.6), cnt: CNT_UP(1), size: LIN(90, 120) },
   { name: '气浪锤', archetype: 'nova', rarity: 'common', mods: ['knock'], cd: CD_DOWN(2.6, 1.9), cnt: CNT_UP(1), size: LIN(100, 130), knock: 160 },
   { name: '碎石脉冲', archetype: 'nova', rarity: 'common', mods: [], cd: CD_DOWN(1.8, 1.3), cnt: CNT_UP(1), size: LIN(80, 104) },
@@ -112,7 +116,7 @@ const nova: Row[] = [
 ];
 
 // ───────────────────────── chain（链式）12 ─────────────────────────
-const chain: Row[] = [
+const chain: CatalogRow[] = [
   { name: '静电火花', archetype: 'chain', rarity: 'common', mods: [], cd: CD_DOWN(1.6, 1.1), cnt: CNT(2, 3), size: LIN(180, 220), chainFall: 0.8 },
   { name: '裂骨电弧', archetype: 'chain', rarity: 'common', mods: [], cd: CD_DOWN(2.0, 1.4), cnt: CNT(3, 4), size: LIN(160, 200), chainFall: 0.75 },
   { name: '铜线跳弹', archetype: 'chain', rarity: 'common', mods: ['pierce'], cd: CD_DOWN(1.4, 1.0), cnt: CNT(2, 3), size: LIN(200, 240), chainFall: 0.85 },
@@ -128,7 +132,7 @@ const chain: Row[] = [
 ];
 
 // ───────────────────────── beam（锥形持续）13 ─────────────────────────
-const beam: Row[] = [
+const beam: CatalogRow[] = [
   { name: '火把喷口', archetype: 'beam', rarity: 'common', mods: ['burn'], cd: C(0.1, 1, 0), cnt: CNT_UP(1), size: LIN(150, 190), spread: 0.6, tick: 0.14, burnMul: 0.5 },
   { name: '蒸汽喷枪', archetype: 'beam', rarity: 'common', mods: [], cd: C(0.1, 1, 0), cnt: CNT_UP(1), size: LIN(170, 210), spread: 0.5, tick: 0.12 },
   { name: '腐蚀喷洒', archetype: 'beam', rarity: 'common', mods: ['burn'], cd: C(0.1, 1, 0), cnt: CNT_UP(1), size: LIN(140, 180), spread: 0.7, tick: 0.16, burnMul: 0.45 },
@@ -145,7 +149,7 @@ const beam: Row[] = [
 ];
 
 // ───────────────────────── zone（区域）13 ─────────────────────────
-const zone: Row[] = [
+const zone: CatalogRow[] = [
   { name: '焦油桶', archetype: 'zone', rarity: 'common', mods: [], cd: CD_DOWN(3.0, 2.2), cnt: CNT_UP(1), size: LIN(60, 76), duration: LIN(2.5, 3.5) },
   { name: '油污陷阱', archetype: 'zone', rarity: 'common', mods: ['slowzone'], cd: CD_DOWN(3.2, 2.4), cnt: CNT_UP(1), size: LIN(64, 80), duration: LIN(2.5, 3.5) },
   { name: '铁蒺藜', archetype: 'zone', rarity: 'common', mods: ['knock'], cd: CD_DOWN(2.8, 2.0), cnt: CNT_UP(1), size: LIN(56, 72), duration: LIN(2.0, 3.0) },
@@ -162,7 +166,7 @@ const zone: Row[] = [
 ];
 
 // ───────────────────────── lob（抛掷）12 ─────────────────────────
-const lob: Row[] = [
+const lob: CatalogRow[] = [
   { name: '石块', archetype: 'lob', rarity: 'common', mods: [], cd: CD_DOWN(2.4, 1.8), cnt: CNT_UP(1), size: LIN(70, 90) },
   { name: '燃烧瓶', archetype: 'lob', rarity: 'common', mods: ['burn'], cd: CD_DOWN(2.6, 1.9), cnt: CNT_UP(1), size: LIN(76, 96), burnMul: 0.3 },
   { name: '臭气弹', archetype: 'lob', rarity: 'common', mods: ['slowzone'], cd: CD_DOWN(2.8, 2.0), cnt: CNT_UP(1), size: LIN(72, 92), duration: LIN(2, 3) },
@@ -178,7 +182,7 @@ const lob: Row[] = [
 ];
 
 // ───────────────────────── boomerang（折返）12 ─────────────────────────
-const boomerang: Row[] = [
+const boomerang: CatalogRow[] = [
   { name: '木回旋镖', archetype: 'boomerang', rarity: 'common', mods: [], cd: CD_DOWN(1.8, 1.3), cnt: CNT_UP(1), size: LIN(200, 250), speed: 420, radius: 8 },
   { name: '铁镰', archetype: 'boomerang', rarity: 'common', mods: ['knock'], cd: CD_DOWN(2.0, 1.4), cnt: CNT_UP(1), size: LIN(220, 270), speed: 440, radius: 9, knock: 100 },
   { name: '骨刃回旋', archetype: 'boomerang', rarity: 'common', mods: [], cd: CD_DOWN(1.6, 1.2), cnt: CNT(1, 2), size: LIN(190, 240), speed: 480, radius: 7 },
@@ -194,7 +198,7 @@ const boomerang: Row[] = [
 ];
 
 // ───────────────────────── summon（召唤）12 ─────────────────────────
-const summon: Row[] = [
+const summon: CatalogRow[] = [
   { name: '猎犬哨', archetype: 'summon', rarity: 'common', mods: [], cd: CD_DOWN(6, 4.5), cnt: CNT_UP(1), size: LIN(0, 0), duration: LIN(5, 6), summonSpeed: 200 },
   { name: '食腐鸦', archetype: 'summon', rarity: 'common', mods: [], cd: CD_DOWN(5, 4), cnt: CNT(1, 2), size: LIN(0, 0), duration: LIN(4, 5), summonSpeed: 240 },
   { name: '火蜥蜴', archetype: 'summon', rarity: 'common', mods: ['burn'], cd: CD_DOWN(6.5, 5), cnt: CNT_UP(1), size: LIN(0, 0), duration: LIN(5, 6), summonSpeed: 180, burnMul: 0.3 },
@@ -211,7 +215,7 @@ const summon: Row[] = [
 
 // ───────────────────────── turret（炮台）6 ─────────────────────────
 // v1.0.8：定点炮台——落在玩家前方，生存期内自动射击最近敌人（不跟随）
-const turret: Row[] = [
+const turret: CatalogRow[] = [
   { name: '哨戒铆钉枪', archetype: 'turret', rarity: 'common', mods: [], cd: LIN(3.2, 3.2), cnt: CNT_UP(1), size: LIN(280, 300), speed: 520, radius: 4, duration: LIN(6, 7), summonSpeed: 0 },
   { name: '余烬哨塔', archetype: 'turret', rarity: 'uncommon', mods: ['burn'], cd: LIN(3.4, 3.4), cnt: CNT_UP(1), size: LIN(290, 310), speed: 520, radius: 4, duration: LIN(6.5, 7.5), burnMul: 0.3, summonSpeed: 0 },
   { name: '霜钉炮台', archetype: 'turret', rarity: 'uncommon', mods: ['chill'], cd: LIN(3.0, 3.0), cnt: CNT_UP(1), size: LIN(280, 300), speed: 540, radius: 4, duration: LIN(6, 7), chillMul: 0.6, summonSpeed: 0 },
@@ -221,7 +225,7 @@ const turret: Row[] = [
 ];
 
 // ───────────────────────── aura（光环）12 ─────────────────────────
-const aura: Row[] = [
+const aura: CatalogRow[] = [
   { name: '热浪', archetype: 'aura', rarity: 'common', mods: ['burn'], cd: C(1, 1, 0), cnt: CNT_UP(1), size: LIN(70, 90), tick: 0.5, burnMul: 0.3 },
   { name: '寒气', archetype: 'aura', rarity: 'common', mods: ['chill'], cd: C(1, 1, 0), cnt: CNT_UP(1), size: LIN(66, 84), tick: 0.5, chillMul: 0.65 },
   { name: '静电场', archetype: 'aura', rarity: 'common', mods: [], cd: C(1, 1, 0), cnt: CNT_UP(1), size: LIN(60, 76), tick: 0.45 },
@@ -237,7 +241,7 @@ const aura: Row[] = [
 ];
 
 // ───────────────────────── burst（环形弹幕）13 ─────────────────────────
-const burst: Row[] = [
+const burst: CatalogRow[] = [
   { name: '碎石散射', archetype: 'burst', rarity: 'common', mods: [], cd: CD_DOWN(2.0, 1.5), cnt: CNT(4, 6), size: LIN(200, 240), speed: 420 },
   { name: '火花环', archetype: 'burst', rarity: 'common', mods: ['burn'], cd: CD_DOWN(2.2, 1.6), cnt: CNT(4, 6), size: LIN(190, 230), speed: 400, burnMul: 0.25 },
   { name: '铁珠喷泉', archetype: 'burst', rarity: 'common', mods: [], cd: CD_DOWN(1.8, 1.3), cnt: CNT(6, 8), size: LIN(180, 220), speed: 460, radius: 3 },
@@ -254,10 +258,10 @@ const burst: Row[] = [
 ];
 
 // ───────────────────────── 汇总 ─────────────────────────
-const ALL: readonly Row[] = [...bolt, ...missile, ...orbit, ...nova, ...chain, ...beam, ...zone, ...lob, ...boomerang, ...summon, ...turret, ...aura, ...burst];
+const ALL: readonly CatalogRow[] = [...bolt, ...missile, ...orbit, ...nova, ...chain, ...beam, ...zone, ...lob, ...boomerang, ...summon, ...turret, ...aura, ...burst];
 
 /** 按原型偏色相，同原型内按顺序微移，保证图标/HUD 上区分度 */
-const ARCH_HUE: Readonly<Record<Archetype, number>> = {
+export const ARCH_HUE: Readonly<Record<Archetype, number>> = {
   bolt: 22,
   missile: 38,
   orbit: 190,
@@ -272,15 +276,15 @@ const ARCH_HUE: Readonly<Record<Archetype, number>> = {
   aura: 215,
   burst: 330,
 };
-const RARITY_SAT: Readonly<Record<Rarity, number>> = { common: 55, uncommon: 62, rare: 70, epic: 78, legendary: 88 };
-const RARITY_LIGHT: Readonly<Record<Rarity, number>> = { common: 56, uncommon: 58, rare: 60, epic: 60, legendary: 62 };
+export const RARITY_SAT: Readonly<Record<Rarity, number>> = { common: 55, uncommon: 62, rare: 70, epic: 78, legendary: 88 };
+export const RARITY_LIGHT: Readonly<Record<Rarity, number>> = { common: 56, uncommon: 58, rare: 60, epic: 60, legendary: 62 };
 
 /**
  * HSL → #rrggbb。
  * v1.0.8：原来返回 `hsl(h s% l%)` 字符串，但项目的 rgba()/mix()/drawGlow() 只认 #rrggbb，
  * 目录武器的子弹外观解析时会算出错误颜色。统一输出 hex，图标/HUD/子弹共用同一套颜色工具。
  */
-function hsl(h: number, s: number, l: number): string {
+export function hsl(h: number, s: number, l: number): string {
   const hh = (((h % 360) + 360) % 360) / 360;
   const ss = Math.max(0, Math.min(1, s / 100));
   const ll = Math.max(0, Math.min(1, l / 100));
@@ -297,7 +301,7 @@ function slugify(_name: string, archetype: Archetype, i: number): string {
   return `g_${archetype}_${String(i).padStart(2, '0')}`;
 }
 
-const SUMMARY: Readonly<Record<Archetype, string>> = {
+export const SUMMARY: Readonly<Record<Archetype, string>> = {
   bolt: '朝最近的敌人发射直线弹',
   missile: '发射飞弹（默认直线；追踪仪被动使其转弯）',
   orbit: '环绕自身的物体持续切割近身敌人',
@@ -312,7 +316,7 @@ const SUMMARY: Readonly<Record<Archetype, string>> = {
   aura: '常驻光环，周期性伤害靠近的敌人',
   burst: '向四周环形喷射弹幕',
 };
-const MOD_TEXT: Readonly<Record<WeaponModifier, string>> = {
+export const MOD_TEXT: Readonly<Record<WeaponModifier, string>> = {
   burn: '附加灼烧',
   chill: '冰缓',
   knock: '强击退',
@@ -327,11 +331,15 @@ export interface CatalogWeapon extends WeaponSpec {
   readonly rarity: Rarity;
 }
 
-function build(): CatalogWeapon[] {
+/**
+ * 由行数据生成目录武器（v1.2 起导出：weapons-v12.ts 的 400 把复用同一套曲线整形 / 预算 / 配色）。
+ * firstIndexByArch：各原型 id 的起始序号（1 起），用于让后续批次接着已有编号往后排、不与已有 id 冲突。
+ */
+export function buildCatalog(rows: readonly CatalogRow[], firstIndexByArch: ReadonlyMap<Archetype, number> = new Map()): CatalogWeapon[] {
   const out: CatalogWeapon[] = [];
   const perArch = new Map<Archetype, number>();
-  for (const row of ALL) {
-    const i = (perArch.get(row.archetype) ?? 0) + 1;
+  for (const row of rows) {
+    const i = (perArch.get(row.archetype) ?? (firstIndexByArch.get(row.archetype) ?? 1) - 1) + 1;
     perArch.set(row.archetype, i);
     // v1.0 五级曲线统一（Codex）：II 加数量 → III 射速 ×0.76 → IV 射程 ×1.4 → V 再加数量
     // 以设计稿的 Lv1 为锚：count/cd/size 从各自曲线改写为统一形状，再由预算反推伤害（DPS 曲线不变）
@@ -363,6 +371,7 @@ function build(): CatalogWeapon[] {
       archetype: row.archetype,
       stats,
       modifiers: row.mods,
+      pref: row.pref,
       summary: modList ? `${SUMMARY[row.archetype]}，${modList}` : SUMMARY[row.archetype],
       speed: row.speed,
       radius: row.radius,
@@ -383,5 +392,5 @@ function build(): CatalogWeapon[] {
   return out;
 }
 
-export const CATALOG_WEAPONS: readonly CatalogWeapon[] = build();
+export const CATALOG_WEAPONS: readonly CatalogWeapon[] = buildCatalog(ALL);
 export const CATALOG_BY_ID: ReadonlyMap<string, CatalogWeapon> = new Map(CATALOG_WEAPONS.map((w) => [w.id, w]));

@@ -97,7 +97,7 @@ export function damageEnemy(
   // 暴击（角色 / 异变加成；opts.crit 为烫手纪念币的必暴击）
   const crit = (world.player.character?.mods.crit ?? 0) + (world.player.mods.critAdd ?? 0);
   if (opts?.crit || (crit > 0 && Math.random() < crit)) {
-    dmg *= 1.6;
+    dmg *= 1.6 * (world.player.mods.critDamageMul ?? 1); // v1.2 道具：暴击伤害
     // 决斗者：暴击时 20% 概率再打一次
     if (world.character.passiveKey === 'critChain' && world.character.id === 'duelist' && Math.random() < 0.2) {
       dmg *= 2;
@@ -111,7 +111,7 @@ export function damageEnemy(
   if (enemy.def.regen) enemy.regenHold = enemy.def.regen.delay;
   enemy.flash = 0.1;
 
-  const k = knockback * (1 - enemy.knockResist);
+  const k = knockback * (world.player.mods.knockMul ?? 1) * (1 - enemy.knockResist); // v1.2 道具：击退力度
   enemy.vx += dirX * k;
   enemy.vy += dirY * k;
 
@@ -163,7 +163,7 @@ export function tickBurn(world: World, enemy: Enemy, dt: number): void {
   const step = Math.min(dt, enemy.burnTime);
   enemy.burnTime -= dt;
   // 虚化期间灼烧照常计时但不结算伤害
-  if (!enemy.phased) enemy.burnCarry += enemy.burnDps * world.player.mods.damageMul * armorMul(enemy) * step * (world.rewards.owned.has('P14') ? 1.4 : 1);
+  if (!enemy.phased) enemy.burnCarry += enemy.burnDps * world.player.mods.damageMul * (world.player.mods.burnMul ?? 1) * armorMul(enemy) * step * (world.rewards.owned.has('P14') ? 1.4 : 1);
   enemy.burnTick -= dt;
   if (enemy.burnTick <= 0 || enemy.burnTime <= 0) {
     enemy.burnTick = BURN_TICK;

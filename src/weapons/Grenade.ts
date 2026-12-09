@@ -104,7 +104,7 @@ export class Grenade extends Weapon {
   }
 
   private explode(world: World, s: Shell): void {
-    const radius = levelValue(GRENADE_STATS.radius, this.level) * world.player.mods.areaMul;
+    const radius = levelValue(GRENADE_STATS.radius, this.level) * world.player.mods.areaMul * world.player.mods.zoneAreaMul; // v1.2 道具：区域范围
     const damage = levelValue(GRENADE_STATS.damage, this.level);
     for (const e of world.enemiesNear(s.tx, s.ty, radius, this.scratch)) {
       const dx = e.x - s.tx;

@@ -945,6 +945,8 @@ export class Enemy {
    */
   chillMul = 1;
   chillTime = 0;
+  /** v1.2 道具：冰缓强度倍率（World 每帧写入，>1 = 减速更深） */
+  chillAmp = 1;
   /** 本帧冰缓刚结束（World 读取后清零；冷凝鞋钉 P05 用） */
   chillEnded = false;
   /** 灰烬病历 P11：满血首个异常已翻倍过 */
@@ -1045,7 +1047,7 @@ export class Enemy {
   get slowMul(): number {
     // Boss 对冰缓/蛛网有 50% 抗性（霜巫不能把 Boss 冻成木桩）
     const b = this.def.isBoss ? 0.5 : 0;
-    const c = this.chillTime > 0 ? 1 - (1 - this.chillMul) * (1 - b) : 1;
+    const c = this.chillTime > 0 ? Math.max(0.05, 1 - (1 - this.chillMul) * (1 - b) * this.chillAmp) : 1;
     const sn = this.snareTime > 0 ? 1 - (1 - this.snareMul) * (1 - b) : 1;
     return Math.min(c, sn);
   }

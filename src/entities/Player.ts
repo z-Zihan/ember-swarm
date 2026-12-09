@@ -2,8 +2,10 @@ import type { CharacterSpec } from '../systems/Characters';
 import { CONFIG, xpToNextLevel } from '../game/config';
 import type { Vec2 } from '../game/math';
 import type { BaseLevels } from '../systems/BaseTree';
+import { emptyItems, ITEM_BY_ID, ITEM_MAX_LEVEL, itemBonuses, type ItemLevels } from '../systems/Items';
 import type { MutationModifiers } from '../systems/Mutations';
 import type { SynergyDef } from '../systems/Synergies';
+import { PROJ_MOD } from './Projectile';
 import {
   computeModifiers,
   emptyPassiveLevels,
@@ -83,6 +85,8 @@ export class Player {
   healBlocked = false;
 
   readonly passiveLevels = emptyPassiveLevels();
+  /** v1.2 道具：id → 等级（效果经 recalcStats 并入 mods；世界侧乘区由 World.refreshItemMods 并入 difficulty） */
+  readonly items: ItemLevels = emptyItems();
 
   update(dt: number, move: Vec2): void {
     if (this.dead) return;
@@ -147,9 +151,10 @@ export class Player {
     return before - this.hp;
   }
 
-  /** 治疗，返回实际回复量 */
+  /** 治疗，返回实际回复量（v1.2：道具的治疗倍率在这里乘入，覆盖宝箱 / 升级 / 道具 / 技能等全部治疗来源） */
   heal(amount: number): number {
     if (this.healBlocked) return 0;
+    amount = amount * this.mods.healMul;
     const before = this.hp;
     this.hp = Math.min(this.maxHp, this.hp + amount);
     const got = this.hp - before;
@@ -175,6 +180,15 @@ export class Player {
     return n;
   }
 
+  /** v1.2 道具 +1 级（未登记或已满级时忽略），返回是否生效；世界侧乘区由调用方（World.addItem）刷新 */
+  upgradeItem(id: string): boolean {
+    const max = ITEM_MAX_LEVEL;
+    if (!ITEM_BY_ID.has(id) || (this.items[id] ?? 0) >= max) return false;
+    this.items[id] = (this.items[id] ?? 0) + 1;
+    this.recalcStats();
+    return true;
+  }
+
   /** 被动 +1 级（已满级时忽略），返回是否生效 */
   upgradePassive(id: PassiveId): boolean {
     if (this.passiveLevels[id] >= passiveMaxLevel(id)) return false;
@@ -186,7 +200,7 @@ export class Player {
   /** 根据被动等级重新计算所有派生属性 */
   recalcStats(): void {
     const base = CONFIG.player;
-    this.mods = computeModifiers(this.passiveLevels, this.mutation ?? undefined, this.base ?? undefined, this.synergies);
+    this.mods = computeModifiers(this.passiveLevels, this.mutation ?? undefined, this.base ?? undefined, this.synergies, itemBonuses(this.items));
     // 主角属性修正并入
     const ch = this.character;
     const chHp = ch?.mods.hp ?? 1;
@@ -207,6 +221,8 @@ export class Player {
     this.pickupRange = base.pickupRange * this.mods.pickupMul;
     this.baseCooldownMul = this.mods.cooldownMul;
     this.baseAreaMul = this.mods.areaMul;
+    PROJ_MOD.speed = this.mods.projSpeedMul;
+    PROJ_MOD.size = this.mods.projSizeMul;
     // 异变的最大生命倍率：按比例调整当前血量
     // S1 厚帆布：最大生命 +5×r
     const newMax = Math.round(base.maxHp * this.mods.hpMul * chHp) + 5 * (this.base?.S1 ?? 0);

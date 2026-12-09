@@ -69,6 +69,8 @@ export interface WeaponSpec {
   readonly stats: GenericStats;
   readonly modifiers: readonly WeaponModifier[];
   readonly summary: string;
+  /** 流派归属（v1.2）：升级池里选了该流派时，这把「新武器」的权重 ×2（与原型标签加权取较大者） */
+  readonly pref?: string;
   /** 弹速（bolt/missile/lob/boomerang） */
   readonly speed?: number;
   /** 弹体半径 */
@@ -163,7 +165,7 @@ export class GenericWeapon extends Weapon {
     const cd = levelValue(st.cooldown, lv) * p.mods.cooldownMul;
     const cnt = levelValue(st.count, lv);
     const range = levelValue(st.range, lv);
-    const area = levelValue(st.area, lv);
+    const area = levelValue(st.area, lv) * (s.archetype === 'zone' || s.archetype === 'lob' ? p.mods.zoneAreaMul : s.archetype === 'orbit' || s.archetype === 'nova' || s.archetype === 'aura' ? p.mods.meleeAreaMul : 1); // v1.2 道具：区域 / 近战范围
     const dur = levelValue(st.duration, lv);
     const knock = s.knock ?? 60;
 
@@ -248,9 +250,9 @@ export class GenericWeapon extends Weapon {
           const range = levelValue(s.stats.range, this.level);
           const t = this.minionTarget(world, m, range, dt);
           if (t) {
-            m.tick = 0.9;
+            m.tick = 0.9 * p.mods.turretFireRateMul; // v1.2 道具：炮台射速
             m.facing = Math.atan2(t.y - m.y, t.x - m.x);
-            const d = dmg * 0.9;
+            const d = dmg * 0.9 * p.mods.turretDamageMul; // v1.2 道具：炮台伤害
             world.projectiles.push(
               new Projectile({
                 x: m.x,
@@ -477,9 +479,11 @@ export class GenericWeapon extends Weapon {
       case 'summon': {
         // v1.2.0：存活时间不短于冷却（duration 5s / 冷却 6s 时原来有 1s 空窗，随从全体消失）
         const life = Math.max(s.summonLife ?? dur, cd);
-        for (let i = 0; i < cnt; i++) {
-          const a = (i / cnt) * Math.PI * 2;
-          this.minions.push({ x: p.x + Math.cos(a) * 30, y: p.y + Math.sin(a) * 30, life, speed: s.summonSpeed ?? 180, tick: 0, sprite: SUMMON_SPRITE[s.name] });
+        const n = cnt + Math.floor(p.mods.summonCountAdd + 1e-9); // v1.2 道具：召唤数量
+        const spd = (s.summonSpeed ?? 180) * p.mods.summonSpeedMul; // v1.2 道具：召唤物移速
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2;
+          this.minions.push({ x: p.x + Math.cos(a) * 30, y: p.y + Math.sin(a) * 30, life, speed: spd, tick: 0, sprite: SUMMON_SPRITE[s.name] });
         }
         this.cooldown = cd;
         break;

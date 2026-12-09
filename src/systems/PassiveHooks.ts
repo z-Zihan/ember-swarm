@@ -13,7 +13,7 @@ import type { Weapon } from '../weapons/Weapon';
 import { damageEnemy } from './Combat';
 import { PALETTE } from '../render/color';
 import { REWARD_BY_ID } from './Rewards';
-import { CATALOG_BY_ID } from '../weapons/catalog/weapons';
+import { CATALOG_MAP } from '../weapons/registry';
 
 const scratch: Enemy[] = [];
 
@@ -85,7 +85,7 @@ export function onVolley(world: World, weapon: Weapon, start: number): void {
   // F2 加长夹具：直射 / 穿透类射程 +
   const f2 = world.base('F2');
   if (f2 > 0) {
-    const cat = CATALOG_BY_ID.get(weapon.id);
+    const cat = CATALOG_MAP.get(weapon.id);
     // 直射（bolt 原型）或穿透（手写飞弹及其进化 / 目录 pierce 修饰）；不 import Links 以免模块环
     if (cat?.archetype === 'bolt' || cat?.modifiers.includes('pierce') || weapon.id === 'missile' || weapon.id === 'missile_prime') {
       const lifeMul = 1 + 0.05 * f2;

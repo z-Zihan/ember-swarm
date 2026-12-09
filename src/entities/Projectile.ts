@@ -3,6 +3,9 @@ import type { Enemy } from './Enemy';
 import type { BulletVisual } from '../render/bulletLook';
 import type { WeaponId } from '../weapons/Weapon';
 
+/** v1.2 道具：玩家投射物的弹速 / 弹体倍率（Player.recalcStats 写入；敌人子弹走 EnemyBullet，不受影响） */
+export const PROJ_MOD = { speed: 1, size: 1 };
+
 export interface ProjectileInit {
   x: number;
   y: number;
@@ -60,11 +63,11 @@ export class Projectile {
   constructor(init: ProjectileInit) {
     this.x = init.x;
     this.y = init.y;
-    this.speed = init.speed;
-    this.vx = Math.cos(init.angle) * init.speed;
-    this.vy = Math.sin(init.angle) * init.speed;
+    this.speed = init.speed * PROJ_MOD.speed;
+    this.vx = Math.cos(init.angle) * this.speed;
+    this.vy = Math.sin(init.angle) * this.speed;
     this.damage = init.damage;
-    this.radius = init.radius;
+    this.radius = init.radius * PROJ_MOD.size;
     this.life = init.life;
     this.pierce = init.pierce;
     this.turnRate = init.turnRate;
