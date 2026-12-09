@@ -2,6 +2,35 @@ import { CONFIG } from '../game/config';
 import { randRange, TAU } from '../game/math';
 import { PALETTE, rgba, TOKENS } from './color';
 import { drawGlow } from './glow';
+import { loadImage } from './assets';
+
+/** 章节背景（v1.0.5，Codex 第 7 节）：按模拟钟切换的 10 张 AI 地面图（已压暗、降饱和） */
+export const BIOMES: readonly { readonly from: number; readonly name: string; readonly file: string }[] = [
+  { from: 0, name: '烬土荒原', file: 'b1' },
+  { from: 150, name: '盐壳前哨', file: 'b2' },
+  { from: 300, name: '倾轨车场', file: 'b3' },
+  { from: 450, name: '褪色瓷渠', file: 'b4' },
+  { from: 600, name: '焦糖泵站', file: 'b5' },
+  { from: 750, name: '倒钟市场', file: 'b6' },
+  { from: 930, name: '外环税关', file: 'b7' },
+  { from: 1110, name: '蜡足温室', file: 'b8' },
+  { from: 1290, name: '缺齿环城', file: 'b9' },
+  { from: 1470, name: '沉砂账库', file: 'b10' },
+];
+
+/** 某时刻对应的章节背景序号 */
+export function biomeIndexAt(time: number): number {
+  let idx = 0;
+  for (let i = 0; i < BIOMES.length; i++) if (time >= (BIOMES[i]?.from ?? 0)) idx = i;
+  return idx;
+}
+
+/** 一块地面贴图覆盖的世界尺寸（镜像平铺，隐藏接缝） */
+const BIOME_TILE = 1500;
+
+function biomeSrc(idx: number): string {
+  return `${import.meta.env.BASE_URL}biomes/${BIOMES[idx]?.file ?? 'b1'}.webp`;
+}
 
 /** 主网格线间隔（格） */
 const MAJOR_EVERY = 4;
@@ -29,6 +58,10 @@ export class Background {
   private lastCamX = 0;
   private lastCamY = 0;
   private time = 0;
+  /** 当前章节背景序号 + 交叉淡入 */
+  biome = 0;
+  private fade = 1;
+  private shownBiome = -1;
 
   /** 余烬密度（0~1）：手机 / 低帧率时降低，drawEmbers 按 stride 抽稀 */
   density = 1;
@@ -52,8 +85,26 @@ export class Background {
     this.vignette = this.buildVignette(w, h);
   }
 
+  /** 切换章节背景（序号不变则无操作）；下一张提前预载 */
+  setBiome(idx: number): boolean {
+    if (idx === this.biome) return false;
+    this.biome = idx;
+    this.fade = 0;
+    loadImage(`${biomeSrc(idx)}`);
+    const next = BIOMES[idx + 1];
+    if (next) loadImage(`${import.meta.env.BASE_URL}biomes/${next.file}.webp`);
+    return true;
+  }
+
+  /** 某章的贴图是否已解码（没好之前继续画旧网格） */
+  biomeReady(idx: number): boolean {
+    const img = loadImage(biomeSrc(idx));
+    return !!img && img.complete && img.naturalWidth > 0;
+  }
+
   update(dt: number, camX: number, camY: number): void {
     this.time += dt;
+    if (this.fade < 1) this.fade = Math.min(1, this.fade + dt / 0.8);
     const dx = camX - this.lastCamX;
     const dy = camY - this.lastCamY;
     this.lastCamX = camX;
@@ -81,6 +132,8 @@ export class Background {
     const { w, h } = this;
     ctx.fillStyle = PALETTE.bg;
     ctx.fillRect(0, 0, w, h);
+    // 有章节背景贴图时网格改在世界坐标系里画（见 drawGridWorld），这里只画底色
+    if (this.biomeReady(this.biome)) return;
 
     const size = CONFIG.render.gridSize * zoom;
     const major = size * MAJOR_EVERY;
@@ -145,5 +198,65 @@ export class Background {
     g.fillStyle = grad;
     g.fillRect(0, 0, w, h);
     return c;
+  }
+
+  /** 世界坐标系里画测绘网格（背景贴图之上；对齐世界格线，体现移动感） */
+  drawGridWorld(ctx: CanvasRenderingContext2D, l: number, t: number, r: number, b: number): void {
+    const size = CONFIG.render.gridSize;
+    const major = size * MAJOR_EVERY;
+    ctx.strokeStyle = rgba(TOKENS.bone, 0.05);
+    ctx.lineWidth = 1 / Math.max(0.5, this.zoomHint);
+    ctx.beginPath();
+    for (let x = Math.floor(l / size) * size; x < r; x += size) {
+      ctx.moveTo(Math.round(x) + 0.5, t);
+      ctx.lineTo(Math.round(x) + 0.5, b);
+    }
+    for (let y = Math.floor(t / size) * size; y < b; y += size) {
+      ctx.moveTo(l, Math.round(y) + 0.5);
+      ctx.lineTo(r, Math.round(y) + 0.5);
+    }
+    ctx.stroke();
+    ctx.fillStyle = rgba(TOKENS.bone, 0.1);
+    for (let x = Math.floor(l / major) * major; x < r; x += major) {
+      for (let y = Math.floor(t / major) * major; y < b; y += major) {
+        ctx.fillRect(x - 4, y, 9, 1);
+        ctx.fillRect(x, y - 4, 1, 9);
+      }
+    }
+  }
+
+  zoomHint = 1;
+
+  /** 章节地面：镜像平铺覆盖视野 [l,r]×[t,b]（世界坐标）；切换时与上一张交叉淡入 */
+  drawBiome(ctx: CanvasRenderingContext2D, l: number, t: number, r: number, b: number): void {
+    const cur = loadImage(biomeSrc(this.biome));
+    if (!cur || !cur.complete || cur.naturalWidth === 0) return;
+    const prev = this.shownBiome >= 0 && this.shownBiome !== this.biome ? loadImage(biomeSrc(this.shownBiome)) : null;
+    const tile = (img: HTMLImageElement, alpha: number): void => {
+      const x0 = Math.floor(l / BIOME_TILE) - 1;
+      const y0 = Math.floor(t / BIOME_TILE) - 1;
+      const x1 = Math.ceil(r / BIOME_TILE) + 1;
+      const y1 = Math.ceil(b / BIOME_TILE) + 1;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      for (let ix = x0; ix <= x1; ix++) {
+        for (let iy = y0; iy <= y1; iy++) {
+          ctx.save();
+          ctx.translate((ix + 0.5) * BIOME_TILE, (iy + 0.5) * BIOME_TILE);
+          // 奇数格镜像：贴图不是无缝的，镜像拼起来看不出接缝
+          ctx.scale(ix & 1 ? -1 : 1, iy & 1 ? -1 : 1);
+          ctx.drawImage(img, -BIOME_TILE / 2, -BIOME_TILE / 2, BIOME_TILE, BIOME_TILE);
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+    };
+    if (prev && prev.complete && this.fade < 1) {
+      tile(prev, 1);
+      tile(cur, this.fade);
+    } else {
+      tile(cur, 1);
+      this.shownBiome = this.biome;
+    }
   }
 }

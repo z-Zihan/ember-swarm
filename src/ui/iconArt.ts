@@ -1,4 +1,5 @@
 import type { MutationId } from '../systems/Mutations';
+import { drawWeaponSprite, isWeaponIconId } from '../render/weaponSprites';
 import type { PassiveId } from '../systems/Passives';
 import type { UpgradeIcon } from '../systems/Upgrades';
 import { baseWeaponOf } from '../weapons/registry';
@@ -60,6 +61,8 @@ for (const id of [...Object.keys(MUTATION_ART), ...Object.keys(PASSIVE_ART), ...
  * size 为圆的直径（世界/屏幕像素，由调用方决定）。
  */
 export function drawIconArt(ctx: CanvasRenderingContext2D, id: UpgradeIcon | MutationId, cx: number, cy: number, size: number): boolean {
+  // v1.0.5：武器用 3D 母模着色的专属图标（取代圆形 AI 图标 / 几何线框）
+  if (isWeaponIconId(id) && drawWeaponSprite(ctx, id, cx, cy, size * 1.08)) return true;
   let src = srcs.get(id);
   if (src === undefined) {
     src = srcFor(id);

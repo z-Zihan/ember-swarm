@@ -1,4 +1,5 @@
 import type { Chest } from '../entities/Chest';
+import { drawWeaponModel, weaponModelOf } from './weaponSprites';
 import { drawHeroSprite, heroFrameFor, heroSpriteReady } from './heroSprites';
 import { SCREAM_COLOR, type Enemy } from '../entities/Enemy';
 import type { EnemyBullet } from '../entities/EnemyBullet';
@@ -10,7 +11,7 @@ import type { PendingBlast, Puddle, World } from '../game/World';
 import { EVAC_COLOR, type EvacBeacon } from '../systems/Evac';
 import { BLOOD_MOON_COLOR, CRATE_RADIUS, type SupplyCrate } from '../systems/Events';
 import type { Storm } from '../systems/Storm';
-import { Background } from './Background';
+import { Background, BIOMES, biomeIndexAt } from './Background';
 import { mix, PALETTE, rgba, TOKENS, UI_FONT } from './color';
 import { drawCreature, drawEgg, drawPlayerFigure } from './creatures';
 import { drawGlow } from './glow';
@@ -172,6 +173,7 @@ export class Renderer {
     ctx.globalCompositeOperation = 'source-over';
     // 余烬视差按屏幕位移计算，缩放时相机位移先乘 zoom
     this.background.update(dt, camX * zoom, camY * zoom);
+    this.background.zoomHint = zoom;
     this.background.drawBase(ctx, camX, camY, zoom);
   }
 
@@ -197,6 +199,16 @@ export class Renderer {
     ctx.translate(Math.round(this.width / 2 + cam.offsetX), Math.round(this.height / 2 + cam.offsetY));
     ctx.scale(this.zoom, this.zoom);
     ctx.translate(-Math.round(cam.x), -Math.round(cam.y));
+
+    // v1.0.5 章节地面（按模拟钟切换，切章时播报）+ 世界坐标网格
+    const biome = biomeIndexAt(world.time);
+    if (biome !== this.lastBiome) {
+      if (this.lastBiome >= 0 && !world.ended) world.announce('章节', `进入 ${BIOMES[biome]?.name ?? ''}`, PALETTE.steel, 3);
+      this.lastBiome = biome;
+    }
+    this.background.setBiome(biome);
+    this.background.drawBiome(ctx, this.viewL, this.viewT, this.viewR, this.viewB);
+    this.background.drawGridWorld(ctx, this.viewL, this.viewT, this.viewR, this.viewB);
 
     for (const pd of world.puddles) if (this.visible(pd.x, pd.y, pd.radius)) this.drawPuddle(pd);
     // v1.0.3/4 地面物：焦土（折角地图）/ 灰印（冷灰步）/ 挡弹板（地契碎角、遮风墙）
@@ -311,7 +323,10 @@ export class Renderer {
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
     this.ashForm = world.ashLeft > 0;
-    if (!world.player.dead) this.drawPlayer(world.player);
+    if (!world.player.dead) {
+      this.drawPlayer(world.player);
+      this.drawWeaponDrones(world);
+    }
     // 敌方子弹画在玩家之上，保证始终可见
     ctx.globalCompositeOperation = 'lighter';
     for (const b of world.enemyProjectiles) if (this.visible(b.x, b.y, 12)) this.drawEnemyBullet(b);
@@ -643,6 +658,35 @@ export class Renderer {
   }
 
   private ashForm = false;
+  private lastBiome = -1;
+
+  /** v1.0.5：装备的武器以小型浮游炮环绕主角，开火时后坐——每把武器都有自己的模型 */
+  private drawWeaponDrones(world: World): void {
+    const ctx = this.ctx;
+    const p = world.player;
+    const n = world.weapons.length;
+    if (n === 0) return;
+    const r = 34;
+    for (let i = 0; i < n; i++) {
+      const key = weaponModelOf(world.weapons[i]?.id ?? '');
+      if (!this.visible(p.x, p.y, r + 20)) continue;
+      const a = world.time * 0.35 + (i / n) * Math.PI * 2;
+      const kick = world.weaponKick[i] ?? 0;
+      // 后坐方向：远离主角朝向（像开火后被顶回去）
+      const fl = Math.hypot(p.facing.x, p.facing.y) || 1;
+      const kx = -(p.facing.x / fl) * kick * 5;
+      const ky = -(p.facing.y / fl) * kick * 5;
+      const x = p.x + Math.cos(a) * r + kx;
+      const y = p.y - 8 + Math.sin(a) * r * 0.72 + ky + Math.sin(world.time * 3 + i) * 1.5;
+      ctx.save();
+      ctx.fillStyle = 'rgba(0,0,0,0.3)';
+      ctx.beginPath();
+      ctx.ellipse(x, y + 10, 7, 2.4, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+      drawWeaponModel(ctx, key, x, y, 26, 0.95);
+    }
+  }
 
   private drawPlayer(p: Player): void {
     const ctx = this.ctx;

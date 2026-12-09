@@ -56,6 +56,9 @@ export function onVolley(world: World, weapon: Weapon, start: number): void {
     if (q && !q.dead) volley.push(q);
   }
   if (volley.length === 0) return;
+  // 浮游炮后坐（绘制用）
+  const wi = world.weapons.indexOf(weapon);
+  if (wi >= 0) world.weaponKick[wi] = 1;
 
   // 烫手纪念币：主武器下一轮必暴击
   if (rs.hotCoinCrit && primary) {

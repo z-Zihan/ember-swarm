@@ -266,6 +266,8 @@ export class World {
   trialWeapon: { id: WeaponId; left: number } | null = null;
   /** F9 遗物军械柜 */
   armoryUsed = false;
+  /** v1.0.5：每把武器开火后的后坐（0~1，每帧衰减），浮游炮绘制用 */
+  weaponKick: number[] = [];
 
   /** 基地节点等级（未改装 = 0） */
   base(id: BaseNodeId): number {
@@ -428,6 +430,8 @@ export class World {
       this.ashLeft = Math.max(0, this.ashLeft - dt);
       if (this.ashLeft <= 0) this.announce('灰身', '灰影散去', '#cfd6dc', 1.5);
     }
+    // 浮游炮后坐衰减
+    for (let i = 0; i < this.weaponKick.length; i++) { const k = this.weaponKick[i]; if (k !== undefined && k > 0) this.weaponKick[i] = Math.max(0, k - dt * 6); }
     // F7 试用武器计时
     if (this.trialWeapon) {
       this.trialWeapon.left -= dt;
