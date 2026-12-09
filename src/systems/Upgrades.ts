@@ -7,7 +7,7 @@ import { ALL_WEAPON_IDS, CATALOG_MAP, EVOLUTIONS, MAX_WEAPON_SLOTS, RARITY_WEIGH
 import { buildWeightMul, type BuildPref } from './BuildPrefs';
 import { MAX_WEAPON_LEVEL, type WeaponId } from '../weapons/Weapon';
 import { FEATURED_NEW_MUL, FEATURED_PASSIVE_MUL, FEATURED_UPGRADE_MUL, isFeaturedWeapon } from './Chapters';
-import { PASSIVE_DEFS, PASSIVE_IDS, PASSIVE_MAX_LEVEL, type PassiveId } from './Passives';
+import { PASSIVE_DEFS, PASSIVE_IDS, passiveMaxLevel, type PassiveId } from './Passives';
 import { synergiesUnlockedBy } from './Synergies';
 
 /** 升级卡图标类型（由 UI 根据它绘制几何图标） */
@@ -65,6 +65,9 @@ interface PoolEntry {
   /** 该项可升格为强化金卡时的生成函数（剩余等级不足 BOOST_LEVELS 时为空） */
   boost?: () => UpgradeOption;
 }
+
+/** 稀有被动（追踪仪）在升级池里的权重折扣：出了就要改变打法，所以比普通被动少见 */
+const RARE_PASSIVE_WEIGHT = 0.6;
 
 /**
  * 构建当前可选的全部升级项（带权重）：未满级武器 + 未满级被动。
@@ -138,12 +141,14 @@ function buildPool(world: World): PoolEntry[] {
   const slotsFull = player.passiveCount >= player.mods.passiveSlots;
   for (const id of PASSIVE_IDS) {
     const lv = player.passiveLevels[id];
-    if (lv >= PASSIVE_MAX_LEVEL || (lv === 0 && slotsFull)) continue;
+    const max = passiveMaxLevel(id);
+    if (lv >= max || (lv === 0 && slotsFull)) continue;
+    const def = PASSIVE_DEFS[id];
     pool.push({
       weight:
-        (lv === 0 ? WEIGHT_PASSIVE_NEW : WEIGHT_PASSIVE_UPGRADE) * (chapter.passives.includes(id) ? FEATURED_PASSIVE_MUL : 1),
+        (lv === 0 ? WEIGHT_PASSIVE_NEW : WEIGHT_PASSIVE_UPGRADE) * (chapter.passives.includes(id) ? FEATURED_PASSIVE_MUL : 1) * (def.rarity ? RARE_PASSIVE_WEIGHT : 1),
       value: passiveOption(id, lv),
-      boost: lv + BOOST_LEVELS <= PASSIVE_MAX_LEVEL ? () => boostPassiveOption(id, lv) : undefined,
+      boost: lv + BOOST_LEVELS <= max ? () => boostPassiveOption(id, lv) : undefined,
     });
   }
   // 封条（U02）：本局放逐的卡不再出现
@@ -161,6 +166,7 @@ export function passiveOption(id: PassiveId, lv: number): UpgradeOption {
     description: def.describe(lv + 1),
     color: def.color,
     icon: id,
+    rarity: def.rarity,
     apply: (w) => w.player.upgradePassive(id),
   };
 }

@@ -9,7 +9,9 @@ type MissileStat = 'damage' | 'count' | 'pierce' | 'cooldown';
 
 export const MISSILE_STATS: StatTable<MissileStat> = {
   // v0.7：开局手感——射速翻倍 + 自带穿透，前两分钟能一线打穿一排余烬虫
-  damage: [12, 14, 17, 21, 26],
+  // v1.2.0 平衡：满配纸面 DPS 原为 22/56/76/158/325，是同稀有度目录飞弹预算（14/22/34/47/62）的 1.6~5.2 倍，
+  // 且 3 分钟内玩家约 10 级、飞弹已满级；单发伤害下调 25%~30%（原 12/14/17/21/26）。
+  damage: [9, 10, 12, 15, 19],
   count: [1, 2, 2, 3, 4],
   pierce: [2, 2, 3, 3, 4],
   cooldown: [0.55, 0.5, 0.45, 0.4, 0.32],
@@ -28,7 +30,11 @@ const SPEED = 440;
 const LIFE = 1.5;
 /** 索敌范围 */
 const RANGE = 520;
+/** 追踪转弯率（弧度/秒）。v1.2.0：子弹默认直线飞行，这里的满值只在装了被动「追踪仪」后按 homingMul 恢复（0 = 不转向） */
 const TURN_RATE = 7;
+/** 子弹默认直线飞行时的瞄准散布（弧度）；有追踪时放大散布，靠转弯收回来 */
+const SPREAD_STRAIGHT = 0.08;
+const SPREAD_HOMING = 0.35;
 const RADIUS = 6;
 const KNOCKBACK = 90;
 /** 同一轮多发飞弹之间的发射间隔，形成连射节奏 */
@@ -50,7 +56,7 @@ export const MISSILE_PRIME = {
 /** 箭雨风暴配色：淡金 */
 export const MISSILE_PRIME_COLOR = '#ffd98a';
 
-/** 余烬飞弹：自动锁定最近的敌人，发射追踪飞弹；prime=true 时为进化形态「箭雨风暴」 */
+/** 余烬飞弹：瞄准最近的敌人发射飞弹（默认直线飞行；装了被动「追踪仪」后才会转向追踪）；prime=true 时为进化形态「箭雨风暴」 */
 export class MagicMissile extends Weapon {
   override readonly id: WeaponId;
   private cooldown = 0.4;
@@ -127,11 +133,11 @@ export class MagicMissile extends Weapon {
           radius: RADIUS,
           life: LIFE,
           pierce,
-          turnRate: TURN_RATE,
+          turnRate: TURN_RATE * player.mods.homingMul,
           color: MISSILE_PRIME_COLOR,
           knockback: KNOCKBACK,
           target: this.targets[i % this.targets.length] ?? null,
-          visual: resolveBulletLook(MISSILE_PRIME_COLOR, 'missile', []),
+          visual: resolveBulletLook(MISSILE_PRIME_COLOR, 'missile', [], undefined, this.id),
         }),
       );
     }
@@ -147,21 +153,22 @@ export class MagicMissile extends Weapon {
     const baseAngle = target
       ? Math.atan2(target.y - player.y, target.x - player.x)
       : Math.atan2(player.facing.y, player.facing.x);
+    const homing = player.mods.homingMul > 0;
     world.projectiles.push(
       new Projectile({
         x: player.x,
         y: player.y,
-        angle: baseAngle + randRange(-0.35, 0.35),
+        angle: baseAngle + randRange(-1, 1) * (homing ? SPREAD_HOMING : SPREAD_STRAIGHT),
         speed: SPEED,
         damage: levelValue(MISSILE_STATS.damage, this.level),
         radius: RADIUS,
         life: LIFE,
         pierce: levelValue(MISSILE_STATS.pierce, this.level),
-        turnRate: TURN_RATE,
+        turnRate: TURN_RATE * player.mods.homingMul,
         color: MISSILE_COLOR,
         knockback: KNOCKBACK,
         target,
-        visual: resolveBulletLook(MISSILE_COLOR, 'missile', []),
+        visual: resolveBulletLook(MISSILE_COLOR, 'missile', [], undefined, this.id),
       }),
     );
     world.particles.burst(player.x, player.y, MISSILE_COLOR, 3, 140, { life: 0.2, size: 1.5 });

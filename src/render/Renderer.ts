@@ -894,8 +894,8 @@ export class Renderer {
     const sp = Math.hypot(p.vx, p.vy) || 1;
     const ux = p.vx / sp;
     const uy = p.vy / sp;
-    // 手机上原始半径只有 3~6px，太小看不清形状：统一放大 1.5 倍（碰撞半径不变）
-    const r = p.radius * 1.5;
+    // 手机上原始半径只有 3~6px，太小看不清形状：统一放大 1.5 倍，再乘该弹体的外观大小（碰撞半径不变）
+    const r = p.radius * 1.5 * v.size;
     const ang = Math.atan2(uy, ux);
     // ── 尾迹（在弹体之下，半透明，不发光） ──
     if (v.tail !== 'none' && v.tailLen > 0) this.drawBulletTail(p, v, ux, uy, r);
@@ -916,6 +916,15 @@ export class Renderer {
     // 底色：主色
     ctx.fillStyle = v.color;
     ctx.fill();
+    // 盘形弹：中心压出一个暗色圆孔，侧看像一只旋转的碟
+    if (v.shape === 'disc') {
+      ctx.globalAlpha = 0.75;
+      ctx.fillStyle = c.dark;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 0.42, r * 0.22, 0, 0, TAU);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
     // 受光面：上半部分叠一层亮色（光从左上来）
     ctx.save();
     ctx.clip();
@@ -978,12 +987,12 @@ export class Renderer {
     ctx.beginPath();
     switch (shape) {
       case 'needle':
-        // 细长针：尖头、直身、平尾
+        // 细长针：尖头、直身、平尾（v1.2.0 加宽到 0.6s：手机上 0.42s 只剩一条看不清颜色的细线）
         ctx.moveTo(s * 1.8, 0);
-        ctx.lineTo(s * 0.5, s * 0.42);
-        ctx.lineTo(-s * 1.1, s * 0.42);
-        ctx.lineTo(-s * 1.1, -s * 0.42);
-        ctx.lineTo(s * 0.5, -s * 0.42);
+        ctx.lineTo(s * 0.5, s * 0.6);
+        ctx.lineTo(-s * 1.1, s * 0.6);
+        ctx.lineTo(-s * 1.1, -s * 0.6);
+        ctx.lineTo(s * 0.5, -s * 0.6);
         ctx.closePath();
         break;
       case 'dart':
@@ -1027,6 +1036,10 @@ export class Renderer {
         ctx.quadraticCurveTo(-s * 0.3, s * 0.35, s * 0.6, 0);
         ctx.quadraticCurveTo(-s * 0.3, -s * 0.35, -s * 1.3, -s * 0.2);
         ctx.quadraticCurveTo(0, -s * 1.1, s * 1.5, 0);
+        break;
+      case 'disc':
+        // 圆盘弹：压扁的椭圆（环形弹幕专用），配合自转像一只飞碟
+        ctx.ellipse(0, 0, s * 1.1, s * 0.62, 0, 0, TAU);
         break;
       case 'ring':
         ctx.arc(0, 0, s, 0, TAU);

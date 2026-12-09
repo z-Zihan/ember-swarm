@@ -7,8 +7,9 @@ import type { SynergyDef } from '../systems/Synergies';
 import {
   computeModifiers,
   emptyPassiveLevels,
-  PASSIVE_MAX_LEVEL,
+  REGEN_HOLD,
   REGEN_INTERVAL,
+  passiveMaxLevel,
   type PassiveId,
   type PlayerModifiers,
 } from '../systems/Passives';
@@ -50,6 +51,15 @@ export class Player {
   baseAreaMul = 1;
   /** 再生苔回复计时 */
   regenTimer: number = REGEN_INTERVAL;
+  /** 玩家自己的累计游戏时间（秒），用于判断「受伤后多久」 */
+  private clock = 0;
+  /** 最近一次真正掉血的时刻（clock）；-Infinity = 本局还没受过伤 */
+  lastHurtAt = -Infinity;
+
+  /** 再生类回血是否处于失效期：受伤后 REGEN_HOLD 秒内不生效 */
+  get regenHeld(): boolean {
+    return this.clock - this.lastHurtAt < REGEN_HOLD;
+  }
 
   level = 1;
   xp = 0;
@@ -83,16 +93,17 @@ export class Player {
       this.facing.x = move.x;
       this.facing.y = move.y;
     }
+    this.clock += dt;
     this.invuln = Math.max(0, this.invuln - dt);
     this.flash = Math.max(0, this.flash - dt);
-    if (this.mods.regenPerSec > 0 && this.hp < this.maxHp) this.hp = Math.min(this.maxHp, this.hp + this.mods.regenPerSec * dt);
+    if (this.mods.regenPerSec > 0 && !this.regenHeld && this.hp < this.maxHp) this.hp = Math.min(this.maxHp, this.hp + this.mods.regenPerSec * dt);
     this.slamSlowTime = Math.max(0, this.slamSlowTime - dt);
   }
 
-  /** 推进再生苔计时，到点时回复并返回实际回复量（否则 0） */
+  /** 推进再生苔计时，到点时回复并返回实际回复量（否则 0）；受伤后的失效期内计时暂停 */
   tickRegen(dt: number): number {
     const amount = this.mods.regenPerTick;
-    if (this.dead || amount <= 0) return 0;
+    if (this.dead || amount <= 0 || this.regenHeld) return 0;
     this.regenTimer -= dt;
     if (this.regenTimer > 0) return 0;
     this.regenTimer += REGEN_INTERVAL;
@@ -114,6 +125,7 @@ export class Player {
     }
     if (this.dead || this.invuln > 0) return false;
     this.hp = Math.max(0, this.hp - amount);
+    this.lastHurtAt = this.clock;
     // S2 缓冲跟：受击保护延长 0.06s×r
     this.invuln = CONFIG.player.invulnTime + 0.06 * (this.base?.S2 ?? 0);
     this.flash = 0.12;
@@ -129,6 +141,7 @@ export class Player {
     if (this.dead || amount <= 0) return 0;
     const before = this.hp;
     this.hp = Math.max(0, this.hp - amount);
+    if (this.hp < before) this.lastHurtAt = this.clock;
     this.flash = 0.12;
     if (this.hp <= 0) this.dead = true;
     return before - this.hp;
@@ -164,7 +177,7 @@ export class Player {
 
   /** 被动 +1 级（已满级时忽略），返回是否生效 */
   upgradePassive(id: PassiveId): boolean {
-    if (this.passiveLevels[id] >= PASSIVE_MAX_LEVEL) return false;
+    if (this.passiveLevels[id] >= passiveMaxLevel(id)) return false;
     this.passiveLevels[id]++;
     this.recalcStats();
     return true;

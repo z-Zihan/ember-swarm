@@ -34,7 +34,8 @@ const MUTATION_ART: Readonly<Record<MutationId, string>> = {
   greedPenalty: 'mutation-greedPenalty',
 };
 
-const PASSIVE_ART: Readonly<Record<PassiveId, string>> = {
+/** 没有生成图片的被动（追踪仪）：不在这里登记，drawIconArt 返回 false 后由 icons.ts 画几何图标 */
+const PASSIVE_ART: Readonly<Partial<Record<PassiveId, string>>> = {
   swiftboots: 'passive-swiftboots',
   power: 'passive-power',
   cooldown: 'passive-cooldown',

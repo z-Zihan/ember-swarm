@@ -6,7 +6,7 @@
  * DPS 预算公式（见 balance.ts）而不是逐个手调。
  *
  * 行为原型（archetype）：
- *   bolt      直线弹（扇形/连发）       missile   追踪弹
+ *   bolt      直线弹（扇形/连发）       missile   飞弹（默认直线，追踪仪被动使其转弯）
  *   orbit     环绕物                   nova      周期脉冲（击退）
  *   chain     链式跳跃                 beam      持续锥形（灼烧/冰缓）
  *   zone      落地区域（持续伤害/减速） lob       抛物线投掷（爆炸）
@@ -501,9 +501,9 @@ export class GenericWeapon extends Weapon {
     return (world, e, dmg, dx, dy) => this.hit(world, e, dmg, dx, dy, this.spec.knock ?? 60, (m) => this.spec.modifiers.includes(m), baseDmg);
   }
 
-  /** v1.0.8：本武器子弹的固定外观（形状/尾迹/颜色），按修饰解析一次 */
+  /** v1.0.8：本武器子弹的固定外观（形状/尾迹/颜色），按武器 id + 修饰解析一次 */
   private bulletVisual(): BulletVisual {
-    if (!this.bulletVisualCache) this.bulletVisualCache = resolveBulletLook(this.spec.color, this.spec.archetype, this.spec.modifiers);
+    if (!this.bulletVisualCache) this.bulletVisualCache = resolveBulletLook(this.spec.color, this.spec.archetype, this.spec.modifiers, undefined, this.spec.id);
     return this.bulletVisualCache;
   }
 
@@ -600,7 +600,7 @@ export class GenericWeapon extends Weapon {
 
   private fireMissile(world: World, target: Enemy, dmg: number, has: (m: WeaponModifier) => boolean, knock: number): void {
     const p = world.player;
-    const a = Math.atan2(target.y - p.y, target.x - p.x) + randRange(-0.4, 0.4);
+    const a = Math.atan2(target.y - p.y, target.x - p.x) + randRange(-0.08, 0.08);
     world.projectiles.push(
       new Projectile({
         x: p.x,
@@ -611,7 +611,8 @@ export class GenericWeapon extends Weapon {
         radius: this.spec.radius ?? 5,
         life: 2.2,
         pierce: has('pierce') ? 2 : 0,
-        turnRate: this.spec.turnRate ?? 6,
+        // v1.2.0：追踪弹默认直线飞行，只有装了被动「追踪仪」才恢复转弯率（homingMul，0 = 不转向）
+        turnRate: (this.spec.turnRate ?? 6) * p.mods.homingMul,
         color: this.spec.color,
         knockback: knock,
         target,

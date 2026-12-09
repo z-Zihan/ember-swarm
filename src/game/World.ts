@@ -397,8 +397,11 @@ export class World {
     }
     // T5 维修蜂
     if (this.regenBee) {
-      this.regenBee.left -= dt;
-      p.heal(this.regenBee.perSec * dt);
+      // 维修蜂属于再生类回血：受伤后 3 秒内不生效，计时同步暂停（否则每次 Boss 后的蜂都会在受击中被白白消耗）
+      if (!p.regenHeld) {
+        this.regenBee.left -= dt;
+        p.heal(this.regenBee.perSec * dt);
+      }
       if (this.regenBee.left <= 0) this.regenBee = null;
     }
     // A8 灰身：首次低于 10%（先于药贴判定，否则药贴会把血线拉回去）

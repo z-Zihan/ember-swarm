@@ -299,7 +299,7 @@ function slugify(_name: string, archetype: Archetype, i: number): string {
 
 const SUMMARY: Readonly<Record<Archetype, string>> = {
   bolt: '朝最近的敌人发射直线弹',
-  missile: '发射追踪飞弹，自动锁定目标',
+  missile: '发射飞弹（默认直线；追踪仪被动使其转弯）',
   orbit: '环绕自身的物体持续切割近身敌人',
   nova: '周期性释放冲击波，伤害并击退周围敌人',
   chain: '电弧在附近敌人间连续跳跃',

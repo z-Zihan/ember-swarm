@@ -6,7 +6,7 @@ import { PALETTE, rgba, TOKENS } from '../render/color';
 import { EVAC_COLOR, type EvacBeacon } from '../systems/Evac';
 import { BLOOD_MOON_COLOR, type ArmoryChallenge, type EventBanner } from '../systems/Events';
 import {mutationDefOf } from '../systems/Mutations';
-import { PASSIVE_DEFS, PASSIVE_IDS, PASSIVE_MAX_LEVEL } from '../systems/Passives';
+import { PASSIVE_DEFS, PASSIVE_IDS, passiveMaxLevel } from '../systems/Passives';
 import { JOY_RADIUS, pauseButtonRect, skillButtonRect, type Input } from '../systems/Input';
 import { weaponDefOf, weaponRarity } from '../weapons/registry';
 import { MAX_WEAPON_LEVEL } from '../weapons/Weapon';
@@ -619,7 +619,7 @@ export class HUD {
       ctx.strokeStyle = rgba(TOKENS.bone, 0.2);
       ctx.strokeRect(ix + 0.5, N_WEAPON_ROW_Y + (ws - ps) / 2 + 0.5, ps - 1, ps - 1);
       if (!drawIconArt(ctx, id, ix + ps / 2, N_WEAPON_ROW_Y + ws / 2 - 2, ps - 7)) drawUpgradeIcon(ctx, id, ix + ps / 2, N_WEAPON_ROW_Y + ws / 2 - 2, 6, def.color);
-      for (let l = 0; l < PASSIVE_MAX_LEVEL; l++) {
+      for (let l = 0; l < passiveMaxLevel(id); l++) {
         ctx.fillStyle = l < lv ? def.color : rgba(TOKENS.bone, 0.18);
         ctx.fillRect(ix + 2.5 + l * 3.5, N_WEAPON_ROW_Y + ws - 6, 2, 2);
       }
@@ -824,7 +824,7 @@ export class HUD {
       ctx.lineWidth = 1;
       ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
       if (!drawIconArt(ctx, id, x + size / 2, y + size / 2 - 2, size - 8)) drawUpgradeIcon(ctx, id, x + size / 2, y + size / 2 - 2, 6.5, def.color);
-      for (let l = 0; l < PASSIVE_MAX_LEVEL; l++) {
+      for (let l = 0; l < passiveMaxLevel(id); l++) {
         ctx.fillStyle = l < lv ? def.color : rgba(TOKENS.bone, 0.18);
         ctx.fillRect(x + 3 + l * 4, y + size - 5, 2.5, 2.5);
       }

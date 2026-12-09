@@ -9,10 +9,16 @@ import type { MutationModifiers } from './Mutations';
  * 武器 / 战斗 / 拾取只读取结果，不各自硬乘。
  */
 
-export const PASSIVE_IDS = ['swiftboots', 'power', 'cooldown', 'magnet', 'armor', 'regen'] as const;
+export const PASSIVE_IDS = ['swiftboots', 'power', 'cooldown', 'magnet', 'armor', 'regen', 'homing'] as const;
 export type PassiveId = (typeof PASSIVE_IDS)[number];
 
+/** 被动默认最高等级（个别被动在 PassiveDef.max 里另设） */
 export const PASSIVE_MAX_LEVEL = 5;
+
+/** 某个被动的最高等级 */
+export function passiveMaxLevel(id: PassiveId): number {
+  return PASSIVE_DEFS[id].max ?? PASSIVE_MAX_LEVEL;
+}
 
 /** 疾风之靴：每级移速 +6% */
 const SWIFT_STEP = 0.06;
@@ -26,14 +32,24 @@ const COOLDOWN_FLOOR = 0.6;
 const MAGNET_STEP = 0.18;
 /** 甲壳：每级接触伤害 ×0.94（乘法叠算） */
 const ARMOR_STEP = 0.06;
-/** 再生苔：回复间隔与每次回复量 = BASE + STEP × 等级 */
+/** 再生苔：回复间隔与每次回复量 = BASE + STEP × 等级
+ * v1.2.0：每级回血量减半（0.5+0.5×等级 → 0.25+0.25×等级），且受伤后 3 秒内不生效（见 Player.regenHeld） */
 export const REGEN_INTERVAL = 5;
-const REGEN_BASE = 0.5;
-const REGEN_STEP = 0.5;
+const REGEN_BASE = 0.25;
+const REGEN_STEP = 0.25;
+/** 追踪仪（稀有，最高 3 级）：每级给追踪类武器恢复 50% 转弯率 */
+const HOMING_STEP = 0.5;
+const HOMING_MAX_LEVEL = 3;
+/** 再生类回血在受伤后的失效时长（秒） */
+export const REGEN_HOLD = 3;
 
 export interface PassiveDef {
   readonly name: string;
   readonly color: string;
+  /** 最高等级（缺省 PASSIVE_MAX_LEVEL） */
+  readonly max?: number;
+  /** 升级卡稀有度（缺省无角标）；稀有的被动在升级池里权重更低 */
+  readonly rarity?: 1 | 2 | 3 | 4 | 5;
   /** 升到 toLevel 时的描述 */
   describe(toLevel: number): string;
 }
@@ -72,7 +88,14 @@ export const PASSIVE_DEFS: Readonly<Record<PassiveId, PassiveDef>> = {
   regen: {
     name: '再生苔',
     color: '#b4cf9a',
-    describe: (lv) => `每 ${REGEN_INTERVAL} 秒回复 ${regenAmount(lv)} 生命`,
+    describe: (lv) => `每 ${REGEN_INTERVAL} 秒回复 ${regenAmount(lv)} 生命（受伤后 ${REGEN_HOLD} 秒内不生效）`,
+  },
+  homing: {
+    name: '追踪仪',
+    color: '#ffb454',
+    max: HOMING_MAX_LEVEL,
+    rarity: 3,
+    describe: (lv) => `追踪类武器的子弹恢复 ${pct(HOMING_STEP * lv)} 转弯率，会转向追击目标（每级 +${pct(HOMING_STEP)}）。只对追踪类武器生效`,
   },
 };
 
@@ -91,7 +114,7 @@ function regenAmount(lv: number): number {
 export type PassiveLevels = Record<PassiveId, number>;
 
 export function emptyPassiveLevels(): PassiveLevels {
-  return { swiftboots: 0, power: 0, cooldown: 0, magnet: 0, armor: 0, regen: 0 };
+  return { swiftboots: 0, power: 0, cooldown: 0, magnet: 0, armor: 0, regen: 0, homing: 0 };
 }
 
 /** 玩家属性修正层：所有乘区都在这里，其他模块只读 */
@@ -123,6 +146,8 @@ export interface PlayerModifiers {
   /** 每秒回血（异变加成） */
   readonly regenPerSec: number;
   readonly bigChestHealRatio: number;
+  /** 追踪类武器的转弯率倍率（0 = 默认直线飞行；被动「追踪仪」每级 +50%） */
+  readonly homingMul: number;
   /** 范围乘区（新星 / 荆棘领域 / 环绕刃 / 榴弹），协同套装可放大 */
   readonly areaMul: number;
   /** 额外幽狼数（协同「领地」） */
@@ -157,6 +182,7 @@ export function computeModifiers(
     pickupMul: (1 + lv.magnet * MAGNET_STEP) * (mutation?.playerPickupMul ?? 1),
     contactDamageMul: Math.max(0.1, armorMul(lv.armor) * (1 - (mutation?.playerArmorAdd ?? 0))),
     regenPerTick: regenAmount(lv.regen),
+    homingMul: HOMING_STEP * lv.homing,
     passiveSlots: passiveSlotsAt(base?.slots ?? 0),
     chestHealRatio: chestHealRatioAt(base?.chest ?? 0),
     bigChestHealRatio: bigChestHealRatioAt(base?.chest ?? 0),

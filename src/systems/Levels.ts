@@ -5,7 +5,7 @@
  *  - 25 关 = 5 幕 × 5 关，每关 3 分钟：关主 Boss 在 bossTimes 到场（普通关 1:45；幕终关 1:00 副将 + 2:00 关主），
  *    关主倒地部署撤离信标，坚守 10 秒即通关；通关解锁下一关；
  *  - 每关固定地图、规则修正（mods：冲锋加速 / 远程混编 / 厚甲 / 精英频发 / 刷怪加速 …）、敌人池（含登场秒数）、
- *    Boss、主推流派（只影响升级池主推，不限制选择）；关卡序号自带成长（敌人血量每关 +6%、伤害 +3%）；
+ *    Boss、主推流派（只影响升级池主推，不限制选择）；关卡序号自带成长（敌人血量每关 +6%、伤害 +5%）；
  *  - 每关 3 档难度（普通 / 困难 / 噩梦）：数值走 MutationModifiers（和异变协议叠加），
  *    行为差异用 flags（困难：远程混编 +25%；噩梦：精英预警冲锋 + 烬环加速）；
  *  - 存档 levelProgress[levelId] = 已通关的最高难度档（0 未通 / 1 普通 / 2 困难 / 3 噩梦）；
@@ -162,9 +162,9 @@ export const LEVELS: readonly LevelDef[] = [
     weapons: ['missile', 'grenade', 'wolf'], passives: ['power', 'armor'] },
 ];
 
-/** 关卡序号成长：每往上一关，敌人血量 +6%、伤害 +3%、Boss 血量 +4% */
+/** 关卡序号成长：每往上一关，敌人血量 +6%、伤害 +5%（v1.2.0：3% → 5%，后期关卡的接触伤害要追得上回血）、Boss 血量 +4% */
 export function levelScaling(index: number): Readonly<Record<string, number>> {
-  return { enemyHpMul: 1 + 0.06 * index, enemyDamageMul: 1 + 0.03 * index, bossHpMul: 1 + 0.04 * index };
+  return { enemyHpMul: 1 + 0.06 * index, enemyDamageMul: 1 + 0.05 * index, bossHpMul: 1 + 0.04 * index };
 }
 
 /** 关卡模式撤离坚守时长（秒） */

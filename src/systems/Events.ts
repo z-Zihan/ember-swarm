@@ -2,7 +2,7 @@ import { AFFIX_IDS, type Enemy } from '../entities/Enemy';
 import { distSq, randInt, randRange, TAU } from '../game/math';
 import type { World } from '../game/World';
 import { PALETTE, TOKENS } from '../render/color';
-import { PASSIVE_DEFS, PASSIVE_IDS, PASSIVE_MAX_LEVEL } from './Passives';
+import { PASSIVE_DEFS, PASSIVE_IDS, passiveMaxLevel } from './Passives';
 
 /**
  * 波次事件（血月潮 / 精英突袭 / 补给空投 / 军械挑战）：从 EVENT_START 秒起每 EVENT_INTERVAL 秒随机触发一次（不连续重复），
@@ -37,7 +37,8 @@ const DROP_MAX_DIST = 400;
 const DROP_WARN_TIME = 1;
 export const CRATE_RADIUS = 16;
 /** 补给内容：回血比例 / 宝石雨颗数与总经验（按当前升级所需经验的比例） */
-const SUPPLY_HEAL_RATIO = 0.5;
+/** 补给空投回血比例（按最大生命）。v1.2.0：0.5 → 0.3（下调到原来的 60%，子涵：回血特别快） */
+const SUPPLY_HEAL_RATIO = 0.3;
 const GEM_RAIN_COUNT = 20;
 const GEM_RAIN_XP_SHARE = 0.8;
 
@@ -245,7 +246,7 @@ export class EventDirector {
   /** 开箱：回血 / 宝石雨 / 随机被动 +1 三选一（被动全满时不进池） */
   private openCrate(world: World, c: SupplyCrate): void {
     const p = world.player;
-    const growable = PASSIVE_IDS.filter((id) => p.passiveLevels[id] < PASSIVE_MAX_LEVEL);
+    const growable = PASSIVE_IDS.filter((id) => p.passiveLevels[id] < passiveMaxLevel(id));
     const rewards = growable.length > 0 ? 3 : 2;
     const roll = randInt(0, rewards - 1);
     if (roll === 0) {

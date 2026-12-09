@@ -315,6 +315,21 @@ export function drawUpgradeIcon(
       ctx.fillRect(x - s * 0.4, y - w / 2, s * 0.8, w);
       break;
     }
+    case 'homing': {
+      // 追踪仪：准星环 + 斜向追踪的箭头
+      ctx.beginPath();
+      ctx.arc(x, y - s * 0.15, s * 0.52, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x - s * 0.7, y - s * 0.7);
+      ctx.lineTo(x + s * 0.55, y + s * 0.2);
+      ctx.moveTo(x + s * 0.55, y + s * 0.2);
+      ctx.lineTo(x + s * 0.1, y + s * 0.22);
+      ctx.moveTo(x + s * 0.55, y + s * 0.2);
+      ctx.lineTo(x + s * 0.38, y - s * 0.2);
+      ctx.stroke();
+      break;
+    }
     case 'heal': {
       // 水滴
       ctx.beginPath();
