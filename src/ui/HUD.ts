@@ -260,8 +260,8 @@ export class HUD {
   /** 信标在屏幕外时：屏幕边缘的绿色方位标记 + 距离（样式同宝箱指示） */
   private drawEvacPointer(ctx: CanvasRenderingContext2D, world: World, evac: EvacBeacon, w: number, h: number): void {
     const cam = world.camera;
-    const sx = evac.x - cam.x + w / 2;
-    const sy = evac.y - cam.y + h / 2;
+    const sx = (evac.x - cam.x) * world.viewZoom + w / 2;
+    const sy = (evac.y - cam.y) * world.viewZoom + h / 2;
     if (sx > 0 && sx < w && sy > 0 && sy < h) return;
     const a = Math.atan2(sy - h / 2, sx - w / 2);
     const margin = 40;
@@ -695,8 +695,8 @@ export class HUD {
     const targets: readonly { x: number; y: number }[] =
       crate && crate.warn <= 0 ? [...world.chests, crate] : world.chests;
     for (const c of targets) {
-      const sx = c.x - cam.x + w / 2;
-      const sy = c.y - cam.y + h / 2;
+      const sx = (c.x - cam.x) * world.viewZoom + w / 2;
+      const sy = (c.y - cam.y) * world.viewZoom + h / 2;
       if (sx > 0 && sx < w && sy > 0 && sy < h) continue;
       const a = Math.atan2(sy - h / 2, sx - w / 2);
       const margin = 40;

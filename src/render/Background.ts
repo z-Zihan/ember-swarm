@@ -73,16 +73,16 @@ export class Background {
     }
   }
 
-  /** 底色 + 测绘网格（网格对齐世界坐标，体现移动感；每 4 格一条主线） */
-  drawBase(ctx: CanvasRenderingContext2D, camX: number, camY: number): void {
+  /** 底色 + 测绘网格（网格对齐世界坐标，体现移动感；每 4 格一条主线）；zoom 为镜头缩放，网格间距随之变化 */
+  drawBase(ctx: CanvasRenderingContext2D, camX: number, camY: number, zoom = 1): void {
     const { w, h } = this;
     ctx.fillStyle = PALETTE.bg;
     ctx.fillRect(0, 0, w, h);
 
-    const size = CONFIG.render.gridSize;
+    const size = CONFIG.render.gridSize * zoom;
     const major = size * MAJOR_EVERY;
-    const ox = (((w / 2 - camX) % size) + size) % size;
-    const oy = (((h / 2 - camY) % size) + size) % size;
+    const ox = (((w / 2 - camX * zoom) % size) + size) % size;
+    const oy = (((h / 2 - camY * zoom) % size) + size) % size;
     ctx.strokeStyle = rgba(TOKENS.bone, 0.022);
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -97,8 +97,8 @@ export class Background {
     ctx.stroke();
 
     // 主线交点画小十字标记，像地图上的测绘点
-    const mx = (((w / 2 - camX) % major) + major) % major;
-    const my = (((h / 2 - camY) % major) + major) % major;
+    const mx = (((w / 2 - camX * zoom) % major) + major) % major;
+    const my = (((h / 2 - camY * zoom) % major) + major) % major;
     ctx.fillStyle = rgba(TOKENS.bone, 0.09);
     for (let x = mx; x < w + 4; x += major) {
       for (let y = my; y < h + 4; y += major) {

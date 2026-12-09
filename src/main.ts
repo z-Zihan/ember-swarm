@@ -228,8 +228,7 @@ class Game {
   /** 按固定上限拆分子步推进模拟，保证高速物体的碰撞稳定（余量说明见 CONFIG.substepSlack） */
   private simulate(world: World, dt: number): void {
     const t0 = performance.now();
-    world.viewW = this.renderer.width;
-    world.viewH = this.renderer.height;
+    this.syncView(world);
     const steps = Math.max(1, Math.ceil(dt / CONFIG.maxSubstep - CONFIG.substepSlack));
     const sub = dt / steps;
     const move = this.input.moveAxis();
@@ -262,12 +261,18 @@ class Game {
   private startRun(): void {
     const world = new World(this.audio, this.runMutations, this.records.base, this.runContract);
     world.camera.snap(world.player.x, world.player.y);
-    world.viewW = this.renderer.width;
-    world.viewH = this.renderer.height;
+    this.syncView(world);
     this.world = world;
     this.hud.reset();
     this.audio.play('select');
     this.fsm.go('playing');
+  }
+
+  /** 把渲染器的可见世界尺寸（已计入镜头缩放）同步给世界：刷怪圈、粒子剔除、HUD 方位标记都依赖它 */
+  private syncView(world: World): void {
+    world.viewW = this.renderer.worldW;
+    world.viewH = this.renderer.worldH;
+    world.viewZoom = this.renderer.zoom;
   }
 
   private endRun(world: World): void {
@@ -325,7 +330,7 @@ class Game {
         if (state === 'base') this.base.draw(ctx, w, h, this.records);
       }
     } else {
-      renderer.beginFrame(dt, world.camera.x, world.camera.y);
+      renderer.beginFrame(dt, world.camera.x, world.camera.y, renderer.zoom);
       renderer.drawWorld(world);
       renderer.drawAtmosphere();
       renderer.drawBloodMoon(world.events.bloodMoonIntensity);

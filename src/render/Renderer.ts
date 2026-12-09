@@ -4,7 +4,7 @@ import type { EnemyBullet } from '../entities/EnemyBullet';
 import { GEM_COLORS, type Gem, type GemTier } from '../entities/Gem';
 import type { Player } from '../entities/Player';
 import type { Projectile } from '../entities/Projectile';
-import { TAU } from '../game/math';
+import { clamp, TAU } from '../game/math';
 import type { PendingBlast, Puddle, World } from '../game/World';
 import { EVAC_COLOR, type EvacBeacon } from '../systems/Evac';
 import { BLOOD_MOON_COLOR, CRATE_RADIUS, type SupplyCrate } from '../systems/Events';
@@ -97,6 +97,22 @@ export class Renderer {
   private viewR = 0;
   private viewT = 0;
   private viewB = 0;
+
+  /**
+   * 世界缩放（v0.7.2）：手机竖屏的画布只有 ~390×844，可见范围是桌面的 1/3，人物和怪都显得巨大、看不到周围的怪。
+   * 短边不足 640px 时按比例拉远镜头（最低 0.6×），可见世界范围接近桌面；桌面与平板保持 1×。
+   * HUD 与世界坐标换算时乘该值（见 World.viewZoom）。
+   */
+  zoom = 1;
+
+  /** 当前可见的世界尺寸（世界单位，已计入缩放） */
+  get worldW(): number {
+    return this.width / this.zoom;
+  }
+
+  get worldH(): number {
+    return this.height / this.zoom;
+  }
   /** 血月 vignette 渐变缓存（只随视口尺寸变化） */
   private bloodGrad: CanvasGradient | null = null;
   private bloodGradW = 0;
@@ -131,18 +147,21 @@ export class Renderer {
     this.canvas.height = Math.floor(this.height * this.dpr);
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
+    // 390 宽的手机 ≈ 0.65×（可见世界 ~600 宽，人物 17px），平板与桌面 1×
+    this.zoom = clamp(Math.min(this.width, this.height) / 600, 0.65, 1);
     this.background.resize(this.width, this.height);
   }
 
   /** 帧开始：重置变换并绘制背景底色与网格 */
-  beginFrame(dt: number, camX: number, camY: number): void {
+  beginFrame(dt: number, camX: number, camY: number, zoom = 1): void {
     this.time += dt;
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
-    this.background.update(dt, camX, camY);
-    this.background.drawBase(ctx, camX, camY);
+    // 余烬视差按屏幕位移计算，缩放时相机位移先乘 zoom
+    this.background.update(dt, camX * zoom, camY * zoom);
+    this.background.drawBase(ctx, camX, camY, zoom);
   }
 
   /** 世界之上、UI 之下的氛围层 */
@@ -154,15 +173,19 @@ export class Renderer {
   drawWorld(world: World): void {
     const ctx = this.ctx;
     const cam = world.camera;
-    const halfW = this.width / 2;
-    const halfH = this.height / 2;
+    // 视野范围按世界单位计算（已计入缩放），刷怪圈 / 粒子剔除 / 烬环都用它
+    const halfW = this.worldW / 2;
+    const halfH = this.worldH / 2;
     this.viewL = cam.x - halfW - CULL_MARGIN;
     this.viewR = cam.x + halfW + CULL_MARGIN;
     this.viewT = cam.y - halfH - CULL_MARGIN;
     this.viewB = cam.y + halfH + CULL_MARGIN;
 
+    // 屏幕中心 → 镜头缩放 → 世界坐标（震动偏移按屏幕像素叠加在缩放之前）
     ctx.save();
-    ctx.translate(Math.round(halfW - cam.x + cam.offsetX), Math.round(halfH - cam.y + cam.offsetY));
+    ctx.translate(Math.round(this.width / 2 + cam.offsetX), Math.round(this.height / 2 + cam.offsetY));
+    ctx.scale(this.zoom, this.zoom);
+    ctx.translate(-Math.round(cam.x), -Math.round(cam.y));
 
     for (const pd of world.puddles) if (this.visible(pd.x, pd.y, pd.radius)) this.drawPuddle(pd);
     const evac = world.evac;

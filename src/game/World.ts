@@ -177,6 +177,8 @@ export class World {
   /** 当前视口尺寸（CSS 像素），由 Game 在每帧同步，用于刷怪距离计算 */
   viewW = 1280;
   viewH = 720;
+  /** 镜头缩放（手机 < 1），HUD 把世界坐标换算到屏幕时乘它 */
+  viewZoom = 1;
 
   private deathTimer = 0;
   /** 撤离成功后到进入结算前的演出倒计时 */
