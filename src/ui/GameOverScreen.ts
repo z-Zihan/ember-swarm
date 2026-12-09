@@ -1,11 +1,12 @@
-import { clamp, formatTime } from '../game/math';
+import { clamp, easeOutCubic, formatTime } from '../game/math';
 import type { RunSubmitResult } from '../game/save';
-import { PALETTE, TOKENS } from '../render/color';
+import { PALETTE, rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
 import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
-import {type MutationId, mutationDefOf } from '../systems/Mutations';
+import { type MutationId, mutationDefOf } from '../systems/Mutations';
+import { CHARACTER_BY_ID } from '../systems/Characters';
 import { drawCreditIcon } from './icons';
-import { dimScreen, drawPanel, drawRule, drawTag, drawText, MenuList, shortScale } from './widgets';
+import { dimScreen, drawRule, drawTag, drawText, measureText, MenuList, shortScale } from './widgets';
 
 export type GameOverAction = 'retry' | 'menu';
 
@@ -25,31 +26,25 @@ export interface RunSummary {
   evacMul?: number;
   /** 本局合约与达成状态（bonus 为已计入信用点的奖励） */
   contract?: { id: ContractId; done: boolean; bonus: number };
+  /** 本局主角 */
+  characterId?: string;
 }
 
-const CARD_W = 430;
-const PAD = 26;
-const ROW_H = 36;
-const MENU_H = 46;
+const PAD = 20;
 const MENU_GAP = 10;
-/** 窄屏（手机）：按钮加高到 52 便于点按 */
-const N_MENU_H = 52;
-/** 底部注脚行高（历史最佳 / 本局异变） */
-const NOTE_H = 20;
-/** 数据表行数：存活时间 / 击杀数 / 等级 / 信用点 / 本局合约 */
-const CARD_H = PAD + 112 + 50 + ROW_H * 5 + 40 + NOTE_H + MENU_H * 2 + MENU_GAP + PAD;
-/** 撤离成功的标题色（金） */
-const VICTORY_COLOR = PALETTE.gold;
+/** 竖屏卡片宽度上限 */
+const CARD_W = 430;
 
 /** 按存活时间给出的评级（纯展示） */
-function ratingOf(time: number): string {
-  if (time >= 300) return '破晓者';
-  if (time >= 180) return '老兵';
-  if (time >= 60) return '坚守者';
-  return '初燃';
+function ratingOf(time: number): { name: string; sub: string } {
+  if (time >= 480) return { name: '破晓者', sub: '你见到了天亮' };
+  if (time >= 300) return { name: '老兵', sub: '虫群记住了你' };
+  if (time >= 180) return { name: '坚守者', sub: '信号还在' };
+  if (time >= 60) return { name: '初燃', sub: '火种未灭' };
+  return { name: '余烬', sub: '下一次会更好' };
 }
 
-/** 结算界面：避难所简报卡——评级 + 本局数据 + 破纪录角标 + 再来一局 / 返回标题 */
+/** 结算界面（v0.9.3 重做）：评级为主视觉 + 三块数据卡 + 信用点入账 + 异变/合约标签 + 按钮 */
 export class GameOverScreen {
   private readonly menu = new MenuList<GameOverAction>([
     { label: '再来一局', action: 'retry', hint: 'Enter' },
@@ -57,22 +52,32 @@ export class GameOverScreen {
   ]);
   private summary: RunSummary | null = null;
   private time = 0;
+  /** 卡片高度（按内容算，窄/宽不同） */
+  private cardH = 600;
+  private k = 1;
+  private narrow = false;
+  /** 信用点数字滚动到的当前值 */
+  private creditsShown = 0;
 
   open(summary: RunSummary): void {
     this.summary = summary;
     this.menu.selected = 0;
     this.time = 0;
+    this.creditsShown = 0;
+  }
+
+  private get menuH(): number {
+    return this.narrow ? 52 : 48;
   }
 
   update(dt: number, input: Input, w: number, h: number): GameOverAction | null {
     this.time += dt;
     this.menu.showHints = input.showKeyHints;
-    const k = shortScale(w, h, CARD_H + 32);
+    const k = shortScale(w, h, this.computeCardH(w, 600) + 32);
     this.k = k;
-    // 横屏矮屏：按虚拟尺寸布局，触点按 k 换算到虚拟坐标
     const { ix, iw, menuY } = this.layout(w / k, h / k);
     this.menu.layout(ix + iw / 2, menuY, iw, this.menuH, MENU_GAP);
-    // 淡入期间不响应，避免死亡瞬间的按键直接触发重开（0.35s：再长会让「快速点再来一局」看起来没反应）
+    // 淡入期间不响应，避免死亡瞬间的按键直接触发重开
     if (this.time < 0.35) {
       input.consumeClick();
       return null;
@@ -81,15 +86,12 @@ export class GameOverScreen {
     return this.menu.updateScaled(input, k);
   }
 
-  /** 当前整体缩放（横屏矮屏 <1） */
-  private k = 1;
-
   draw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
     const s = this.summary;
     if (!s) return;
-    const fade = clamp(this.time / 0.6, 0, 1);
-    dimScreen(ctx, w, h, 0.66 * fade);
-    this.k = shortScale(w, h, CARD_H + 32);
+    const fade = clamp(this.time / 0.5, 0, 1);
+    dimScreen(ctx, w, h, 0.72 * fade);
+    this.k = shortScale(w, h, this.computeCardH(w, h) + 32);
     if (this.k < 1) {
       ctx.save();
       ctx.scale(this.k, this.k);
@@ -100,153 +102,226 @@ export class GameOverScreen {
     this.drawCard(ctx, w, h, fade);
   }
 
+  /** 卡片高度：按布局分支算（update / draw / shortScale 共用） */
+  private computeCardH(w: number, h: number): number {
+    this.narrow = w < 640 || h < 520;
+    const portrait = w < 640;
+    // 竖屏：标题区 150 + 数据卡 86 + 信用点 70 + 合约/异变 2 行 56 + 注脚 20 + 按钮 2×52+10 + 边距
+    if (portrait) return PAD + 116 + 86 + 14 + 70 + 14 + 56 + 8 + 18 + 14 + (52 * 2 + MENU_GAP) + PAD;
+    // 横屏 / 桌面：标题区 130 + 数据卡 80 + 信用点 64 + 合约/异变 50 + 注脚 18 + 按钮 2×48+10 + 边距
+    return PAD + 106 + 80 + 12 + 64 + 12 + 50 + 8 + 18 + 14 + (48 * 2 + MENU_GAP) + PAD;
+  }
+
+  private layout(w: number, h: number): { cx: number; cy: number; cw: number; ix: number; iw: number; menuY: number } {
+    const cardH = this.computeCardH(w, h);
+    this.cardH = cardH;
+    const cw = Math.min(CARD_W, w - 24);
+    const cx = Math.round((w - cw) / 2);
+    const cy = Math.round(Math.max(12, (h - cardH) / 2));
+    const mh = this.narrow ? 52 : 48;
+    return { cx, cy, cw, ix: cx + PAD, iw: cw - PAD * 2, menuY: cy + cardH - PAD - (mh * 2 + MENU_GAP) };
+  }
+
   private drawCard(ctx: CanvasRenderingContext2D, w: number, h: number, fade: number): void {
     const s = this.summary;
     if (!s) return;
-
     const { cx, cy, cw, ix, iw, menuY } = this.layout(w, h);
-    // 撤离成功：金色卡片 + 「撤离成功」标题；死亡结算保持原样
     const won = s.evacuated === true;
-    drawPanel(ctx, { x: cx, y: cy, w: cw, h: CARD_H }, won ? VICTORY_COLOR : PALETTE.boss, fade);
+    const portrait = w < 640;
+    const accent = won ? PALETTE.gold : PALETTE.boss;
+    const t = this.time;
+    const ch = CHARACTER_BY_ID.get(s.characterId ?? 'survivor');
 
-    let y = cy + PAD + 8;
-    drawText(ctx, won ? '避难所简报 · 幸存者已撤离' : '避难所简报 · 幸存者信号丢失', ix, y, {
-      size: 12,
+    // ── 背景卡：整块面板 + 顶部色条 + 底图概念（撤离金 / 死亡红）──
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = rgba(PALETTE.panel, 0.96);
+    ctx.fillRect(cx, cy, cw, this.cardH);
+    // 顶部一条粗色条 + 右侧渐隐
+    const bar = ctx.createLinearGradient(cx, 0, cx + cw, 0);
+    bar.addColorStop(0, accent);
+    bar.addColorStop(0.6, rgba(accent, 0.6));
+    bar.addColorStop(1, rgba(accent, 0.05));
+    ctx.fillStyle = bar;
+    ctx.fillRect(cx, cy, cw, 4);
+    ctx.strokeStyle = rgba(TOKENS.bone, 0.18);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cx + 0.5, cy + 0.5, cw - 1, this.cardH - 1);
+    // 背景右侧淡淡的余烬点
+    ctx.fillStyle = rgba(accent, 0.08);
+    for (const [ex, ey, er] of [[0.86, 0.12, 2.2], [0.92, 0.3, 1.4], [0.8, 0.22, 1.1], [0.9, 0.5, 1.6]] as const) {
+      ctx.beginPath();
+      ctx.arc(cx + cw * ex, cy + this.cardH * ey, er, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    let y = cy + PAD;
+
+    // ── 标题区：小标签 + 大标题 ──
+    drawText(ctx, won ? '避难所简报 · 幸存者已撤离' : '避难所简报 · 幸存者信号丢失', ix, y + 4, {
+      size: 11,
       weight: 600,
       spacing: 0.28,
       align: 'left',
       color: TOKENS.steel,
       alpha: fade,
     });
-    y += 46;
-    drawText(ctx, won ? '撤离成功' : '余烬熄灭', ix - 2, y, {
-      size: 50,
+    y += portrait ? 30 : 28;
+    drawText(ctx, won ? '撤离成功' : '余烬熄灭', ix - 1, y, {
+      size: portrait ? 40 : 44,
       weight: 900,
       spacing: 0.08,
       align: 'left',
-      color: won ? VICTORY_COLOR : PALETTE.boss,
+      color: accent,
       alpha: fade,
     });
-    y += 58;
-
-    // 评级（参考 .m-rating）
-    drawText(ctx, '生存评级', ix, y, { size: 13, weight: 500, spacing: 0.18, align: 'left', color: TOKENS.steel, alpha: fade });
-    drawText(ctx, ratingOf(s.time), ix + iw, y - 2, {
-      size: 34,
+    // 评级：大字，右侧，带副标题
+    const rating = ratingOf(s.time);
+    const ra = fade * clamp((t - 0.15) / 0.35, 0, 1);
+    const pop = 1 + (1 - easeOutCubic(clamp((t - 0.15) / 0.4, 0, 1))) * 0.25;
+    drawText(ctx, rating.name, ix + iw, y - 2, {
+      size: Math.round((portrait ? 30 : 34) * pop),
       weight: 900,
-      spacing: 0.08,
+      spacing: 0.1,
       align: 'right',
       color: TOKENS.signal,
-      alpha: fade,
+      alpha: ra,
     });
-    y += 34;
+    // 评级副标题（小字，右对齐）
+    drawText(ctx, rating.sub, ix + iw, y + 22, { size: 10, weight: 500, spacing: 0.2, align: 'right', color: TOKENS.steel, alpha: ra });
+    // 主角：左下角小头像 + 名字
+    if (ch) {
+      const ay = y + 26;
+      ctx.save();
+      ctx.globalAlpha = fade * 0.9;
+      ctx.fillStyle = ch.color;
+      ctx.beginPath();
+      ctx.arc(ix + 7, ay - 4, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = ch.coreColor;
+      ctx.beginPath();
+      ctx.arc(ix + 7, ay - 4, 3.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      drawText(ctx, `${ch.name} · ${ch.title}`, ix + 20, ay, { size: 10, weight: 500, spacing: 0.12, align: 'left', color: ch.color, alpha: fade });
+    }
+    y += portrait ? 86 : 80;
+    drawRule(ctx, ix, y, iw, rgba(TOKENS.bone, 0.16), fade);
+    y += 14;
 
-    // 数据表：细线分隔，标签拉字距、数值等宽
-    const rows: [string, string, boolean][] = [
-      ['存活时间', formatTime(s.time), s.submit.newBestTime],
-      ['击杀数', s.kills.toLocaleString('en-US'), s.submit.newBestKills],
-      ['等级', `LV ${s.level}`, false],
+    // ── 三块数据卡：存活时间 / 击杀 / 等级 ──
+    const statW = (iw - 12) / 3;
+    const statH = portrait ? 74 : 68;
+    const stats: { label: string; value: string; best: boolean; color: string }[] = [
+      { label: '存活时间', value: formatTime(s.time), best: s.submit.newBestTime, color: TOKENS.bone },
+      { label: '击杀', value: s.kills.toLocaleString('en-US'), best: s.submit.newBestKills, color: TOKENS.bone },
+      { label: '等级', value: `LV ${s.level}`, best: false, color: TOKENS.bone },
     ];
-    drawRule(ctx, ix, y, iw, undefined, fade);
-    rows.forEach(([label, value, best], i) => {
-      // 数据行依次亮起
-      const a = fade * clamp((this.time - 0.4 - i * 0.12) / 0.25, 0, 1);
-      const ry = y + i * ROW_H + ROW_H / 2;
-      drawText(ctx, label, ix, ry, { size: 13, weight: 500, spacing: 0.18, align: 'left', color: TOKENS.steel, alpha: a });
-      drawText(ctx, value, ix + iw, ry, { size: 17, mono: true, align: 'right', color: TOKENS.bone, alpha: a });
-      if (best) drawTag(ctx, '新纪录', ix + iw - 96, ry, { size: 11, align: 'right', alpha: a });
-      drawRule(ctx, ix, y + (i + 1) * ROW_H, iw, undefined, fade);
+    stats.forEach((st, i) => {
+      const a = fade * clamp((t - 0.3 - i * 0.1) / 0.3, 0, 1);
+      const x = ix + i * (statW + 6);
+      // 底 + 左竖条（主色）
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.fillStyle = rgba(TOKENS.ink, 0.7);
+      ctx.fillRect(x, y, statW, statH);
+      ctx.fillStyle = accent;
+      ctx.fillRect(x, y, 3, statH);
+      ctx.strokeStyle = st.best ? rgba(TOKENS.signal, 0.7) : rgba(TOKENS.bone, 0.16);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 0.5, y + 0.5, statW - 1, statH - 1);
+      ctx.restore();
+      drawText(ctx, st.label, x + 12, y + 18, { size: 10, weight: 600, spacing: 0.22, align: 'left', color: TOKENS.steel, alpha: a });
+      const bigSize = portrait ? (st.value.length > 5 ? 18 : 22) : 22;
+      drawText(ctx, st.value, x + 12, y + statH - 18, { size: bigSize, weight: 800, mono: true, spacing: 0.02, align: 'left', color: st.color, alpha: a });
+      if (st.best) drawTag(ctx, '新纪录', x + statW - 8, y + 14, { size: 9, bg: TOKENS.signal, align: 'right', alpha: a });
     });
-    y += ROW_H * 3;
+    y += statH + 14;
 
-    // 信用点入账：图标 + 本局所得（左），持有总额（右）
+    // ── 信用点入账：大字 + 数字滚动 ──
     {
-      const a = fade * clamp((this.time - 0.8) / 0.3, 0, 1);
-      const ry = y + ROW_H / 2;
-      drawCreditIcon(ctx, ix + 7, ry, 7, TOKENS.signal, a);
-      drawText(ctx, `信用点 +${s.submit.creditsGained.toLocaleString('en-US')}`, ix + 22, ry, {
-        size: 15,
-        weight: 700,
-        spacing: 0.08,
+      const a = fade * clamp((t - 0.55) / 0.3, 0, 1);
+      const target = s.submit.creditsGained;
+      const roll = clamp((t - 0.6) / 0.9, 0, 1);
+      this.creditsShown = Math.round(target * easeOutCubic(roll));
+      const rowH = portrait ? 60 : 54;
+      ctx.save();
+      ctx.globalAlpha = a * 0.9;
+      ctx.fillStyle = rgba(TOKENS.signal, 0.08);
+      ctx.fillRect(ix, y, iw, rowH);
+      ctx.strokeStyle = rgba(TOKENS.signal, 0.35);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(ix + 0.5, y + 0.5, iw - 1, rowH - 1);
+      ctx.restore();
+      drawCreditIcon(ctx, ix + 20, y + rowH / 2, 11, TOKENS.signal, a);
+      drawText(ctx, '信用点入账', ix + 40, y + 20, { size: 10, weight: 600, spacing: 0.22, align: 'left', color: TOKENS.steel, alpha: a });
+      drawText(ctx, `+${this.creditsShown.toLocaleString('en-US')}`, ix + 40, y + rowH - 18, {
+        size: portrait ? 26 : 28,
+        weight: 900,
+        mono: true,
         align: 'left',
         color: TOKENS.signal,
         alpha: a,
       });
-      drawText(ctx, `持有 ${s.submit.records.credits.toLocaleString('en-US')}`, ix + iw, ry, {
+      // 倍率拆解（异变 × 合约 × 撤离）
+      const parts: string[] = [];
+      if (s.creditMul !== 1) parts.push(`异变 ×${s.creditMul.toFixed(2)}`);
+      if (s.contract?.done) parts.push(`合约 +${s.contract.bonus}`);
+      if (won && (s.evacMul ?? 1) > 1) parts.push(`撤离 ×${s.evacMul}`);
+      if (parts.length) drawText(ctx, parts.join(' · '), ix + iw - 14, y + 20, { size: 10, weight: 500, spacing: 0.08, align: 'right', color: TOKENS.signal, alpha: a * 0.9 });
+      drawText(ctx, `持有 ${s.submit.records.credits.toLocaleString('en-US')}`, ix + iw - 14, y + rowH - 18, {
         size: 13,
         mono: true,
         align: 'right',
-        color: TOKENS.steel,
+        color: TOKENS.boneDim,
         alpha: a,
       });
-      // 撤离奖励角标：倍率乘在含合约奖励的总和上
-      const evacMul = s.evacMul ?? 1;
-      if (won && evacMul > 1) drawTag(ctx, `撤离奖励 ×${evacMul}`, ix + iw - 110, ry, { size: 11, align: 'right', alpha: a });
-      drawRule(ctx, ix, y + ROW_H, iw, undefined, fade);
+      y += rowH + 14;
     }
-    y += ROW_H;
 
-    // 本局合约：名称（左）+ 达成状态（右）
+    // ── 合约 + 异变：两行小字，各带彩色标签 ──
     {
-      const a = fade * clamp((this.time - 0.95) / 0.3, 0, 1);
-      const ry = y + ROW_H / 2;
+      const a = fade * clamp((t - 0.75) / 0.3, 0, 1);
       const c = s.contract;
-      const name = c ? CONTRACT_DEFS[c.id].name : '无';
-      drawText(ctx, '本局合约', ix, ry, { size: 13, weight: 500, spacing: 0.18, align: 'left', color: TOKENS.steel, alpha: a });
-      drawText(ctx, name, ix + 86, ry, { size: 14, weight: 600, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: a });
-      const status = c?.done ? `达成 · 信用点 +${c.bonus}` : '未达成';
-      drawText(ctx, status, ix + iw, ry, {
-        size: 13,
-        weight: 600,
-        mono: true,
-        align: 'right',
-        color: c?.done ? PALETTE.gold : TOKENS.steel,
-        alpha: a,
-      });
-      drawRule(ctx, ix, y + ROW_H, iw, undefined, fade);
+      const rowH = 20;
+      // 合约
+      drawTag(ctx, '合约', ix, y + 10, { size: 9, bg: c?.done ? PALETTE.gold : TOKENS.steel, color: TOKENS.ink, alpha: a });
+      const cname = c ? CONTRACT_DEFS[c.id].name : '无';
+      drawText(ctx, cname, ix + 44, y + 10, { size: 12, weight: 600, spacing: 0.06, align: 'left', color: TOKENS.bone, alpha: a });
+      const status = c?.done ? `达成 +${c.bonus}` : '未达成';
+      drawText(ctx, status, ix + iw, y + 10, { size: 11, weight: 600, mono: true, align: 'right', color: c?.done ? PALETTE.gold : TOKENS.steel, alpha: a });
+      y += rowH + 4;
+      // 异变标签（最多显示 3 个，超出 +N）
+      drawTag(ctx, '异变', ix, y + 10, { size: 9, bg: s.mutations.length ? TOKENS.signal : TOKENS.steel, color: TOKENS.ink, alpha: a });
+      let mx = ix + 44;
+      const show = s.mutations.slice(0, 3);
+      for (const id of show) {
+        const def = mutationDefOf(id);
+        const tw = measureText(ctx, def.name, { size: 10, weight: 700, spacing: 0.06 }) + 12;
+        if (mx + tw > ix + iw - 40) break;
+        drawTag(ctx, def.name, mx, y + 10, { size: 10, bg: rgba(def.color, 0.25), color: def.color, alpha: a });
+        mx += tw + 6;
+      }
+      if (s.mutations.length > show.length) drawText(ctx, `+${s.mutations.length - show.length}`, mx, y + 10, { size: 10, mono: true, align: 'left', color: TOKENS.steel, alpha: a });
+      if (s.mutations.length === 0) drawText(ctx, '无', mx, y + 10, { size: 11, align: 'left', color: TOKENS.steel, alpha: a });
+      y += rowH + 8;
     }
-    y += ROW_H + 18;
 
+    // ── 注脚：历史最佳 ──
     const rec = s.submit.records;
     drawText(ctx, `历史最佳 ${formatTime(rec.bestTime)} · ${rec.bestKills} 击杀 · 共 ${rec.runs} 局`, ix, y, {
-      size: 11,
+      size: 10,
       mono: true,
       spacing: 0.04,
       align: 'left',
       color: TOKENS.steel,
-      alpha: fade,
+      alpha: fade * 0.9,
     });
-    y += NOTE_H;
-    // 本局异变（左）+ 信用点倍率（右）
-    const muts = s.mutations.map((id) => mutationDefOf(id).name).join('·');
-    const noteColor = s.mutations.length > 0 ? TOKENS.signal : TOKENS.steel;
-    drawText(ctx, `异变 ${muts || '无'}`, ix, y, { size: 11, mono: true, spacing: 0.04, align: 'left', color: noteColor, alpha: fade });
-    drawText(ctx, `信用点 ×${s.creditMul.toFixed(2)}`, ix + iw, y, {
-      size: 11,
-      mono: true,
-      spacing: 0.04,
-      align: 'right',
-      color: noteColor,
-      alpha: fade,
-    });
+    y += 14;
 
+    // ── 按钮 ──
     this.menu.layout(ix + iw / 2, menuY, iw, this.menuH, MENU_GAP);
     this.menu.draw(ctx, this.time, fade);
-  }
-
-  /** 菜单按钮高度：手机 52，桌面 46 */
-  private get menuH(): number {
-    return this.narrow ? N_MENU_H : MENU_H;
-  }
-
-  private narrow = false;
-
-  private layout(w: number, h: number): { cx: number; cy: number; cw: number; ix: number; iw: number; menuY: number } {
-    this.narrow = w < 640 || h < 520;
-    const mh = this.menuH;
-    const cw = Math.min(CARD_W, w - 32);
-    const cx = Math.round((w - cw) / 2);
-    const cy = Math.round(Math.max(16, (h - CARD_H) / 2));
-    return { cx, cy, cw, ix: cx + PAD, iw: cw - PAD * 2, menuY: cy + CARD_H - PAD - (mh * 2 + MENU_GAP) };
   }
 }

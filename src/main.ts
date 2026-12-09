@@ -358,6 +358,7 @@ class Game {
       evacuated: world.evacuated,
       evacMul: world.evacMul,
       contract: { id: world.contract.id, done: world.contract.done, bonus: world.contract.bonus },
+      characterId: this.runCharacter,
     });
     this.fsm.go('gameover');
   }
