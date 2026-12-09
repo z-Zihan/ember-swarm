@@ -129,7 +129,21 @@ export function measureText(ctx: CanvasRenderingContext2D, text: string, s: Text
   return w;
 }
 
-/** 按宽度自动换行（逐字切分，兼容中文） */
+/**
+ * 文字超宽时逐级缩小字号直到放得下（下限 minSize），返回可直接传给 drawText 的样式；
+ * 不超宽时原样返回。用于「必须单行、不能换行」的说明文字（关卡规则、行尾提示）。
+ */
+export function fitTextStyle(ctx: CanvasRenderingContext2D, text: string, maxW: number, s: TextStyle, minSize = Math.max(8, s.size - 1.5)): TextStyle {
+  let size = s.size;
+  while (size > minSize && measureText(ctx, text, { ...s, size }) > maxW) size -= 0.5;
+  return size === s.size ? s : { ...s, size };
+}
+
+/**
+ * 按宽度自动换行（逐字切分，兼容中文）。
+ * 数字 / 英文 / 单位连写的词（如 0.55s→0.50s、×1.8）不在中间断开：
+ * 断点落在这种词里时，把整个词挪到下一行（词本身比一行还长时才照常逐字切）。
+ */
 export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, size: number): string[] {
   ctx.save();
   ctx.font = `normal ${Math.round(size * fontScale * 10) / 10}px ${UI_FONT}`;
@@ -138,6 +152,9 @@ export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: 
   let line = '';
   // 中文避头标点：句号/逗号等不能出现在行首，宁可挤在上一行末尾（允许略微超宽）
   const NO_LINE_START = new Set(['.', ',', ':', ';', '!', '?', '，', '。', '：', '；', '！', '？', '、', '）', '」', '』', '”', '’', '%']);
+  const isWord = (ch: string): boolean => /[0-9A-Za-z.%+×:→/]/.test(ch);
+  // 优先跟在上一行末尾的自然停顿标点
+  const BREAK_AFTER = new Set(['，', '、', '；', '：', '。']);
   for (const ch of text) {
     const next = line + ch;
     if (ctx.measureText(next).width > maxWidth && line) {
@@ -146,6 +163,31 @@ export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: 
         if ([...line].length > 1) {
           lines.push(next);
           line = '';
+          continue;
+        }
+      } else if (isWord(ch) && isWord(line[line.length - 1] ?? '')) {
+        // 断点落在连写的数字 / 单位里：回退到这个词的开头再断
+        let j = line.length - 1;
+        while (j > 0 && isWord(line[j - 1] ?? '')) j--;
+        if (j > 0) {
+          lines.push(line.slice(0, j));
+          line = line.slice(j) + ch;
+          continue;
+        }
+      } else {
+        // 没有避头标点问题：若本行后半段（后 40%）有逗号 / 顿号等自然停顿，优先在那里断行，
+        // 避免把「强化击退」这类短语从中间切开（如「…敌人，强 / 击退」）
+        const cs = [...line];
+        let bi = -1;
+        for (let k = cs.length - 1; k >= Math.ceil(cs.length * 0.6); k--) {
+          if (BREAK_AFTER.has(cs[k] ?? '')) {
+            bi = k + 1;
+            break;
+          }
+        }
+        if (bi > 0) {
+          lines.push(cs.slice(0, bi).join(''));
+          line = cs.slice(bi).join('') + ch;
           continue;
         }
       }

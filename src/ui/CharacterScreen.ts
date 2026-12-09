@@ -218,16 +218,25 @@ export class CharacterScreen {
       ctx.restore();
     });
     ctx.restore();
-    // 底部渐隐（内容可滚动时），提示下面还有
+    // 底部渐隐（内容可滚动时），提示下面还有。渐隐带 48px，提示文字下面再垫一块深色底：
+    // 否则半透明的头像/名字会透出来和提示文字叠在一起
     if (this.contentH > this.gridH) {
       const gy = (portrait ? 92 : 84) + this.gridH;
-      const g = ctx.createLinearGradient(0, gy - 36, 0, gy);
+      const g = ctx.createLinearGradient(0, gy - 48, 0, gy);
       g.addColorStop(0, 'rgba(11,13,15,0)');
-      g.addColorStop(1, 'rgba(11,13,15,0.9)');
+      g.addColorStop(0.5, 'rgba(11,13,15,0.7)');
+      g.addColorStop(1, 'rgba(11,13,15,0.92)');
       ctx.fillStyle = g;
-      ctx.fillRect(0, gy - 36, w, 36);
+      ctx.fillRect(0, gy - 48, w, 48);
       if (this.scroll < this.contentH - this.gridH - 4) {
-        drawText(ctx, '▾ 下滑查看更多', w / 2, gy - 12, { size: 10, weight: 600, spacing: 0.2, align: 'center', color: TOKENS.boneDim, alpha: fade });
+        const hintStyle = { size: 10, weight: 600, spacing: 0.2, align: 'center', color: TOKENS.boneDim, alpha: fade } as const;
+        const hintW = measureText(ctx, '▾ 下滑查看更多', hintStyle);
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = PALETTE.panel;
+        ctx.fillRect(w / 2 - hintW / 2 - 10, gy - 22, hintW + 20, 20);
+        ctx.restore();
+        drawText(ctx, '▾ 下滑查看更多', w / 2, gy - 12, hintStyle);
       }
     }
     // 滚动提示

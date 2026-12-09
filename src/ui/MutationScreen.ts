@@ -8,7 +8,7 @@ import {CREDIT_BONUS_PER_MUTATION, creditMultiplier, type MutationId, mutationDe
 import { drawMutationIcon } from './icons';
 import { drawIconArt } from './iconArt';
 import { BUILD_PREFS, BUILD_PREF_BY_ID, type BuildPref } from '../systems/BuildPrefs';
-import { contains, dimScreen, drawEmberButton, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, wrapText, type Rect } from './widgets';
+import { contains, dimScreen, drawEmberButton, drawKey, drawKeyRow, drawRule, drawTag, drawText, fitTextStyle, measureText, wrapText, type Rect } from './widgets';
 
 export type MutationAction = 'start' | 'back';
 
@@ -169,19 +169,18 @@ export class MutationScreen {
     const titleY = headerTop ? top - 44 : narrow ? top - 62 : top - 54;
     const ruleY = headerTop ? top - 20 : top - 24;
     const tw = drawTag(ctx, '异变协议', left, tagY, { size: 12, alpha: fade });
-    drawText(ctx, this.runLabel ?? '出发前 · 可选 0~3 项', left + tw + 12, tagY, {
-      size: 12,
-      weight: 600,
-      spacing: 0.26,
-      align: 'left',
-      color: TOKENS.boneDim,
-      alpha: fade,
-    });
-    // 信用点倍率实时读数：宽屏在大字右侧，窄屏并入角标行右侧
+    // 信用点倍率实时读数：宽屏在大字右侧，窄屏在角标行右端
     const mul = creditMultiplier(this.selected);
     const mulColor = this.chosen.size > 0 ? TOKENS.signal : TOKENS.boneDim;
+    // 窄屏角标行左右两段（左：本局关卡；右：信用点倍率）都单行显示，各按剩余宽度自适应字号，中间至少留 16px
+    const labelX = left + tw + 12;
+    const labelStyle = { size: 12, weight: 600, spacing: narrow ? 0.12 : 0.26, align: 'left', color: TOKENS.boneDim, alpha: fade } as const;
+    const runLabel = this.runLabel ?? '出发前 · 可选 0~3 项';
+    let labelMaxW = right - labelX;
     if (narrow) {
-      drawText(ctx, `信用点倍率 ×${mul.toFixed(2)}`, right, tagY, { size: 12, weight: 600, mono: true, align: 'right', color: mulColor, alpha: fade });
+      const mulText = `信用点 ×${mul.toFixed(2)}`;
+      labelMaxW -= measureText(ctx, mulText, { size: 12, weight: 600, mono: true }) + 16;
+      drawText(ctx, mulText, right, tagY, { size: 12, weight: 600, mono: true, align: 'right', color: mulColor, alpha: fade });
     } else {
       drawText(ctx, `×${mul.toFixed(2)}`, right, top - 54, {
         size: 26,
@@ -194,6 +193,7 @@ export class MutationScreen {
       });
       drawText(ctx, '信用点倍率', right - 96, top - 54, { size: 11, weight: 600, spacing: 0.26, align: 'right', color: TOKENS.steel, alpha: fade });
     }
+    drawText(ctx, runLabel, labelX, tagY, fitTextStyle(ctx, runLabel, labelMaxW, labelStyle, 10));
     drawText(ctx, '选择本局异变', left - 2, titleY, {
       size: narrow ? 32 : 40,
       weight: 900,
@@ -227,7 +227,7 @@ export class MutationScreen {
   private drawContract(ctx: CanvasRenderingContext2D, w: number, alpha: number, narrow: boolean): void {
     if (!this.contract) return;
     const def = CONTRACT_DEFS[this.contract];
-    const y = this.button.y + this.button.h + 22;
+    const y = this.button.y + this.button.h + (narrow ? 14 : 22);
     const size = narrow ? 11 : 12;
     const tagW = measureText(ctx, '本局合约', { size: 11, weight: 800, spacing: 0.06 }) + 11;
     const style = { size, weight: 500, spacing: 0.06, align: 'left', color: TOKENS.bone, alpha } as const;
@@ -542,7 +542,8 @@ export class MutationScreen {
       const cw = w - side * 2;
       const bw = Math.min(BUTTON_W, w - 40);
       const headerH = 118;
-      const contractH = 34;
+      // 合约区：按钮下方 14px 起，最多两行 + 奖励行（16px 行距），底部再留 8px，不贴屏幕下沿
+      const contractH = 44;
       const PREF_H = 78;
       // 从可视底边固定出发按钮与偏好区（Codex：矮屏不再把按钮推出屏外），剩余高度给卡片
       const buttonY = h - contractH - BUTTON_H - 16;

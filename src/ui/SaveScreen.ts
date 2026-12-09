@@ -6,7 +6,7 @@ import { clamp, easeOutCubic } from '../game/math';
 import { applyImport, downloadSave, loadRecords, pickAndImportSave, type ImportResult, type Records } from '../game/save';
 import { ACHIEVEMENTS, ACHIEVEMENT_GROUP_NAMES, type AchievementDef } from '../systems/Achievements';
 import type { Input } from '../systems/Input';
-import { drawEmberButton, drawRule, drawText, measureText, wrapText, type Rect } from './widgets';
+import { drawEmberButton, drawRule, drawText, fitTextStyle, measureText, wrapText, type Rect } from './widgets';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 
 export type SaveAction = 'back';
@@ -126,8 +126,10 @@ export class SaveScreen {
     const p = this.panel;
     this.backRect = { x: w - SIDE - 50, y: 14, w: 50, h: 40 };
     const bw = (pw - PAD * 2 - 12) / 2;
-    this.exportRect = { x: p.x + PAD, y: p.y + 150, w: bw, h: 52 };
-    this.importRect = { x: p.x + PAD + bw + 12, y: p.y + 150, w: bw, h: 52 };
+    // 导出 / 导入按钮：在「档案」行（p.y+148，字高 11）下方 14px 起，不盖住档案码与换机提示
+    const btnY = p.y + 174;
+    this.exportRect = { x: p.x + PAD, y: btnY, w: bw, h: 52 };
+    this.importRect = { x: p.x + PAD + bw + 12, y: btnY, w: bw, h: 52 };
     this.confirmRect = { x: p.x + PAD, y: p.y + 300, w: bw, h: 52 };
     this.cancelRect = { x: p.x + PAD + bw + 12, y: p.y + 300, w: bw, h: 52 };
     // 标签页
@@ -136,9 +138,9 @@ export class SaveScreen {
       { x: p.x + PAD, y: p.y + 14, w: tw, h: 40 },
       { x: p.x + PAD + tw + 10, y: p.y + 14, w: tw, h: 40 },
     ];
-    // 成就列表区域
-    this.listTop = p.y + 70;
-    this.listH = Math.min(p.h, h - p.y) - 70 - 16;
+    // 成就列表区域：标签按钮占 p.y+14~54，「已解锁」进度行在 68~82，列表从 88 起（原 70 起，进度行贴着标签按钮）
+    this.listTop = p.y + 88;
+    this.listH = Math.min(p.h, h - p.y) - 88 - 16;
     const rowH = 64;
     this.contentH = ACHIEVEMENTS.length * rowH;
     this.scroll = clamp(this.scroll, 0, Math.max(0, this.contentH - this.listH));
@@ -226,8 +228,12 @@ export class SaveScreen {
     drawRule(ctx, p.x + PAD, y, p.w - PAD * 2, rgba(TOKENS.bone, 0.16), fade);
     y += 18;
     const short = this.profileId ? this.profileId.slice(0, 8).toUpperCase() : '—';
-    drawText(ctx, `档案 ${short}`, p.x + PAD, y, { size: 11, mono: true, spacing: 0.1, align: 'left', color: TOKENS.steel, alpha: fade });
-    drawText(ctx, '换网址 / 换手机：旧站导出，新站导入', p.x + p.w - PAD, y, { size: 11, align: 'right', color: TOKENS.boneDim, alpha: fade });
+    // 「档案码」与「换机提示」同排各靠一边：提示单行不换行，360 宽放不下时缩小字号，两段之间至少留 12px
+    const idText = `档案 ${short}`;
+    const hint = '换网址 / 换手机：旧站导出，新站导入';
+    const idW = measureText(ctx, idText, { size: 11, mono: true, spacing: 0.1 });
+    drawText(ctx, idText, p.x + PAD, y, { size: 11, mono: true, spacing: 0.1, align: 'left', color: TOKENS.steel, alpha: fade });
+    drawText(ctx, hint, p.x + p.w - PAD, y, fitTextStyle(ctx, hint, p.w - PAD * 2 - idW - 12, { size: 11, align: 'right', color: TOKENS.boneDim, alpha: fade }, 9.5));
 
     const er = this.exportRect;
     const ir = this.importRect;
@@ -236,8 +242,9 @@ export class SaveScreen {
       drawText(ctx, '导出存档 .json', er.x + er.w / 2, er.y + er.h / 2 + 1, { size: 14, weight: 700, spacing: 0.14, align: 'center', color: TOKENS.ink, alpha: fade });
       drawEmberButton(ctx, ir, false, fade, { cut: 10 });
       drawText(ctx, '导入存档', ir.x + ir.w / 2, ir.y + ir.h / 2 + 1, { size: 14, weight: 700, spacing: 0.14, align: 'center', color: TOKENS.bone, alpha: fade });
+      // 说明文字从按钮下方 18px 起（按钮高 52）
       const lines = wrapText(ctx, '存档保存在本机浏览器里，按网址隔离。换了网址或手机，信用点不会自动跟过来——先在旧网址导出，再到新网址导入。', p.w - PAD * 2, 12);
-      lines.slice(0, 4).forEach((line, i) => drawText(ctx, line, p.x + PAD, p.y + 230 + i * 18, { size: 12, align: 'left', color: TOKENS.boneDim, alpha: fade }));
+      lines.slice(0, 4).forEach((line, i) => drawText(ctx, line, p.x + PAD, er.y + er.h + 18 + i * 18, { size: 12, align: 'left', color: TOKENS.boneDim, alpha: fade }));
     }
     if (this.pending) {
       const r = this.pending;
@@ -268,7 +275,7 @@ export class SaveScreen {
     const done = ACHIEVEMENTS.filter((a) => rec.achievements[a.id]).length;
     const barX = p.x + PAD;
     const barW = p.w - PAD * 2;
-    const barY = this.listTop - 2;
+    const barY = this.listTop - 5;
     ctx.save();
     ctx.globalAlpha = fade * 0.25;
     ctx.fillStyle = TOKENS.bone;

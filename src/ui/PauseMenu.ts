@@ -6,7 +6,7 @@ import type { Input } from '../systems/Input';
 import {mutationDefOf } from '../systems/Mutations';
 import { PASSIVE_DEFS, PASSIVE_IDS } from '../systems/Passives';
 import { weaponDefOf } from '../weapons/registry';
-import { dimScreen, drawPanel, drawRule, drawText, measureText, MenuList, SHORT_H, shortScale, type TextStyle } from './widgets';
+import { dimScreen, drawPanel, drawRule, drawText, fitTextStyle, measureText, MenuList, SHORT_H, shortScale, type TextStyle } from './widgets';
 
 export type PauseAction = 'resume' | 'quit';
 
@@ -65,12 +65,15 @@ export class PauseMenu {
     const stats = PASSIVE_IDS.filter((id) => world.player.passiveLevels[id] > 0);
     const statCols = narrow ? 1 : 2;
     const statRows = Math.max(1, Math.ceil(stats.length / statCols));
-    const headH = narrow ? 92 : 120;
+    // 窄屏：标题区多两行（本局信息拆两行 + 帧率一行；关卡行太长，与帧率同排会叠字）
+    const headH = narrow ? 123 : 120;
     return pad + headH + 34 + world.weapons.length * rowH + 10 + 24 + statRows * rowH + 10 + 24 + rowH + 10 + 24 + rowH + 24 + menuH * 2 + MENU_GAP + pad;
   }
 
   /** 性能信息（由 main 传入）：当前帧率 / 本局最低帧率，显示在暂停菜单里方便手机上排查卡顿 */
   perf: { fps: number; minFps: number; perfLevel?: number } | null = null;
+  /** 宽屏卡片里信息行与帧率同排放不下：帧率改画在下一行 */
+  private stackPerf = false;
 
   draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): void {
     dimScreen(ctx, w, h, 0.62);
@@ -98,7 +101,7 @@ export class PauseMenu {
     const statRows = Math.max(1, Math.ceil(stats.length / statCols));
     const cw = Math.min(CARD_W, w - 32);
     // 武器 / 被动 / 本局异变 / 本局合约四节 + 菜单
-    const headH = narrow ? 92 : 120;
+    const headH = narrow ? 123 : 120;
     const ch =
       pad + headH + 34 + world.weapons.length * rowH + 10 + 24 + statRows * rowH + 10 + 24 + rowH + 10 + 24 + rowH + 24 + menuH * 2 + MENU_GAP + pad;
     const cx = Math.round((w - cw) / 2);
@@ -114,24 +117,38 @@ export class PauseMenu {
     y += narrow ? 32 : 42;
     const wave = Math.max(0, world.spawner.wave) + 1;
     const lv = world.level ? `第 ${world.levelIndex + 1} 关 ${world.level.name}${world.difficultyTier ? ` · ${['', '困难', '噩梦'][world.difficultyTier]}` : ''} · ` : '';
-    drawText(ctx, `${lv}第 ${wave} 波 · 存活 ${formatTime(world.time)} · 击杀 ${world.kills} · LV ${world.player.level}`, ix, y, {
-      size: 11,
-      mono: true,
-      spacing: 0.04,
-      align: 'left',
-      color: TOKENS.steel,
-    });
-    // 右侧：帧率（触屏没有 F3，这里是唯一的性能出口）
+    // 本局信息单行显示（不换行）。窄屏卡片里一行放不下（约 410px），拆成两行：
+    // 上行 = 关卡 + 难度 + 波次，下行 = 存活 / 击杀 / 等级；两行都按卡片内宽自适应字号，不出右沿
+    const waveText = `第 ${wave} 波`;
+    const runText = `存活 ${formatTime(world.time)} · 击杀 ${world.kills} · LV ${world.player.level}`;
+    const infoStyle = { size: 11, mono: true, spacing: 0.04, align: 'left', color: TOKENS.steel } as const;
+    if (narrow) {
+      // lv 以「 · 」结尾（宽屏用来接波次）；窄屏波次另起一行，去掉行尾的分隔符
+      drawText(ctx, lv.replace(/ · $/, ''), ix, y, fitTextStyle(ctx, lv, iw, infoStyle, 9));
+      y += 15;
+      drawText(ctx, `${waveText} · ${runText}`, ix, y, fitTextStyle(ctx, `${waveText} · ${runText}`, iw, infoStyle, 9));
+    } else {
+      const info = `${lv}${waveText} · ${runText}`;
+      // 宽屏：帧率同排靠右，信息行只用到「卡片内宽 − 帧率宽度 − 16px」
+      const perfText = this.perf ? `${this.perf.fps} FPS · 最低 ${this.perf.minFps}${(this.perf.perfLevel ?? 0) > 0 ? ` · 画质${this.perf.perfLevel}` : ''}` : '';
+      const perfW = perfText ? measureText(ctx, perfText, { size: 10, mono: true, spacing: 0.06 }) + 16 : 0;
+      // 信息行缩到下限字号后仍放不下帧率（横屏手机卡片很窄）：帧率改到下一行右对齐，不叠字
+      this.stackPerf = !!perfText && measureText(ctx, info, { ...infoStyle, size: 9 }) + perfW > iw;
+      drawText(ctx, info, ix, y, fitTextStyle(ctx, info, this.stackPerf ? iw : iw - perfW, infoStyle, 9));
+    }
+    // 帧率（触屏没有 F3，这里是唯一的性能出口）：宽屏在信息行右端；窄屏（或放不下时）单独占下一行（右对齐）
     if (this.perf) {
       const low = this.perf.minFps < 40;
-      const lv = this.perf.perfLevel ?? 0;
-      drawText(ctx, `${this.perf.fps} FPS · 最低 ${this.perf.minFps}${lv > 0 ? ` · 画质${lv}` : ''}`, ix + iw, y, {
+      const plv = this.perf.perfLevel ?? 0;
+      if (narrow || this.stackPerf) y += 15;
+      const perfText = `${this.perf.fps} FPS · 最低 ${this.perf.minFps}${plv > 0 ? ` · 画质${plv}` : ''}`;
+      drawText(ctx, perfText, ix + iw, y, fitTextStyle(ctx, perfText, iw, {
         size: 10,
         mono: true,
         spacing: 0.06,
         align: 'right',
         color: low ? PALETTE.hp : TOKENS.steel,
-      });
+      }));
     }
     y += 28;
 

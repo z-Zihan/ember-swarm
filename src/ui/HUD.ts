@@ -80,8 +80,11 @@ export class HUD {
   /** 低血暗角渐变缓存：单位圆坐标系（内半径 0.5 → 外半径 1），绘制时按半屏对角线缩放，强度走 globalAlpha */
   private lowHpGrad: CanvasGradient | null = null;
 
-  /** overlay 为 true 时有菜单盖在上面，隐藏无线电字幕避免穿帮 */
+  /** overlay 为 true 时有菜单（暂停 / 升级 / 结算）盖在上面：整个 HUD 不画，避免与菜单标题叠字 */
   draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, dt: number, overlay = false, input?: Input): void {
+    // 暂停 / 升级 / 结算屏盖在上面时不画 HUD：菜单自带标题与数据，HUD 的计时、血条会透出来
+    // 和菜单标题行叠字（360 宽的升级屏最明显）
+    if (overlay) return;
     const p = world.player;
     // 手机（触屏或窄屏）：游戏内 HUD 文字整体缩小一档，少挡视野；菜单/卡片不受影响
     const prevScale = 1;
@@ -703,7 +706,8 @@ export class HUD {
       const d = world.difficultyTier;
       const label = `第 ${world.levelIndex + 1} 关 · ${world.level.name}${d > 0 ? ` · ${['', '困难', '噩梦'][d]}` : ''}`;
       const k = world.time < 5 ? 1 : 1 - (world.time - 5);
-      drawText(ctx, label, w / 2, 100, { size: 12, weight: 800, spacing: 0.14, align: 'center', color: world.level.color, shadow: true, alpha: k });
+      // 画在计时下方小字（中线 y≈90）的下面：中线 108，与上一行留 5px，不贴在一起
+      drawText(ctx, label, w / 2, 108, { size: 12, weight: 800, spacing: 0.14, align: 'center', color: world.level.color, shadow: true, alpha: k });
     }
     this.drawIntensityMeter(ctx, world, w, dt);
   }
