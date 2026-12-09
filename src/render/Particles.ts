@@ -145,6 +145,9 @@ export class ParticleSystem {
     return p.x + r > this.viewL && p.x - r < this.viewR && p.y + r > this.viewT && p.y - r < this.viewB;
   }
 
+  /** 低功耗：只推进寿命，不算运动（多子步时由 World 置真） */
+  lowPower = false;
+
   update(dt: number): void {
     const items = this.items;
     let w = 0;
@@ -156,7 +159,7 @@ export class ParticleSystem {
         continue;
       }
       // 视野外：只计寿命，不推进运动
-      if (p.kind !== 'ring' && this.inView(p)) {
+      if (!this.lowPower && p.kind !== 'ring' && this.inView(p)) {
         const decay = Math.exp(-p.drag * dt);
         p.vx *= decay;
         p.vy *= decay;

@@ -200,6 +200,13 @@ export class World {
   private retargetStep = -1;
   private readonly retargetCache: Enemy[] = [];
 
+  /** 本局击败的 Boss 数（结算 perBoss 用） */
+  bossesKilled = 0;
+
+  /** 低功耗模式（多子步时由 main 置真）：分离每 2 步一次、粒子只推进寿命不运动 */
+  lowPower = false;
+  private separateTick = 0;
+
   /** 本局主角（v0.9） */
   readonly character: CharacterSpec;
   /** 主角技能系统 */
@@ -542,6 +549,7 @@ export class World {
   // ───────────────────────── 模拟 ─────────────────────────
 
   update(dt: number, move: Vec2): void {
+    this.particles.lowPower = this.lowPower;
     this.stepIndex++;
     this.camera.update(dt);
     // 连杀窗口：超时未再击杀则清零；数字弹跳量衰减
@@ -692,6 +700,7 @@ export class World {
 
   private updateEnemies(dt: number): void {
     const { player } = this;
+    this.separateTick++;
     for (const e of this.enemies) {
       if (e.dead) continue;
       // 匿踪（刺客技能）：敌人朝反方向追一个虚拟目标
@@ -699,6 +708,8 @@ export class World {
       else e.update(dt, player.x, player.y);
 
       // 分离：把重叠的邻居推开，避免怪物挤成一个点；只移动自己，邻居会在它自己的回合处理
+      // 低功耗（多子步）时隔一步做一次：分离是 O(n×邻居) 的第二大模拟开销
+      if (this.lowPower && (this.separateTick & 1) === 1) continue;
       for (const o of this.enemyGrid.query(e.x, e.y, e.radius, this.scratch)) {
         if (o === e || o.dead) continue;
         const dx = e.x - o.x;

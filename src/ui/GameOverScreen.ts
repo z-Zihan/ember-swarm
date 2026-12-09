@@ -264,19 +264,25 @@ export class GameOverScreen {
         color: TOKENS.signal,
         alpha: a,
       });
-      // 倍率拆解（异变 × 合约 × 撤离）
+      // v1.0：右侧三行（入场 / 本局 / 可用），倍率与保底拆解放小字
+      const sub = s.submit;
+      drawText(ctx, `入场 ${sub.balanceBefore.toLocaleString('en-US')}  →  可用 ${sub.records.credits.toLocaleString('en-US')}`, ix + iw - 14, y + rowH - 18, {
+        size: 13,
+        mono: true,
+        align: 'right',
+        color: TOKENS.bone,
+        alpha: a,
+      });
       const parts: string[] = [];
+      if (sub.bossesKilled > 0) parts.push(`Boss ${sub.bossesKilled}×${'70'}`);
       if (s.creditMul !== 1) parts.push(`异变 ×${s.creditMul.toFixed(2)}`);
       if (s.contract?.done) parts.push(`合约 +${s.contract.bonus}`);
       if (won && (s.evacMul ?? 1) > 1) parts.push(`撤离 ×${s.evacMul}`);
       if (parts.length) drawText(ctx, parts.join(' · '), ix + iw - 14, y + 20, { size: 10, weight: 500, spacing: 0.08, align: 'right', color: TOKENS.signal, alpha: a * 0.9 });
-      drawText(ctx, `持有 ${s.submit.records.credits.toLocaleString('en-US')}`, ix + iw - 14, y + rowH - 18, {
-        size: 13,
-        mono: true,
-        align: 'right',
-        color: TOKENS.boneDim,
-        alpha: a,
-      });
+      // 保底补足：让玩家知道"失败也有收入"
+      if (sub.guarantee > 0) drawText(ctx, `含保底 +${sub.guarantee}`, ix + 40, y + rowH / 2 + 14, { size: 10, weight: 600, spacing: 0.1, align: 'left', color: PALETTE.gold, alpha: a });
+      // 写盘失败：常驻红标，不放成功光效
+      if (!sub.saved) drawTag(ctx, '未保存 · 勿清除数据', ix + iw - 14, y - 12, { size: 10, bg: PALETTE.hp, color: TOKENS.ink, align: 'right', alpha: 1 });
       y += rowH + 14;
     }
 

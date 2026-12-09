@@ -25,6 +25,10 @@ const SPRITE_KINDS: ReadonlySet<EnemyKind> = new Set<EnemyKind>([
   'regen',
 ]);
 
+/** 每种敌种的贴图路径只拼一次（原来每敌人每帧拼字符串 + 哈希查找） */
+const SRC: Partial<Record<EnemyKind, string>> = {};
+for (const k of SPRITE_KINDS) SRC[k] = `${base}sprites/${k}.webp`;
+
 /** 贴图宽度 = 碰撞半径 × 该倍率（贴图含腿 / 触角 / 翅膀，整体比碰撞圆大一圈） */
 const WIDTH_MUL: Readonly<Partial<Record<EnemyKind, number>>> = {
   swarmer: 1.4,
@@ -67,7 +71,8 @@ function whiteSilhouette(src: HTMLImageElement, key: string): HTMLCanvasElement 
 export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: Enemy): boolean {
   const kind = e.def.kind;
   if (!SPRITE_KINDS.has(kind)) return false;
-  const src = `${base}sprites/${kind}.webp`;
+  const src = SRC[kind];
+  if (!src) return false;
   const img = loadImage(src);
   if (!img) return false;
   const w = e.def.radius * 2 * (WIDTH_MUL[kind] ?? 1.3);

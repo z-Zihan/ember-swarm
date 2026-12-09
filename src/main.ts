@@ -1,4 +1,5 @@
 import { CharacterScreen } from './ui/CharacterScreen';
+import { SaveScreen } from './ui/SaveScreen';
 import { DEFAULT_CHARACTER_ID } from './systems/Characters';
 import { CONFIG } from './game/config';
 import { loadRecords, purchaseBaseNode, submitRun, type Records } from './game/save';
@@ -50,6 +51,7 @@ class Game {
   /** 本局主角（标题屏「选择主角」） */
   private runCharacter = DEFAULT_CHARACTER_ID;
   private readonly characterScreen = new CharacterScreen();
+  private readonly saveScreen = new SaveScreen();
   /** 本局合约：进异变屏时随机（异变屏同屏展示），「再来一局」重新随机；只存在内存，不写存档 */
   private runContract: ContractId = rollContract();
   private records: Records = loadRecords();
@@ -164,6 +166,19 @@ class Game {
         if (action === 'start') this.openMutation();
         else if (action === 'base') this.openBase();
         else if (action === 'character') this.openCharacter();
+        else if (action === 'save') this.openSave();
+        break;
+      }
+
+      case 'save': {
+        this.menuCamX += MENU_DRIFT.x * dt;
+        this.menuCamY += MENU_DRIFT.y * dt;
+        if (this.saveScreen.update(dt, input, w, h) === 'back') {
+          this.audio.play('select');
+          // 回标题时重读存档（可能刚导入）
+          this.records = loadRecords();
+          this.fsm.go('menu');
+        }
         break;
       }
 
@@ -299,6 +314,8 @@ class Game {
     const sub = dt / steps;
     const move = this.input.moveAxis();
     let ran = 0;
+    // 多子步 = 设备已经在吃力：告诉 World 降频（分离每 2 步一次、粒子只推寿命）
+    world.lowPower = steps > 1;
     for (let i = 0; i < steps; i++) {
       world.update(sub, move);
       ran++;
@@ -315,6 +332,12 @@ class Game {
     this.base.open();
     this.audio.play('select');
     this.fsm.go('base');
+  }
+
+  private openSave(): void {
+    this.saveScreen.open();
+    this.audio.play('select');
+    this.fsm.go('save');
   }
 
   private openCharacter(): void {
@@ -351,7 +374,7 @@ class Game {
   }
 
   private endRun(world: World): void {
-    const submit = submitRun(world.time, world.kills, world.weapons.map((wpn) => wpn.id), world.runCredits, world.evacuated);
+    const submit = submitRun(world.time, world.kills, world.weapons.map((wpn) => wpn.id), world.runCredits, world.evacuated, world.bossesKilled);
     this.records = submit.records;
     this.gameOver.open({
       time: world.time,
@@ -398,11 +421,12 @@ class Game {
     const { ctx, width: w, height: h } = renderer;
     const state = this.fsm.state;
 
-    if (state === 'menu' || state === 'mutation' || state === 'base' || state === 'character' || !world) {
+    if (state === 'menu' || state === 'mutation' || state === 'base' || state === 'character' || state === 'save' || !world) {
       renderer.beginFrame(dt, this.menuCamX, this.menuCamY);
       renderer.drawAtmosphere();
       if (state === 'mutation') this.mutation.draw(ctx, w, h);
       else if (state === 'character') this.characterScreen.draw(ctx, w, h);
+      else if (state === 'save') this.saveScreen.draw(ctx, w, h);
       else {
         this.title.draw(ctx, w, h, this.records);
         // 基地改装叠在（静止的）标题画面之上

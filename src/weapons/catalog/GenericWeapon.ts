@@ -114,8 +114,8 @@ export class GenericWeapon extends Weapon {
   private readonly minions: Minion[] = [];
   /** 环绕物 */
   private orbs = 0;
-  /** orbit：每个敌人对每颗球的上次命中时间（每球独立冷却） */
-  private readonly orbHit = new Map<Enemy, Map<number, number>>();
+  /** orbit：每个敌人对每颗球的上次命中时间（每球独立冷却）；WeakMap 不阻止死亡敌人被 GC */
+  private readonly orbHit = new WeakMap<Enemy, Map<number, number>>();
   /** 链式电弧的视觉（存 0.25s） */
   private readonly bolts: { x1: number; y1: number; x2: number; y2: number; t: number }[] = [];
   /** 区域（zone 原型落在地上的圈，自己管理生命周期以便绘制） */
@@ -140,7 +140,6 @@ export class GenericWeapon extends Weapon {
     this.splinters.length = 0;
     this.pendingBlast.length = 0;
     this.returns.length = 0;
-    this.orbHit.clear();
     this.queued = 0;
   }
 

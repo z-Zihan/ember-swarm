@@ -196,6 +196,10 @@ export class Renderer {
     for (const pd of world.puddles) if (this.visible(pd.x, pd.y, pd.radius)) this.drawPuddle(pd);
     const evac = world.evac;
     if (evac && this.visible(evac.x, evac.y, evac.radius)) this.drawEvacZone(evac);
+    ctx.globalCompositeOperation = 'lighter';
+    for (const g of world.gems) if (this.visible(g.x, g.y, 10)) this.drawGemGlow(g);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
     for (const g of world.gems) if (this.visible(g.x, g.y, 10)) this.drawGem(g);
     for (const c of world.chests) this.drawChest(c);
     const crate = world.events.crate;
@@ -205,6 +209,13 @@ export class Renderer {
       if (this.visible(egg.x, egg.y, 20)) drawEgg(ctx, egg.x, egg.y, 1 - egg.time / egg.maxTime);
     }
     // 尖叫蓄力的预警波纹远大于本体，剔除半径按波纹最大半径放宽
+    // v0.9.5 性能：辉光一遍 lighter、本体一遍 source-over（原来每只怪切两次，420 只 = 840 次切换）
+    ctx.globalCompositeOperation = 'lighter';
+    for (const e of world.enemies) {
+      if (this.visible(e.x, e.y, e.radius * (e.isBoss ? 3 : 2.4))) this.drawEnemyGlow(e);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
     for (const e of world.enemies) {
       const reach = e.screamPhase === 'channel' && e.def.scream ? e.def.scream.ringRadius : e.radius * 2;
       if (this.visible(e.x, e.y, reach)) this.drawEnemy(e);
@@ -233,10 +244,16 @@ export class Renderer {
         this.ctx.restore();
       }
     }
+    ctx.globalCompositeOperation = 'lighter';
     for (const p of world.projectiles) this.drawProjectile(p);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
     if (!world.player.dead) this.drawPlayer(world.player);
     // 敌方子弹画在玩家之上，保证始终可见
+    ctx.globalCompositeOperation = 'lighter';
     for (const b of world.enemyProjectiles) if (this.visible(b.x, b.y, 12)) this.drawEnemyBullet(b);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
     for (const w of world.weapons) if (w.layer === 'over' && !world.player.dead) w.draw(ctx, world);
     world.particles.draw(ctx);
     world.texts.draw(ctx);
@@ -390,6 +407,22 @@ export class Renderer {
     ctx.globalAlpha = 1;
   }
 
+  /** 敌人辉光（第一遍，调用方统一设 lighter）：与本体分开画，避免每只怪切换两次混合模式 */
+  private drawEnemyGlow(e: Enemy): void {
+    const ctx = this.ctx;
+    const def = e.def;
+    const alpha = Math.min(1, e.age * 4) * (1 - (1 - PHANTOM_ALPHA) * e.phaseFade);
+    const r = e.radius;
+    const glowBoost =
+      e.dashPhase === 'windup' || e.fusing || e.screamPhase === 'channel'
+        ? 1 + Math.sin(e.age * 40) * 0.5
+        : e.burning
+          ? 0.6
+          : 0.35;
+    drawGlow(ctx, def.color, e.x, e.y, r * (e.isBoss ? 3 : 2.4), glowBoost * alpha);
+    if (e.burning) drawGlow(ctx, PALETTE.burn, e.x, e.y - r * 0.3, r * 1.8, (0.45 + Math.sin(e.age * 25) * 0.15) * alpha);
+  }
+
   private drawEnemy(e: Enemy): void {
     const ctx = this.ctx;
     const def = e.def;
@@ -398,17 +431,6 @@ export class Renderer {
     const alpha = Math.min(1, e.age * 4) * (1 - (1 - PHANTOM_ALPHA) * e.phaseFade);
     const r = e.radius;
 
-    ctx.globalCompositeOperation = 'lighter';
-    const glowBoost =
-      e.dashPhase === 'windup' || e.fusing || e.screamPhase === 'channel'
-        ? 1 + Math.sin(e.age * 40) * 0.5
-        : e.burning
-          ? 0.6
-          : 0.35;
-    drawGlow(ctx, color, e.x, e.y, r * (e.isBoss ? 3 : 2.4), glowBoost * alpha);
-    // 灼烧：额外一层闪动的火光
-    if (e.burning) drawGlow(ctx, PALETTE.burn, e.x, e.y - r * 0.3, r * 1.8, (0.45 + Math.sin(e.age * 25) * 0.15) * alpha);
-    ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = alpha;
 
     // 冲刺预警线：长度与实际冲刺距离一致
@@ -524,8 +546,8 @@ export class Renderer {
   }
 
   private drawProjectile(p: Projectile): void {
+    // 调用方统一设 lighter（辉光/拖尾/芯都是发光体）
     const ctx = this.ctx;
-    ctx.globalCompositeOperation = 'lighter';
     drawGlow(ctx, p.color, p.x, p.y, p.radius * 3.5, 0.8);
     // 拖尾
     const tail = 0.06;
@@ -540,16 +562,13 @@ export class Renderer {
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.radius * 0.6, 0, TAU);
     ctx.fill();
-    ctx.globalCompositeOperation = 'source-over';
   }
 
   /** 敌方子弹：酸绿光晕 + 白芯，无拖尾，与玩家投射物区分 */
   private drawEnemyBullet(b: EnemyBullet): void {
     const ctx = this.ctx;
     const pulse = 1 + Math.sin(b.age * 20) * 0.15;
-    ctx.globalCompositeOperation = 'lighter';
     drawGlow(ctx, b.color, b.x, b.y, b.radius * 3.2 * pulse, 0.9);
-    ctx.globalCompositeOperation = 'source-over';
     ctx.fillStyle = '#ffffff';
     ctx.strokeStyle = b.color;
     ctx.lineWidth = 1.5;
@@ -559,15 +578,17 @@ export class Renderer {
     ctx.stroke();
   }
 
+  private drawGemGlow(g: Gem): void {
+    const bob = Math.sin(g.age * 5 + g.x * 0.05) * 1.5;
+    const r = g.radius;
+    const pulse = 0.75 + 0.25 * Math.sin(g.age * 4 + g.y * 0.03);
+    drawGlow(this.ctx, g.color, g.x, g.y + bob, r * 3.6 * pulse, 0.85);
+  }
+
   private drawGem(g: Gem): void {
     const ctx = this.ctx;
     const bob = Math.sin(g.age * 5 + g.x * 0.05) * 1.5;
     const r = g.radius;
-    // 呼吸辉光：周期性变亮，让远处的宝石也会"闪"
-    const pulse = 0.75 + 0.25 * Math.sin(g.age * 4 + g.y * 0.03);
-    ctx.globalCompositeOperation = 'lighter';
-    drawGlow(ctx, g.color, g.x, g.y + bob, r * 3.6 * pulse, 0.85);
-    ctx.globalCompositeOperation = 'source-over';
     const sprite = gemSprite(g.tier, r);
     const half = sprite.half;
     ctx.drawImage(sprite.canvas, g.x - half, g.y + bob - half, half * 2, half * 2);

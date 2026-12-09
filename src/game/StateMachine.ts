@@ -4,13 +4,14 @@
  * 方便后续新增状态（如商店、结算动画）时排查流程问题。
  */
 
-export type GameState = 'menu' | 'base' | 'character' | 'mutation' | 'playing' | 'paused' | 'levelup' | 'gameover';
+export type GameState = 'menu' | 'base' | 'character' | 'save' | 'mutation' | 'playing' | 'paused' | 'levelup' | 'gameover';
 
 /** 游戏顶层状态迁移表：标题 → 异变选择 → 游戏；标题 ⇄ 基地改装；结算「再来一局」沿用本局异变直接开局 */
 export const GAME_TRANSITIONS: Readonly<Record<GameState, readonly GameState[]>> = {
-  menu: ['mutation', 'base', 'character'],
+  menu: ['mutation', 'base', 'character', 'save'],
   base: ['menu'],
   character: ['menu'],
+  save: ['menu'],
   mutation: ['menu', 'playing'],
   playing: ['paused', 'levelup', 'gameover'],
   paused: ['playing', 'menu'],

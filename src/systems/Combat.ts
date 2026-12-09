@@ -160,6 +160,7 @@ export function tickBurn(world: World, enemy: Enemy, dt: number): void {
 /** 击杀敌人。dropLoot=false 时不掉经验/宝箱（如自爆蛹自爆） */
 export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
   if (world.skill) world.skill.onKill(world, enemy);
+  if (enemy.def.isBoss) world.bossesKilled++;
   if (enemy.dead) return;
   enemy.dead = true;
   enemy.clearBurn();

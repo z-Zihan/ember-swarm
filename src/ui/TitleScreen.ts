@@ -5,7 +5,7 @@ import { rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
 import { drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, MenuList, type TextStyle } from './widgets';
 
-export type TitleAction = 'start' | 'base' | 'character';
+export type TitleAction = 'start' | 'base' | 'character' | 'save';
 
 /** 版本角标 */
 const VERSION = `v${__APP_VERSION__}`;
@@ -67,17 +67,18 @@ const MENU_GAP = 10;
 /** 窄屏（手机）：按钮加高到 52 便于点按 */
 const N_MENU_H = 52;
 /** 标题菜单项数（排版用） */
-const MENU_COUNT = 4;
+const MENU_COUNT = 5;
 
 /**
  * 标题画面：电影标题卡式排版。
  * 上下黑边 + 左侧/底部渐变压暗，文字压在左下角，右侧留给缓慢环绕的虫群剪影。
  */
 export class TitleScreen {
-  private readonly menu = new MenuList<'start' | 'base' | 'help' | 'character'>([
+  private readonly menu = new MenuList<'start' | 'base' | 'help' | 'character' | 'save'>([
     { label: '开始游戏', action: 'start', hint: 'Enter' },
     { label: '选择主角', action: 'character', hint: 'C' },
     { label: '基地改装', action: 'base', hint: 'B' },
+    { label: '存档管理', action: 'save', hint: 'S' },
     { label: '操作说明', action: 'help' },
   ]);
   private showHelp = false;
@@ -105,6 +106,7 @@ export class TitleScreen {
     // 专门键：B 直达基地改装，C 直达选择主角
     if (input.pressedAny('KeyB')) return 'base';
     if (input.pressedAny('KeyC')) return 'character';
+    if (input.pressedAny('KeyS')) return 'save';
     const action = this.menu.update(input);
     if (action === 'help') {
       this.showHelp = true;

@@ -9,12 +9,15 @@
  * - v3（v0.6 追加，版本号不变）：新增 evacs（撤离成功次数）；旧档缺失 / 非法时回落 0
  * 读档时对每个字段做容错，未知/非法的武器 id 会被映射或丢弃，绝不抛错。
  */
+import { CONFIG } from './config';
 import { BASE_NODE_IDS, baseNodeMaxLevel, baseNodePrice, emptyBaseLevels, type BaseLevels, type BaseNodeId } from '../systems/BaseTree';
 import { WEAPON_DEFS } from '../weapons/registry';
 import { EVOLVED_WEAPON_IDS, type WeaponId } from '../weapons/Weapon';
 
 const STORAGE_KEY = 'ember-swarm.records.v1';
 const SAVE_VERSION = 3;
+/** 导出文件格式版本 */
+const EXPORT_VERSION = 10;
 
 /**
  * 旧 / 别名武器 id → 现行 id。
@@ -58,13 +61,25 @@ function readBase(raw: unknown): BaseLevels {
   return out;
 }
 
-/** 写入存档；隐私模式 / 配额满等情况下写入失败，忽略即可 */
-function persist(records: Records): void {
+const BACKUP_KEY = 'ember-swarm.records.v1.bak';
+
+/** 写入存档：双写（主 + 备份），任一成功即可；返回是否写成功（结算页据此提示"未保存"） */
+function persist(records: Records): boolean {
+  const json = JSON.stringify(records);
+  let ok = false;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+    localStorage.setItem(STORAGE_KEY, json);
+    ok = true;
   } catch {
     // 忽略
   }
+  try {
+    localStorage.setItem(BACKUP_KEY, json);
+    ok = true;
+  } catch {
+    // 忽略
+  }
+  return ok;
 }
 
 /** 把任意值规整为现行武器 id；无法识别时返回 null */
@@ -86,9 +101,22 @@ function readEvolutions(raw: unknown): WeaponId[] {
 }
 
 export function loadRecords(): Records {
+  let raw: string | null = null;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return empty();
+    raw = localStorage.getItem(STORAGE_KEY);
+  } catch {
+    raw = null;
+  }
+  // v1.0：主档损坏/缺失时从备份恢复，而不是直接归零（玩家反馈"打了几把信用点没留"）
+  if (!raw) {
+    try {
+      raw = localStorage.getItem(BACKUP_KEY);
+    } catch {
+      raw = null;
+    }
+  }
+  if (!raw) return empty();
+  try {
     const data = JSON.parse(raw) as Partial<Record<keyof Records, unknown>> | null;
     if (!data || typeof data !== 'object') return empty();
     return {
@@ -105,21 +133,55 @@ export function loadRecords(): Records {
       evacs: Math.floor(readCount(data.evacs)),
     };
   } catch {
+    // 解析失败：再试备份；仍失败才空档
+    try {
+      const bak = localStorage.getItem(BACKUP_KEY);
+      if (bak) {
+        const d = JSON.parse(bak) as Partial<Record<keyof Records, unknown>>;
+        if (d && typeof d === 'object') return loadFrom(d);
+      }
+    } catch {
+      // 忽略
+    }
     return empty();
   }
+}
+
+function loadFrom(data: Partial<Record<keyof Records, unknown>>): Records {
+  return {
+    version: SAVE_VERSION,
+    bestTime: readCount(data.bestTime),
+    bestKills: readCount(data.bestKills),
+    runs: Math.floor(readCount(data.runs)),
+    evolutions: readEvolutions(data.evolutions),
+    credits: Math.floor(readCount(data.credits)),
+    base: readBase(data.base),
+    evacs: Math.floor(readCount(data.evacs)),
+  };
 }
 
 export interface RunSubmitResult {
   records: Records;
   newBestTime: boolean;
   newBestKills: boolean;
-  /** 本局入账的信用点 */
+  /** 本局入账的信用点（含保底） */
   creditsGained: number;
+  /** 不含保底的应得 */
+  earned: number;
+  /** 保底补足 */
+  guarantee: number;
+  /** 本局击败的 Boss 数 */
+  bossesKilled: number;
+  /** 入场余额（结算页三行用） */
+  balanceBefore: number;
+  /** 写盘是否成功（失败时结算页显示"未保存，请勿清除数据"） */
+  saved: boolean;
 }
 
 /**
- * 提交一局结果（含本局持有的武器 id，用于记录解锁过的进化；credits 为本局结算的信用点；
- * evacuated 为本局是否撤离成功），返回更新后的记录以及是否破纪录
+ * 提交一局结果。v1.0 信用点规则（Codex 设计）：
+ *   应得 = 经验×0.5×倍率 + 存活秒 + Boss×70 + 合约
+ *   有效局（存活 ≥60s 或击杀 ≥20）到账 = max(90, 应得)；非有效但正常战败 = max(20, 应得)
  */
 export function submitRun(
   time: number,
@@ -127,9 +189,15 @@ export function submitRun(
   weaponIds: readonly WeaponId[] = [],
   credits = 0,
   evacuated = false,
+  bossesKilled = 0,
 ): RunSubmitResult {
   const prev = loadRecords();
-  const gained = Math.floor(readCount(credits));
+  const bossBonus = Math.floor(readCount(bossesKilled)) * CONFIG.credits.perBoss;
+  const earned = Math.floor(readCount(credits)) + bossBonus;
+  const valid = time >= CONFIG.credits.validSeconds || kills >= CONFIG.credits.validKills;
+  const floor = valid ? CONFIG.credits.guaranteeRun : CONFIG.credits.guaranteeShort;
+  const gained = Math.max(floor, earned);
+  const guarantee = gained - earned;
   const records: Records = {
     version: SAVE_VERSION,
     bestTime: Math.max(prev.bestTime, time),
@@ -140,12 +208,17 @@ export function submitRun(
     base: prev.base,
     evacs: prev.evacs + (evacuated ? 1 : 0),
   };
-  persist(records);
+  const saved = persist(records);
   return {
     records,
     newBestTime: time > prev.bestTime,
     newBestKills: kills > prev.bestKills,
     creditsGained: gained,
+    earned,
+    guarantee,
+    bossesKilled: Math.floor(readCount(bossesKilled)),
+    balanceBefore: prev.credits,
+    saved,
   };
 }
 
@@ -158,4 +231,106 @@ export function purchaseBaseNode(id: BaseNodeId): Records | null {
   const records: Records = { ...prev, credits: prev.credits - price, base: { ...prev.base, [id]: lv + 1 } };
   persist(records);
   return records;
+}
+
+// ───────────────────────── v1.0 导出 / 导入（跨域名迁移、换手机） ─────────────────────────
+
+/** 导出文件结构：摘要 = 各字段规范化拼接的 SHA-256（防文件损坏，不是反作弊） */
+export interface ExportFile {
+  app: 'ember-swarm';
+  version: typeof EXPORT_VERSION;
+  exportedAt: string;
+  profileId: string;
+  records: Records;
+  digest: string;
+}
+
+async function sha256(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function canonical(r: Records): string {
+  return [r.version, r.bestTime, r.bestKills, r.runs, r.credits, r.evacs, [...r.evolutions].sort().join(','), JSON.stringify(r.base, Object.keys(r.base).sort())].join('|');
+}
+
+/** 导出为 JSON 文本（调用方负责触发下载 / 分享） */
+export async function exportSave(): Promise<ExportFile> {
+  const records = loadRecords();
+  let profileId = '';
+  try {
+    profileId = localStorage.getItem('ember-swarm.profile') ?? '';
+    if (!profileId) {
+      profileId = crypto.randomUUID();
+      localStorage.setItem('ember-swarm.profile', profileId);
+    }
+  } catch {
+    profileId = 'local';
+  }
+  return { app: 'ember-swarm', version: EXPORT_VERSION, exportedAt: new Date().toISOString(), profileId, records, digest: await sha256(canonical(records)) };
+}
+
+export type ImportResult =
+  | { ok: true; records: Records; before: number; after: number }
+  | { ok: false; reason: 'too_large' | 'bad_json' | 'bad_format' | 'bad_digest' | 'bad_values' };
+
+/** 导入：限 5MB、校验格式/摘要/数值；返回本机与来档余额供 UI 确认（确认后再调 applyImport） */
+export async function importSave(text: string): Promise<ImportResult> {
+  if (text.length > 5 * 1024 * 1024) return { ok: false, reason: 'too_large' };
+  let file: ExportFile;
+  try {
+    file = JSON.parse(text) as ExportFile;
+  } catch {
+    return { ok: false, reason: 'bad_json' };
+  }
+  if (!file || file.app !== 'ember-swarm' || typeof file.records !== 'object' || file.records === null) return { ok: false, reason: 'bad_format' };
+  const r = file.records;
+  const rec = loadFrom(r);
+  // 数值合法性
+  if (![rec.bestTime, rec.bestKills, rec.runs, rec.credits, rec.evacs].every((v) => Number.isFinite(v) && v >= 0 && v < 1e12)) return { ok: false, reason: 'bad_values' };
+  // 摘要（有则校验；旧档无摘要放行）
+  if (file.digest) {
+    const d = await sha256(canonical(rec));
+    if (d !== file.digest) return { ok: false, reason: 'bad_digest' };
+  }
+  const before = loadRecords().credits;
+  return { ok: true, records: rec, before, after: rec.credits };
+}
+
+/** 应用导入：自动备份当前档到 .pre-import，再写入 */
+export function applyImport(records: Records): boolean {
+  const cur = loadRecords();
+  try {
+    localStorage.setItem('ember-swarm.records.v1.pre-import', JSON.stringify(cur));
+  } catch {
+    // 忽略
+  }
+  return persist({ ...records, version: SAVE_VERSION });
+}
+
+/** 下载导出文件（浏览器） */
+export async function downloadSave(): Promise<void> {
+  const file = await exportSave();
+  const blob = new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `embersave-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** 从本地文件系统选择 .json 导入（浏览器） */
+export function pickAndImportSave(onResult: (r: ImportResult) => void): void {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.json,application/json';
+  input.onchange = async () => {
+    const f = input.files?.[0];
+    if (!f) return;
+    onResult(await importSave(await f.text()));
+  };
+  input.click();
 }

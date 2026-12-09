@@ -188,19 +188,33 @@ export class FloatingTexts {
   draw(ctx: CanvasRenderingContext2D): void {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+    // v0.9.5 性能：去掉 strokeText（手机上描边=再光栅化一遍），改用 shadow 做暗边（阴影跟随填充，一次光栅化）；
+    // 字号量化到 2px 档，pop 不再每帧生成新 font 串；按颜色分组减少 fillStyle 切换
+    ctx.shadowColor = 'rgba(0,0,0,0.75)';
+    ctx.shadowBlur = 3;
+    ctx.shadowOffsetY = 1;
+    let lastColor = '';
+    let lastFont = '';
     for (let i = 0; i < this.size; i++) {
       const t = this.ring[(this.head + i) % this.max] as FloatText;
       const k = t.life / t.maxLife;
-      // 出现时略微放大再回落，更有"弹"的感觉
+      // 出现时略微放大再回落，更有"弹"的感觉（量化到 2px）
       const pop = k > 0.8 ? 1 + (k - 0.8) * 2 : 1;
       ctx.globalAlpha = Math.min(1, k * 2.5);
-      ctx.font = fontOf(Math.round(t.size * pop));
-      ctx.strokeText(t.text, t.x, t.y);
-      ctx.fillStyle = t.color;
+      const f = fontOf(Math.round((t.size * pop) / 2) * 2);
+      if (f !== lastFont) {
+        ctx.font = f;
+        lastFont = f;
+      }
+      if (t.color !== lastColor) {
+        ctx.fillStyle = t.color;
+        lastColor = t.color;
+      }
       ctx.fillText(t.text, t.x, t.y);
     }
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
     ctx.globalAlpha = 1;
   }
 }
