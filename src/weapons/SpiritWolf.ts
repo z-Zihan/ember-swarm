@@ -121,7 +121,7 @@ export class SpiritWolf extends Weapon {
       if (w.target) {
         tx = w.target.x;
         ty = w.target.y;
-        maxSpeed = CHASE_SPEED;
+        maxSpeed = CHASE_SPEED * world.player.mods.summonSpeedMul; // v1.2 道具：召唤物移速
       } else {
         tx = player.x + Math.cos(w.roam) * ROAM_RADIUS;
         ty = player.y + Math.sin(w.roam) * ROAM_RADIUS;
@@ -172,7 +172,7 @@ export class SpiritWolf extends Weapon {
     const dy = t.y - w.y;
     const d = Math.hypot(dx, dy) || 1;
     w.heading = Math.atan2(dy, dx);
-    damageEnemy(world, t, levelValue(WOLF_STATS.damage, this.level), dx / d, dy / d, KNOCKBACK);
+    damageEnemy(world, t, levelValue(WOLF_STATS.damage, this.level) * world.player.mods.summonDamageMul, dx / d, dy / d, KNOCKBACK); // v1.2 道具
     world.particles.burst(t.x - (dx / d) * t.radius, t.y - (dy / d) * t.radius, WOLF_COLOR, 5, 160, { life: 0.22, size: 1.5 });
   }
 

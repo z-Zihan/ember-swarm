@@ -34,19 +34,19 @@ import { ParticleSystem } from '../render/Particles';
 import type { SoundFx } from '../systems/Audio';
 import { damageEnemy, emitShards, killEnemy, tickBurn } from '../systems/Combat';
 import { computeRunCredits, type BaseLevels, type BaseNodeId } from '../systems/BaseTree';
-import { CATALOG_BY_ID } from '../weapons/catalog/weapons';
 import { ChapterTracker } from '../systems/Chapters';
 import { ContractTracker, rollContract, type ContractId } from '../systems/Contracts';
 import { EVAC_COLOR, EvacBeacon } from '../systems/Evac';
 import { EventDirector } from '../systems/Events';
 import { LEVEL_EVAC_HOLD, LEVEL_EVENT_INTERVAL, LEVEL_EVENT_START, levelScaling } from '../systems/Levels';
 import { applyDifficultyTier, computeMutationModifiers, creditMultiplier, type MutationId, type MutationModifiers } from '../systems/Mutations';
+import { itemBonuses, itemWorldEffects, type ItemBonuses } from '../systems/Items';
 import { difficultyOf, levelAt, type DifficultyTier, type LevelDef } from '../systems/Levels';
 import { Spawner, waveParams } from '../systems/Spawner';
 import { SpatialHash } from '../systems/SpatialHash';
 import { Storm } from '../systems/Storm';
 import { activeSynergies } from '../systems/Synergies';
-import { baseWeaponOf, weaponDefOf, type EvolutionDef } from '../weapons/registry';
+import { baseWeaponOf, CATALOG_MAP, weaponDefOf, type EvolutionDef } from '../weapons/registry';
 import type { Weapon, WeaponId } from '../weapons/Weapon';
 import { CONFIG } from './config';
 import { distSq, randInt, randRange, removeWhere, TAU, type Vec2 } from './math';
@@ -165,7 +165,8 @@ export class World {
   /** 本局启用的异变（只影响本局，不写存档） */
   readonly mutations: readonly MutationId[];
   /** 本局难度修正层（异变乘区汇总，敌人生成 / 刷怪 / 烬环统一读这里） */
-  readonly difficulty: MutationModifiers;
+  /** 本局难度汇总（关卡 / 难度档 / 异变 + v1.2 道具的世界侧乘区，后者由 refreshItemMods 重新叠入） */
+  difficulty;
   /** v1.1.0 关卡（0 起）与难度档 */
   levelIndex = 0;
   difficultyTier: DifficultyTier = 0;
@@ -270,6 +271,13 @@ export class World {
   autoPatch = 0;
   /** 本局升级次数（E5 / L4 / L8） */
   levelUpCount = 0;
+  /** v1.2：不含道具的难度汇总（关卡 / 难度档 / 异变），道具乘区每次刷新都从它重新叠 */
+  private baseDifficulty: MutationModifiers | null = null;
+  /** v1.2：本局升级卡里「新武器」「道具」各出现过几次（前 4 次升级的保底读它） */
+  newWeaponOffers = 0;
+  itemOffers = 0;
+  /** 上一次升级屏里出道具卡时的 levelUpCount（道具断档保护用）；-99 = 本局还没出过 */
+  lastItemOfferAt = -99;
   chestCount = 0;
   firstEliteKilled = false;
   gateHealUsed = false;
@@ -313,7 +321,7 @@ export class World {
     // F7 试射票：随机稀有武器试用
     const f7 = this.base('F7');
     if (f7 > 0) {
-      const cand = [...CATALOG_BY_ID.values()].filter((c) => c.rarity === 'rare' && !this.ownsWeaponLine(c.id as WeaponId));
+      const cand = [...CATALOG_MAP.values()].filter((c) => c.rarity === 'rare' && !this.ownsWeaponLine(c.id as WeaponId));
       const pick = cand[Math.floor(Math.random() * cand.length)];
       if (pick) {
         this.weapons.push(weaponDefOf(pick.id as WeaponId).create());
@@ -494,6 +502,7 @@ export class World {
     this.storm = new Storm(CONFIG.storm.shrinkInterval * (this.difficulty.stormShrinkMul ?? 1));
     this.character = CHARACTER_BY_ID.get(characterId) ?? CHARACTER_BY_ID.get(DEFAULT_CHARACTER_ID)!;
     this.skill = new SkillSystem(this.character);
+    this.baseDifficulty = { ...this.difficulty }; // v1.2：道具的世界侧乘区在它之上叠
     this.player.mutation = this.difficulty;
     this.player.character = this.character;
     // 基地改装等级在开局时快照，局内不再变化
@@ -563,6 +572,22 @@ export class World {
   }
 
   /** 是否已拥有该武器或其进化形态 */
+  /** v1.2：把玩家身上的道具汇总成乘区；玩家侧进 Player.mods，世界侧叠到 difficulty 上 */
+  refreshItemMods(): ItemBonuses {
+    const b = itemBonuses(this.player.items);
+    this.difficulty = applyDifficultyTier(this.baseDifficulty ?? this.difficulty, itemWorldEffects(b));
+    this.player.mutation = this.difficulty;
+    this.player.recalcStats();
+    return b;
+  }
+
+  /** v1.2：获得 / 升级一件道具（已满级或未登记返回 false） */
+  addItem(id: string): boolean {
+    if (!this.player.upgradeItem(id)) return false;
+    this.refreshItemMods();
+    return true;
+  }
+
   ownsWeaponLine(id: WeaponId): boolean {
     return this.weapons.some((w) => baseWeaponOf(w.id) === id);
   }
@@ -634,7 +659,7 @@ export class World {
     const d = this.difficulty;
     const bossMul = def.isBoss ? d.bossHpMul : 1;
     const e = new Enemy(def, x, y, hpMul * d.enemyHpMul * bossMul, speedMul * d.enemySpeedMul, affix);
-    if (d.enemyKnockResistAdd > 0) e.knockResistAdd = d.enemyKnockResistAdd;
+    if (d.enemyKnockResistAdd !== 0) e.knockResistAdd = d.enemyKnockResistAdd; // v1.2：道具可以降低敌人的击退抗性（负值）
     // T6 校验灯：精英一出现就被标记
     const t6 = this.base('T6');
     if (affix && !def.isBoss && t6 > 0) { e.marked = 3 * t6; e.markBonus = 0.2; }
@@ -1034,6 +1059,7 @@ export class World {
     }
     for (const e of this.enemies) {
       if (e.dead) continue;
+      e.chillAmp = player.mods.chillMul; // v1.2 道具：冰缓强度
       // 匿踪（刺客技能）：敌人朝反方向追一个虚拟目标
       if (this.skill.hidden) e.update(dt, player.x - (player.x - e.x) * 0.5, player.y - (player.y - e.y) * 0.5);
       else if (this.decoy && !e.def.isBoss) e.update(dt, this.decoy.x, this.decoy.y); // S7 纸壳替身
@@ -1419,6 +1445,12 @@ export class World {
     // 撤离成功后的演出期间玩家已登机，不再受伤
     if (this.evacuated) return false;
     amount *= pactHurtMul(this);
+    // v1.2 道具闪避：按概率完全避开这一击（不进入无敌帧、不打断连拾 / 镇定）
+    if (player.mods.dodgeAdd > 0 && Math.random() < Math.min(0.6, player.mods.dodgeAdd)) {
+      this.texts.add(player.x, player.y - 22, '闪避', PALETTE.xp, 13);
+      this.particles.burst(player.x, player.y, PALETTE.xp, 6, 120, { life: 0.3, size: 1.6 });
+      return false;
+    }
     this.rewards.pickupStreak = 0;
     this.rewards.calmTime = 0;
     if (player.dead || player.invuln > 0) return false;
@@ -1571,7 +1603,7 @@ export class World {
       if (c.armory) {
         if (this.armoryUsed) continue;
         this.armoryUsed = true;
-        const cand = [...CATALOG_BY_ID.values()].filter((x) => x.rarity === 'legendary' && x.id !== this.weapons[0]?.id && !this.ownsWeaponLine(x.id as WeaponId));
+        const cand = [...CATALOG_MAP.values()].filter((x) => x.rarity === 'legendary' && x.id !== this.weapons[0]?.id && !this.ownsWeaponLine(x.id as WeaponId));
         const pick = cand[Math.floor(Math.random() * cand.length)];
         if (pick) {
           const old = this.weapons[0] ? weaponDefOf(this.weapons[0].id).name : '';

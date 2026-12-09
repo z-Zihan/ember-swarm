@@ -6,8 +6,7 @@
 import type { World } from '../game/World';
 import type { Enemy } from '../entities/Enemy';
 import { damageEnemy, applyBurn } from './Combat';
-import { WEAPON_DEFS, weaponDefOf } from '../weapons/registry';
-import { CATALOG_BY_ID } from '../weapons/catalog/weapons';
+import { CATALOG_MAP, WEAPON_DEFS, weaponDefOf } from '../weapons/registry';
 import { pactLinkCdMul } from './Rewards';
 import type { WeaponId } from '../weapons/Weapon';
 
@@ -19,7 +18,7 @@ const VALID_TAGS: ReadonlySet<string> = new Set<string>(['burn', 'chill', 'pierc
 /** 一把武器的标签集合（修饰 + 原型各一） */
 export function tagsOf(id: WeaponId): LinkTag[] {
   const out: LinkTag[] = [];
-  const c = CATALOG_BY_ID.get(id);
+  const c = CATALOG_MAP.get(id);
   if (c) {
     for (const m of c.modifiers) if (VALID_TAGS.has(m)) out.push(m as LinkTag);
     if (VALID_TAGS.has(c.archetype)) out.push(c as unknown as LinkTag);
@@ -60,7 +59,7 @@ export interface LinkDef {
 
 /** 一把武器 Lv1 的单次预算伤害（目录武器取 damage[0]，手写取 10） */
 function hitBudget(id: WeaponId): number {
-  const c = CATALOG_BY_ID.get(id);
+  const c = CATALOG_MAP.get(id);
   if (c) return c.stats.damage[0] ?? 10;
   return 10;
 }

@@ -5,6 +5,7 @@
  * 母模按原型分配：目录武器 id 形如 g_<archetype>_<nn>，第 n 把用第 (n-1)%3 个母模；手写 10 把手工指定。
  */
 import { loadImage } from './assets';
+import { CATALOG_SPRITE_IDS } from '../weapons/registry';
 
 const base = import.meta.env.BASE_URL;
 
@@ -37,9 +38,25 @@ export function isWeaponIconId(id: string): boolean {
 
 /** 画某把武器的专属图标（带深色圆底）；返回 false = 还没加载好 */
 export function drawWeaponSprite(ctx: CanvasRenderingContext2D, id: string, cx: number, cy: number, size: number, round = true): boolean {
+  const r = size / 2;
+  // v1.2：weapons-v12 的 400 把还没有专属图，用所在原型的 3D 母模（局内浮游炮同一套）顶上，保证卡片/HUD 上不是空圈
+  if (!CATALOG_SPRITE_IDS.has(id) && !HAND[id]) {
+    const model = loadImage(`${base}wmodels/${weaponModelOf(id)}.webp`);
+    if (!model || !model.complete || model.naturalWidth === 0) return false;
+    if (round) {
+      const g = ctx.createRadialGradient(cx, cy, r * 0.2, cx, cy, r);
+      g.addColorStop(0, 'rgba(40,36,30,0.95)');
+      g.addColorStop(1, 'rgba(16,14,12,0.95)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.drawImage(model, cx - r, cy - r, size, size);
+    return true;
+  }
   const img = loadImage(`${base}weapons/${id}.webp`);
   if (!img || !img.complete || img.naturalWidth === 0) return false;
-  const r = size / 2;
   ctx.save();
   if (round) {
     const g = ctx.createRadialGradient(cx, cy, r * 0.2, cx, cy, r);

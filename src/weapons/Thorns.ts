@@ -65,7 +65,7 @@ export class Thorns extends Weapon {
     this.tick = TICK;
     if (inside.length === 0) return;
     this.pulse = 1;
-    const damage = levelValue(THORNS_STATS.damage, this.level);
+    const damage = levelValue(THORNS_STATS.damage, this.level) * player.mods.thornsMul; // v1.2 道具：荆棘伤害
     let sparks = 0;
     // inside 是本武器私有的 scratch，结算中击杀敌人不会改动它
     for (const e of inside) {

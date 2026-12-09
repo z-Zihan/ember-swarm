@@ -5,6 +5,8 @@ import { PALETTE, rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
 import type { UpgradeOption } from '../systems/Upgrades';
 import { weaponRarity } from '../weapons/registry';
+import { itemIcon } from '../systems/Items';
+import { ITEM_KEY_PREFIX, isItemCard } from '../systems/Upgrades';
 import type { World } from '../game/World';
 import { drawUpgradeIcon } from './icons';
 import { drawIconArt } from './iconArt';
@@ -63,6 +65,12 @@ function qualityOf(opt: UpgradeOption): Quality {
       }
       return opt.tag === '新武器' ? { label: '新武器', color: TOKENS.signal } : { label: '武器强化', color: TOKENS.bone };
     case 'passive':
+      // v1.2 道具：角标 = 道具 · 稀有度 + 当前等级（新道具没有等级）
+      if (isItemCard(opt)) {
+        // 升级后的等级：新道具 = I，道具 Lv n → n+1 =罗马数字 n+1
+        const next = opt.tag === '新道具' ? 1 : Number(/Lv (\d+)/.exec(opt.tag)?.[1] ?? 0) + 1;
+        return opt.rarity ? { label: `道具 · ${RARITY_NAME[opt.rarity]} ${ROMAN[next] ?? ''}`, color: RARITY_COLOR[opt.rarity] } : { label: '道具', color: opt.color };
+      }
       // v1.0.6（Codex）：稀有标签带 I～V 缺口印章数字
       return opt.rarity ? { label: `${RARITY_NAME[opt.rarity]} ${ROMAN[opt.rarity]}`, color: RARITY_COLOR[opt.rarity] } : { label: '被动', color: '#7fd8f0' };
     case 'supply':
@@ -481,7 +489,13 @@ export class LevelUpScreen {
       ctx.arc(cx + Math.cos(a0) * hexR, iy + Math.sin(a0) * hexR, 1.6, 0, Math.PI * 2);
       ctx.fill();
     }
-    if (!drawIconArt(ctx, opt.icon, cx, iy, pr * 1.7)) drawUpgradeIcon(ctx, opt.icon, cx, iy, narrow ? 24 : 30, opt.color);
+    if (isItemCard(opt)) {
+      // v1.2 道具图标：统一走 itemIcon（按稀有度配色 + 按 id 选形状；美术出图后只替换它的实现）
+      ctx.save();
+      ctx.translate(cx, iy);
+      itemIcon(ctx, opt.icon.slice(ITEM_KEY_PREFIX.length), pr * 1.7);
+      ctx.restore();
+    } else if (!drawIconArt(ctx, opt.icon, cx, iy, pr * 1.7)) drawUpgradeIcon(ctx, opt.icon, cx, iy, narrow ? 24 : 30, opt.color);
     ctx.restore();
 
     // ── 标题 + 等级 / 形态标签 ──

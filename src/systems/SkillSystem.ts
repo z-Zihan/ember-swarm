@@ -123,9 +123,9 @@ export class SkillSystem {
       if (t.tick <= 0) {
         const target = this.nearest(world, t.x, t.y, 320);
         if (target) {
-          t.tick = 0.35;
+          t.tick = 0.35 * world.player.mods.turretFireRateMul; // v1.2 道具
           const a = Math.atan2(target.y - t.y, target.x - t.x);
-          world.projectiles.push(new Projectile({ x: t.x, y: t.y, angle: a, speed: 620, damage: t.dmg, radius: 4, life: 0.8, pierce: 1, turnRate: 0, color: t.color, knockback: 40, target: null }));
+          world.projectiles.push(new Projectile({ x: t.x, y: t.y, angle: a, speed: 620, damage: t.dmg * world.player.mods.turretDamageMul, radius: 4, life: 0.8, pierce: 1, turnRate: 0, color: t.color, knockback: 40, target: null }));
         }
       }
     }
@@ -133,7 +133,7 @@ export class SkillSystem {
 
     // 技能随从
     // T2 备用导轨：僚机移速 +8%×r
-    const minionSpeedMul = 1 + 0.08 * world.base('T2');
+    const minionSpeedMul = (1 + 0.08 * world.base('T2')) * world.player.mods.summonSpeedMul; // v1.2 道具
     for (const m of p.minions) {
       m.life -= dt;
       m.tick -= dt;
@@ -149,7 +149,7 @@ export class SkillSystem {
           // T1 随身扳手：僚机攻击间隔 -4%×r
           m.tick = 0.4 * (1 - 0.04 * world.base('T1'));
           m.swings = (m.swings ?? 0) + 1;
-          damageEnemy(world, target, m.dmg, dx, dy, 30);
+          damageEnemy(world, target, m.dmg * world.player.mods.summonDamageMul, dx, dy, 30); // v1.2 道具
           if (this.spec.passiveKey === 'none' && this.spec.id === 'beast') applyBurn(target, m.dmg * 0.3, world);
           // T4 双头插座：僚机每第 4 次攻击附带灼烧
           if (world.base('T4') > 0 && (m.swings ?? 0) % 4 === 0) applyBurn(target, m.dmg * 0.15 * world.base('T4'), world);
@@ -441,7 +441,7 @@ export class SkillSystem {
         break;
       case 'thorn': {
         const hit = world.enemiesNear(p.x, p.y, 60, this.scratch);
-        for (const e of hit) damageEnemy(world, e, amount * 0.2, e.x - p.x, e.y - p.y, 60);
+        for (const e of hit) damageEnemy(world, e, amount * 0.2 * world.player.mods.thornsMul, e.x - p.x, e.y - p.y, 60); // v1.2 道具
         break;
       }
       default:
