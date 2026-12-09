@@ -224,10 +224,18 @@ export function drawTag(
 }
 
 /** 键帽（参考 kbd）：1px 细线框 + 等宽小字。返回占用宽度 */
-/** 全局开关：触屏设备隐藏键帽（由 main 每帧同步 input.showKeyHints；默认显示） */
+/**
+ * 键帽总开关（由 main 每帧同步）：
+ * - keyHintsVisible：当前是否允许画键帽（桌面 true；触屏只有外接键盘正在用时 true）
+ * - deviceIsTouch：本机是否为触屏设备——true 时键帽一律不画（即使外接键盘短暂用过，手机屏幕上也不该出现 Esc/Enter）
+ */
 export let keyHintsVisible = true;
+let deviceIsTouch = false;
 export function setKeyHintsVisible(v: boolean): void {
   keyHintsVisible = v;
+}
+export function setKeyHintsDeviceTouch(v: boolean): void {
+  deviceIsTouch = v;
 }
 
 export function drawKey(
@@ -237,7 +245,7 @@ export function drawKey(
   y: number,
   opts: { align?: 'left' | 'right'; alpha?: number; color?: string; size?: number } = {},
 ): number {
-  if (!keyHintsVisible) return 0;
+  if (!keyHintsVisible || deviceIsTouch) return 0;
   const size = (opts.size ?? 10) * fontScale;
   const style: TextStyle = { size, mono: true, weight: 500, align: 'left', color: opts.color ?? TOKENS.bone };
   const tw = measureText(ctx, text, style);

@@ -17,7 +17,7 @@ import { LevelUpScreen } from './ui/LevelUpScreen';
 import { MutationScreen } from './ui/MutationScreen';
 import { PauseMenu } from './ui/PauseMenu';
 import { TitleScreen } from './ui/TitleScreen';
-import { drawTag, drawText, setKeyHintsVisible } from './ui/widgets';
+import { drawTag, drawText, setKeyHintsDeviceTouch, setKeyHintsVisible } from './ui/widgets';
 
 /** 标题画面背景的缓慢漂移速度（像素/秒），让网格和余烬有视差流动感 */
 const MENU_DRIFT = { x: 18, y: -10 };
@@ -112,6 +112,8 @@ class Game {
     this.lastTime = now;
     // 键帽提示总开关：触屏设备（且本局没用过键盘）→ 所有界面的键帽都不画
     setKeyHintsVisible(this.input.showKeyHints);
+    // 触屏设备上键帽一律不画（手机浏览器会偶发 keydown，不能让它把 Esc/Enter 召回屏幕）
+    setKeyHintsDeviceTouch(this.input.isTouch);
     // 虚拟摇杆只在游戏进行中生效
     this.input.joystickEnabled = this.fsm.state === 'playing';
     this.fsm.tick(dt);

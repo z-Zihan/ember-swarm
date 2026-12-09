@@ -37,11 +37,20 @@ export class Input {
    * 启动时按系统报告判断（pointer: coarse / maxTouchPoints），之后一旦收到触摸/手写笔指针事件也立即置真——
    * 部分安卓浏览器 / WebView 启动时 matchMedia 不可靠，以实际收到的指针类型为准。
    */
-  isTouch: boolean =
+  private readonly touchAtBoot: boolean =
     (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches) || (navigator.maxTouchPoints ?? 0) > 0;
 
-  /** 本会话里是否用过键盘（按过任意键）：用过则视为有键盘的设备，提示恢复显示 */
-  private keyboardUsed = false;
+  /** 是否为触屏设备：启动时系统报告为触屏，或本会话收到过真实触摸事件（二者任一为真即锁定为触屏） */
+  get isTouch(): boolean {
+    return this.touchAtBoot || this.touchSeen;
+  }
+
+  /** 最近一次收到键盘按键的时刻（performance.now()）；-1 = 从未 */
+  private lastKeyDownAt = -1;
+  /** 本次会话是否收到过真实触摸 / 手写笔事件（收过就不再画键帽，除非真的在外接键盘上按键） */
+  private touchSeen = false;
+  /** 键盘提示只在「最近这段时间内有按键」时显示：触屏设备偶发的一个 keydown 不会把提示永久召回 */
+  private readonly KEY_HINT_WINDOW_MS = 30000;
 
   /** 是否允许虚拟摇杆（仅 playing 状态；菜单/暂停/结算时关闭，避免点按钮时误起摇杆） */
   joystickEnabled = true;
@@ -55,9 +64,27 @@ export class Input {
     this.click = null;
   }
 
-  /** 当前是否应该显示键盘提示（触屏设备且本局没用过键盘 → 不显示） */
+  /**
+   * 当前是否应该显示键盘提示。
+   * - 桌面（从未触摸）：显示
+   * - 触屏设备：只有最近 30s 内按过物理按键才显示（外接键盘场景），否则不显示
+   */
   get showKeyHints(): boolean {
-    return !this.isTouch || this.keyboardUsed;
+    if (!this.isTouch) return true;
+    // 触屏设备：只有「最近 30s 内按过物理键，且之后没再触摸」才显示（外接键盘正在用的场景）
+    if (this.lastTouchAt > this.lastKeyDownAt) return false;
+    return this.lastKeyDownAt >= 0 && performance.now() - this.lastKeyDownAt < this.KEY_HINT_WINDOW_MS;
+  }
+
+  /** 最近一次触摸的时刻；-1 = 从未 */
+  private lastTouchAt = -1;
+
+  /** 真实键盘事件判定：有合法 code，且 key 不是 Unidentified / 空 / 安卓返回键之类 */
+  private looksLikeRealKey(e: KeyboardEvent): boolean {
+    if (!e.code || e.code === '' || e.code === 'Unidentified') return false;
+    const k = e.key;
+    if (!k || k === 'Unidentified' || k === 'GoBack' || k === 'MediaPlayPause') return false;
+    return true;
   }
 
   private readonly down = new Set<string>();
@@ -82,7 +109,9 @@ export class Input {
   constructor(private readonly target: HTMLElement) {
     window.addEventListener('keydown', (e) => {
       if (PREVENT_DEFAULT.has(e.code)) e.preventDefault();
-      this.keyboardUsed = true;
+      // 只有「像真实键盘」的按键才算用键盘：安卓 WebView / 部分浏览器会为返回键、音量键或输入法派发
+      // code 为空或 key 为 Unidentified / GoBack 的假 keydown，不能让它们把键帽提示召回手机界面
+      if (this.looksLikeRealKey(e)) this.lastKeyDownAt = performance.now();
       if (!e.repeat) this.pressed.add(e.code);
       this.down.add(e.code);
       this.fireGesture();
@@ -111,7 +140,8 @@ export class Input {
       (e) => {
         if (e.pointerType === 'mouse') return;
         // 实际收到触摸 / 手写笔事件：无论启动时系统怎么报告，都按触屏设备处理
-        this.isTouch = true;
+        this.touchSeen = true;
+        this.lastTouchAt = performance.now();
         e.preventDefault();
         this.updatePointer(e);
         this.fireGesture();
