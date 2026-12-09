@@ -1,4 +1,5 @@
 import { CharacterScreen } from './ui/CharacterScreen';
+import { baseTreeCheck } from './systems/BaseTree';
 import { CHARACTER_BY_ID } from './systems/Characters';
 import { SaveScreen } from './ui/SaveScreen';
 import { DEFAULT_CHARACTER_ID } from './systems/Characters';
@@ -274,6 +275,7 @@ class Game {
         const picked = this.levelUp.update(dt, input, w, h);
         if (!picked) break;
         picked.apply(world);
+        if (picked.kind === 'evolve') world.evolvedThisRun = true;
         world.player.pendingLevelUps--;
         world.levelUpCount++;
         // E5 加餐票：每 4 次升级送一碗热汤（回 6）
@@ -359,8 +361,8 @@ class Game {
     this.fsm.go('base');
   }
 
-  private openSave(): void {
-    this.saveScreen.open();
+  private openSave(tab: 'save' | 'achievements' = 'save'): void {
+    this.saveScreen.open(tab);
     this.audio.play('select');
     this.fsm.go('save');
   }
@@ -380,6 +382,8 @@ class Game {
 
   private startRun(): void {
     const world = new World(this.audio, this.runMutations, this.records.base, this.runContract, this.runCharacter);
+    // v1.0.8：出发前选的流派偏好（只加权新武器候选）
+    world.buildPref = this.mutation.buildPref;
     world.camera.snap(world.player.x, world.player.y);
     this.syncView(world);
     this.world = world;
@@ -401,7 +405,12 @@ class Game {
   }
 
   private endRun(world: World): void {
-    const submit = submitRun(world.time, world.kills, world.weapons.map((wpn) => wpn.id), world.runCredits, world.evacuated, world.bossesKilled);
+    // v1.0.8：成就统计（武器数不含 F7 试用武器；满级数同样排除）
+    const owned = world.weapons.filter((wpn) => !(world.trialWeapon && world.weapons.length > 1 && wpn.id === world.trialWeapon.id));
+    const submit = submitRun(
+      world.time, world.kills, world.weapons.map((wpn) => wpn.id), world.runCredits, world.evacuated, world.bossesKilled,
+      { weaponCount: owned.length, maxedWeapons: owned.filter((wpn) => wpn.isMaxed).length, evolvedThisRun: world.evolvedThisRun, damageTaken: world.damageTaken, characterId: this.runCharacter },
+    );
     this.records = submit.records;
     this.gameOver.open({
       time: world.time,
@@ -528,6 +537,9 @@ class Game {
       );
     }
     lines.push(`渲染 ${this.drawMs.toFixed(2)}ms`, `贴图层 ${layerCacheSize()}`);
+    // 基地树自检（原来没有任何调用方，是死代码）：有问题的节点直接显示在调试面板上
+    const treeProblems = baseTreeCheck();
+    if (treeProblems.length > 0) lines.push(`基地树异常 ${treeProblems.length}`, ...treeProblems.slice(0, 4));
     const y0 = this.renderer.height - 20 - (lines.length - 1) * 16;
     lines.forEach((line, i) => {
       drawText(ctx, line, 18, y0 + i * 16, { size: 11, mono: true, align: 'left', color: TOKENS.steel });

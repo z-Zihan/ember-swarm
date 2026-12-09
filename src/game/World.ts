@@ -1,4 +1,5 @@
 import { updateBossProps } from '../systems/BossProps';
+import type { BuildPref } from '../systems/BuildPrefs';
 import { RewardState, updateRewards, pactHurtMul, rewardOnHurt, pactCooldownMul, pactSpeedMul, pactNoMagnet, bossAlive } from '../systems/Rewards';
 import { onVolley, onPickup, onChest, onChillEnd, onShieldBreak } from '../systems/PassiveHooks';
 import { LinkSystem, type LinkDef } from '../systems/Links';
@@ -207,6 +208,12 @@ export class World {
 
   /** 本局击败的 Boss 数（结算 perBoss 用） */
   bossesKilled = 0;
+  /** v1.0.8 成就：本局实际承受的伤害（护盾吸收的不算） */
+  damageTaken = 0;
+  /** v1.0.8 成就：本局是否进化过武器 */
+  evolvedThisRun = false;
+  /** v1.0.8 流派偏好（出发前选；'free' = 不干预升级候选） */
+  buildPref: BuildPref = 'free';
   /** 中章胜利（烬神死亡）：锁定 180 信用点，继续远征也保留 */
   midChapterWon = false;
 
@@ -1417,6 +1424,7 @@ export class World {
     if (hadShield && player.shield <= 0) onShieldBreak(this);
     if (!hurt) return false;
     amount = before - player.hp;
+    this.damageTaken += amount;
     this.camera.shake(0.35);
     this.hitstop = Math.max(this.hitstop, 0.06);
     this.audio.play('hurt');
@@ -1473,6 +1481,7 @@ export class World {
     amount = amount * (this.difficulty.stormDamageMul ?? 1);
     const dealt = player.takeTrueDamage(amount);
     if (dealt <= 0) return;
+    this.damageTaken += dealt; // v1.0.8 审阅 M3：烬环灼烧也算受伤（无伤成就）
     this.camera.shake(0.12);
     this.particles.burst(player.x, player.y, PALETTE.burn, 8, 180, { kind: 'dot', life: 0.45, size: 2, drag: 2 });
     this.texts.add(player.x, player.y - 22, `-${Math.round(dealt * 10) / 10}`, PALETTE.burn, 14);

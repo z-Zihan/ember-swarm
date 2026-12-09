@@ -21,6 +21,8 @@ import { randRange, removeWhere } from '../../game/math';
 import { damageEnemy, applyBurn } from '../../systems/Combat';
 import type { Enemy } from '../../entities/Enemy';
 import { Projectile } from '../../entities/Projectile';
+import { resolveBulletLook, type BulletVisual } from '../../render/bulletLook';
+import { drawSummonSprite } from '../../render/summonSprites';
 import { Weapon, type StatLabel, type WeaponId } from '../Weapon';
 
 export type Archetype =
@@ -34,6 +36,7 @@ export type Archetype =
   | 'lob'
   | 'boomerang'
   | 'summon'
+  | 'turret'
   | 'aura'
   | 'burst';
 
@@ -113,6 +116,8 @@ export class GenericWeapon extends Weapon {
   private readonly scratch: Enemy[] = [];
   /** 召唤物 */
   private readonly minions: Minion[] = [];
+  /** v1.0.8 子弹外观缓存（按武器 + 修饰解析一次） */
+  private bulletVisualCache: BulletVisual | null = null;
   /** 环绕物 */
   private orbs = 0;
   /** orbit：每个敌人对每颗球的上次命中时间（每球独立冷却）；WeakMap 不阻止死亡敌人被 GC */
@@ -190,6 +195,7 @@ export class GenericWeapon extends Weapon {
             color: s.color,
             knockback: 40,
             target: null,
+            visual: this.bulletVisual(),
             onHit: this.onHit(r.dmg),
           }),
         );
@@ -229,18 +235,53 @@ export class GenericWeapon extends Weapon {
       }
     }
     removeWhere(this.splinters, (sp) => sp.life <= 0);
-    // 召唤物
+    // 召唤物（v1.0.8：索敌缓存 0.25s；带 sprite 的画精灵图；炮台原地射击）
     for (const m of this.minions) {
       m.life -= dt;
       m.tick -= dt;
-      const target = this.nearest(world, m.x, m.y, 260);
+      if (m.life <= 0) continue; // 被替换/到期的炮台不再开最后一枪（Codex）
+      if (m.speed === 0) {
+        // 炮台：固定位置，周期性向射程内最近敌人发射
+        if (m.tick <= 0) {
+          const range = levelValue(s.stats.range, this.level);
+          const t = this.minionTarget(world, m, range, dt);
+          if (t) {
+            m.tick = 0.9;
+            m.facing = Math.atan2(t.y - m.y, t.x - m.x);
+            const d = dmg * 0.9;
+            world.projectiles.push(
+              new Projectile({
+                x: m.x,
+                y: m.y,
+                angle: m.facing,
+                speed: s.speed ?? 520,
+                damage: d,
+                radius: s.radius ?? 4,
+                life: range / (s.speed ?? 520),
+                pierce: has('pierce') ? 3 : 0,
+                turnRate: 0,
+                color: s.color,
+                knockback: knock,
+                target: null,
+                visual: this.bulletVisual(),
+                onHit: this.onHit(d),
+              }),
+            );
+          } else m.tick = 0.2;
+        }
+        continue;
+      }
+      const target = this.minionTarget(world, m, 300, dt);
       if (target) {
         const dx = target.x - m.x;
         const dy = target.y - m.y;
         const len = Math.hypot(dx, dy) || 1;
-        m.x += (dx / len) * m.speed * dt;
-        m.y += (dy / len) * m.speed * dt;
-        if (len < 14 && m.tick <= 0) {
+        m.facing = Math.atan2(dy, dx);
+        if (len > 22) {
+          m.x += (dx / len) * m.speed * dt;
+          m.y += (dy / len) * m.speed * dt;
+        }
+        if (len < 30 && m.tick <= 0) {
           m.tick = 0.5;
           this.hit(world, target, dmg, dx, dy, knock, has, dmg);
         }
@@ -249,6 +290,7 @@ export class GenericWeapon extends Weapon {
         const dx = p.x - m.x;
         const dy = p.y - m.y;
         const len = Math.hypot(dx, dy) || 1;
+        if (len > 1) m.facing = Math.atan2(dy, dx);
         if (len > 40) {
           m.x += (dx / len) * m.speed * dt;
           m.y += (dy / len) * m.speed * dt;
@@ -427,8 +469,25 @@ export class GenericWeapon extends Weapon {
       case 'summon': {
         for (let i = 0; i < cnt; i++) {
           const a = (i / cnt) * Math.PI * 2;
-          this.minions.push({ x: p.x + Math.cos(a) * 30, y: p.y + Math.sin(a) * 30, life: s.summonLife ?? dur, speed: s.summonSpeed ?? 180, tick: 0 });
+          this.minions.push({ x: p.x + Math.cos(a) * 30, y: p.y + Math.sin(a) * 30, life: s.summonLife ?? dur, speed: s.summonSpeed ?? 180, tick: 0, sprite: SUMMON_SPRITE[s.name] });
         }
+        this.cooldown = cd;
+        break;
+      }
+      case 'turret': {
+        // v1.0.8 定点炮台：同时最多 cnt 座，每座占一个槽位（放新的腾出最旧槽位，Codex：避免站定时重叠）
+        if (cnt <= 0) break;
+        const mine = this.minions.filter((m) => m.speed === 0 && m.life > 0);
+        let slot = mine.length;
+        if (mine.length >= cnt) {
+          const old = mine.reduce((a, b) => (a.life <= b.life ? a : b));
+          old.life = 0;
+          slot = old.slot ?? 0;
+        }
+        const base = Math.atan2(p.facing.y, p.facing.x);
+        const a = base + (slot - (cnt - 1) / 2) * 0.6;
+        const dist = 70 + slot * 14;
+        this.minions.push({ x: p.x + Math.cos(a) * dist, y: p.y + Math.sin(a) * dist, life: s.summonLife ?? dur, speed: 0, tick: 0.15 * slot, sprite: 'turret', facing: base, slot });
         this.cooldown = cd;
         break;
       }
@@ -440,6 +499,24 @@ export class GenericWeapon extends Weapon {
   /** 弹体命中回调：统一走 hit()，保证 bolt/missile/burst/boomerang 的修饰生效 */
   private onHit(baseDmg: number): NonNullable<Projectile['onHit']> {
     return (world, e, dmg, dx, dy) => this.hit(world, e, dmg, dx, dy, this.spec.knock ?? 60, (m) => this.spec.modifiers.includes(m), baseDmg);
+  }
+
+  /** v1.0.8：本武器子弹的固定外观（形状/尾迹/颜色），按修饰解析一次 */
+  private bulletVisual(): BulletVisual {
+    if (!this.bulletVisualCache) this.bulletVisualCache = resolveBulletLook(this.spec.color, this.spec.archetype, this.spec.modifiers);
+    return this.bulletVisualCache;
+  }
+
+  /** v1.0.8 召唤物索敌：0.25s 缓存（按 dt 扣秒，Codex）；目标死亡/虚化/离开半径立即重搜 */
+  private minionTarget(world: World, m: Minion, radius: number, dt: number): Enemy | null {
+    if (m.target && m.target.hp > 0 && !m.target.phased && (m.targetTtl ?? 0) > 0) {
+      m.targetTtl = (m.targetTtl ?? 0) - dt;
+      if (Math.hypot(m.target.x - m.x, m.target.y - m.y) <= radius) return m.target;
+    }
+    const t = this.nearest(world, m.x, m.y, radius);
+    m.target = t;
+    m.targetTtl = 0.25;
+    return t;
   }
 
   private nearest(world: World, x: number, y: number, r: number): Enemy | null {
@@ -514,6 +591,7 @@ export class GenericWeapon extends Weapon {
         color: this.spec.color,
         knockback: knock,
         target: null,
+        visual: this.bulletVisual(),
         onHit: this.onHit(dmg),
       }),
     );
@@ -537,6 +615,7 @@ export class GenericWeapon extends Weapon {
         color: this.spec.color,
         knockback: knock,
         target,
+        visual: this.bulletVisual(),
         onHit: this.onHit(dmg),
       }),
     );
@@ -566,6 +645,7 @@ export class GenericWeapon extends Weapon {
       color: this.spec.color,
       knockback: knock,
       target: null,
+      visual: this.bulletVisual(),
       onHit: this.onHit(dmg),
     });
     world.projectiles.push(proj);
@@ -643,10 +723,12 @@ export class GenericWeapon extends Weapon {
         ctx.restore();
       }
     }
-    // 召唤物
+    // 召唤物（v1.0.8：有精灵图画精灵，否则色块）
     for (const m of this.minions) {
+      const fade = Math.min(1, m.life / 0.5);
+      if (m.sprite && drawSummonSprite(ctx, m.sprite, m.x, m.y, 40, m.facing ?? 0, fade)) continue;
       ctx.save();
-      ctx.globalAlpha = Math.min(1, m.life / 0.5);
+      ctx.globalAlpha = fade;
       ctx.fillStyle = s.color;
       ctx.beginPath();
       ctx.arc(m.x, m.y, 7, 0, Math.PI * 2);
@@ -694,12 +776,28 @@ export class GenericWeapon extends Weapon {
   }
 }
 
+/** v1.0.8 召唤物精灵映射：武器名 → public/summons/<key>.webp（没有映射的仍画色块） */
+const SUMMON_SPRITE: Readonly<Record<string, string>> = {
+  '猎犬哨': 'hound', '熔岩犬': 'hound', '霜狼群': 'hound',
+  '碎石傀儡': 'golem', '盾卫傀儡': 'golem', '烬王亲卫': 'golem',
+  '食腐鸦': 'golem', '火蜥蜴': 'hound', '冰狐': 'hound', '蜂群': 'golem', '雷隼': 'golem', '血蝠': 'golem',
+};
+
 interface Minion {
   x: number;
   y: number;
   life: number;
   speed: number;
   tick: number;
+  /** v1.0.8 精灵 key（public/summons/<key>.webp 8 帧环绕）；无则画色块 */
+  sprite?: string;
+  /** 朝向（弧度） */
+  facing?: number;
+  /** 索敌缓存（审阅者建议：召唤物每子步扫全场 → 0.25s 缓存） */
+  target?: Enemy | null;
+  targetTtl?: number;
+  /** 炮台槽位（0..cnt-1） */
+  slot?: number;
 }
 
 /**

@@ -1,0 +1,139 @@
+/**
+ * 成就系统（v1.0.8）：26 个成就，达成给信用点。
+ *
+ * 设计约束（手机竖屏）：
+ *  - 成就只在结算时检测（不逐帧扫），避免局内开销；
+ *  - 少数「局内即时」成就（首次 Boss 击杀 / 首次进化）通过 world.onEvent 在达成瞬间触发 toast；
+ *  - 存档字段 `achievements: Record<id, 解锁时间戳>`，旧档缺失视为空（不迁移、不报错）。
+ */
+
+import { CHARACTERS } from './Characters';
+
+export type AchievementId =
+  | 'firstRun' | 'firstEvac' | 'firstBoss' | 'firstEvolution'
+  | 'kills100' | 'kills1000' | 'kills10000'
+  | 'survive10' | 'survive15' | 'survive20'
+  | 'bosses5' | 'bosses10'
+  | 'runs10' | 'runs50' | 'runs100'
+  | 'oneChar' | 'allChars'
+  | 'maxWeapon' | 'sixWeapons'
+  | 'baseHalf' | 'baseFull' | 'firstBase'
+  | 'credits5000' | 'credits20000'
+  | 'loneWolf' | 'noDamage';
+
+export interface AchievementDef {
+  readonly id: AchievementId;
+  readonly name: string;
+  readonly desc: string;
+  /** 达成奖励（信用点） */
+  readonly reward: number;
+  /** 分组（成就页按组显示） */
+  readonly group: 'combat' | 'survival' | 'boss' | 'arsenal' | 'base' | 'special';
+}
+
+export const ACHIEVEMENTS: readonly AchievementDef[] = [
+  { id: 'firstRun', name: '迈出第一步', desc: '完成第一局', reward: 50, group: 'combat' },
+  { id: 'kills100', name: '虫群清道夫', desc: '累计击杀 100 只', reward: 80, group: 'combat' },
+  { id: 'kills1000', name: '烬海屠夫', desc: '累计击杀 1,000 只', reward: 200, group: 'combat' },
+  { id: 'kills10000', name: '灭绝者', desc: '累计击杀 10,000 只', reward: 600, group: 'combat' },
+  { id: 'survive10', name: '守住夜色', desc: '单局存活 10 分钟', reward: 100, group: 'survival' },
+  { id: 'survive15', name: '活到黎明', desc: '单局存活 15 分钟', reward: 150, group: 'survival' },
+  { id: 'survive20', name: '不肯离去', desc: '单局存活 20 分钟', reward: 250, group: 'survival' },
+  { id: 'firstEvac', name: '活着回来', desc: '第一次撤离成功', reward: 200, group: 'survival' },
+  { id: 'firstBoss', name: '巨兽倒下', desc: '击败第一个 Boss', reward: 80, group: 'boss' },
+  { id: 'bosses5', name: '猎兽人', desc: '累计击败 5 个 Boss', reward: 150, group: 'boss' },
+  { id: 'bosses10', name: '巨兽克星', desc: '累计击败 10 个 Boss', reward: 300, group: 'boss' },
+  { id: 'firstEvolution', name: '武器觉醒', desc: '第一次进化武器', reward: 100, group: 'arsenal' },
+  { id: 'maxWeapon', name: '满级', desc: '把一把武器升到满级', reward: 120, group: 'arsenal' },
+  { id: 'sixWeapons', name: '全副武装', desc: '武器栏装满 4 把', reward: 150, group: 'arsenal' },
+  { id: 'firstBase', name: '第一次改装', desc: '在基地解锁任意一个改装节点', reward: 50, group: 'base' },
+  { id: 'oneChar', name: '专属风格', desc: '用同一个角色完成 10 局', reward: 120, group: 'special' },
+  { id: 'allChars', name: '全员集结', desc: '用过全部 20 个角色', reward: 500, group: 'special' },
+  { id: 'runs10', name: '常客', desc: '完成 10 局', reward: 80, group: 'survival' },
+  { id: 'runs50', name: '老练的守夜人', desc: '完成 50 局', reward: 200, group: 'survival' },
+  { id: 'runs100', name: '百战', desc: '完成 100 局', reward: 500, group: 'survival' },
+  { id: 'baseHalf', name: '筑巢', desc: '基地改装解锁 27 个节点等级', reward: 150, group: 'base' },
+  { id: 'baseFull', name: '堡垒', desc: '基地改装全部满级', reward: 800, group: 'base' },
+  { id: 'credits5000', name: '小有积蓄', desc: '累计获得 5,000 信用点', reward: 100, group: 'base' },
+  { id: 'credits20000', name: '富甲一方', desc: '累计获得 20,000 信用点', reward: 400, group: 'base' },
+  { id: 'loneWolf', name: '独狼', desc: '只用 1 把武器存活 10 分钟', reward: 200, group: 'special' },
+  { id: 'noDamage', name: '无伤', desc: '单局存活 5 分钟且未受伤', reward: 300, group: 'special' },
+];
+
+export const ACHIEVEMENT_BY_ID: ReadonlyMap<string, AchievementDef> = new Map(ACHIEVEMENTS.map((a) => [a.id, a]));
+
+export const ACHIEVEMENT_GROUP_NAMES: Readonly<Record<AchievementDef['group'], string>> = {
+  combat: '战斗',
+  survival: '生存',
+  boss: 'Boss',
+  arsenal: '军械',
+  base: '基地',
+  special: '特殊',
+};
+
+/** 结算时的统计快照（由 main 从 world + records 组装） */
+export interface AchievementStats {
+  readonly time: number;
+  readonly kills: number;
+  readonly evacuated: boolean;
+  readonly bossesKilled: number;
+  readonly weaponCount: number;
+  readonly maxedWeapons: number;
+  readonly evolvedThisRun: boolean;
+  readonly damageTaken: number;
+  readonly characterId: string;
+  /** 跨局累计（来自 records） */
+  readonly totalKills: number;
+  readonly totalBosses: number;
+  readonly totalCreditsEarned: number;
+  readonly runs: number;
+  readonly charRuns: Record<string, number>;
+  readonly baseLevels: number;
+  readonly baseMaxed: boolean;
+  readonly evacs: number;
+  /** 历史上解锁过的进化武器数 */
+  readonly evolutions: number;
+}
+
+/** 检查所有成就，返回本次新达成的 id 列表（未解锁且条件满足） */
+export function checkAchievements(stats: AchievementStats, unlocked: ReadonlySet<string>): AchievementId[] {
+  const has = (id: AchievementId): boolean => unlocked.has(id);
+  const out: AchievementId[] = [];
+  const ok = (id: AchievementId, cond: boolean): void => {
+    if (cond && !has(id)) out.push(id);
+  };
+  ok('firstRun', stats.runs >= 1);
+  ok('runs10', stats.runs >= 10);
+  ok('runs50', stats.runs >= 50);
+  ok('runs100', stats.runs >= 100);
+  ok('kills100', stats.totalKills >= 100);
+  ok('kills1000', stats.totalKills >= 1000);
+  ok('kills10000', stats.totalKills >= 10000);
+  ok('survive10', stats.time >= 600);
+  ok('survive15', stats.time >= 900);
+  ok('survive20', stats.time >= 1200);
+  ok('firstEvac', stats.evacuated || stats.evacs >= 1);
+  ok('firstBoss', stats.totalBosses >= 1);
+  ok('bosses5', stats.totalBosses >= 5);
+  ok('bosses10', stats.totalBosses >= 10);
+  ok('firstEvolution', stats.evolvedThisRun || stats.evolutions >= 1);
+  ok('maxWeapon', stats.maxedWeapons >= 1);
+  ok('sixWeapons', stats.weaponCount >= 4);
+  ok('oneChar', Math.max(0, ...Object.values(stats.charRuns)) >= 10);
+  // 只认角色目录里的 id（Codex：未知 id 不能当进度）
+  ok('allChars', CHARACTERS.filter((c) => (stats.charRuns[c.id] ?? 0) >= 1).length >= CHARACTERS.length);
+  ok('firstBase', stats.baseLevels >= 1);
+  ok('baseHalf', stats.baseLevels >= 27);
+  ok('baseFull', stats.baseMaxed);
+  ok('credits5000', stats.totalCreditsEarned >= 5000);
+  ok('credits20000', stats.totalCreditsEarned >= 20000);
+  ok('loneWolf', stats.time >= 600 && stats.weaponCount === 1);
+  ok('noDamage', stats.time >= 300 && stats.damageTaken === 0);
+  return out;
+}
+
+export function achievementReward(ids: readonly AchievementId[]): number {
+  let sum = 0;
+  for (const id of ids) sum += ACHIEVEMENT_BY_ID.get(id)?.reward ?? 0;
+  return sum;
+}

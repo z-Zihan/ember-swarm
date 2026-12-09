@@ -7,6 +7,7 @@ import type { Input } from '../systems/Input';
 import {CREDIT_BONUS_PER_MUTATION, creditMultiplier, type MutationId, mutationDefOf } from '../systems/Mutations';
 import { drawMutationIcon } from './icons';
 import { drawIconArt } from './iconArt';
+import { BUILD_PREFS, BUILD_PREF_BY_ID, type BuildPref } from '../systems/BuildPrefs';
 import { contains, dimScreen, drawEmberButton, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, wrapText, type Rect } from './widgets';
 
 export type MutationAction = 'start' | 'back';
@@ -59,6 +60,10 @@ export class MutationScreen {
   private vertical = false;
   /** 触屏设备：不画数字键帽与 Enter 键帽 */
   private touch = false;
+  /** v1.0.8 流派偏好标签行（出发按钮上方）：当前选择 + 各标签热区 */
+  buildPref: BuildPref = 'free';
+  private prefRects: Rect[] = [];
+  private prefHintY = 0;
 
   open(offer: MutationId[], contract: ContractId | null = null): void {
     this.offer = offer;
@@ -68,6 +73,7 @@ export class MutationScreen {
     this.focus = this.touch ? -1 : offer.length;
     this.lastCard = 0;
     this.time = 0;
+    // 偏好保留上次选择（玩家通常连续几局用同一套打法）
   }
 
   /** 已启用的异变（按展示顺序） */
@@ -112,6 +118,11 @@ export class MutationScreen {
     }
     const click = input.consumeClick();
     if (click) {
+      const pi = this.prefRects.findIndex((r) => contains(r, click));
+      if (pi >= 0) {
+        this.buildPref = BUILD_PREFS[pi]?.id ?? 'free';
+        return null;
+      }
       const i = this.rects.findIndex((r) => contains(r, click));
       if (i >= 0) {
         this.setFocus(i);
@@ -205,6 +216,7 @@ export class MutationScreen {
       const r = this.rects[i];
       if (r) this.drawCard(ctx, id, r, i);
     });
+    this.drawBuildPrefs(ctx, fade);
     this.drawButton(ctx, fade, narrow);
     this.drawContract(ctx, w, fade, narrow);
   }
@@ -449,6 +461,35 @@ export class MutationScreen {
     });
   }
 
+  /** v1.0.8 流派偏好标签行：选中项用该流派颜色描边 + 淡底，下方一行说明 */
+  private drawBuildPrefs(ctx: CanvasRenderingContext2D, alpha: number): void {
+    const narrow = this.vertical;
+    this.prefRects.forEach((r, i) => {
+      const def = BUILD_PREFS[i];
+      if (!def) return;
+      const on = def.id === this.buildPref;
+      const x = Math.round(r.x);
+      const y = Math.round(r.y);
+      const w = Math.round(r.w);
+      const h = Math.round(r.h);
+      ctx.save();
+      ctx.globalAlpha = alpha * (on ? 1 : 0.75);
+      if (on) {
+        ctx.fillStyle = rgba(def.color, 0.18);
+        ctx.fillRect(x, y, w, h);
+      }
+      ctx.strokeStyle = on ? def.color : rgba(TOKENS.bone, 0.28);
+      ctx.lineWidth = on ? 1.5 : 1;
+      ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+      ctx.restore();
+      drawText(ctx, def.short, x + w / 2, y + h / 2 + 1, { size: narrow ? 12 : 13, weight: 700, spacing: 0.12, align: 'center', color: on ? def.color : TOKENS.boneDim, alpha });
+    });
+    const cur = BUILD_PREF_BY_ID.get(this.buildPref);
+    const label = `打法偏好 · ${cur?.name ?? '自由'}`;
+    drawText(ctx, label, 12, this.prefHintY - 50, { size: 10, weight: 600, spacing: 0.2, align: 'left', color: TOKENS.steel, alpha });
+    drawText(ctx, cur?.hint ?? '', 12, this.prefHintY, { size: 10, align: 'left', color: cur && this.buildPref !== 'free' ? cur.color : TOKENS.boneDim, alpha });
+  }
+
   /** 出发按钮：样式对齐 MenuList（焦点时琥珀实底）；窄屏文字居中、不画 Enter 键帽 */
   private drawButton(ctx: CanvasRenderingContext2D, alpha: number, narrow: boolean): void {
     const b = this.button;
@@ -499,12 +540,18 @@ export class MutationScreen {
       const cw = w - side * 2;
       const bw = Math.min(BUTTON_W, w - 40);
       const headerH = 118;
-      const footH = 24 + BUTTON_H + 34;
-      const ch = Math.max(110, Math.min(150, (h - headerH - footH - gap * (n - 1)) / n));
+      const contractH = 34;
+      const PREF_H = 78;
+      // 从可视底边固定出发按钮与偏好区（Codex：矮屏不再把按钮推出屏外），剩余高度给卡片
+      const buttonY = h - contractH - BUTTON_H - 16;
+      const prefY = buttonY - PREF_H - 8;
+      const avail = prefY - headerH - gap * (n - 1);
+      const ch = Math.max(92, Math.min(150, avail / n));
       const total = ch * n + gap * (n - 1);
-      const y0 = Math.max(headerH, (h - total - BUTTON_GAP - BUTTON_H - 20) / 2 + 16);
+      const y0 = Math.max(headerH, prefY - total - 4);
       this.rects = this.offer.map((_, i) => ({ x: side, y: y0 + i * (ch + gap), w: cw, h: ch }));
-      this.button = { x: (w - bw) / 2, y: y0 + total + BUTTON_GAP, w: bw, h: BUTTON_H };
+      this.button = { x: (w - bw) / 2, y: buttonY, w: bw, h: BUTTON_H };
+      this.layoutPrefs(w, prefY);
       return;
     }
     if (h < 520) {
@@ -515,7 +562,8 @@ export class MutationScreen {
       const ch = Math.max(120, Math.min(150, h - 96 - (24 + BUTTON_H + 30) - 8));
       const bw = Math.min(BUTTON_W, w - 40);
       this.rects = this.offer.map((_, i) => ({ x: side + i * (cw + gap), y: 96, w: cw, h: ch }));
-      this.button = { x: (w - bw) / 2, y: 96 + ch + 16, w: bw, h: BUTTON_H };
+      this.button = { x: (w - bw) / 2, y: 96 + ch + 72, w: bw, h: BUTTON_H };
+      this.layoutPrefs(w, 96 + ch + 12);
       return;
     }
     const cw = Math.min(CARD_W, (w - 80 - CARD_GAP * (n - 1)) / n);
@@ -523,6 +571,18 @@ export class MutationScreen {
     const y = Math.max(140, (h - CARD_H - BUTTON_GAP - BUTTON_H) / 2 + 30);
     this.rects = this.offer.map((_, i) => ({ x: x0 + i * (cw + CARD_GAP), y, w: cw, h: CARD_H }));
     const bw = Math.min(BUTTON_W, w - 40);
-    this.button = { x: (w - bw) / 2, y: y + CARD_H + BUTTON_GAP, w: bw, h: BUTTON_H };
+    this.button = { x: (w - bw) / 2, y: y + CARD_H + BUTTON_GAP + 56, w: bw, h: BUTTON_H };
+    this.layoutPrefs(w, y + CARD_H + 10);
+  }
+
+  /** 流派标签行：一行 6 个胶囊，窄屏时等分宽度；下面一行提示文字 */
+  private layoutPrefs(w: number, y: number): void {
+    const side = 12;
+      const n = BUILD_PREFS.length;
+    const gap = 6;
+    const cw = (w - side * 2 - gap * (n - 1)) / n;
+    // 标题行(14) → 标签(30) → 说明(14)
+    this.prefRects = BUILD_PREFS.map((_, i) => ({ x: side + i * (cw + gap), y: y + 24, w: cw, h: 28 }));
+    this.prefHintY = y + 66;
   }
 }

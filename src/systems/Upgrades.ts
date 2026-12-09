@@ -3,7 +3,8 @@ import { ALL_REWARDS, PASSIVE_REWARDS, PACT_REWARDS, RARITY_NAME, RARITY_COLOR, 
 import type { World } from '../game/World';
 
 import { PALETTE } from '../render/color';
-import { ALL_WEAPON_IDS, EVOLUTIONS, MAX_WEAPON_SLOTS, RARITY_WEIGHT, weaponDefOf, weaponRarity, type EvolutionDef } from '../weapons/registry';
+import { ALL_WEAPON_IDS, CATALOG_MAP, EVOLUTIONS, MAX_WEAPON_SLOTS, RARITY_WEIGHT, weaponDefOf, weaponRarity, type EvolutionDef } from '../weapons/registry';
+import { buildWeightMul, type BuildPref } from './BuildPrefs';
 import { MAX_WEAPON_LEVEL, type WeaponId } from '../weapons/Weapon';
 import { FEATURED_NEW_MUL, FEATURED_PASSIVE_MUL, FEATURED_UPGRADE_MUL, isFeaturedWeapon } from './Chapters';
 import { PASSIVE_DEFS, PASSIVE_IDS, PASSIVE_MAX_LEVEL, type PassiveId } from './Passives';
@@ -59,6 +60,8 @@ const BOOST_LEVELS = 2;
 interface PoolEntry {
   value: UpgradeOption;
   weight: number;
+  /** 不含流派偏好的基础权重（联动抽取用它，Codex：偏好不应改变联动分支内的相对比例） */
+  baseWeight?: number;
   /** 该项可升格为强化金卡时的生成函数（剩余等级不足 BOOST_LEVELS 时为空） */
   boost?: () => UpgradeOption;
 }
@@ -67,6 +70,20 @@ interface PoolEntry {
  * 构建当前可选的全部升级项（带权重）：未满级武器 + 未满级被动。
  * 章节主推只乘在权重上（升级 ×3 / 新武器 ×2 / 被动 ×1.5），不增删任何选项。
  */
+/** 旧版 11 把武器的原型映射（目录武器直接读 CATALOG_MAP） */
+const LEGACY_ARCH: Readonly<Record<string, [string, readonly string[]]>> = {
+  missile: ['missile', []], orbit: ['orbit', []], boomerang: ['boomerang', []], nova: ['nova', []],
+  arc: ['chain', []], frost: ['bolt', ['chill']], flamethrower: ['beam', ['burn']], grenade: ['lob', ['burn']],
+  thorns: ['aura', []], wolf: ['summon', []],
+};
+
+/** 武器 id → [原型, 修饰]，用于流派偏好加权 */
+function weaponTagsOf(id: WeaponId): [string, readonly string[]] {
+  const c = CATALOG_MAP.get(id);
+  if (c) return [c.archetype, c.modifiers];
+  return LEGACY_ARCH[id] ?? ['', []];
+}
+
 function buildPool(world: World): PoolEntry[] {
   const pool: PoolEntry[] = [];
   const player = world.player;
@@ -100,7 +117,9 @@ function buildPool(world: World): PoolEntry[] {
       });
     } else if (!world.ownsWeaponLine(id) && world.ownedWeaponCount < MAX_WEAPON_SLOTS) {
       pool.push({
-        weight: WEIGHT_WEAPON_NEW * rarityW * (isFeaturedWeapon(chapter, id) ? FEATURED_NEW_MUL : 1),
+        // v1.0.8 流派偏好：只加权「新武器」候选，本系 ×2 其它 ×1（不惩罚非本系）
+        weight: WEIGHT_WEAPON_NEW * rarityW * (isFeaturedWeapon(chapter, id) ? FEATURED_NEW_MUL : 1) * buildWeightMul(...weaponTagsOf(id), (world as World & { buildPref?: BuildPref }).buildPref ?? 'free'),
+        baseWeight: WEIGHT_WEAPON_NEW * rarityW * (isFeaturedWeapon(chapter, id) ? FEATURED_NEW_MUL : 1),
         value: {
           key: `weapon:${id}`,
           kind: 'weapon',
@@ -292,6 +311,21 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   const oldPassives = pool.filter((e) => e.value.kind === 'passive' && !e.value.key.startsWith('reward:'));
 
   const take = <T,>(arr: T[]): T | null => (arr.length ? (arr.splice(Math.floor(Math.random() * arr.length), 1)[0] as T) : null);
+  // 按 PoolEntry.weight 加权抽取并移除（v1.0.8，Codex 评审：原来武器桶用 take 均匀抽，buildPool 算的稀有度/章节/L5 权重根本没被消费）
+  const takeWeighted = (arr: PoolEntry[], useBase = false): PoolEntry | null => {
+    if (!arr.length) return null;
+    const wOf = (e: PoolEntry) => Math.max(0, useBase ? (e.baseWeight ?? e.weight) : e.weight);
+    let sum = 0;
+    for (const e of arr) sum += wOf(e);
+    if (sum <= 0) return take(arr);
+    let r = Math.random() * sum;
+    for (let i = 0; i < arr.length; i++) {
+      const ei = arr[i];
+      r -= ei ? wOf(ei) : 0;
+      if (r <= 0) return arr.splice(i, 1)[0] ?? null;
+    }
+    return arr.pop() ?? null;
+  };
   const push = (bucket: UpgradeOption[], o: UpgradeOption | null) => {
     if (!o || seen.has(o.key)) return false;
     seen.add(o.key);
@@ -303,7 +337,7 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   const wantNew = Math.random() < 0.25;
   // picks 与最终 result 一一对应（进化卡 / 奖励卡 / 恢复卡为 null），供稀有度注入点升格
   const picks: (PoolEntry | null)[] = [];
-  const aPick = wantNew ? take(weaponNew) ?? take(weaponUps) : take(weaponUps) ?? take(weaponNew);
+  const aPick = wantNew ? takeWeighted(weaponNew) ?? takeWeighted(weaponUps) : takeWeighted(weaponUps) ?? takeWeighted(weaponNew);
   let aEntry: PoolEntry | null = aPick;
   if (aPick) push(a, { ...aPick.value, slot: 'A' });
   if (evolutions.length > 0 && Math.random() < EVOLVE_CHANCE) {
@@ -313,7 +347,7 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
     aEntry = null;
   }
   if (!a.length) {
-    const p = take(oldPassives);
+    const p = takeWeighted(oldPassives);
     aEntry = p;
     if (p) push(a, { ...p.value, slot: 'A' });
   }
@@ -337,7 +371,7 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   if (dir < 0.35) {
     // 能拼出联动的武器：只从 A/B 没拿走的剩余武器里选（修 CC P1-1：原来从未扣减的 pool 重抽，key 冲突时整桶落空）
     const linkable = [...weaponUps, ...weaponNew].filter((e) => linkHintFor(e.value.icon as WeaponId, ownedIds).length > 0);
-    const e = take(linkable) ?? take(weaponNew) ?? take(weaponUps);
+    const e = takeWeighted(linkable, true) ?? takeWeighted(weaponNew) ?? takeWeighted(weaponUps);
     if (e) {
       cPick = { ...e.value, slot: 'C' };
       cEntry = e;
@@ -388,7 +422,7 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   }
   // L8 幸运橱窗：每局第 8 次升级，惊喜位给一把可用的传说武器；没有则给金色票根
   if (world.levelUpCount + 1 === 8 && world.base('L8') > 0) {
-    const leg = take(pool.filter((e) => e.value.kind === 'weapon' && e.value.tag === '新武器' && weaponRarity(e.value.icon as WeaponId) === 'legendary' && !world.ownsWeaponLine(e.value.icon as WeaponId)));
+    const leg = takeWeighted(pool.filter((e) => e.value.kind === 'weapon' && e.value.tag === '新武器' && weaponRarity(e.value.icon as WeaponId) === 'legendary' && !world.ownsWeaponLine(e.value.icon as WeaponId)));
     const u15 = leg ? null : supplies.find((r) => r.id === 'U15') ?? null;
     if (leg) {
       cPick = { ...leg.value, slot: 'C' };

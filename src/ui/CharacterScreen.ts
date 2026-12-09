@@ -49,6 +49,8 @@ export class CharacterScreen {
       }
       this.scroll = clamp(this.scroll - input.dragDY, 0, maxScroll);
     } else this.dragStartY = null;
+    // 滚动量本帧变了：重排一次，否则格子坐标比滚动晚一帧，抬手那一下的点击会对不上
+    this.layout(w, h);
 
     const click = input.consumeClick();
     if (click) {
@@ -57,7 +59,9 @@ export class CharacterScreen {
         // Codex：点头像只预览，点具名按钮直接出战（不再"再点一次"）
         return { kind: 'pick', id: this.selected };
       }
-      const cy = click.y + this.scroll;
+      // cells 在 layout 里已经按 scroll 偏移过（y0 = top - scroll），这里直接用屏幕坐标比较；
+      // 原来又加了一次 scroll，列表滚动后点哪一格都会偏到下面的格子（子涵 12-09 反馈）
+      const cy = click.y;
       for (let i = 0; i < this.cells.length; i++) {
         const r = this.cells[i];
         if (!r) continue;

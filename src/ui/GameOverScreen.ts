@@ -1,4 +1,5 @@
 import { clamp, easeOutCubic, formatTime } from '../game/math';
+import { ACHIEVEMENT_BY_ID } from '../systems/Achievements';
 import type { RunSubmitResult } from '../game/save';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
@@ -280,6 +281,7 @@ export class GameOverScreen {
       if (s.creditMul !== 1) parts.push(`异变 ×${s.creditMul.toFixed(2)}`);
       if (s.contract?.done) parts.push(`合约 +${s.contract.bonus}`);
       if (s.lastStandKills) parts.push(`临终礼炮 ${s.lastStandKills} 只 +${s.lastStandKills * 4}`);
+      if (sub.achievementCredits > 0) parts.push(`成就 +${sub.achievementCredits}`);
       if (won && (s.evacMul ?? 1) > 1) parts.push(`撤离 ×${s.evacMul}`);
       if (parts.length) drawText(ctx, parts.join(' · '), ix + iw - 14, y + 20, { size: 10, weight: 500, spacing: 0.08, align: 'right', color: TOKENS.signal, alpha: a * 0.9 });
       // 保底补足：让玩家知道"失败也有收入"
@@ -287,6 +289,14 @@ export class GameOverScreen {
       // 写盘失败：常驻红标，不放成功光效
       if (!sub.saved) drawTag(ctx, '未保存 · 勿清除数据', ix + iw - 14, y - 12, { size: 10, bg: PALETTE.hp, color: TOKENS.ink, align: 'right', alpha: 1 });
       y += rowH + 14;
+      // v1.0.8：本局新解锁的成就（最多显示 3 个，多的写「等 N 项」）
+      if (sub.newAchievements.length > 0) {
+        const names = sub.newAchievements.slice(0, 3).map((id) => ACHIEVEMENT_BY_ID.get(id)?.name ?? id);
+        const more = sub.newAchievements.length > 3 ? ` 等 ${sub.newAchievements.length} 项` : '';
+        drawTag(ctx, '成就', ix, y + 10, { size: 9, bg: TOKENS.signal, color: TOKENS.ink, alpha: a });
+        drawText(ctx, `${names.join(' · ')}${more}`, ix + 38, y + 10, { size: 12, weight: 700, spacing: 0.06, align: 'left', color: TOKENS.signal, alpha: a });
+        y += 24;
+      }
     }
 
     // ── 合约 + 异变：两行小字，各带彩色标签 ──

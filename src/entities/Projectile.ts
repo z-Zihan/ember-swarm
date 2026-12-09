@@ -1,5 +1,6 @@
 import { clamp, wrapAngle } from '../game/math';
 import type { Enemy } from './Enemy';
+import type { BulletVisual } from '../render/bulletLook';
 
 export interface ProjectileInit {
   x: number;
@@ -18,6 +19,8 @@ export interface ProjectileInit {
   target: Enemy | null;
   /** 命中回调（目录武器用它附加灼烧/冰缓/吸血/处决等修饰） */
   onHit?: (world: import('../game/World').World, enemy: Enemy, dmg: number, dx: number, dy: number) => void;
+  /** v1.0.8：子弹外观（形状/拖尾/拉伸/自转），缺省 null = 旧画法 */
+  visual?: BulletVisual | null;
 }
 
 /** 通用投射物（目前用于飞弹，后续新武器可复用） */
@@ -46,6 +49,8 @@ export class Projectile {
   readonly hitSet = new Set<Enemy>();
   dead = false;
   age = 0;
+  /** v1.0.8：子弹外观（由发射它的武器解析一次；null 时按旧画法画） */
+  visual: BulletVisual | null;
 
   constructor(init: ProjectileInit) {
     this.x = init.x;
@@ -62,6 +67,7 @@ export class Projectile {
     this.knockback = init.knockback;
     this.target = init.target;
     this.onHit = init.onHit;
+    this.visual = init.visual ?? null;
   }
 
   update(dt: number): void {

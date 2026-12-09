@@ -52,6 +52,10 @@ export function dpsOf(arch: string, perHit: number, cnt: number, cd: number, dur
       return (perHit * 2 * dur) / cd; // 持续伤害（无落地）
     case 'summon':
       return (perHit * cnt * 0.7) / 0.5;
+    case 'turret':
+      // 每 cd 秒放 1 座炮台，每座生存 dur 秒、每 0.9s 一发（0.9× 伤害）
+      // 场上最多 min(cnt, dur/cd) 座同时存在，每座每 0.9s 一发（0.9× 伤害）
+      return (perHit * 0.9 * Math.min(cnt, dur / cd)) / 0.9;
     case 'aura':
       return perHit / tick;
     default:
@@ -126,6 +130,7 @@ export function statsFromBudget(opts: {
       case 'orbit':
       case 'zone':
       case 'summon':
+      case 'turret':
         perHit = target / dpsOf(opts.archetype, 1, cnt, cd, dur, tick);
         break;
       default:

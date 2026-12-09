@@ -15,6 +15,9 @@ import { Background, BIOMES, biomeIndexAt } from './Background';
 import { mix, PALETTE, rgba, TOKENS, UI_FONT } from './color';
 import { drawCreature, drawEgg, drawPlayerFigure } from './creatures';
 import { drawGlow } from './glow';
+import { bulletShade } from './bulletLook';
+import { weaponDefOf } from '../weapons/registry';
+import type { BulletShape, BulletVisual } from './bulletLook';
 import { polygonPath } from './shapes';
 import { buildLayer, getLayer, type LayerSprite } from './spriteCache';
 
@@ -319,8 +322,9 @@ export class Renderer {
     // v1.0 Boss 场景物（上层：墙 / 线 / 剪颚 / 曝光光束）
     this.drawBossPropsOver(world);
     ctx.globalCompositeOperation = 'lighter';
-    for (const p of world.projectiles) this.drawProjectile(p);
     ctx.globalCompositeOperation = 'source-over';
+    // v1.0.8：子弹改为实体绘制（不再用 lighter 叠加，否则弹体会被洗成白色发光片）
+    for (const p of world.projectiles) if (this.visible(p.x, p.y, 24)) this.drawProjectile(p);
     ctx.globalAlpha = 1;
     this.ashForm = world.ashLeft > 0;
     if (!world.player.dead) {
@@ -684,7 +688,7 @@ export class Renderer {
       ctx.ellipse(x, y + 10, 7, 2.4, 0, 0, TAU);
       ctx.fill();
       ctx.restore();
-      drawWeaponModel(ctx, key, x, y, 26, 0.95);
+      drawWeaponModel(ctx, key, x, y, 26, 0.95, weaponDefOf(world.weapons[i]?.id ?? 'missile').color);
     }
   }
 
@@ -879,22 +883,234 @@ export class Renderer {
   }
 
   private drawProjectile(p: Projectile): void {
-    // 调用方统一设 lighter（辉光/拖尾/芯都是发光体）
     const ctx = this.ctx;
-    drawGlow(ctx, p.color, p.x, p.y, p.radius * 3.5, 0.8);
-    // 拖尾
-    const tail = 0.06;
-    ctx.strokeStyle = rgba(p.color, 0.7);
-    ctx.lineWidth = p.radius * 1.2;
-    ctx.lineCap = 'round';
+    const v = p.visual;
+    if (!v) {
+      // 没有外观信息的弹（技能弹等）：简单立体小球
+      this.drawBulletLegacy(p);
+      return;
+    }
+    const sp = Math.hypot(p.vx, p.vy) || 1;
+    const ux = p.vx / sp;
+    const uy = p.vy / sp;
+    // 手机上原始半径只有 3~6px，太小看不清形状：统一放大 1.5 倍（碰撞半径不变）
+    const r = p.radius * 1.5;
+    const ang = Math.atan2(uy, ux);
+    // ── 尾迹（在弹体之下，半透明，不发光） ──
+    if (v.tail !== 'none' && v.tailLen > 0) this.drawBulletTail(p, v, ux, uy, r);
+    // ── 地面投影：让子弹看起来有体积、贴在地面上方飞 ──
+    ctx.globalAlpha = 0.28;
+    ctx.fillStyle = '#000000';
     ctx.beginPath();
-    ctx.moveTo(p.x, p.y);
-    ctx.lineTo(p.x - p.vx * tail, p.y - p.vy * tail);
-    ctx.stroke();
-    ctx.fillStyle = '#fbf8f1';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.radius * 0.6, 0, TAU);
+    ctx.ellipse(p.x + 3, p.y + r * 1.6, r * v.stretch * 0.9, r * 0.42, ang, 0, TAU);
     ctx.fill();
+    ctx.globalAlpha = 1;
+    // ── 弹体：立体着色（暗边 → 主色 → 受光面 → 高光） ──
+    const c = bulletShade(v.color);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(ang + (v.spin !== 0 ? p.age * v.spin : 0));
+    ctx.scale(v.stretch, 1);
+    this.bulletPath(v.shape, r);
+    // 底色：主色
+    ctx.fillStyle = v.color;
+    ctx.fill();
+    // 受光面：上半部分叠一层亮色（光从左上来）
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = c.light;
+    ctx.globalAlpha = 0.42;
+    ctx.fillRect(-r * 3, -r * 3, r * 6, r * 2.1);
+    // 暗面：右下叠暗色
+    ctx.fillStyle = c.dark;
+    ctx.globalAlpha = 0.6;
+    ctx.fillRect(-r * 3, r * 0.9, r * 6, r * 2.1);
+    ctx.restore();
+    // 金属质感：弹头到弹尾的镜面高光条
+    ctx.globalAlpha = 0.5;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(0.8, r * 0.18);
+    ctx.beginPath();
+    ctx.moveTo(r * 0.9, -r * 0.22);
+    ctx.lineTo(-r * 0.6, -r * 0.3);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    // 轮廓：暗色描边，把弹体从背景里「抠」出来
+    ctx.strokeStyle = c.dark;
+    ctx.lineWidth = Math.max(1, r * 0.28);
+    this.bulletPath(v.shape, r);
+    ctx.stroke();
+    ctx.restore();
+    // ── 弹头火花：只在有火光的弹上画，很小 ──
+    if (v.tail === 'smoke' || v.tail === 'sparkle') {
+      ctx.globalCompositeOperation = 'lighter';
+      drawGlow(ctx, v.color, p.x + ux * r, p.y + uy * r, r * 1.6, 0.5);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  }
+
+  /** 没有外观信息的弹：立体小球（暗边 + 主色 + 高光） */
+  private drawBulletLegacy(p: Projectile): void {
+    const ctx = this.ctx;
+    const r = p.radius;
+    const c = bulletShade(p.color);
+    ctx.fillStyle = c.dark;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x - r * 0.15, p.y - r * 0.15, r * 0.78, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.75;
+    ctx.beginPath();
+    ctx.arc(p.x - r * 0.35, p.y - r * 0.4, r * 0.28, 0, TAU);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  /** 弹体轮廓路径（以原点为中心，沿 +x 为弹头方向） */
+  private bulletPath(shape: BulletShape, r: number): void {
+    const ctx = this.ctx;
+    const s = r * 1.15;
+    ctx.beginPath();
+    switch (shape) {
+      case 'needle':
+        // 细长针：尖头、直身、平尾
+        ctx.moveTo(s * 1.8, 0);
+        ctx.lineTo(s * 0.5, s * 0.42);
+        ctx.lineTo(-s * 1.1, s * 0.42);
+        ctx.lineTo(-s * 1.1, -s * 0.42);
+        ctx.lineTo(s * 0.5, -s * 0.42);
+        ctx.closePath();
+        break;
+      case 'dart':
+        // 镖形：尖头、收腰、尾翼
+        ctx.moveTo(s * 1.5, 0);
+        ctx.lineTo(s * 0.2, s * 0.55);
+        ctx.lineTo(-s * 0.2, s * 0.28);
+        ctx.lineTo(-s * 1.1, s * 0.7);
+        ctx.lineTo(-s * 0.85, 0);
+        ctx.lineTo(-s * 1.1, -s * 0.7);
+        ctx.lineTo(-s * 0.2, -s * 0.28);
+        ctx.lineTo(s * 0.2, -s * 0.55);
+        ctx.closePath();
+        break;
+      case 'shard':
+        // 冰晶：六角棱柱（自转）
+        ctx.moveTo(s * 1.4, 0);
+        for (let i = 1; i < 6; i++) {
+          const a = (i / 6) * TAU;
+          ctx.lineTo(Math.cos(a) * s * 0.9, Math.sin(a) * s * 0.55);
+        }
+        ctx.closePath();
+        break;
+      case 'blob':
+        // 火团：不规则圆
+        ctx.arc(0, 0, s, 0, TAU);
+        break;
+      case 'star':
+        for (let i = 0; i < 10; i++) {
+          const a = (i / 10) * TAU;
+          const rr = i % 2 === 0 ? s * 1.3 : s * 0.55;
+          if (i === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+          else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+        }
+        ctx.closePath();
+        break;
+      case 'leaf':
+        // 回旋镖：弯月
+        ctx.moveTo(s * 1.5, 0);
+        ctx.quadraticCurveTo(0, s * 1.1, -s * 1.3, s * 0.2);
+        ctx.quadraticCurveTo(-s * 0.3, s * 0.35, s * 0.6, 0);
+        ctx.quadraticCurveTo(-s * 0.3, -s * 0.35, -s * 1.3, -s * 0.2);
+        ctx.quadraticCurveTo(0, -s * 1.1, s * 1.5, 0);
+        break;
+      case 'ring':
+        ctx.arc(0, 0, s, 0, TAU);
+        break;
+      case 'spark':
+      default:
+        ctx.arc(0, 0, s, 0, TAU);
+        break;
+    }
+  }
+
+  /** 子弹尾迹：火光 / 烟 / 火花 / 螺旋，都是半透明、贴着弹体后方 */
+  private drawBulletTail(p: Projectile, v: BulletVisual, ux: number, uy: number, r: number): void {
+    const ctx = this.ctx;
+    const tail = v.tail;
+    const len = v.tailLen;
+    if (tail === 'streak') {
+      // 直线拖尾：细长、从弹尾向后渐隐
+      const g = ctx.createLinearGradient(p.x, p.y, p.x - ux * len, p.y - uy * len);
+      g.addColorStop(0, rgba(v.color, 0.55));
+      g.addColorStop(1, rgba(v.color, 0));
+      ctx.strokeStyle = g;
+      ctx.lineWidth = r * 0.9;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(p.x - ux * r, p.y - uy * r);
+      ctx.lineTo(p.x - ux * len, p.y - uy * len);
+      ctx.stroke();
+    } else if (tail === 'smoke') {
+      // 烟尾：沿轨迹渐大渐淡的灰团
+      for (let i = 1; i <= 5; i++) {
+        const k = i / 5;
+        const d = len * k;
+        const wobble = Math.sin(p.age * 14 + i * 2.1) * r * 0.5 * k;
+        ctx.globalAlpha = (1 - k) * 0.22;
+        ctx.fillStyle = i % 2 === 0 ? v.color : '#6b6f76';
+        ctx.beginPath();
+        ctx.arc(p.x - ux * d - uy * wobble, p.y - uy * d + ux * wobble, r * (0.9 + k * 1.1), 0, TAU);
+        ctx.fill();
+      }
+      // 火尾：紧贴弹尾的亮橙（先把烟团循环留下的 alpha=0 复位，否则火尾全透明）
+      ctx.globalAlpha = 0.9;
+      ctx.globalCompositeOperation = 'lighter';
+      const fg = ctx.createLinearGradient(p.x, p.y, p.x - ux * len * 0.55, p.y - uy * len * 0.55);
+      fg.addColorStop(0, rgba('#ffd27a', 0.85));
+      fg.addColorStop(0.4, rgba(v.color, 0.5));
+      fg.addColorStop(1, rgba(v.color, 0));
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.moveTo(p.x - ux * r * 0.5 - uy * r * 0.75, p.y - uy * r * 0.5 + ux * r * 0.75);
+      ctx.lineTo(p.x - ux * len * 0.55, p.y - uy * len * 0.55);
+      ctx.lineTo(p.x - ux * r * 0.5 + uy * r * 0.75, p.y - uy * r * 0.5 - ux * r * 0.75);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+    } else if (tail === 'sparkle') {
+      // 火花尾：沿轨迹散落的细小火星
+      for (let i = 1; i <= 4; i++) {
+        const k = i / 4;
+        const jitter = Math.sin(p.age * 40 + i * 3.3) * r * 0.9 * k;
+        ctx.globalAlpha = (1 - k) * (0.5 + 0.5 * Math.abs(Math.sin(p.age * 30 + i)));
+        ctx.fillStyle = i % 2 === 0 ? '#fff4d6' : v.color;
+        const sx = p.x - ux * len * k - uy * jitter;
+        const sy = p.y - uy * len * k + ux * jitter;
+        ctx.beginPath();
+        ctx.arc(sx, sy, Math.max(0.6, r * (0.3 - k * 0.08)), 0, TAU);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    } else if (tail === 'spiral') {
+      // 螺旋尾：回旋镖的弧线气浪
+      ctx.strokeStyle = rgba('#ffffff', 0.22);
+      ctx.lineWidth = r * 0.55;
+      ctx.beginPath();
+      for (let i = 0; i <= 12; i++) {
+        const k = i / 12;
+        const off = Math.sin(k * 8 + p.age * 20) * r * 1.6 * (1 - k);
+        const px = p.x - ux * len * k - uy * off;
+        const py = p.y - uy * len * k + ux * off;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
   }
 
   /** 敌方子弹：酸绿光晕 + 白芯，无拖尾，与玩家投射物区分 */

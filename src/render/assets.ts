@@ -4,10 +4,29 @@
  * loadImage 返回 null 表示尚未解码完成，调用方跳过绘制即可（下一帧再试）。
  */
 const cache = new Map<string, HTMLImageElement>();
+/** 加载失败的图片下次调用时重试（原来失败一次就永远 null）；间隔逐次加倍，最长 8s */
+const retryState = new Map<string, { at: number; tries: number }>();
+/** 缓存上限：超过后删掉最早未在使用的条目（原来无上限，长时间挂机会一直涨） */
+const CACHE_MAX = 320;
 
 export function loadImage(src: string): HTMLImageElement | null {
   let img = cache.get(src);
+  const now = performance.now();
+  if (img && img.complete && img.naturalWidth === 0) {
+    // 加载失败：到期后重试
+    const rs = retryState.get(src) ?? { at: 0, tries: 0 };
+    if (now >= rs.at) {
+      const tries = rs.tries + 1;
+      retryState.set(src, { at: now + Math.min(8000, 500 * 2 ** Math.min(4, tries - 1)), tries });
+      cache.delete(src);
+      img = undefined;
+    } else return null;
+  }
   if (!img) {
+    if (cache.size >= CACHE_MAX) {
+      const first = cache.keys().next().value;
+      if (first !== undefined) cache.delete(first);
+    }
     img = new Image();
     img.decoding = 'async';
     img.src = src;

@@ -1,5 +1,6 @@
 import type { Enemy } from '../entities/Enemy';
 import { Projectile } from '../entities/Projectile';
+import { resolveBulletLook } from '../render/bulletLook';
 import { levelValue, randInt, randRange } from '../game/math';
 import type { World } from '../game/World';
 import { MAX_WEAPON_LEVEL, Weapon, type StatLabel, type StatTable, type WeaponId } from './Weapon';
@@ -21,7 +22,7 @@ export const MISSILE_LABELS: Readonly<Record<MissileStat, StatLabel>> = {
   cooldown: { label: '冷却', unit: 's', decimals: 2 },
 };
 
-export const MISSILE_COLOR = '#e8e4da';
+export const MISSILE_COLOR = '#ffb454'; // v1.0.8：原来是米白 #e8e4da，开场子弹一片白
 
 const SPEED = 440;
 const LIFE = 1.5;
@@ -130,6 +131,7 @@ export class MagicMissile extends Weapon {
           color: MISSILE_PRIME_COLOR,
           knockback: KNOCKBACK,
           target: this.targets[i % this.targets.length] ?? null,
+          visual: resolveBulletLook(MISSILE_PRIME_COLOR, 'missile', []),
         }),
       );
     }
@@ -159,6 +161,7 @@ export class MagicMissile extends Weapon {
         color: MISSILE_COLOR,
         knockback: KNOCKBACK,
         target,
+        visual: resolveBulletLook(MISSILE_COLOR, 'missile', []),
       }),
     );
     world.particles.burst(player.x, player.y, MISSILE_COLOR, 3, 140, { life: 0.2, size: 1.5 });

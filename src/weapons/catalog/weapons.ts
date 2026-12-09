@@ -209,6 +209,17 @@ const summon: Row[] = [
   { name: '烬王亲卫', archetype: 'summon', rarity: 'legendary', mods: ['burn', 'execute'], cd: CD_DOWN(7, 5.5), cnt: CNT(2, 4), size: LIN(0, 0), duration: LIN(8, 9), summonSpeed: 210, burnMul: 0.4, executeAt: 0.12 },
 ];
 
+// ───────────────────────── turret（炮台）6 ─────────────────────────
+// v1.0.8：定点炮台——落在玩家前方，生存期内自动射击最近敌人（不跟随）
+const turret: Row[] = [
+  { name: '哨戒铆钉枪', archetype: 'turret', rarity: 'common', mods: [], cd: LIN(3.2, 3.2), cnt: CNT_UP(1), size: LIN(240, 260), speed: 520, radius: 4, duration: LIN(6, 7), summonSpeed: 0 },
+  { name: '余烬哨塔', archetype: 'turret', rarity: 'uncommon', mods: ['burn'], cd: LIN(3.4, 3.4), cnt: CNT_UP(1), size: LIN(250, 270), speed: 520, radius: 4, duration: LIN(6.5, 7.5), burnMul: 0.3, summonSpeed: 0 },
+  { name: '霜钉炮台', archetype: 'turret', rarity: 'uncommon', mods: ['chill'], cd: LIN(3.0, 3.0), cnt: CNT_UP(1), size: LIN(240, 260), speed: 540, radius: 4, duration: LIN(6, 7), chillMul: 0.6, summonSpeed: 0 },
+  { name: '双管哨戒', archetype: 'turret', rarity: 'rare', mods: [], cd: LIN(3.6, 3.6), cnt: CNT(1, 2), size: LIN(260, 280), speed: 540, radius: 4, duration: LIN(7, 8), summonSpeed: 0 },
+  { name: '雷矛炮台', archetype: 'turret', rarity: 'epic', mods: ['knock', 'pierce'], cd: LIN(3.4, 3.4), cnt: CNT(1, 2), size: LIN(280, 300), speed: 560, radius: 5, duration: LIN(7, 8), knock: 110, summonSpeed: 0 },
+  { name: '烬王堡垒', archetype: 'turret', rarity: 'legendary', mods: ['burn', 'execute'], cd: LIN(3.8, 3.8), cnt: CNT(1, 3), size: LIN(300, 320), speed: 560, radius: 5, duration: LIN(8, 9), burnMul: 0.4, executeAt: 0.12, summonSpeed: 0 },
+];
+
 // ───────────────────────── aura（光环）12 ─────────────────────────
 const aura: Row[] = [
   { name: '热浪', archetype: 'aura', rarity: 'common', mods: ['burn'], cd: C(1, 1, 0), cnt: CNT_UP(1), size: LIN(70, 90), tick: 0.5, burnMul: 0.3 },
@@ -243,7 +254,7 @@ const burst: Row[] = [
 ];
 
 // ───────────────────────── 汇总 ─────────────────────────
-const ALL: readonly Row[] = [...bolt, ...missile, ...orbit, ...nova, ...chain, ...beam, ...zone, ...lob, ...boomerang, ...summon, ...aura, ...burst];
+const ALL: readonly Row[] = [...bolt, ...missile, ...orbit, ...nova, ...chain, ...beam, ...zone, ...lob, ...boomerang, ...summon, ...turret, ...aura, ...burst];
 
 /** 按原型偏色相，同原型内按顺序微移，保证图标/HUD 上区分度 */
 const ARCH_HUE: Readonly<Record<Archetype, number>> = {
@@ -257,14 +268,29 @@ const ARCH_HUE: Readonly<Record<Archetype, number>> = {
   lob: 48,
   boomerang: 160,
   summon: 300,
+  turret: 90,
   aura: 215,
   burst: 330,
 };
 const RARITY_SAT: Readonly<Record<Rarity, number>> = { common: 55, uncommon: 62, rare: 70, epic: 78, legendary: 88 };
 const RARITY_LIGHT: Readonly<Record<Rarity, number>> = { common: 56, uncommon: 58, rare: 60, epic: 60, legendary: 62 };
 
+/**
+ * HSL → #rrggbb。
+ * v1.0.8：原来返回 `hsl(h s% l%)` 字符串，但项目的 rgba()/mix()/drawGlow() 只认 #rrggbb，
+ * 目录武器的子弹外观解析时会算出错误颜色。统一输出 hex，图标/HUD/子弹共用同一套颜色工具。
+ */
 function hsl(h: number, s: number, l: number): string {
-  return `hsl(${Math.round(h)} ${Math.round(s)}% ${Math.round(l)}%)`;
+  const hh = (((h % 360) + 360) % 360) / 360;
+  const ss = Math.max(0, Math.min(1, s / 100));
+  const ll = Math.max(0, Math.min(1, l / 100));
+  const f = (n: number): number => {
+    const k = (n + hh * 12) % 12;
+    const a = ss * Math.min(ll, 1 - ll);
+    return ll - a * Math.max(-1, Math.min(k - 3, Math.min(9 - k, 1)));
+  };
+  const to = (v: number): string => Math.round(v * 255).toString(16).padStart(2, '0');
+  return `#${to(f(0))}${to(f(8))}${to(f(4))}`;
 }
 
 function slugify(_name: string, archetype: Archetype, i: number): string {
@@ -282,6 +308,7 @@ const SUMMARY: Readonly<Record<Archetype, string>> = {
   lob: '向远处敌人投掷爆炸物',
   boomerang: '掷出飞去又飞回的回旋武器',
   summon: '召唤自主索敌的随从',
+  turret: '部署一座定点炮台，自动射击射程内的敌人',
   aura: '常驻光环，周期性伤害靠近的敌人',
   burst: '向四周环形喷射弹幕',
 };
@@ -312,7 +339,8 @@ function build(): CatalogWeapon[] {
     const k = Math.max(1, Math.ceil(n1 / 2));
     const cnt = [n1, n1 + k, n1 + k, n1 + k, n1 + 2 * k];
     const cd1 = row.cd[0] ?? 1;
-    const cd = [cd1, cd1, cd1 * 0.76, cd1 * 0.76, cd1 * 0.76];
+    // 炮台的冷却决定「同时在场最多几座」（dur/cd），不随等级加速
+    const cd = row.archetype === 'turret' ? [cd1, cd1, cd1, cd1, cd1] : [cd1, cd1, cd1 * 0.76, cd1 * 0.76, cd1 * 0.76];
     const sz1 = row.size[0] ?? 100;
     const size = [sz1, sz1, sz1, sz1 * 1.4, sz1 * 1.4];
     const stats = statsFromBudget({

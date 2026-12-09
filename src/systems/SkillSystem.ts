@@ -381,12 +381,16 @@ export class SkillSystem {
   /** 玩家武器平均 DPS 的粗略估计（用于技能伤害缩放） */
   averageWeaponDps(world: World): number {
     let sum = 0;
+    let n = 0;
     for (const w of world.weapons) {
+      // F7 试用武器不占格，不计入平均伤害（否则试用期间技能/炮台伤害虚高）
+      if (world.trialWeapon && world.weapons.length > 1 && w.id === world.trialWeapon.id) continue;
+      n++;
       const def = (world as unknown as { _defOf?: (id: string) => { stats?: { damage: readonly number[]; cooldown: readonly number[] } } })._defOf;
       void def;
       sum += 10 * w.level;
     }
-    return Math.max(10, sum / Math.max(1, world.weapons.length)) * world.player.mods.damageMul;
+    return Math.max(10, sum / Math.max(1, n)) * world.player.mods.damageMul;
   }
 
   // ───────── 被动钩子 ─────────

@@ -13,6 +13,7 @@ import { CONFIG } from './config';
 import { BASE_NODE_IDS, baseNodeMaxLevel, baseNodePrice, basePrereqMet, emptyBaseLevels, type BaseLevels, type BaseNodeId } from '../systems/BaseTree';
 import { WEAPON_DEFS } from '../weapons/registry';
 import { EVOLVED_WEAPON_IDS, type WeaponId } from '../weapons/Weapon';
+import { achievementReward, checkAchievements, type AchievementId, type AchievementStats } from '../systems/Achievements';
 
 const STORAGE_KEY = 'ember-swarm.records.v1';
 const SAVE_VERSION = 3;
@@ -40,10 +41,21 @@ export interface Records {
   evacs: number;
   /** E8 周转金：上次领取每日首场奖励的日期（YYYY-MM-DD，本地时区）；旧档缺失 */
   daily?: string;
+  // ── v1.0.8 成就系统（旧档缺失时全部回落 0 / 空） ──
+  /** 已解锁的成就 → 解锁时间戳（ms） */
+  achievements: Record<string, number>;
+  /** 累计击杀（跨局） */
+  totalKills: number;
+  /** 累计击败 Boss（跨局） */
+  totalBosses: number;
+  /** 累计获得的信用点（跨局，不含成就奖励） */
+  totalCredits: number;
+  /** 每个角色完成的局数 */
+  charRuns: Record<string, number>;
 }
 
 function empty(): Records {
-  return { version: SAVE_VERSION, bestTime: 0, bestKills: 0, runs: 0, evolutions: [], credits: 0, base: emptyBaseLevels(), evacs: 0 };
+  return { version: SAVE_VERSION, bestTime: 0, bestKills: 0, runs: 0, evolutions: [], credits: 0, base: emptyBaseLevels(), evacs: 0, achievements: {}, totalKills: 0, totalBosses: 0, totalCredits: 0, charRuns: {} };
 }
 
 /** 非负有限数；非法值回落 0 */
@@ -59,6 +71,18 @@ function readBase(raw: unknown): BaseLevels {
   const data = raw as Partial<Record<BaseNodeId, unknown>>;
   for (const id of BASE_NODE_IDS) {
     out[id] = Math.min(baseNodeMaxLevel(id), Math.floor(readCount(data[id])));
+  }
+  return out;
+}
+
+/** 读取「id → 正整数」映射（成就解锁时间 / 角色局数）；非法项丢弃 */
+function readIdMap(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^[a-zA-Z0-9_-]{1,32}$/.test(k)) continue;
+    const n = readCount(v);
+    if (n > 0) out[k] = Math.floor(n);
   }
   return out;
 }
@@ -168,7 +192,18 @@ function loadFrom(data: Partial<Record<keyof Records, unknown>>): Records {
     base: readBase(data.base),
     evacs: Math.floor(readCount(data.evacs)),
     ...(typeof data.daily === 'string' ? { daily: data.daily } : {}),
+    achievements: readIdMap(data.achievements),
+    totalKills: Math.floor(readCount(data.totalKills)),
+    totalBosses: Math.floor(readCount(data.totalBosses)),
+    totalCredits: Math.floor(readCount(data.totalCredits)),
+    charRuns: readIdMap(data.charRuns),
   };
+}
+
+/** 某角色完成局数 +1 */
+function addCharRun(prev: Record<string, number>, id: string | undefined): Record<string, number> {
+  if (!id) return { ...prev };
+  return { ...prev, [id]: (prev[id] ?? 0) + 1 };
 }
 
 /** 本地日期（YYYY-MM-DD） */
@@ -193,6 +228,32 @@ export interface RunSubmitResult {
   balanceBefore: number;
   /** 写盘是否成功（失败时结算页显示"未保存，请勿清除数据"） */
   saved: boolean;
+  /** v1.0.8：本局新解锁的成就（按达成顺序）及其信用点奖励 */
+  newAchievements: AchievementId[];
+  achievementCredits: number;
+}
+
+/**
+ * v1.0.8：成就判定 + 发奖（结算与基地购买共用）。就地修改 records，返回新解锁的 id 与奖励。
+ * 时间戳是领奖凭证：同一次写入里完成「检查 → 记时间 → 加信用点 → 保存」。
+ */
+function grantAchievements(records: Records, run: Partial<AchievementStats>): { ids: AchievementId[]; credits: number } {
+  const baseLevels = BASE_NODE_IDS.reduce((a, id) => a + (records.base[id] ?? 0), 0);
+  const stats: AchievementStats = {
+    time: 0, kills: 0, evacuated: false, bossesKilled: 0,
+    weaponCount: run.weaponCount ?? 0, maxedWeapons: run.maxedWeapons ?? 0, evolvedThisRun: run.evolvedThisRun ?? false,
+    damageTaken: run.damageTaken ?? 1, characterId: run.characterId ?? '',
+    ...run,
+    // 基地、累计量、历史解锁一律取本次结算的 records，不被局内快照覆盖（Codex）
+    totalKills: records.totalKills, totalBosses: records.totalBosses, totalCreditsEarned: records.totalCredits,
+    runs: records.runs, charRuns: records.charRuns, baseLevels, baseMaxed: BASE_NODE_IDS.every((id) => (records.base[id] ?? 0) >= baseNodeMaxLevel(id)),
+    evacs: records.evacs, evolutions: records.evolutions.length,
+  };
+  const ids = checkAchievements(stats, new Set(Object.keys(records.achievements)));
+  const credits = achievementReward(ids);
+  for (const id of ids) records.achievements[id] = Date.now();
+  if (credits > 0) records.credits += credits;
+  return { ids, credits };
 }
 
 /**
@@ -207,6 +268,8 @@ export function submitRun(
   credits = 0,
   evacuated = false,
   bossesKilled = 0,
+  /** v1.0.8：成就判定用的本局统计（缺省时只判定跨局类成就） */
+  run: Partial<AchievementStats> = {},
 ): RunSubmitResult {
   const prev = loadRecords();
   const bossBonus = Math.floor(readCount(bossesKilled)) * CONFIG.credits.perBoss;
@@ -228,9 +291,18 @@ export function submitRun(
     credits: prev.credits + gained,
     base: prev.base,
     evacs: prev.evacs + (evacuated ? 1 : 0),
+    achievements: { ...prev.achievements },
+    totalKills: prev.totalKills + Math.floor(readCount(kills)),
+    totalBosses: prev.totalBosses + Math.floor(readCount(bossesKilled)),
+    totalCredits: prev.totalCredits + earned,
+    charRuns: addCharRun(prev.charRuns, run.characterId),
   };
+  // 成就：用「本局结束后的累计值」判定，达成的立即发信用点
+  const { ids: newIds, credits: achievementCredits } = grantAchievements(records, { time, evacuated, bossesKilled: Math.floor(readCount(bossesKilled)), ...run });
   const saved = persist(records);
   return {
+    newAchievements: newIds,
+    achievementCredits,
     records,
     newBestTime: time > prev.bestTime,
     newBestKills: kills > prev.bestKills,
@@ -251,8 +323,10 @@ export function purchaseBaseNode(id: BaseNodeId): Records | null {
   // 前置未满足 / 已满级 / 信用点不足：存档不变
   if (price === null || prev.credits < price || !basePrereqMet(id, prev.base)) return null;
   const records: Records = { ...prev, credits: prev.credits - price, base: { ...prev.base, [id]: lv + 1 } };
-  persist(records);
-  return records;
+  // v1.0.8：基地成就（首次改装 / 筑巢 / 堡垒）在购买时判定；写盘失败返回 null（原来忽略 persist 结果）
+  const { credits } = grantAchievements(records, {});
+  void credits;
+  return persist(records) ? records : null;
 }
 
 // ───────────────────────── v1.0 导出 / 导入（跨域名迁移、换手机） ─────────────────────────
@@ -272,8 +346,17 @@ async function sha256(text: string): Promise<string> {
   return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function canonical(r: Records): string {
+/** v1 导出摘要（v1.0.7 及之前的导出文件用这个；不能改，否则旧文件验不过） */
+function canonicalV1(r: Records): string {
   return [r.version, r.bestTime, r.bestKills, r.runs, r.credits, r.evacs, [...r.evolutions].sort().join(','), JSON.stringify(r.base, Object.keys(r.base).sort())].join('|');
+}
+
+/** v2 导出摘要（v1.0.8 起）：在 v1 基础上追加成就 / 累计统计 / 角色局数，键排序保证稳定 */
+function canonical(r: Records): string {
+  const ids = Object.keys(r.achievements).sort();
+  const ach = ids.map((k) => `${k}=${Math.floor(r.achievements[k] ?? 0)}`).join(',');
+  const chars = Object.keys(r.charRuns).sort().map((k) => `${k}=${Math.floor(r.charRuns[k] ?? 0)}`).join(',');
+  return `${canonicalV1(r)}|${r.daily ?? ''}|${r.totalKills}|${r.totalBosses}|${r.totalCredits}|${ach}|${chars}`;
 }
 
 /** 导出为 JSON 文本（调用方负责触发下载 / 分享） */
@@ -310,10 +393,20 @@ export async function importSave(text: string): Promise<ImportResult> {
   const rec = loadFrom(r);
   // 数值合法性
   if (![rec.bestTime, rec.bestKills, rec.runs, rec.credits, rec.evacs].every((v) => Number.isFinite(v) && v >= 0 && v < 1e12)) return { ok: false, reason: 'bad_values' };
-  // 摘要（有则校验；旧档无摘要放行）
+  // 摘要（有则校验；旧档无摘要放行）。v1.0.8 之前的导出用 v1 摘要算法：先按新算法验，不过再按旧算法验，
+  // 这样玩家换机时只有旧文件也能导入（Codex 评审建议）
   if (file.digest) {
     const d = await sha256(canonical(rec));
-    if (d !== file.digest) return { ok: false, reason: 'bad_digest' };
+    const dOld = await sha256(canonicalV1(rec));
+    if (d !== file.digest && dOld !== file.digest) return { ok: false, reason: 'bad_digest' };
+    // 只有 v1 摘要匹配 = 旧格式导出：v1 摘要不覆盖成就/累计量/角色局数，这些字段不能信（Codex）
+    if (d !== file.digest) {
+      rec.achievements = {};
+      rec.charRuns = {};
+      rec.totalKills = 0;
+      rec.totalBosses = 0;
+      rec.totalCredits = 0;
+    }
   }
   const before = loadRecords().credits;
   return { ok: true, records: rec, before, after: rec.credits };

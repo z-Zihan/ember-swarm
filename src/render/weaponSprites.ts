@@ -55,13 +55,53 @@ export function drawWeaponSprite(ctx: CanvasRenderingContext2D, id: string, cx: 
   return true;
 }
 
-/** 画母模（局内浮游炮用，不裁圆）；返回 false = 没加载好 */
-export function drawWeaponModel(ctx: CanvasRenderingContext2D, key: string, cx: number, cy: number, size: number, alpha = 1): boolean {
+/** 画母模（局内浮游炮用，不裁圆）；模型图没加载好时画一个矢量替身，不让浮游炮凭空消失 */
+export function drawWeaponModel(ctx: CanvasRenderingContext2D, key: string, cx: number, cy: number, size: number, alpha = 1, fallbackColor?: string): boolean {
   const img = loadImage(`${base}wmodels/${key}.webp`);
-  if (!img || !img.complete || img.naturalWidth === 0) return false;
+  if (!img || !img.complete || img.naturalWidth === 0) {
+    drawWeaponFallback(ctx, cx, cy, size, alpha, fallbackColor ?? '#c9a86a');
+    return false;
+  }
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.drawImage(img, cx - size / 2, cy - size / 2, size, size);
   ctx.restore();
   return true;
+}
+
+/** 矢量替身：小型浮游炮轮廓（机身 + 炮管 + 尾灯），与真实母模的视角一致（朝右） */
+function drawWeaponFallback(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, alpha: number, color: string): void {
+  const s = size / 26;
+  ctx.save();
+  ctx.globalAlpha = alpha * 0.95;
+  ctx.translate(cx, cy);
+  ctx.scale(s, s);
+  ctx.lineJoin = 'round';
+  // 炮管
+  ctx.fillStyle = '#3a3d44';
+  ctx.fillRect(2, -2.2, 11, 4.4);
+  ctx.fillStyle = '#1f2126';
+  ctx.fillRect(11, -3, 3, 6);
+  // 机身
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(-11, 0);
+  ctx.lineTo(-6, -7);
+  ctx.lineTo(4, -6);
+  ctx.lineTo(5, 6);
+  ctx.lineTo(-6, 7);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  // 亮面
+  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  ctx.fillRect(-6, -6, 10, 2.4);
+  // 尾灯
+  ctx.fillStyle = '#ffcf7a';
+  ctx.beginPath();
+  ctx.arc(-10.5, 0, 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
