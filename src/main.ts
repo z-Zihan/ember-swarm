@@ -112,6 +112,8 @@ class Game {
     this.lastTime = now;
     // 键帽提示总开关：触屏设备（且本局没用过键盘）→ 所有界面的键帽都不画
     setKeyHintsVisible(this.input.showKeyHints);
+    // 虚拟摇杆只在游戏进行中生效
+    this.input.joystickEnabled = this.fsm.state === 'playing';
     this.fsm.tick(dt);
     this.updateFps(dt);
 
@@ -226,7 +228,9 @@ class Game {
       }
 
       case 'paused': {
-        const action = this.pause.update(dt, input, w, h);
+        const world = this.world;
+        if (!world) break;
+        const action = this.pause.update(dt, input, w, h, world);
         if (action === 'resume') {
           this.audio.play('select');
           this.fsm.go('playing');

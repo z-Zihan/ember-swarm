@@ -14,6 +14,12 @@ import { drawIconArt } from './iconArt';
 import { drawRule, drawTag, drawText, measureText, setFontScale, wrapText, type TextStyle } from './widgets';
 
 const PAD = 20;
+/** 手机（窄屏）HUD 的布局参数：更小的边距 / 槽位，暂停按钮放右上角 */
+const N_PAD = 12;
+const N_WEAPON_SLOT = 28;
+const N_PASSIVE_SLOT = 22;
+const N_WEAPON_ROW_Y = 66;
+
 /** 血条分段数（每段 5%） */
 const HP_SEGMENTS = 20;
 /** 打字机速度（字/秒） */
@@ -112,19 +118,23 @@ export class HUD {
 
     this.drawLowHpVignette(ctx, w, h, hpRatio, world.time);
     this.drawXpBar(ctx, world, w);
-    this.drawVitals(ctx, world, hpRatio);
-    this.drawWeapons(ctx, world);
-    this.drawPassives(ctx, world);
-    this.drawSynergies(ctx, world);
-    this.drawTimer(ctx, world, w);
-    this.drawStormCountdown(ctx, world, w);
-    this.drawContract(ctx, world, w);
-    this.drawChapter(ctx, world, w);
-    this.drawIntensityMeter(ctx, world, w, dt);
-    this.drawEventStatus(ctx, world, w);
-    this.drawKills(ctx, world, w);
+    const narrow = w < 640;
+    if (narrow) this.drawNarrowHud(ctx, world, w, h, hpRatio, dt);
+    else {
+      this.drawVitals(ctx, world, hpRatio);
+      this.drawWeapons(ctx, world);
+      this.drawPassives(ctx, world);
+      this.drawSynergies(ctx, world);
+      this.drawTimer(ctx, world, w);
+      this.drawStormCountdown(ctx, world, w);
+      this.drawContract(ctx, world, w);
+      this.drawChapter(ctx, world, w);
+      this.drawIntensityMeter(ctx, world, w, dt);
+      this.drawEventStatus(ctx, world, w);
+      this.drawKills(ctx, world, w);
+    }
     this.drawCombo(ctx, world, w, h);
-    this.drawMutations(ctx, world, w);
+    this.drawMutations(ctx, world, w, h);
     this.drawChestPointers(ctx, world, w, h);
     if (world.evac) {
       this.drawEvacPointer(ctx, world, world.evac, w, h);
@@ -456,6 +466,165 @@ export class HUD {
   }
 
   /**
+   * 手机 HUD（窄屏）：按手机重新排布，而不是把桌面布局缩小。
+   * 第 1 行（y≈22）：等级角标 + 一条整行分段血条 + HP 数字；右上角是暂停按钮。
+   * 第 2 行（y≈66）：武器 / 被动图标靠左；W 角标 + 计时居中；击杀靠右。
+   * 第 3 行（y≈128）：合约一行小字（达成金色 / 失败灰色）；烬环倒计时放在计时下方。
+   * 章节名不常驻（切换时仍有横幅）；协同标签放在图标行下方；尸潮表为顶部细条。
+   */
+  private drawNarrowHud(ctx: CanvasRenderingContext2D, world: World, w: number, _h: number, hpRatio: number, dt: number): void {
+    const p = world.player;
+    const crit = hpRatio <= 0.35;
+    const pb = pauseButtonRect(w, _h);
+    const rightLimit = pb.x - 8;
+    const y1 = 22;
+
+    // ── 第 1 行：等级 + 血条 + HP 数字 ──
+    const tw = drawTag(ctx, `LV ${p.level}`, N_PAD, y1, { size: 10, mono: true });
+    const barX = N_PAD + tw + 8;
+    const barW = Math.max(60, rightLimit - barX - 54);
+    const segW = Math.max(3, Math.floor((barW - (HP_SEGMENTS - 1) * 2) / HP_SEGMENTS));
+    const barRight = barX + segW * HP_SEGMENTS + (HP_SEGMENTS - 1) * 2;
+    for (let i = 0; i < HP_SEGMENTS; i++) {
+      const sx = barX + i * (segW + 2);
+      const lo = i / HP_SEGMENTS;
+      const lag = clamp((this.lagHp - lo) * HP_SEGMENTS, 0, 1);
+      const cur = clamp((this.displayHp - lo) * HP_SEGMENTS, 0, 1);
+      ctx.fillStyle = rgba(TOKENS.ink, 0.6);
+      ctx.fillRect(sx, y1 - 3, segW, 6);
+      if (lag > 0) {
+        ctx.fillStyle = rgba(TOKENS.bone, 0.75);
+        ctx.fillRect(sx, y1 - 3, segW * lag, 6);
+      }
+      if (cur > 0) {
+        ctx.fillStyle = crit ? PALETTE.hp : PALETTE.hp;
+        ctx.fillRect(sx, y1 - 3, segW * cur, 6);
+      }
+    }
+    drawText(ctx, `${Math.ceil(p.hp)}`, barRight + 8, y1 + 1, {
+      size: 13,
+      weight: 700,
+      mono: true,
+      align: 'left',
+      color: crit ? PALETTE.hp : TOKENS.bone,
+      shadow: true,
+      alpha: crit ? 0.65 + 0.35 * Math.abs(Math.sin(world.time * 5)) : 1,
+    });
+
+    // ── 第 2 行：武器 / 被动图标（左） ──
+    let ix = N_PAD;
+    const ws = N_WEAPON_SLOT;
+    world.weapons.forEach((wpn) => {
+      const def = WEAPON_DEFS[wpn.id];
+      ctx.fillStyle = rgba(TOKENS.ink, 0.6);
+      ctx.fillRect(ix, N_WEAPON_ROW_Y, ws, ws);
+      ctx.strokeStyle = wpn.evolved ? PALETTE.gold : rgba(TOKENS.bone, 0.24);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(ix + 0.5, N_WEAPON_ROW_Y + 0.5, ws - 1, ws - 1);
+      ctx.fillStyle = def.color;
+      ctx.fillRect(ix, N_WEAPON_ROW_Y, ws, 2);
+      if (!drawIconArt(ctx, wpn.id, ix + ws / 2, N_WEAPON_ROW_Y + ws / 2 - 2, ws - 9)) drawUpgradeIcon(ctx, wpn.id, ix + ws / 2, N_WEAPON_ROW_Y + ws / 2 - 2, 8, def.color);
+      for (let l = 0; l < MAX_WEAPON_LEVEL; l++) {
+        ctx.fillStyle = wpn.evolved ? PALETTE.gold : l < wpn.level ? TOKENS.bone : rgba(TOKENS.bone, 0.18);
+        ctx.fillRect(ix + 3 + l * 4.5, N_WEAPON_ROW_Y + ws - 5, 2.5, 2.5);
+      }
+      ix += ws + 4;
+    });
+    // 被动紧跟武器后面（同一行），只画已获得的
+    const ps = N_PASSIVE_SLOT;
+    for (const id of PASSIVE_IDS) {
+      const lv = p.passiveLevels[id];
+      if (lv <= 0) continue;
+      if (ix + ps > w / 2 - 70) break; // 不挤到中间的计时
+      const def = PASSIVE_DEFS[id];
+      ctx.fillStyle = rgba(TOKENS.ink, 0.6);
+      ctx.fillRect(ix, N_WEAPON_ROW_Y + (ws - ps) / 2, ps, ps);
+      ctx.strokeStyle = rgba(TOKENS.bone, 0.2);
+      ctx.strokeRect(ix + 0.5, N_WEAPON_ROW_Y + (ws - ps) / 2 + 0.5, ps - 1, ps - 1);
+      if (!drawIconArt(ctx, id, ix + ps / 2, N_WEAPON_ROW_Y + ws / 2 - 2, ps - 7)) drawUpgradeIcon(ctx, id, ix + ps / 2, N_WEAPON_ROW_Y + ws / 2 - 2, 6, def.color);
+      for (let l = 0; l < PASSIVE_MAX_LEVEL; l++) {
+        ctx.fillStyle = l < lv ? def.color : rgba(TOKENS.bone, 0.18);
+        ctx.fillRect(ix + 2.5 + l * 3.5, N_WEAPON_ROW_Y + ws - 6, 2, 2);
+      }
+      ix += ps + 4;
+    }
+
+    // ── 第 2 行中间：W 角标 + 计时 ──
+    const wave = Math.max(0, world.spawner.wave) + 1;
+    const next = world.spawner.nextBoss;
+    const toBoss = next ? next.time - world.time : 0;
+    const bossSoon = next !== null && toBoss > 0 && toBoss <= 30 && !world.boss;
+    // 计时组（W 角标 + 时间）居中；左侧图标最多占到 w/2-70，不会碰到这里
+    const timeText = formatTime(world.time);
+    drawText(ctx, timeText, w / 2 + 8, N_WEAPON_ROW_Y + 4, { size: 20, weight: 600, mono: true, spacing: 0.04, align: 'center', color: TOKENS.bone, shadow: true });
+    // 烬环倒计时 + W 角标：计时下方一行小字（快收缩时红色）
+    const storm = world.storm;
+    const snext = storm.nextShrinkIn;
+    const soon = storm.shrinking || (snext !== null && snext <= STORM_SOON);
+    const sval = storm.shrinking ? '收缩中' : snext === null ? '已稳定' : formatTime(Math.ceil(snext));
+    const stText = `烬环 ${sval}`;
+    const stW = measureText(ctx, stText, { size: 10, mono: !storm.shrinking && snext !== null, spacing: 0.1, align: 'center' });
+    drawText(ctx, stText, w / 2 + 8, N_WEAPON_ROW_Y + 24, {
+      size: 10,
+      mono: !storm.shrinking && snext !== null,
+      align: 'center',
+      spacing: 0.1,
+      color: soon ? PALETTE.hp : TOKENS.steel,
+      shadow: true,
+      alpha: storm.shrinking ? 0.65 + 0.35 * Math.abs(Math.sin(world.time * 6)) : 1,
+    });
+    const tagText = `W${String(wave).padStart(2, '0')}`;
+    drawTag(ctx, tagText, w / 2 + 8 - stW / 2 - 6, N_WEAPON_ROW_Y + 24, { size: 9, mono: true, bg: bossSoon ? PALETTE.boss : TOKENS.signal, align: 'right' });
+
+    // ── 第 2 行右侧：击杀数（给暂停按钮让位） ──
+    const kRight = rightLimit;
+    const kW = drawTag(ctx, '击杀', kRight, N_WEAPON_ROW_Y + 4, { size: 10, bg: TOKENS.bone, align: 'right' });
+    drawText(ctx, world.kills.toLocaleString('en-US'), kRight - kW - 8, N_WEAPON_ROW_Y + 4, { size: 16, weight: 700, mono: true, align: 'right', color: TOKENS.bone, shadow: true });
+
+    // ── 第 3 行：合约 + 协同 ──
+    let y3 = N_WEAPON_ROW_Y + ws + 12;
+    const c = world.contract;
+    const def = c.def;
+    const progress = def.progress(world);
+    const value = c.done ? `${def.name} · 达成` : c.failed ? `${def.name} · 失败` : progress ? `${def.name} ${progress}` : def.name;
+    drawText(ctx, `合约 ${value}`, N_PAD, y3, { ...LABEL, size: 10, spacing: 0.1, align: 'left', color: c.done ? PALETTE.gold : c.failed ? TOKENS.steel : TOKENS.bone });
+    // 协同标签：合约右侧接着排，放不下就换行
+    let sx = N_PAD + measureText(ctx, `合约 ${value}`, { ...LABEL, size: 10, spacing: 0.1, align: 'left' }) + 10;
+    const sy0 = y3;
+    for (const s of p.synergies) {
+      const t = `协同 · ${s.name}`;
+      const tw2 = measureText(ctx, t, { size: 10, weight: 800, spacing: 0.06 }) + 10;
+      if (sx + tw2 > rightLimit) {
+        sx = N_PAD;
+        y3 += 16;
+      }
+      drawTag(ctx, t, sx, y3, { size: 10, bg: s.color, alpha: 0.92 });
+      sx += tw2 + 6;
+    }
+    if (y3 === sy0) y3 += 16;
+
+    // ── 事件状态行（血月潮 / 军械挑战 / 金卡计数）与横幅 ──
+    const banner = world.events.banner ?? world.chapters.banner;
+    if (banner) {
+      this.drawEventBanner(ctx, banner, w);
+    } else {
+      let ey = y3 + 4;
+      if (world.events.bloodMoonActive) {
+        this.drawCenteredTag(ctx, `血月潮 · ${Math.ceil(world.events.bloodMoonLeft)}s`, w, ey, BLOOD_MOON_COLOR, TOKENS.bone);
+        ey += EVENT_ROW_H;
+      }
+      if (world.events.challenge) {
+        this.drawChallenge(ctx, world.events.challenge, w, ey, world.time);
+        ey += EVENT_ROW_H + 6;
+      }
+      if (world.challengeBoostRemaining > 0) {
+        this.drawCenteredTag(ctx, `强化金卡 ×${world.challengeBoostRemaining}`, w, ey, PALETTE.gold, TOKENS.ink);
+      }
+    }
+    this.drawIntensityMeter(ctx, world, w, dt);
+  }
+
+  /**
    * 左上角生命信息块（参考 .h-obj / .h-health）：
    * 左侧琥珀竖线 + 等级角标 + 大号等宽 HP 数字 + 分段血条 + 经验数值。
    */
@@ -658,9 +827,26 @@ export class HUD {
   }
 
   /** 右上角击杀下方：本局异变的小角标（图标 + 异变色描边） */
-  private drawMutations(ctx: CanvasRenderingContext2D, world: World, w: number): void {
+  private drawMutations(ctx: CanvasRenderingContext2D, world: World, w: number, h?: number): void {
     const ids = world.mutations;
     if (ids.length === 0) return;
+    if (w < 640 && h !== undefined) {
+      // 手机：放在左侧、摇杆区上方（y = 屏高 - 150），不遮挡顶部 HUD
+      const size = 20;
+      const y = h - 150;
+      ids.forEach((id, i) => {
+        const def = MUTATION_DEFS[id];
+        const x = N_PAD + i * (size + 4);
+        ctx.fillStyle = rgba(TOKENS.ink, 0.6);
+        ctx.fillRect(x, y, size, size);
+        ctx.strokeStyle = rgba(def.color, 0.6);
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
+        if (!drawIconArt(ctx, id, x + size / 2, y + size / 2, size - 6)) drawMutationIcon(ctx, id, x + size / 2, y + size / 2, 6, def.color);
+      });
+      drawText(ctx, '异变', N_PAD + ids.length * (size + 4) + 2, y + size / 2, { ...LABEL, size: 9, spacing: 0.2, align: 'left', color: TOKENS.steel });
+      return;
+    }
     const size = MUTATION_SLOT;
     const right = w - PAD;
     ids.forEach((id, i) => {

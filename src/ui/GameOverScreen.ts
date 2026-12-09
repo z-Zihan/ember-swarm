@@ -5,7 +5,7 @@ import type { Input } from '../systems/Input';
 import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
 import { MUTATION_DEFS, type MutationId } from '../systems/Mutations';
 import { drawCreditIcon } from './icons';
-import { dimScreen, drawPanel, drawRule, drawTag, drawText, MenuList } from './widgets';
+import { dimScreen, drawPanel, drawRule, drawTag, drawText, MenuList, shortScale } from './widgets';
 
 export type GameOverAction = 'retry' | 'menu';
 
@@ -32,6 +32,8 @@ const PAD = 26;
 const ROW_H = 36;
 const MENU_H = 46;
 const MENU_GAP = 10;
+/** 窄屏（手机）：按钮加高到 52 便于点按 */
+const N_MENU_H = 52;
 /** 底部注脚行高（历史最佳 / 本局异变） */
 const NOTE_H = 20;
 /** 数据表行数：存活时间 / 击杀数 / 等级 / 信用点 / 本局合约 */
@@ -65,21 +67,42 @@ export class GameOverScreen {
   update(dt: number, input: Input, w: number, h: number): GameOverAction | null {
     this.time += dt;
     this.menu.showHints = input.showKeyHints;
-    const { ix, iw, menuY } = this.layout(w, h);
-    this.menu.layout(ix + iw / 2, menuY, iw, MENU_H, MENU_GAP);
-    // 淡入期间不响应，避免死亡瞬间的按键直接触发重开
-    if (this.time < 0.6) {
+    const k = shortScale(w, h, CARD_H + 32);
+    this.k = k;
+    // 横屏矮屏：按虚拟尺寸布局，触点按 k 换算到虚拟坐标
+    const { ix, iw, menuY } = this.layout(w / k, h / k);
+    this.menu.layout(ix + iw / 2, menuY, iw, this.menuH, MENU_GAP);
+    // 淡入期间不响应，避免死亡瞬间的按键直接触发重开（0.35s：再长会让「快速点再来一局」看起来没反应）
+    if (this.time < 0.35) {
       input.consumeClick();
       return null;
     }
-    return this.menu.update(input);
+    if (k === 1) return this.menu.update(input);
+    return this.menu.updateScaled(input, k);
   }
+
+  /** 当前整体缩放（横屏矮屏 <1） */
+  private k = 1;
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
     const s = this.summary;
     if (!s) return;
     const fade = clamp(this.time / 0.6, 0, 1);
     dimScreen(ctx, w, h, 0.66 * fade);
+    this.k = shortScale(w, h, CARD_H + 32);
+    if (this.k < 1) {
+      ctx.save();
+      ctx.scale(this.k, this.k);
+      this.drawCard(ctx, w / this.k, h / this.k, fade);
+      ctx.restore();
+      return;
+    }
+    this.drawCard(ctx, w, h, fade);
+  }
+
+  private drawCard(ctx: CanvasRenderingContext2D, w: number, h: number, fade: number): void {
+    const s = this.summary;
+    if (!s) return;
 
     const { cx, cy, cw, ix, iw, menuY } = this.layout(w, h);
     // 撤离成功：金色卡片 + 「撤离成功」标题；死亡结算保持原样
@@ -207,14 +230,23 @@ export class GameOverScreen {
       alpha: fade,
     });
 
-    this.menu.layout(ix + iw / 2, menuY, iw, MENU_H, MENU_GAP);
+    this.menu.layout(ix + iw / 2, menuY, iw, this.menuH, MENU_GAP);
     this.menu.draw(ctx, this.time, fade);
   }
 
+  /** 菜单按钮高度：手机 52，桌面 46 */
+  private get menuH(): number {
+    return this.narrow ? N_MENU_H : MENU_H;
+  }
+
+  private narrow = false;
+
   private layout(w: number, h: number): { cx: number; cy: number; cw: number; ix: number; iw: number; menuY: number } {
+    this.narrow = w < 640 || h < 520;
+    const mh = this.menuH;
     const cw = Math.min(CARD_W, w - 32);
     const cx = Math.round((w - cw) / 2);
     const cy = Math.round(Math.max(16, (h - CARD_H) / 2));
-    return { cx, cy, cw, ix: cx + PAD, iw: cw - PAD * 2, menuY: cy + CARD_H - PAD - (MENU_H * 2 + MENU_GAP) };
+    return { cx, cy, cw, ix: cx + PAD, iw: cw - PAD * 2, menuY: cy + CARD_H - PAD - (mh * 2 + MENU_GAP) };
   }
 }

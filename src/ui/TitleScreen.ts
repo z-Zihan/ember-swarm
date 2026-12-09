@@ -64,6 +64,8 @@ interface TitleLayout {
 const MENU_W = 248;
 const MENU_H = 46;
 const MENU_GAP = 10;
+/** 窄屏（手机）：按钮加高到 52 便于点按 */
+const N_MENU_H = 52;
 /** 标题菜单项数（排版用） */
 const MENU_COUNT = 3;
 
@@ -80,6 +82,9 @@ export class TitleScreen {
   private showHelp = false;
   /** 触屏设备：隐藏键帽提示与键位速览，操作说明换成触屏版（跟随 input.showKeyHints） */
   private touch = false;
+  /** 菜单按钮高度 / 宽度（窄屏 52 高、占满宽；桌面 46 高、248 宽），由 layout 计算 */
+  private menuH = MENU_H;
+  private menuW = MENU_W;
   /** 说明面板滑入进度 0~1 */
   private helpK = 0;
   private time = 0;
@@ -94,7 +99,8 @@ export class TitleScreen {
       return null;
     }
     const L = this.layout(w, h);
-    this.menu.layout(L.left + MENU_W / 2, L.menuY, MENU_W, MENU_H, MENU_GAP);
+    this.menuW = w < 640 ? w - 32 : MENU_W;
+    this.menu.layout(L.left + this.menuW / 2, L.menuY, this.menuW, this.menuH, MENU_GAP);
     // 专门键：B 直达基地改装
     if (input.pressedAny('KeyB')) return 'base';
     const action = this.menu.update(input);
@@ -192,7 +198,9 @@ export class TitleScreen {
     // 横屏手机（矮屏）：各层间距压缩，保证版本角标不被顶边裁掉
     const compact = h < 520;
     const noteY = h - bars - clamp(h * 0.05, 18, 56);
-    const menuY = noteY - 26 - (MENU_H * MENU_COUNT + MENU_GAP * (MENU_COUNT - 1));
+    const mh = w < 640 ? N_MENU_H : MENU_H;
+    this.menuH = mh;
+    const menuY = noteY - 26 - (mh * MENU_COUNT + MENU_GAP * (MENU_COUNT - 1));
     const premiseY = menuY - (compact ? 22 : 30);
     const subY = premiseY - (compact ? 36 : 50);
     const titleY = compact ? subY - titleSize * 0.55 : subY - titleSize * 0.22 - titleSize * 0.42;

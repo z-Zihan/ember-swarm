@@ -5,7 +5,7 @@ import type { Input } from '../systems/Input';
 import { MUTATION_DEFS } from '../systems/Mutations';
 import { PASSIVE_DEFS, PASSIVE_IDS } from '../systems/Passives';
 import { WEAPON_DEFS } from '../weapons/registry';
-import { dimScreen, drawPanel, drawRule, drawText, measureText, MenuList, type TextStyle } from './widgets';
+import { dimScreen, drawPanel, drawRule, drawText, measureText, MenuList, SHORT_H, shortScale, type TextStyle } from './widgets';
 
 export type PauseAction = 'resume' | 'quit';
 
@@ -14,6 +14,10 @@ const PAD = 26;
 const ROW_H = 30;
 const MENU_H = 46;
 const MENU_GAP = 10;
+/** 手机（窄屏）版：更紧的边距与行高，按钮加高到 52 便于点按 */
+const N_PAD = 14;
+const N_ROW_H = 24;
+const N_MENU_H = 52;
 
 /** 卡片小标签（参考 .m-k） */
 const KICKER: TextStyle = { size: 12, weight: 600, spacing: 0.28, align: 'left', color: TOKENS.steel };
@@ -31,34 +35,79 @@ export class PauseMenu {
     this.time = 0;
   }
 
-  /** 菜单位置在 draw 中随卡片高度布局，这里沿用上一帧的结果 */
-  update(dt: number, input: Input, _w: number, _h: number): PauseAction | null {
+  /** 菜单位置在 draw 中随卡片高度布局，这里沿用上一帧的结果。
+   * 横屏矮屏（k<1）时菜单按虚拟坐标布局，触点除以 k 再命中 */
+  update(dt: number, input: Input, w: number, h: number, world: World): PauseAction | null {
     this.menu.showHints = input.showKeyHints;
     this.time += dt;
     if (input.pressedAny('Escape')) return 'resume';
-    return this.menu.update(input);
+    this.k = this.scaleFor(world, w, h);
+    return this.k === 1 ? this.menu.update(input) : this.menu.updateScaled(input, this.k);
+  }
+
+  /** 横屏矮屏的整卡缩放系数（放得下为 1）；update 与 draw 共用，保证命中区与绘制一致 */
+  private scaleFor(world: World, w: number, h: number): number {
+    if (h >= SHORT_H) return 1;
+    // 以「虚拟高度」下的紧凑参数算卡高：竖屏手机宽 <640 也是紧凑，横屏手机在虚拟坐标里按 600 高算
+    return shortScale(w, h, this.computeCardH(world, w, 600));
+  }
+
+  /** 当前缩放（横屏矮屏 <1） */
+  k = 1;
+
+  /** 整卡高度（窄屏用紧凑参数）；与 drawCard 共用 */
+  private computeCardH(world: World, w: number, h: number): number {
+    const narrow = w < 640 || h < 520;
+    const pad = narrow ? N_PAD : PAD;
+    const rowH = narrow ? N_ROW_H : ROW_H;
+    const menuH = narrow ? N_MENU_H : MENU_H;
+    const stats = PASSIVE_IDS.filter((id) => world.player.passiveLevels[id] > 0);
+    const statCols = narrow ? 1 : 2;
+    const statRows = Math.max(1, Math.ceil(stats.length / statCols));
+    const headH = narrow ? 92 : 120;
+    return pad + headH + 34 + world.weapons.length * rowH + 10 + 24 + statRows * rowH + 10 + 24 + rowH + 10 + 24 + rowH + 24 + menuH * 2 + MENU_GAP + pad;
   }
 
   draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): void {
     dimScreen(ctx, w, h, 0.62);
+    const k = this.scaleFor(world, w, h);
+    this.k = k;
+    if (k < 1) {
+      ctx.save();
+      ctx.scale(k, k);
+      this.drawCard(ctx, world, w / k, h / k);
+      ctx.restore();
+      return;
+    }
+    this.drawCard(ctx, world, w, h);
+  }
 
+  private drawCard(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): void {
+
+    const narrow = w < 640 || h < 520;
+    const pad = narrow ? N_PAD : PAD;
+    const rowH = narrow ? N_ROW_H : ROW_H;
+    const menuH = narrow ? N_MENU_H : MENU_H;
     const stats = PASSIVE_IDS.filter((id) => world.player.passiveLevels[id] > 0);
-    const statRows = Math.max(1, Math.ceil(stats.length / 2));
+    // 手机：被动一列（两列在 390 宽下名字会挤）
+    const statCols = narrow ? 1 : 2;
+    const statRows = Math.max(1, Math.ceil(stats.length / statCols));
     const cw = Math.min(CARD_W, w - 32);
     // 武器 / 被动 / 本局异变 / 本局合约四节 + 菜单
+    const headH = narrow ? 92 : 120;
     const ch =
-      PAD + 120 + 34 + world.weapons.length * ROW_H + 24 + statRows * ROW_H + 10 + 24 + ROW_H + 10 + 24 + ROW_H + 24 + MENU_H * 2 + MENU_GAP + PAD;
+      pad + headH + 34 + world.weapons.length * rowH + 10 + 24 + statRows * rowH + 10 + 24 + rowH + 10 + 24 + rowH + 24 + menuH * 2 + MENU_GAP + pad;
     const cx = Math.round((w - cw) / 2);
-    const cy = Math.round(Math.max(16, (h - ch) / 2));
+    const cy = Math.round(Math.max(10, (h - ch) / 2));
     drawPanel(ctx, { x: cx, y: cy, w: cw, h: ch });
 
-    const ix = cx + PAD;
-    const iw = cw - PAD * 2;
-    let y = cy + PAD + 8;
-    drawText(ctx, '撤入掩体 · 行动暂停', ix, y, KICKER);
-    y += 42;
-    drawText(ctx, '已暂停', ix - 2, y, { size: 48, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone });
-    y += 42;
+    const ix = cx + pad;
+    const iw = cw - pad * 2;
+    let y = cy + pad + 8;
+    drawText(ctx, '撤入掩体 · 行动暂停', ix, y, narrow ? { ...KICKER, size: 10 } : KICKER);
+    y += narrow ? 30 : 42;
+    drawText(ctx, '已暂停', ix - 2, y, { size: narrow ? 34 : 48, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone });
+    y += narrow ? 32 : 42;
     const wave = Math.max(0, world.spawner.wave) + 1;
     drawText(ctx, `第 ${wave} 波 · 存活 ${formatTime(world.time)} · 击杀 ${world.kills} · LV ${world.player.level}`, ix, y, {
       size: 11,
@@ -74,10 +123,10 @@ export class PauseMenu {
     for (const wpn of world.weapons) {
       const def = WEAPON_DEFS[wpn.id];
       ctx.fillStyle = def.color;
-      ctx.fillRect(ix, y + ROW_H / 2 - 3, 6, 6);
-      drawText(ctx, def.name, ix + 16, y + ROW_H / 2, { size: 14, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone });
-      drawText(ctx, wpn.evolved ? '进化' : `LV ${wpn.level}`, ix + iw, y + ROW_H / 2, { size: 13, mono: true, align: 'right', color: TOKENS.bone });
-      y += ROW_H;
+      ctx.fillRect(ix, y + rowH / 2 - 3, 6, 6);
+      drawText(ctx, def.name, ix + 16, y + rowH / 2, { size: narrow ? 13 : 14, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone });
+      drawText(ctx, wpn.evolved ? '进化' : `LV ${wpn.level}`, ix + iw, y + rowH / 2, { size: 12, mono: true, align: 'right', color: TOKENS.bone });
+      y += rowH;
       drawRule(ctx, ix, y, iw);
     }
     y += 10;
@@ -86,37 +135,37 @@ export class PauseMenu {
     // 栏位上限随基地「扩容背包」变化
     y = this.section(ctx, `当前被动 ${stats.length}/${world.player.mods.passiveSlots}`, ix, y, iw);
     if (stats.length === 0) {
-      drawText(ctx, '暂无', ix, y + ROW_H / 2, { size: 13, align: 'left', color: TOKENS.boneDim });
+      drawText(ctx, '暂无', ix, y + rowH / 2, { size: 12, align: 'left', color: TOKENS.boneDim });
     }
-    const colW = (iw - 20) / 2;
+    const colW = narrow ? iw : (iw - 20) / 2;
     stats.forEach((id, i) => {
       const def = PASSIVE_DEFS[id];
-      const sx = ix + (i % 2) * (colW + 20);
-      const sy = y + Math.floor(i / 2) * ROW_H + ROW_H / 2;
+      const sx = ix + (i % statCols) * (colW + 20);
+      const sy = y + Math.floor(i / statCols) * rowH + rowH / 2;
       ctx.fillStyle = def.color;
       ctx.fillRect(sx, sy - 3, 6, 6);
-      drawText(ctx, def.name, sx + 16, sy, { size: 14, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone });
-      drawText(ctx, `LV ${world.player.passiveLevels[id]}`, sx + colW, sy, { size: 13, mono: true, align: 'right', color: TOKENS.bone });
+      drawText(ctx, def.name, sx + 16, sy, { size: narrow ? 13 : 14, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone });
+      drawText(ctx, `LV ${world.player.passiveLevels[id]}`, sx + colW, sy, { size: 12, mono: true, align: 'right', color: TOKENS.bone });
     });
-    y += statRows * ROW_H;
+    y += statRows * rowH;
     drawRule(ctx, ix, y, iw);
     y += 10;
 
     // 本局异变：彩色方点 + 名称，一行排开
     y = this.section(ctx, '本局异变', ix, y, iw);
     if (world.mutations.length === 0) {
-      drawText(ctx, '无', ix, y + ROW_H / 2, { size: 13, align: 'left', color: TOKENS.boneDim });
+      drawText(ctx, '无', ix, y + rowH / 2, { size: 12, align: 'left', color: TOKENS.boneDim });
     }
     let mx = ix;
     for (const id of world.mutations) {
       const def = MUTATION_DEFS[id];
       ctx.fillStyle = def.color;
-      ctx.fillRect(mx, y + ROW_H / 2 - 3, 6, 6);
-      const style: TextStyle = { size: 14, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone };
-      drawText(ctx, def.name, mx + 14, y + ROW_H / 2, style);
+      ctx.fillRect(mx, y + rowH / 2 - 3, 6, 6);
+      const style: TextStyle = { size: narrow ? 13 : 14, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone };
+      drawText(ctx, def.name, mx + 14, y + rowH / 2, style);
       mx += 14 + measureText(ctx, def.name, style) + 18;
     }
-    y += ROW_H;
+    y += rowH;
     drawRule(ctx, ix, y, iw);
     y += 10;
 
@@ -125,26 +174,26 @@ export class PauseMenu {
     const contract = world.contract;
     const cdef = contract.def;
     ctx.fillStyle = PALETTE.gold;
-    ctx.fillRect(ix, y + ROW_H / 2 - 3, 6, 6);
-    const nameStyle: TextStyle = { size: 14, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone };
+    ctx.fillRect(ix, y + rowH / 2 - 3, 6, 6);
+    const nameStyle: TextStyle = { size: narrow ? 13 : 14, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone };
     drawText(ctx, cdef.name, ix + 16, y + ROW_H / 2, nameStyle);
-    drawText(ctx, cdef.description, ix + 16 + measureText(ctx, cdef.name, nameStyle) + 12, y + ROW_H / 2, {
-      size: 11,
+    drawText(ctx, cdef.description, ix + 16 + measureText(ctx, cdef.name, nameStyle) + 12, y + rowH / 2, {
+      size: 10,
       align: 'left',
       color: TOKENS.boneDim,
     });
     const status = contract.done ? '已达成' : contract.failed ? '已失败' : cdef.progress(world) || '进行中';
-    drawText(ctx, status, ix + iw, y + ROW_H / 2, {
-      size: 13,
+    drawText(ctx, status, ix + iw, y + rowH / 2, {
+      size: 12,
       mono: true,
       align: 'right',
       color: contract.done ? PALETTE.gold : contract.failed ? TOKENS.steel : TOKENS.bone,
     });
-    y += ROW_H;
+    y += rowH;
     drawRule(ctx, ix, y, iw);
-    y += 24;
+    y += narrow ? 16 : 24;
 
-    this.menu.layout(ix + iw / 2, y, iw, MENU_H, MENU_GAP);
+    this.menu.layout(ix + iw / 2, y, iw, menuH, MENU_GAP);
     this.menu.draw(ctx, this.time);
   }
 

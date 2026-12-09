@@ -175,6 +175,17 @@ export function drawPanel(
   ctx.restore();
 }
 
+/**
+ * 横屏矮屏（手机横过来，高 <520）时，把一张按「虚拟高度」设计的竖版面板整体等比缩小绘制：
+ * 返回缩放系数 k（放得下时为 1）。调用方在 draw 里 ctx.scale(k,k) 并按虚拟尺寸布局，
+ * 点击命中时把触点除以 k 即可。
+ */
+export const SHORT_H = 520;
+export function shortScale(w: number, h: number, virtualH: number): number {
+  if (h >= SHORT_H || w < 640) return 1;
+  return Math.min(1, h / virtualH);
+}
+
 /** 1px 水平细线 */
 export function drawRule(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, color = rgba(TOKENS.bone, 0.2), alpha = 1): void {
   ctx.save();
@@ -300,9 +311,16 @@ export class MenuList<A extends string> {
   }
 
   update(input: Input): A | null {
+    return this.updateScaled(input, 1);
+  }
+
+  /** 整体缩放绘制时（横屏矮屏 k<1）：触点除以 k 再命中 */
+  updateScaled(input: Input, k: number): A | null {
     const n = this.items.length;
+    const pt = (p: Vec2): Vec2 => (k === 1 ? p : { x: p.x / k, y: p.y / k });
     if (input.mouseMoved) {
-      const i = this.rects.findIndex((r) => contains(r, input.mouse));
+      const m = pt(input.mouse);
+      const i = this.rects.findIndex((r) => contains(r, m));
       if (i >= 0) this.selected = i;
     }
     if (input.pressedAny('ArrowUp', 'KeyW')) this.selected = (this.selected - 1 + n) % n;
@@ -310,7 +328,8 @@ export class MenuList<A extends string> {
     if (input.pressedAny('Enter', 'Space', 'NumpadEnter')) return this.items[this.selected]?.action ?? null;
     const click = input.consumeClick();
     if (click) {
-      const i = this.rects.findIndex((r) => contains(r, click));
+      const c = pt(click);
+      const i = this.rects.findIndex((r) => contains(r, c));
       if (i >= 0) {
         this.selected = i;
         return this.items[i]?.action ?? null;

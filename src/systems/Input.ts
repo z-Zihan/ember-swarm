@@ -43,6 +43,9 @@ export class Input {
   /** 本会话里是否用过键盘（按过任意键）：用过则视为有键盘的设备，提示恢复显示 */
   private keyboardUsed = false;
 
+  /** 是否允许虚拟摇杆（仅 playing 状态；菜单/暂停/结算时关闭，避免点按钮时误起摇杆） */
+  joystickEnabled = true;
+
   /** 当前是否应该显示键盘提示（触屏设备且本局没用过键盘 → 不显示） */
   get showKeyHints(): boolean {
     return !this.isTouch || this.keyboardUsed;
@@ -105,7 +108,8 @@ export class Input {
         this.fireGesture();
         this.tapDown = { id: e.pointerId, x: this.mouse.x, y: this.mouse.y, t: performance.now() };
         const r = target.getBoundingClientRect();
-        if (this.joyId === null && e.clientX - r.left < r.width * JOY_ZONE) {
+        // 只有游戏进行中才在左半屏起摇杆（菜单里按按钮不应有摇杆副作用）
+        if (this.joystickEnabled && this.joyId === null && e.clientX - r.left < r.width * JOY_ZONE) {
           this.joyId = e.pointerId;
           this.joyOrigin.x = this.mouse.x;
           this.joyOrigin.y = this.mouse.y;
@@ -255,7 +259,13 @@ export class Input {
 
 /** 触屏暂停按钮的位置（CSS 像素，右上角、击杀数下方，避免遮挡） */
 export const PAUSE_BTN = { size: 40, margin: 14, top: 118 } as const;
+/** 窄屏（手机）：暂停按钮放右上角，可点区域 44px */
+export const PAUSE_BTN_NARROW = { size: 44, margin: 10, top: 10 } as const;
 
 export function pauseButtonRect(w: number, _h: number): { x: number; y: number; w: number; h: number } {
+  if (w < 640) {
+    const p = PAUSE_BTN_NARROW;
+    return { x: w - p.margin - p.size, y: p.top, w: p.size, h: p.size };
+  }
   return { x: w - PAUSE_BTN.margin - PAUSE_BTN.size, y: PAUSE_BTN.top, w: PAUSE_BTN.size, h: PAUSE_BTN.size };
 }
