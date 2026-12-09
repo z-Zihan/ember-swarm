@@ -84,8 +84,11 @@ export function isFeaturedWeapon(chapter: ChapterDef, id: WeaponId): boolean {
 export class ChapterTracker {
   index = -1;
   banner: EventBanner | null = null;
+  /** v1.1.0 关卡主推（设置后章节横幅不再换主推，整局用关卡的） */
+  override: ChapterDef | null = null;
 
   get current(): ChapterDef {
+    if (this.override) return this.override;
     return CHAPTERS[Math.max(0, this.index)] ?? (CHAPTERS[0] as ChapterDef);
   }
 
@@ -99,7 +102,8 @@ export class ChapterTracker {
     this.index = index;
     const c = this.current;
     this.banner = {
-      title: `第 ${index + 1} 章 · ${c.name}`,
+      // v1.1.0 关卡模式：不按时间切章，横幅在开局播报一次「第 N 关 · 关卡名 · 难度」
+      title: this.override ? `第 ${(world.levelIndex ?? 0) + 1} 关 · ${c.name}${world.difficultyTier ? ` · ${['', '困难', '噩梦'][world.difficultyTier]}` : ''}` : `第 ${index + 1} 章 · ${c.name}`,
       sub: c.sub,
       color: c.color,
       time: 0,

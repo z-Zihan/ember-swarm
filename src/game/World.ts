@@ -39,7 +39,8 @@ import { ChapterTracker } from '../systems/Chapters';
 import { ContractTracker, rollContract, type ContractId } from '../systems/Contracts';
 import { EVAC_COLOR, EvacBeacon } from '../systems/Evac';
 import { EventDirector } from '../systems/Events';
-import { computeMutationModifiers, creditMultiplier, type MutationId, type MutationModifiers } from '../systems/Mutations';
+import { applyDifficultyTier, computeMutationModifiers, creditMultiplier, type MutationId, type MutationModifiers } from '../systems/Mutations';
+import { difficultyOf, levelAt, type DifficultyTier, type LevelDef } from '../systems/Levels';
 import { Spawner, waveParams } from '../systems/Spawner';
 import { SpatialHash } from '../systems/SpatialHash';
 import { Storm } from '../systems/Storm';
@@ -164,6 +165,12 @@ export class World {
   readonly mutations: readonly MutationId[];
   /** 本局难度修正层（异变乘区汇总，敌人生成 / 刷怪 / 烬环统一读这里） */
   readonly difficulty: MutationModifiers;
+  /** v1.1.0 关卡（0 起）与难度档 */
+  levelIndex = 0;
+  difficultyTier: DifficultyTier = 0;
+  get level(): LevelDef {
+    return levelAt(this.levelIndex);
+  }
   /** 军械挑战奖励：剩余几次升级必含 1 张强化金卡（Upgrades.rollUpgrades 消耗） */
   challengeBoostRemaining = 0;
   /** 本局随机合约（只影响本局，不写存档） */
@@ -473,10 +480,13 @@ export class World {
     base?: Readonly<BaseLevels>,
     contract: ContractId = rollContract(),
     characterId: string = DEFAULT_CHARACTER_ID,
+    run: { levelIndex?: number; difficultyTier?: DifficultyTier } = {},
   ) {
     this.mutations = mutations;
+    this.levelIndex = run.levelIndex ?? 0;
+    this.difficultyTier = run.difficultyTier ?? 0;
     this.contract = new ContractTracker(contract);
-    this.difficulty = computeMutationModifiers(mutations);
+    this.difficulty = applyDifficultyTier(computeMutationModifiers(mutations), difficultyOf(this.difficultyTier).mods);
     this.storm = new Storm(CONFIG.storm.shrinkInterval * (this.difficulty.stormShrinkMul ?? 1));
     this.character = CHARACTER_BY_ID.get(characterId) ?? CHARACTER_BY_ID.get(DEFAULT_CHARACTER_ID)!;
     this.skill = new SkillSystem(this.character);
@@ -488,6 +498,13 @@ export class World {
     this.addWeapon(this.character.startWeapon);
     // 异变「远程潮/铁雨」：把远程权重增量交给 Spawner
     this.spawner.rangedAdd = this.difficulty.rangedEnemyChanceAdd ?? 0;
+    // 关卡难度档：远程混编增量、精英预警冲锋
+    this.spawner.rangedAdd += difficultyOf(this.difficultyTier).rangedMixAdd;
+    this.spawner.eliteCharge = difficultyOf(this.difficultyTier).eliteCharge;
+    this.spawner.level = this.level;
+    // 关卡主推：替换章节主推（升级池只读 chapters.current）
+    const lv = this.level;
+    this.chapters.override = { name: lv.name, short: lv.name.slice(0, 2), color: lv.color, sub: lv.sub, weapons: lv.weapons, passives: lv.passives, armoryBonus: 0 };
     // 开局预热全部敌种 × 变体的静态层贴图（全局一次），消除战斗中首次出现时的卡顿
     prewarmCreatureLayers();
     this.applyBaseOpening();
@@ -495,7 +512,7 @@ export class World {
 
   /** 本局结算信用点倍率（每个异变 +25%，Phase G 信用点系统读取） */
   get creditMul(): number {
-    return creditMultiplier(this.mutations);
+    return creditMultiplier(this.mutations) * difficultyOf(this.difficultyTier).creditMul;
   }
 
   /** 撤离信用点倍率：撤离成功 ×2，否则 ×1 */

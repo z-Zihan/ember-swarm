@@ -7,7 +7,7 @@ import { drawCreditIcon } from './icons';
 import type { Input } from '../systems/Input';
 import { contains, drawEmberButton, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, type Rect, type TextStyle } from './widgets';
 
-export type TitleAction = 'start' | 'base' | 'character' | 'save';
+export type TitleAction = 'start' | 'level' | 'character' | 'save';
 
 /** 版本角标 */
 const VERSION = `v${__APP_VERSION__}`;
@@ -17,7 +17,7 @@ const CONTROLS: readonly [string, string][] = [
   ['触屏左半屏拖动', '移动（手机 / 平板）'],
   ['自动', '武器会自动攻击附近的敌人'],
   ['1 / 2 / 3 或 点击', '升级时选择强化'],
-  ['B', '标题画面进入基地改装'],
+  ['B', '标题画面进入关卡选择'],
   ['ESC', '暂停 / 继续'],
   ['M', '静音开关'],
   ['F3', '显示性能信息'],
@@ -80,13 +80,15 @@ export class TitleScreen {
   ];
   private readonly helpRect: Rect = { x: 0, y: 0, w: 0, h: 0 };
   private readonly SUB_LABELS: readonly [string, string][] = [
-    ['改装', '基地'],
+    ['关卡', '选择战场'],
     ['幸存者', '选择主角'],
     ['仓库', '存档'],
   ];
   /** 当前选中的主角（由 main 每帧写入，用于主按钮和立绘） */
   heroId = 'survivor';
   heroName = '幸存者';
+  /** v1.1.0 主按钮右侧的出击对象：默认「以幸存者出击」；设了关卡名则显示「第 N 关 · 名字 · 难度」 */
+  levelLabel = '';
   private hover: 'primary' | 'sub' | 'help' | null = null;
   private hoverSub = -1;
   private showHelp = false;
@@ -106,7 +108,7 @@ export class TitleScreen {
     }
     this.layout(w, h);
     // 专门键：B 直达基地改装，C 直达选择主角，S 存档，H/? 操作说明
-    if (input.pressedAny('KeyB')) return 'base';
+    if (input.pressedAny('KeyB')) return 'level';
     if (input.pressedAny('KeyC')) return 'character';
     if (input.pressedAny('KeyS')) return 'save';
     if (input.pressedAny('KeyH', 'Slash')) {
@@ -130,7 +132,7 @@ export class TitleScreen {
     if (click) {
       if (contains(this.primary, click)) return 'start';
       const si = this.subs.findIndex((r) => contains(r, click));
-      if (si === 0) return 'base';
+      if (si === 0) return 'level';
       if (si === 1) return 'character';
       if (si === 2) return 'save';
       if (contains(this.helpRect, click)) this.showHelp = true;
@@ -184,7 +186,7 @@ export class TitleScreen {
     ctx.fillStyle = TOKENS.signal;
     ctx.fillRect(L.left, L.premiseY - 24, 72, 3);
     ctx.restore();
-    drawText(ctx, '虫群吞没了地表。守住避难所的信号，活到天亮。', L.left, L.premiseY, {
+    drawText(ctx, '虫巢一关一关打出去。守住信号，肃清五片巢群。', L.left, L.premiseY, {
       size: clamp(w * 0.0155, 15, 20),
       weight: 500,
       spacing: 0.03,
@@ -281,7 +283,7 @@ export class TitleScreen {
     // 按钮内：小立绘 + 主文案 + 出击对象
     if (heroReady) drawHeroSprite(ctx, this.heroId, x + 34, py + ph / 2 - 2, 44, HERO_PORTRAIT_FRAME, 0);
     drawText(ctx, '开始出发', x + (heroReady ? 64 : 22), py + ph / 2 + 1, { size: narrow ? 18 : 19, weight: 800, spacing: 0.18, align: 'left', color: TOKENS.ink, alpha: intro });
-    drawText(ctx, `以${this.heroName}出击`, x + mw - 18, py + ph / 2 + 1, { size: 11, weight: 700, spacing: 0.12, align: 'right', color: 'rgba(33,26,20,0.75)', alpha: intro });
+    drawText(ctx, this.levelLabel || `以${this.heroName}出击`, x + mw - 18, py + ph / 2 + 1, { size: 11, weight: 700, spacing: 0.12, align: 'right', color: 'rgba(33,26,20,0.75)', alpha: intro });
     // 次入口：三等分
     const sy = py + ph + 12;
     const gap = 8;

@@ -113,7 +113,8 @@ export class PauseMenu {
     drawText(ctx, '已暂停', ix - 2, y, { size: narrow ? 34 : 48, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone });
     y += narrow ? 32 : 42;
     const wave = Math.max(0, world.spawner.wave) + 1;
-    drawText(ctx, `第 ${wave} 波 · 存活 ${formatTime(world.time)} · 击杀 ${world.kills} · LV ${world.player.level}`, ix, y, {
+    const lv = world.level ? `第 ${world.levelIndex + 1} 关 ${world.level.name}${world.difficultyTier ? ` · ${['', '困难', '噩梦'][world.difficultyTier]}` : ''} · ` : '';
+    drawText(ctx, `${lv}第 ${wave} 波 · 存活 ${formatTime(world.time)} · 击杀 ${world.kills} · LV ${world.player.level}`, ix, y, {
       size: 11,
       mono: true,
       spacing: 0.04,

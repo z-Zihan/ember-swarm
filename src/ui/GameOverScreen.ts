@@ -23,6 +23,9 @@ export interface RunSummary {
   creditMul: number;
   /** 本局是否撤离成功（胜利结算）；缺省视为死亡结算 */
   evacuated?: boolean;
+  /** v1.1.0 通关：打掉本关 3 个 Boss（第 15 分钟的通关 Boss 倒地即通关） */
+  levelCleared?: boolean;
+  levelName?: string;
   /** 撤离信用点倍率（撤离成功为 2，否则 1） */
   evacMul?: number;
   /** 本局合约与达成状态（bonus 为已计入信用点的奖励） */
@@ -129,7 +132,7 @@ export class GameOverScreen {
     const s = this.summary;
     if (!s) return;
     const { cx, cy, cw, ix, iw, menuY } = this.layout(w, h);
-    const won = s.evacuated === true;
+    const won = s.evacuated === true || s.levelCleared === true;
     const portrait = w < 640;
     const accent = won ? PALETTE.gold : PALETTE.boss;
     const t = this.time;
@@ -162,7 +165,7 @@ export class GameOverScreen {
     let y = cy + PAD;
 
     // ── 标题区：小标签 + 大标题 ──
-    drawText(ctx, won ? '避难所简报 · 幸存者已撤离' : '避难所简报 · 幸存者信号丢失', ix, y + 4, {
+    drawText(ctx, s.levelCleared ? `避难所简报 · ${s.levelName ?? '本关'}已通关` : won ? '避难所简报 · 幸存者已撤离' : '避难所简报 · 幸存者信号丢失', ix, y + 4, {
       size: 11,
       weight: 600,
       spacing: 0.28,
@@ -171,7 +174,7 @@ export class GameOverScreen {
       alpha: fade,
     });
     y += portrait ? 30 : 28;
-    drawText(ctx, won ? '撤离成功' : '余烬熄灭', ix - 1, y, {
+    drawText(ctx, s.levelCleared ? '通关' : won ? '撤离成功' : '余烬熄灭', ix - 1, y, {
       size: portrait ? 40 : 44,
       weight: 900,
       spacing: 0.08,
@@ -248,7 +251,8 @@ export class GameOverScreen {
       const target = s.submit.creditsGained;
       const roll = clamp((t - 0.6) / 0.9, 0, 1);
       this.creditsShown = Math.round(target * easeOutCubic(roll));
-      const rowH = portrait ? 60 : 54;
+      // 竖屏：倍率行单独占底部一行（异变 ×1.5 + 信用点 ×2.2 等叠加后文字变长，会和左侧标签撞）
+      const rowH = portrait ? 74 : 54;
       ctx.save();
       ctx.globalAlpha = a * 0.9;
       ctx.fillStyle = rgba(TOKENS.signal, 0.08);
@@ -259,7 +263,7 @@ export class GameOverScreen {
       ctx.restore();
       drawCreditIcon(ctx, ix + 20, y + rowH / 2, 11, TOKENS.signal, a);
       drawText(ctx, '信用点入账', ix + 40, y + 20, { size: 10, weight: 600, spacing: 0.22, align: 'left', color: TOKENS.steel, alpha: a });
-      drawText(ctx, `+${this.creditsShown.toLocaleString('en-US')}`, ix + 40, y + rowH - 18, {
+      drawText(ctx, `+${this.creditsShown.toLocaleString('en-US')}`, ix + 40, portrait ? y + 48 : y + rowH - 18, {
         size: portrait ? 26 : 28,
         weight: 900,
         mono: true,
@@ -269,7 +273,7 @@ export class GameOverScreen {
       });
       // v1.0：右侧三行（入场 / 本局 / 可用），倍率与保底拆解放小字
       const sub = s.submit;
-      drawText(ctx, `入场 ${sub.balanceBefore.toLocaleString('en-US')}  →  可用 ${sub.records.credits.toLocaleString('en-US')}`, ix + iw - 14, y + rowH - 18, {
+      drawText(ctx, `入场 ${sub.balanceBefore.toLocaleString('en-US')}  →  可用 ${sub.records.credits.toLocaleString('en-US')}`, ix + iw - 14, portrait ? y + 44 : y + rowH - 18, {
         size: 13,
         mono: true,
         align: 'right',
@@ -283,7 +287,8 @@ export class GameOverScreen {
       if (s.lastStandKills) parts.push(`临终礼炮 ${s.lastStandKills} 只 +${s.lastStandKills * 4}`);
       if (sub.achievementCredits > 0) parts.push(`成就 +${sub.achievementCredits}`);
       if (won && (s.evacMul ?? 1) > 1) parts.push(`撤离 ×${s.evacMul}`);
-      if (parts.length) drawText(ctx, parts.join(' · '), ix + iw - 14, y + 20, { size: 10, weight: 500, spacing: 0.08, align: 'right', color: TOKENS.signal, alpha: a * 0.9 });
+      // 竖屏：左侧「信用点入账」+ 大数字占满左边，倍率行挪到框内右下（入场余额行上方留白），不再压住标签
+      if (parts.length) drawText(ctx, parts.join(' · '), portrait ? ix + 40 : ix + iw - 14, portrait ? y + rowH - 10 : y + 20, { size: portrait ? 9 : 10, weight: 500, spacing: 0.08, align: portrait ? 'left' : 'right', color: TOKENS.signal, alpha: a * 0.9 });
       // 保底补足：让玩家知道"失败也有收入"
       if (sub.guarantee > 0) drawText(ctx, `含保底 +${sub.guarantee}`, ix + 40, y + rowH / 2 + 14, { size: 10, weight: 600, spacing: 0.1, align: 'left', color: PALETTE.gold, alpha: a });
       // 写盘失败：常驻红标，不放成功光效

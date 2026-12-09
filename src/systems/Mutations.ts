@@ -118,6 +118,16 @@ export function computeMutationModifiers(ids: readonly MutationId[]): MutationMo
   return out as unknown as MutationModifiers;
 }
 
+/** 把一组倍率/增量（如关卡难度档）合入已有修饰：乘区相乘、增量相加 */
+export function applyDifficultyTier(base: MutationModifiers, mods: Readonly<Record<string, number>>): MutationModifiers {
+  const out = { ...base } as unknown as Record<string, number>;
+  for (const [k, v] of Object.entries(mods)) {
+    if (v === undefined) continue;
+    out[k] = MUL_KEYS.has(k) ? (out[k] ?? 1) * v : (out[k] ?? 0) + v;
+  }
+  return out as unknown as MutationModifiers;
+}
+
 /** 本局结算信用点倍率：按每个异变的难度档加成（加法叠算） */
 export function creditMultiplier(ids: readonly MutationId[]): number {
   let mul = 1;

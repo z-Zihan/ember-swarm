@@ -204,7 +204,8 @@ export class Renderer {
     ctx.translate(-Math.round(cam.x), -Math.round(cam.y));
 
     // v1.0.5 章节地面（按模拟钟切换，切章时播报）+ 世界坐标网格
-    const biome = biomeIndexAt(world.time);
+    // v1.1.0：关卡模式整局用关卡地图（不随时间切章）
+    const biome = world.spawner.level ? world.level.biome : biomeIndexAt(world.time);
     if (biome !== this.lastBiome) {
       if (this.lastBiome >= 0 && !world.ended) world.announce('章节', `进入 ${BIOMES[biome]?.name ?? ''}`, PALETTE.steel, 3);
       this.lastBiome = biome;

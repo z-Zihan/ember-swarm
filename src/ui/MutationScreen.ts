@@ -62,6 +62,8 @@ export class MutationScreen {
   private touch = false;
   /** v1.0.8 流派偏好标签行（出发按钮上方）：当前选择 + 各标签热区 */
   buildPref: BuildPref = 'free';
+  /** v1.1.0 标题旁的本关信息（「第 1 关 · 余烬荒原 · 困难」） */
+  runLabel = '出发前 · 可选 0~3 项';
   private prefRects: Rect[] = [];
   private prefHintY = 0;
 
@@ -167,7 +169,7 @@ export class MutationScreen {
     const titleY = headerTop ? top - 44 : narrow ? top - 62 : top - 54;
     const ruleY = headerTop ? top - 20 : top - 24;
     const tw = drawTag(ctx, '异变协议', left, tagY, { size: 12, alpha: fade });
-    drawText(ctx, '出发前 · 可选 0~3 项', left + tw + 12, tagY, {
+    drawText(ctx, this.runLabel ?? '出发前 · 可选 0~3 项', left + tw + 12, tagY, {
       size: 12,
       weight: 600,
       spacing: 0.26,

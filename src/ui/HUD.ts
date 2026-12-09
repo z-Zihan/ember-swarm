@@ -408,6 +408,13 @@ export class HUD {
   /** 计时器左侧：当前章节（「第 N 章」小标签 + 章节短字，章节色），与右侧烬环倒计时对称 */
   private drawChapter(ctx: CanvasRenderingContext2D, world: World, w: number): void {
     const ch = world.chapters;
+    // v1.1.0 关卡模式：窄屏也常驻「第 N 关 · 关卡名 · 难度」（关卡色），放在计时器下方
+    if (w < 640 && world.level) {
+      const d = world.difficultyTier;
+      const label = `第 ${world.levelIndex + 1} 关 · ${world.level.name}${d > 0 ? ` · ${['', '困难', '噩梦'][d]}` : ''}`;
+      drawText(ctx, label, w / 2, 72, { size: 11, weight: 700, spacing: 0.1, align: 'center', color: world.level.color, shadow: true });
+      return;
+    }
     // 窄屏：章节名会压到血量数字，改为不常驻（章节切换仍有横幅播报）
     if (w < 640) return;
     const x = w / 2 - 62;
@@ -690,6 +697,13 @@ export class HUD {
       if (world.challengeBoostRemaining > 0) {
         this.drawCenteredTag(ctx, `强化金卡 ×${world.challengeBoostRemaining}`, w, ey, PALETTE.gold, TOKENS.ink);
       }
+    }
+    // v1.1.0 关卡模式：开局前 6 秒在计时器下方居中显示「第 N 关 · 关卡名 · 难度」（关卡色），之后淡出；窄屏 HUD 紧，不做常驻（暂停菜单里有）
+    if (world.level && world.time < 6) {
+      const d = world.difficultyTier;
+      const label = `第 ${world.levelIndex + 1} 关 · ${world.level.name}${d > 0 ? ` · ${['', '困难', '噩梦'][d]}` : ''}`;
+      const k = world.time < 5 ? 1 : 1 - (world.time - 5);
+      drawText(ctx, label, w / 2, 100, { size: 12, weight: 800, spacing: 0.14, align: 'center', color: world.level.color, shadow: true, alpha: k });
     }
     this.drawIntensityMeter(ctx, world, w, dt);
   }

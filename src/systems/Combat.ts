@@ -10,6 +10,8 @@ import { onEnemyKilled } from './PassiveHooks';
 import { endPact } from './Rewards';
 import { pactDamageMul } from './Rewards';
 import { mix, PALETTE, TOKENS } from '../render/color';
+import { EVAC_COLOR } from './Evac';
+import { CONFIG } from '../game/config';
 
 /**
  * 战斗结算：所有对敌人造成伤害的入口都走这里，
@@ -182,6 +184,11 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
   if (world.skill) world.skill.onKill(world, enemy);
   if (enemy.def.isBoss) {
     world.bossesKilled++;
+    // v1.1.0 关卡模式：本关第 3 个 Boss（15:00 的通关 Boss）倒地即通关——部署撤离信标，坚守成功结算「通关」
+    if (world.level && world.bossesKilled >= 3 && !world.midChapterWon && enemy.def.kind !== 'jawemperor') {
+      world.deployEvac(enemy.x, enemy.y);
+      world.announce('避难所 · 撤离频道', `${world.level.name} 已肃清 · 撤离信标已部署——坚守 ${CONFIG.evac.holdTime} 秒完成通关`, EVAC_COLOR, 6, '关卡肃清');
+    }
     // 单挑契：任何 Boss 倒下即兑现（+80 信用点）；精英掉落钩子（烫手纪念币 / 开裂瓷釉）
     if (world.rewards.pact?.def.op === 'pactDuel') endPact(world, true);
     onEnemyKilled(world, enemy, true);

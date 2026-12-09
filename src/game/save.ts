@@ -52,10 +52,12 @@ export interface Records {
   totalCredits: number;
   /** 每个角色完成的局数 */
   charRuns: Record<string, number>;
+  /** v1.1.0 关卡进度：关卡 id → 已通关的最高难度档（0/缺省 = 未通关，1 普通 / 2 困难 / 3 噩梦） */
+  levelProgress: Record<string, number>;
 }
 
 function empty(): Records {
-  return { version: SAVE_VERSION, bestTime: 0, bestKills: 0, runs: 0, evolutions: [], credits: 0, base: emptyBaseLevels(), evacs: 0, achievements: {}, totalKills: 0, totalBosses: 0, totalCredits: 0, charRuns: {} };
+  return { version: SAVE_VERSION, bestTime: 0, bestKills: 0, runs: 0, evolutions: [], credits: 0, base: emptyBaseLevels(), evacs: 0, achievements: {}, totalKills: 0, totalBosses: 0, totalCredits: 0, charRuns: {}, levelProgress: {} };
 }
 
 /** 非负有限数；非法值回落 0 */
@@ -197,6 +199,7 @@ function loadFrom(data: Partial<Record<keyof Records, unknown>>): Records {
     totalBosses: Math.floor(readCount(data.totalBosses)),
     totalCredits: Math.floor(readCount(data.totalCredits)),
     charRuns: readIdMap(data.charRuns),
+    levelProgress: readIdMap(data.levelProgress),
   };
 }
 
@@ -237,6 +240,12 @@ export interface RunSubmitResult {
  * v1.0.8：成就判定 + 发奖（结算与基地购买共用）。就地修改 records，返回新解锁的 id 与奖励。
  * 时间戳是领奖凭证：同一次写入里完成「检查 → 记时间 → 加信用点 → 保存」。
  */
+/** 通关记录：只升不降 */
+function applyLevelClear(prev: Record<string, number>, clear?: { levelId: string; tier: number }): Record<string, number> {
+  if (!clear) return prev;
+  return { ...prev, [clear.levelId]: Math.max(prev[clear.levelId] ?? 0, clear.tier + 1) };
+}
+
 function grantAchievements(records: Records, run: Partial<AchievementStats>): { ids: AchievementId[]; credits: number } {
   const baseLevels = BASE_NODE_IDS.reduce((a, id) => a + (records.base[id] ?? 0), 0);
   const stats: AchievementStats = {
@@ -269,7 +278,7 @@ export function submitRun(
   evacuated = false,
   bossesKilled = 0,
   /** v1.0.8：成就判定用的本局统计（缺省时只判定跨局类成就） */
-  run: Partial<AchievementStats> = {},
+  run: Partial<AchievementStats> & { levelClear?: { levelId: string; tier: number } } = {},
 ): RunSubmitResult {
   const prev = loadRecords();
   const bossBonus = Math.floor(readCount(bossesKilled)) * CONFIG.credits.perBoss;
@@ -296,6 +305,7 @@ export function submitRun(
     totalBosses: prev.totalBosses + Math.floor(readCount(bossesKilled)),
     totalCredits: prev.totalCredits + earned,
     charRuns: addCharRun(prev.charRuns, run.characterId),
+    levelProgress: applyLevelClear(prev.levelProgress, run.levelClear),
   };
   // 成就：用「本局结束后的累计值」判定，达成的立即发信用点
   const { ids: newIds, credits: achievementCredits } = grantAchievements(records, { time, evacuated, bossesKilled: Math.floor(readCount(bossesKilled)), ...run });
@@ -356,7 +366,8 @@ function canonical(r: Records): string {
   const ids = Object.keys(r.achievements).sort();
   const ach = ids.map((k) => `${k}=${Math.floor(r.achievements[k] ?? 0)}`).join(',');
   const chars = Object.keys(r.charRuns).sort().map((k) => `${k}=${Math.floor(r.charRuns[k] ?? 0)}`).join(',');
-  return `${canonicalV1(r)}|${r.daily ?? ''}|${r.totalKills}|${r.totalBosses}|${r.totalCredits}|${ach}|${chars}`;
+  const lv = Object.keys(r.levelProgress).sort().map((k) => `${k}=${Math.floor(r.levelProgress[k] ?? 0)}`).join(',');
+  return `${canonicalV1(r)}|${r.daily ?? ''}|${r.totalKills}|${r.totalBosses}|${r.totalCredits}|${ach}|${chars}|${lv}`;
 }
 
 /** 导出为 JSON 文本（调用方负责触发下载 / 分享） */
@@ -403,6 +414,7 @@ export async function importSave(text: string): Promise<ImportResult> {
     if (d !== file.digest) {
       rec.achievements = {};
       rec.charRuns = {};
+      rec.levelProgress = {};
       rec.totalKills = 0;
       rec.totalBosses = 0;
       rec.totalCredits = 0;

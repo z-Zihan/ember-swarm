@@ -1,4 +1,5 @@
 import { CharacterScreen } from './ui/CharacterScreen';
+import { LevelScreen } from './ui/LevelScreen';
 import { baseTreeCheck } from './systems/BaseTree';
 import { CHARACTER_BY_ID } from './systems/Characters';
 import { SaveScreen } from './ui/SaveScreen';
@@ -14,6 +15,7 @@ import { SoundFx } from './systems/Audio';
 import { Input, pauseButtonRect } from './systems/Input';
 import { rollContract, type ContractId } from './systems/Contracts';
 import { rollMutationOffer, type MutationId } from './systems/Mutations';
+import { difficultyOf, levelAt, type DifficultyTier } from './systems/Levels';
 import { rollUpgrades } from './systems/Upgrades';
 import { BaseScreen } from './ui/BaseScreen';
 import { GameOverScreen } from './ui/GameOverScreen';
@@ -53,6 +55,9 @@ class Game {
   /** 本局主角（标题屏「选择主角」） */
   private runCharacter = DEFAULT_CHARACTER_ID;
   private readonly characterScreen = new CharacterScreen();
+  private readonly levelScreen = new LevelScreen();
+  /** 从基地返回时回到哪个屏（关卡屏 → 基地 → 关卡屏） */
+  private baseReturn: 'menu' | 'level' = 'menu';
   private readonly saveScreen = new SaveScreen();
   /** 本局合约：进异变屏时随机（异变屏同屏展示），「再来一局」重新随机；只存在内存，不写存档 */
   private runContract: ContractId = rollContract();
@@ -166,9 +171,10 @@ class Game {
         this.menuCamY += MENU_DRIFT.y * dt;
         this.title.heroId = this.runCharacter;
         this.title.heroName = CHARACTER_BY_ID.get(this.runCharacter)?.name ?? '幸存者';
+        this.title.levelLabel = `第 ${this.runLevel + 1} 关 · ${levelAt(this.runLevel).name} · ${difficultyOf(this.runTier).name}`;
         const action = this.title.update(dt, input, w, h);
         if (action === 'start') this.openMutation();
-        else if (action === 'base') this.openBase();
+        else if (action === 'level') this.openLevel();
         else if (action === 'character') this.openCharacter();
         else if (action === 'save') this.openSave();
         break;
@@ -182,6 +188,26 @@ class Game {
           // 回标题时重读存档（可能刚导入）
           this.records = loadRecords();
           this.fsm.go('menu');
+        }
+        break;
+      }
+
+      case 'level': {
+        this.menuCamX += MENU_DRIFT.x * dt;
+        this.menuCamY += MENU_DRIFT.y * dt;
+        const action = this.levelScreen.update(dt, input, w, h);
+        if (!action) break;
+        if (action === 'back') {
+          this.audio.play('select');
+          this.fsm.go('menu');
+        } else if (action.kind === 'base') {
+          this.baseReturn = 'level';
+          this.openBase();
+        } else {
+          this.runLevel = action.level;
+          this.runTier = action.tier;
+          this.audio.play('levelup');
+          this.openMutation();
         }
         break;
       }
@@ -209,7 +235,7 @@ class Game {
         if (!action) break;
         if (action.kind === 'back') {
           this.audio.play('select');
-          this.fsm.go('menu');
+          this.fsm.go(this.baseReturn);
           break;
         }
         // 价格与余额以存档为准：成功则刷新内存中的记录
@@ -354,6 +380,7 @@ class Game {
   }
 
   private openBase(): void {
+    if (this.fsm.state !== 'level') this.baseReturn = 'menu';
     // 进入前重读存档，保证与 localStorage 一致（多标签页等情况）
     this.records = loadRecords();
     this.base.open();
@@ -367,6 +394,12 @@ class Game {
     this.fsm.go('save');
   }
 
+  private openLevel(): void {
+    this.levelScreen.open(this.runLevel, this.records.levelProgress ?? {});
+    this.audio.play('select');
+    this.fsm.go('level');
+  }
+
   private openCharacter(): void {
     this.characterScreen.open(this.runCharacter);
     this.audio.play('select');
@@ -376,12 +409,17 @@ class Game {
   private openMutation(): void {
     this.runContract = rollContract();
     this.mutation.open(rollMutationOffer(), this.runContract);
+    this.mutation.runLabel = `第 ${this.runLevel + 1} 关 · ${levelAt(this.runLevel).name} · ${difficultyOf(this.runTier).name}`;
     this.audio.play('select');
     this.fsm.go('mutation');
   }
 
+  /** v1.1.0 本次出发的关卡与难度档（关卡选择屏设置） */
+  runLevel = 0;
+  runTier: DifficultyTier = 0;
+
   private startRun(): void {
-    const world = new World(this.audio, this.runMutations, this.records.base, this.runContract, this.runCharacter);
+    const world = new World(this.audio, this.runMutations, this.records.base, this.runContract, this.runCharacter, { levelIndex: this.runLevel, difficultyTier: this.runTier });
     // v1.0.8：出发前选的流派偏好（只加权新武器候选）
     world.buildPref = this.mutation.buildPref;
     world.camera.snap(world.player.x, world.player.y);
@@ -409,7 +447,9 @@ class Game {
     const owned = world.weapons.filter((wpn) => !(world.trialWeapon && world.weapons.length > 1 && wpn.id === world.trialWeapon.id));
     const submit = submitRun(
       world.time, world.kills, world.weapons.map((wpn) => wpn.id), world.runCredits, world.evacuated, world.bossesKilled,
-      { weaponCount: owned.length, maxedWeapons: owned.filter((wpn) => wpn.isMaxed).length, evolvedThisRun: world.evolvedThisRun, damageTaken: world.damageTaken, characterId: this.runCharacter },
+      { weaponCount: owned.length, maxedWeapons: owned.filter((wpn) => wpn.isMaxed).length, evolvedThisRun: world.evolvedThisRun, damageTaken: world.damageTaken, characterId: this.runCharacter,
+        // v1.1.0 通关：打掉本关 3 个 Boss（含第 15 分钟的通关 Boss）
+        levelClear: world.bossesKilled >= 3 ? { levelId: world.level.id, tier: world.difficultyTier } : undefined },
     );
     this.records = submit.records;
     this.gameOver.open({
@@ -420,6 +460,8 @@ class Game {
       mutations: world.mutations,
       creditMul: world.creditMul,
       evacuated: world.evacuated,
+      levelCleared: world.bossesKilled >= 3,
+      levelName: world.level?.name,
       evacMul: world.evacMul,
       contract: { id: world.contract.id, done: world.contract.done, bonus: world.contract.bonus },
       characterId: this.runCharacter,
@@ -464,6 +506,7 @@ class Game {
       renderer.drawAtmosphere();
       if (state === 'mutation') this.mutation.draw(ctx, w, h);
       else if (state === 'character') this.characterScreen.draw(ctx, w, h);
+      else if (state === 'level') this.levelScreen.draw(ctx, w, h);
       else if (state === 'save') this.saveScreen.draw(ctx, w, h);
       else {
         this.title.draw(ctx, w, h, this.records);
