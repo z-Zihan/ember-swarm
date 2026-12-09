@@ -29,6 +29,15 @@ export type EnemyKind =
   | 'bonefort'
   | 'emberbrood'
   | 'embergod'
+  // v1.0 外环远征（Codex）：折脊兽 / 拾迹螟 / 百叶圣甲 / 环钥女爵 / 经纬寡妇 / 秤腹仲裁者 / 封瓷祭主 / 铰冠帝蠊
+  | 'foldbeast'
+  | 'tracemoth'
+  | 'louverbeetle'
+  | 'keyduchess'
+  | 'weaverwidow'
+  | 'scalearbiter'
+  | 'sealpriest'
+  | 'jawemperor'
   | 'leaper'
   | 'regen';
 export type EnemyShape = 'triangle' | 'hexagon' | 'diamond' | 'star' | 'blade' | 'pod';
@@ -602,6 +611,14 @@ export const ENEMY_DEFS: Readonly<Record<EnemyKind, EnemyDef>> = {
     killShake: 1.2,
     isBoss: true,
   },
+  foldbeast: { kind: 'foldbeast', name: '折脊兽', hp: 5200, speed: 44, radius: 50, damage: 26, xp: 220, color: '#7a6a55', shape: 'hexagon', knockbackResist: 0.97, dropsChest: true, dashInterval: 0, summonInterval: 0, killShake: 1, isBoss: true },
+  tracemoth: { kind: 'tracemoth', name: '拾迹螟', hp: 4800, speed: 70, radius: 42, damage: 24, xp: 220, color: '#c9b8a8', shape: 'diamond', knockbackResist: 0.95, dropsChest: true, dashInterval: 0, summonInterval: 0, killShake: 1, isBoss: true },
+  louverbeetle: { kind: 'louverbeetle', name: '百叶圣甲', hp: 5600, speed: 0, radius: 48, damage: 28, xp: 240, color: '#e8d9a8', shape: 'hexagon', knockbackResist: 0.98, dropsChest: true, dashInterval: 0, summonInterval: 0, killShake: 1, isBoss: true, anchor: { range: 99999 } },
+  keyduchess: { kind: 'keyduchess', name: '环钥女爵', hp: 5000, speed: 0, radius: 44, damage: 26, xp: 240, color: '#d86a7a', shape: 'diamond', knockbackResist: 0.98, dropsChest: true, dashInterval: 0, summonInterval: 0, killShake: 1, isBoss: true, anchor: { range: 99999 } },
+  weaverwidow: { kind: 'weaverwidow', name: '经纬寡妇', hp: 5400, speed: 52, radius: 46, damage: 26, xp: 260, color: '#b04050', shape: 'blade', knockbackResist: 0.97, dropsChest: true, dashInterval: 0, summonInterval: 0, killShake: 1, isBoss: true },
+  scalearbiter: { kind: 'scalearbiter', name: '秤腹仲裁者', hp: 5800, speed: 48, radius: 52, damage: 28, xp: 280, color: '#c9a060', shape: 'pod', knockbackResist: 0.98, dropsChest: true, dashInterval: 0, summonInterval: 0, killShake: 1, isBoss: true },
+  sealpriest: { kind: 'sealpriest', name: '封瓷祭主', hp: 6000, speed: 0, radius: 48, damage: 28, xp: 300, color: '#f0ece0', shape: 'hexagon', knockbackResist: 0.99, dropsChest: true, dashInterval: 0, summonInterval: 0, killShake: 1, isBoss: true, anchor: { range: 99999 } },
+  jawemperor: { kind: 'jawemperor', name: '铰冠帝蠊', hp: 6200, speed: 58, radius: 50, damage: 30, xp: 320, color: '#3a2e2a', shape: 'blade', knockbackResist: 0.98, dropsChest: true, dashInterval: 0, summonInterval: 0, killShake: 1.1, isBoss: true },
   screamer: {
     kind: 'screamer',
     name: '尖叫者',
@@ -928,6 +945,8 @@ export class Enemy {
    */
   chillMul = 1;
   chillTime = 0;
+  /** 僵直（封瓷解印后 1.5s） */
+  stun = 0;
   /** 标记粉：剩余秒数与加成（首次命中 +50% 后清零） */
   marked = 0;
   markBonus = 0.5;
@@ -1042,6 +1061,7 @@ export class Enemy {
     this.flash = Math.max(0, this.flash - dt);
     this.blockFlash = Math.max(0, this.blockFlash - dt);
     this.chillTime = Math.max(0, this.chillTime - dt);
+    if (this.stun > 0) { this.stun = Math.max(0, this.stun - dt); return; }
     if (this.marked > 0) this.marked = Math.max(0, this.marked - dt);
     this.snareTime = Math.max(0, this.snareTime - dt);
     // 自愈：受伤后 regenHold 秒内不回血，之后按比例缓慢回复

@@ -10,6 +10,7 @@ import type { World } from '../game/World';
 import { randRange, removeWhere, TAU } from '../game/math';
 import { PALETTE } from '../render/color';
 import { BOSS_BY_KIND, type BossMove, type BossPhase, type BossSpec } from './Bosses';
+import { disposeEncounter } from './BossProps';
 
 interface Runtime {
   readonly boss: Enemy;
@@ -35,6 +36,7 @@ export class BossSystem {
     // 清理已死 Boss
     for (const e of this.runtimes.keys()) {
       if (e.dead || e.hp <= 0) {
+        disposeEncounter(world);
         this.runtimes.delete(e);
         this.phaseOf.delete(e);
       }
@@ -226,6 +228,92 @@ export class BossSystem {
           const d = randRange(0, move.radius);
           rt.rain.push({ x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d, r: 34, dmg: move.damage, t: move.delay + i * 0.08 });
         }
+        break;
+      }
+      // ───────────────────────── v1.0 场景机制 ─────────────────────────
+      case 'fold': {
+        // 折墙：以玩家为中心的几条平行/折线墙
+        for (let i = 0; i < move.count; i++) {
+          const ang = randRange(0, Math.PI);
+          const cx = p.x + randRange(-80, 80);
+          const cy = p.y + randRange(-80, 80);
+          const half = randRange(70, 120);
+          world.foldWalls.push({ x1: cx - Math.cos(ang) * half, y1: cy - Math.sin(ang) * half, x2: cx + Math.cos(ang) * half, y2: cy + Math.sin(ang) * half, state: 0, t: 0, thickness: move.thickness, life: 1.1 + 0.3 + move.life });
+        }
+        world.camera.shake(0.2);
+        break;
+      }
+      case 'trace': {
+        // 脚印：从现在起每 interval 秒取一次玩家位置，共 count 枚
+        for (let i = 0; i < move.count; i++) world.traceQueue.push({ at: world.time + i * move.interval });
+        break;
+      }
+      case 'cover': {
+        // 遮光板：以 Boss 为中心环形放几块；第一块是救命板（不可破坏）
+        world.coverBoards.length = 0;
+        for (let i = 0; i < move.count; i++) {
+          const a = (i / move.count) * TAU + randRange(-0.2, 0.2);
+          const d = randRange(90, 160);
+          world.coverBoards.push({ x: boss.x + Math.cos(a) * d, y: boss.y + Math.sin(a) * d, w: 38, h: 14, hp: move.hp, unbreakable: i === 0, broken: false });
+        }
+        break;
+      }
+      case 'light': {
+        // 定向曝光：1.5s 预警后每 0.75s 灼烧不在影内者
+        world.exposure = { angle: (move.angle * Math.PI) / 180, t: 0, tick: 0, left: 1.5 + move.duration };
+        world.announce('百叶圣甲', '灯亮——站到板影里', PALETTE.gold, 1.5);
+        break;
+      }
+      case 'gate': {
+        // 烬环门：标目标侧，2.4s 后关账
+        world.stormGate = { angle: (move.centerAngle * Math.PI) / 180, width: move.width, side: move.side, t: 2.4, closed: false };
+        world.announce('环钥女爵', move.side === 0 ? '回到环内' : '走到环外', PALETTE.gold, 2);
+        break;
+      }
+      case 'weft': {
+        // 线：玩家周围生成短线段
+        for (let i = 0; i < move.count; i++) {
+          const a = randRange(0, TAU);
+          const cx = p.x + randRange(-60, 60);
+          const cy = p.y + randRange(-60, 60);
+          const half = randRange(40, 100);
+          world.weftLines.push({ x1: cx - Math.cos(a) * half, y1: cy - Math.sin(a) * half, x2: cx + Math.cos(a) * half, y2: cy + Math.sin(a) * half, life: move.life, hooked: false, freeEnd: 0 });
+        }
+        break;
+      }
+      case 'mint': {
+        // 税印：玩家周围放可清零的印
+        world.mintSeals.length = 0;
+        for (let i = 0; i < move.count; i++) {
+          const a = randRange(0, TAU);
+          world.mintSeals.push({ x: p.x + Math.cos(a) * randRange(80, 160), y: p.y + Math.sin(a) * randRange(80, 160), used: false });
+        }
+        break;
+      }
+      case 'duty': {
+        // 计税：接下来 seconds 秒累计移动距离，超过 allow 结算伤害
+        world.duty = { left: move.seconds, allow: move.allow, walked: 0, lastX: p.x, lastY: p.y };
+        world.announce('仲裁者', `${move.seconds} 秒内少走`, PALETTE.hp, 1.5);
+        break;
+      }
+      case 'seal': {
+        // 解印：三印布在玩家周围，按顺序踩
+        const glyphs = [0, 1, 2].sort(() => Math.random() - 0.5);
+        const order: number[] = [];
+        for (let i = 0; i < move.length; i++) order.push(glyphs[i % 3] ?? 0);
+        world.sealSpots.length = 0;
+        for (let g = 0; g < 3; g++) {
+          const a = (g / 3) * TAU + randRange(-0.3, 0.3);
+          const d = randRange(36, 72);
+          world.sealSpots.push({ x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d, glyph: g, on: false });
+        }
+        world.sealPuzzle = { order, progress: 0, left: move.seconds };
+        world.announce('祭主', `踩印顺序：${order.map((g) => ['点', '杠', '叉'][g]).join(' → ')}`, PALETTE.gold, 3);
+        break;
+      }
+      case 'jaw': {
+        // 剪颚：以玩家当前位置为轴心，预警后闭合
+        world.jaws.push({ cx: p.x, cy: p.y, axis: (move.axis * Math.PI) / 180, spread: (move.spread * Math.PI) / 180, spread0: (move.spread * Math.PI) / 180, len: move.len, state: 0, t: 0, hit: false });
         break;
       }
     }

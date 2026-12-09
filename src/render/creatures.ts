@@ -15,6 +15,7 @@ import { TAU, type Vec2 } from '../game/math';
 import { mix, PALETTE, rgba, TOKENS } from './color';
 import { drawGlow } from './glow';
 import { drawEnemySprite } from './enemySprites';
+import { drawBossSprite } from './bossSprites';
 import { blitLayer, buildLayer, getLayer, type LayerSprite } from './spriteCache';
 
 /**
@@ -307,6 +308,14 @@ const HEAD_X: Readonly<Record<EnemyKind, number>> = {
   bonefort: 0.7,
   emberbrood: 0.62,
   embergod: 0.66,
+  foldbeast: 0.6,
+  tracemoth: 0.5,
+  louverbeetle: 0.5,
+  keyduchess: 0.5,
+  weaverwidow: 0.5,
+  scalearbiter: 0.55,
+  sealpriest: 0.5,
+  jawemperor: 0.65,
 };
 
 /** 变体角刺：头顶一对前弯角 + 中央冠刺，烘焙进变体的静态层 */
@@ -993,6 +1002,11 @@ export function drawCreature(ctx: CanvasRenderingContext2D, e: Enemy): void {
   if (v) {
     drawAura(ctx, e, v);
     ctx.scale(v.scale, v.scale);
+  }
+  // v1.0：Boss 优先用 3D 渲染的 8 方向精灵（不随角度连续旋转，而是选帧）
+  if (e.def.isBoss && drawBossSprite(ctx, e)) {
+    ctx.restore();
+    return;
   }
   // v0.7.4：有 AI 生成贴图的种类直接用贴图（随朝向旋转，受击闪白）；其余继续矢量画法
   if (drawEnemySprite(ctx, e)) {

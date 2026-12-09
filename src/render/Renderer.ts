@@ -163,6 +163,7 @@ export class Renderer {
     this.time += dt;
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ;(window as unknown as { __emberZoom?: number }).__emberZoom = zoom;
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     // 余烬视差按屏幕位移计算，缩放时相机位移先乘 zoom
@@ -220,6 +221,8 @@ export class Renderer {
       const reach = e.screamPhase === 'channel' && e.def.scream ? e.def.scream.ringRadius : e.radius * 2;
       if (this.visible(e.x, e.y, reach)) this.drawEnemy(e);
     }
+    // v1.0 Boss 场景物（地面层：预警圈 / 印 / 门 / 板影）
+    this.drawBossPropsGround(world);
     // 撤离光柱叠在敌人之上，怪群再密也能一眼看到信标
     if (evac && this.visible(evac.x, evac.y - EVAC_BEAM_HEIGHT / 2, EVAC_BEAM_HEIGHT / 2)) this.drawEvacBeam(evac);
     // 烬环盖在地面与敌人之上、玩家与预警之下：圈外的怪被暗红吞没，玩家始终清晰
@@ -244,6 +247,9 @@ export class Renderer {
         this.ctx.restore();
       }
     }
+    ctx.globalCompositeOperation = 'lighter';
+    // v1.0 Boss 场景物（上层：墙 / 线 / 剪颚 / 曝光光束）
+    this.drawBossPropsOver(world);
     ctx.globalCompositeOperation = 'lighter';
     for (const p of world.projectiles) this.drawProjectile(p);
     ctx.globalCompositeOperation = 'source-over';
@@ -364,6 +370,206 @@ export class Renderer {
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.lineDashOffset = 0;
+  }
+
+  /** Boss 场景物·地面层 */
+  private drawBossPropsGround(world: World): void {
+    const ctx = this.ctx;
+    // 折墙预警虚线
+    for (const w of world.foldWalls) {
+      ctx.save();
+      if (w.state === 0) {
+        ctx.globalAlpha = 0.3 + 0.3 * Math.abs(Math.sin(w.t * 8));
+        ctx.strokeStyle = PALETTE.hp;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([10, 8]);
+        ctx.beginPath();
+        ctx.moveTo(w.x1, w.y1);
+        ctx.lineTo(w.x2, w.y2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        ctx.globalAlpha = 0.85;
+        ctx.strokeStyle = w.state === 1 ? PALETTE.emberHot : '#8d8478';
+        ctx.lineWidth = w.thickness;
+        ctx.lineCap = 'butt';
+        ctx.beginPath();
+        ctx.moveTo(w.x1, w.y1);
+        ctx.lineTo(w.x2, w.y2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    // 脚印
+    for (const pr of world.tracePrints) {
+      ctx.save();
+      if (pr.hot) {
+        ctx.globalAlpha = 0.6;
+        ctx.fillStyle = PALETTE.emberHot;
+        ctx.beginPath();
+        ctx.arc(pr.x, pr.y, 16, 0, TAU);
+        ctx.fill();
+      } else {
+        ctx.globalAlpha = 0.35;
+        ctx.strokeStyle = PALETTE.emberHot;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(pr.x, pr.y, 16 * Math.min(1, pr.t / 1.2), 0, TAU);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    // 遮光板 + 板影（曝光期间）
+    for (const b of world.coverBoards) {
+      if (b.broken) continue;
+      ctx.save();
+      ctx.fillStyle = b.unbreakable ? '#c9a060' : '#5a5448';
+      ctx.fillRect(b.x - b.w / 2, b.y - b.h / 2, b.w, b.h);
+      ctx.strokeStyle = rgba(TOKENS.bone, 0.4);
+      ctx.strokeRect(b.x - b.w / 2 + 0.5, b.y - b.h / 2 + 0.5, b.w - 1, b.h - 1);
+      ctx.restore();
+    }
+    const ex = world.exposure;
+    if (ex) {
+      // 曝光：整屏暖色 + 板影（沿光方向的长矩形暗区）
+      ctx.save();
+      ctx.globalAlpha = ex.t < 1.5 ? 0.1 + (ex.t / 1.5) * 0.15 : 0.25;
+      ctx.fillStyle = '#ffd878';
+      ctx.fillRect(this.viewL, this.viewT, this.viewR - this.viewL, this.viewB - this.viewT);
+      ctx.restore();
+      for (const b of world.coverBoards) {
+        if (b.broken) continue;
+        ctx.save();
+        // 板影：柔和渐变（远处淡出），不再是硬黑矩形
+        ctx.translate(b.x, b.y);
+        ctx.rotate(ex.angle);
+        const sg = ctx.createLinearGradient(0, 0, 200, 0);
+        sg.addColorStop(0, 'rgba(0,0,0,0.6)');
+        sg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = sg;
+        ctx.fillRect(0, -b.w / 2, 200, b.w);
+        ctx.restore();
+      }
+      // 光向箭头（屏幕边缘）
+      ctx.save();
+      ctx.globalAlpha = 0.6;
+      ctx.strokeStyle = '#ffd878';
+      ctx.lineWidth = 2;
+      const cx = (this.viewL + this.viewR) / 2;
+      const cy = (this.viewT + this.viewB) / 2;
+      const ax = Math.cos(ex.angle);
+      const ay = Math.sin(ex.angle);
+      ctx.beginPath();
+      ctx.moveTo(cx - ax * 60, cy - ay * 60);
+      ctx.lineTo(cx + ax * 60, cy + ay * 60);
+      ctx.lineTo(cx + ax * 60 - ay * 10, cy + ay * 60 + ax * 10);
+      ctx.moveTo(cx + ax * 60, cy + ay * 60);
+      ctx.lineTo(cx + ax * 60 + ay * 10, cy + ay * 60 - ax * 10);
+      ctx.stroke();
+      ctx.restore();
+    }
+    // 烬环门：在烬环上画一段亮门 + 目标侧
+    const g = world.stormGate;
+    if (g) {
+      const R = world.storm.radius;
+      ctx.save();
+      ctx.globalAlpha = 0.6 + 0.3 * Math.abs(Math.sin(g.t * 6));
+      ctx.strokeStyle = PALETTE.gold;
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.arc(0, 0, R, g.angle - g.width / 2, g.angle + g.width / 2);
+      ctx.stroke();
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = PALETTE.gold;
+      // 目标侧：内 / 外 用扇环表示
+      ctx.beginPath();
+      if (g.side === 0) ctx.arc(0, 0, R, g.angle - g.width / 2, g.angle + g.width / 2), ctx.arc(0, 0, R - 60, g.angle + g.width / 2, g.angle - g.width / 2, true);
+      else ctx.arc(0, 0, R + 60, g.angle - g.width / 2, g.angle + g.width / 2), ctx.arc(0, 0, R, g.angle + g.width / 2, g.angle - g.width / 2, true);
+      ctx.fill();
+      ctx.restore();
+    }
+    // 税印
+    for (const s of world.mintSeals) {
+      ctx.save();
+      ctx.globalAlpha = s.used ? 0.2 : 0.7;
+      ctx.strokeStyle = PALETTE.gold;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 18, 0, TAU);
+      ctx.stroke();
+      ctx.fillStyle = PALETTE.gold;
+      ctx.font = 'bold 12px system-ui';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('免', s.x, s.y);
+      ctx.restore();
+    }
+    // 解印点
+    for (const sp of world.sealSpots) {
+      ctx.save();
+      ctx.globalAlpha = 0.8;
+      ctx.strokeStyle = sp.on ? PALETTE.gold : '#f0ece0';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, 22, 0, TAU);
+      ctx.stroke();
+      ctx.fillStyle = sp.on ? PALETTE.gold : '#f0ece0';
+      ctx.font = 'bold 14px system-ui';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(['点', '杠', '叉'][sp.glyph] ?? '', sp.x, sp.y);
+      ctx.restore();
+    }
+  }
+
+  /** Boss 场景物·上层 */
+  private drawBossPropsOver(world: World): void {
+    const ctx = this.ctx;
+    // 线
+    for (const l of world.weftLines) {
+      ctx.save();
+      ctx.globalAlpha = l.hooked ? 0.9 : 0.6;
+      ctx.strokeStyle = l.hooked ? PALETTE.hp : '#b04050';
+      ctx.lineWidth = l.hooked ? 2.5 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(l.x1, l.y1);
+      ctx.lineTo(l.x2, l.y2);
+      ctx.stroke();
+      // 亮线头（解扣端）
+      if (l.hooked) {
+        const ex = l.freeEnd === 0 ? l.x1 : l.x2;
+        const ey = l.freeEnd === 0 ? l.y1 : l.y2;
+        ctx.globalAlpha = 0.6 + 0.4 * Math.abs(Math.sin(world.time * 8));
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(ex, ey, 8, 0, TAU);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    // 剪颚：两条旋转胶囊，从 spread 合到 0
+    for (const j of world.jaws) {
+      ctx.save();
+      const warn = j.state === 0;
+      ctx.globalAlpha = warn ? 0.3 + 0.3 * Math.abs(Math.sin(j.t * 8)) : 0.85;
+      ctx.strokeStyle = warn ? PALETTE.hp : '#f0ece0';
+      ctx.lineWidth = 10;
+      ctx.lineCap = 'round';
+      for (const side of [-1, 1]) {
+        const a = j.axis + side * j.spread;
+        ctx.beginPath();
+        ctx.moveTo(j.cx, j.cy);
+        ctx.lineTo(j.cx + Math.cos(a) * j.len, j.cy + Math.sin(a) * j.len);
+        ctx.stroke();
+      }
+      // 轴心安全区
+      ctx.globalAlpha = 0.25;
+      ctx.fillStyle = PALETTE.gold;
+      ctx.beginPath();
+      ctx.arc(j.cx, j.cy, 18, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   private visible(x: number, y: number, r: number): boolean {

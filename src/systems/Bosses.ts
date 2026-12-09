@@ -19,7 +19,18 @@ export type BossMove =
   | { kind: 'phase'; duration: number }
   | { kind: 'storm'; rings: number; interval: number; count: number; speed: number; damage: number }
   | { kind: 'pull'; radius: number; strength: number }
-  | { kind: 'rain'; count: number; radius: number; damage: number; delay: number };
+  | { kind: 'rain'; count: number; radius: number; damage: number; delay: number }
+  // v1.0 外环远征场景机制
+  | { kind: 'fold'; count: number; thickness: number; life: number }
+  | { kind: 'trace'; count: number; interval: number; life: number }
+  | { kind: 'cover'; count: number; hp: number }
+  | { kind: 'light'; angle: number; duration: number }
+  | { kind: 'gate'; centerAngle: number; width: number; side: 0 | 1 }
+  | { kind: 'weft'; count: number; life: number; window: number }
+  | { kind: 'mint'; count: number }
+  | { kind: 'duty'; seconds: number; allow: number }
+  | { kind: 'seal'; length: number; seconds: number }
+  | { kind: 'jaw'; spread: number; len: number; axis: number };
 
 export interface BossPhase {
   /** 进入该阶段的血量阈值（占比，1 = 开局） */
@@ -155,6 +166,87 @@ export const BOSSES: readonly BossSpec[] = [
       { hpAbove: 0.66, cycle: 8, timeline: [{ at: 0.5, move: { kind: 'storm', rings: 3, interval: 0.6, count: 16, speed: 170, damage: 16 } }, { at: 4, move: { kind: 'summon', count: 8, kinds: ['brute', 'shieldbearer'], spread: 160 } }, { at: 6, move: { kind: 'dash', windup: 0.5, duration: 0.5, speedMul: 4 } }] },
       { hpAbove: 0.33, cycle: 7, timeline: [{ at: 0, move: { kind: 'pull', radius: 320, strength: 0.6 } }, { at: 1.5, move: { kind: 'ring', count: 20, speed: 200, damage: 18 } }, { at: 3.5, move: { kind: 'rain', count: 14, radius: 360, damage: 20, delay: 0.7 } }, { at: 5.5, move: { kind: 'heal', ratio: 0.02 } }] },
       { hpAbove: 0, cycle: 6, speedMul: 1.3, timeline: [{ at: 0, move: { kind: 'storm', rings: 5, interval: 0.4, count: 18, speed: 200, damage: 18 } }, { at: 2.5, move: { kind: 'dash', windup: 0.3, duration: 0.65, speedMul: 5 } }, { at: 4, move: { kind: 'summon', count: 10, kinds: ['bomber', 'splitter'], spread: 200 } }] },
+    ],
+  },
+  // ───────────────────────── v1.0 外环远征（Codex 设计） ─────────────────────────
+  {
+    kind: 'foldbeast', name: '折脊兽', title: '活地籍', def: ENEMY_DEFS.foldbeast,
+    intro: '地面在动——它把地图折起来',
+    phaseLines: ['折脊兽：墙变厚了', '折脊兽：三面合围'],
+    phases: [
+      { hpAbove: 0.65, cycle: 10, timeline: [{ at: 0, move: { kind: 'fold', count: 2, thickness: 24, life: 3 } }, { at: 5, move: { kind: 'fold', count: 2, thickness: 24, life: 3 } }] },
+      { hpAbove: 0.3, cycle: 10, timeline: [{ at: 0, move: { kind: 'fold', count: 2, thickness: 28, life: 3 } }, { at: 5, move: { kind: 'fold', count: 3, thickness: 20, life: 3 } }] },
+      { hpAbove: 0, cycle: 9, speedMul: 1.1, timeline: [{ at: 0, move: { kind: 'fold', count: 3, thickness: 24, life: 3 } }, { at: 4.5, move: { kind: 'fold', count: 2, thickness: 32, life: 3 } }] },
+    ],
+  },
+  {
+    kind: 'tracemoth', name: '拾迹螟', title: '昨日的脚印', def: ENEMY_DEFS.tracemoth,
+    intro: '它在收集你走过的路',
+    phaseLines: ['拾迹螟：脚印更密了', '拾迹螟：别回头'],
+    phases: [
+      { hpAbove: 0.65, cycle: 11, timeline: [{ at: 0, move: { kind: 'trace', count: 4, interval: 0.65, life: 1 } }, { at: 6, move: { kind: 'trace', count: 3, interval: 0.55, life: 1 } }] },
+      { hpAbove: 0.3, cycle: 10, timeline: [{ at: 0, move: { kind: 'trace', count: 5, interval: 0.5, life: 1.2 } }, { at: 5, move: { kind: 'trace', count: 4, interval: 0.5, life: 1.2 } }] },
+      { hpAbove: 0, cycle: 9, speedMul: 1.15, timeline: [{ at: 0, move: { kind: 'trace', count: 5, interval: 0.42, life: 1.3 } }, { at: 4.5, move: { kind: 'trace', count: 5, interval: 0.42, life: 1.3 } }] },
+    ],
+  },
+  {
+    kind: 'louverbeetle', name: '百叶圣甲', title: '日蚀看守', def: ENEMY_DEFS.louverbeetle,
+    intro: '灯亮了——站到影子里',
+    phaseLines: ['百叶圣甲：光更亮了', '百叶圣甲：最后一盏'],
+    phases: [
+      { hpAbove: 0.65, cycle: 12, timeline: [{ at: 0, move: { kind: 'cover', count: 3, hp: 3 } }, { at: 3, move: { kind: 'light', angle: 0, duration: 1.5 } }, { at: 8, move: { kind: 'light', angle: 0, duration: 1 } }] },
+      { hpAbove: 0.3, cycle: 12, timeline: [{ at: 0, move: { kind: 'cover', count: 4, hp: 2 } }, { at: 3, move: { kind: 'light', angle: 0, duration: 1.4 } }, { at: 8, move: { kind: 'light', angle: 180, duration: 1.4 } }] },
+      { hpAbove: 0, cycle: 12, speedMul: 1.1, timeline: [{ at: 0, move: { kind: 'cover', count: 4, hp: 2 } }, { at: 3, move: { kind: 'light', angle: 0, duration: 1.5 } }, { at: 7, move: { kind: 'light', angle: 90, duration: 1.5 } }] },
+    ],
+  },
+  {
+    kind: 'keyduchess', name: '环钥女爵', title: '灰界司阀', def: ENEMY_DEFS.keyduchess,
+    intro: '她握着烬环的门',
+    phaseLines: ['环钥女爵：门开了', '环钥女爵：换边'],
+    phases: [
+      { hpAbove: 0.65, cycle: 12, timeline: [{ at: 0, move: { kind: 'gate', centerAngle: 0, width: 1.5, side: 0 } }, { at: 6, move: { kind: 'gate', centerAngle: 90, width: 1.5, side: 1 } }] },
+      { hpAbove: 0.3, cycle: 11, timeline: [{ at: 0, move: { kind: 'gate', centerAngle: 45, width: 1.3, side: 1 } }, { at: 5.5, move: { kind: 'gate', centerAngle: 135, width: 1.3, side: 0 } }] },
+      { hpAbove: 0, cycle: 10, speedMul: 1.1, timeline: [{ at: 0, move: { kind: 'gate', centerAngle: 90, width: 1.1, side: 0 } }, { at: 5, move: { kind: 'gate', centerAngle: 180, width: 1.1, side: 1 } }] },
+    ],
+  },
+  {
+    kind: 'weaverwidow', name: '经纬寡妇', title: '缝城人', def: ENEMY_DEFS.weaverwidow,
+    intro: '她在布线——别碰',
+    phaseLines: ['经纬寡妇：线多了', '经纬寡妇：找白线头'],
+    phases: [
+      { hpAbove: 0.65, cycle: 12, timeline: [{ at: 0, move: { kind: 'weft', count: 1, life: 4, window: 2.2 } }, { at: 6, move: { kind: 'weft', count: 1, life: 4, window: 2.2 } }] },
+      { hpAbove: 0.3, cycle: 12, timeline: [{ at: 0, move: { kind: 'weft', count: 2, life: 4, window: 2 } }, { at: 6, move: { kind: 'weft', count: 1, life: 4, window: 2 } }] },
+      { hpAbove: 0, cycle: 11, speedMul: 1.1, timeline: [{ at: 0, move: { kind: 'weft', count: 2, life: 3.8, window: 1.8 } }, { at: 5.5, move: { kind: 'weft', count: 2, life: 3.8, window: 1.8 } }] },
+    ],
+  },
+  {
+    kind: 'scalearbiter', name: '秤腹仲裁者', title: '步税官', def: ENEMY_DEFS.scalearbiter,
+    intro: '它在数你的脚步',
+    phaseLines: ['仲裁者：税更重了', '仲裁者：停一步'],
+    phases: [
+      { hpAbove: 0.65, cycle: 12, timeline: [{ at: 0, move: { kind: 'mint', count: 2 } }, { at: 1, move: { kind: 'duty', seconds: 4, allow: 220 } }, { at: 7, move: { kind: 'duty', seconds: 3, allow: 180 } }] },
+      { hpAbove: 0.3, cycle: 12, timeline: [{ at: 0, move: { kind: 'mint', count: 2 } }, { at: 1, move: { kind: 'duty', seconds: 4, allow: 190 } }, { at: 7, move: { kind: 'duty', seconds: 3, allow: 150 } }] },
+      { hpAbove: 0, cycle: 11, speedMul: 1.1, timeline: [{ at: 0, move: { kind: 'mint', count: 2 } }, { at: 1, move: { kind: 'duty', seconds: 3.5, allow: 155 } }, { at: 6, move: { kind: 'duty', seconds: 3.5, allow: 155 } }] },
+    ],
+  },
+  {
+    kind: 'sealpriest', name: '封瓷祭主', title: '三印之壳', def: ENEMY_DEFS.sealpriest,
+    intro: '壳上有三道印',
+    phaseLines: ['祭主：顺序变了', '祭主：最后一把'],
+    phases: [
+      { hpAbove: 0.65, cycle: 14, timeline: [{ at: 0, move: { kind: 'seal', length: 2, seconds: 7 } }, { at: 10, move: { kind: 'seal', length: 1, seconds: 3 } }] },
+      { hpAbove: 0.3, cycle: 14, timeline: [{ at: 0, move: { kind: 'seal', length: 3, seconds: 8 } }, { at: 10, move: { kind: 'seal', length: 1, seconds: 3 } }] },
+      { hpAbove: 0, cycle: 13, speedMul: 1.1, timeline: [{ at: 0, move: { kind: 'seal', length: 3, seconds: 7 } }, { at: 9, move: { kind: 'seal', length: 2, seconds: 3.5 } }] },
+    ],
+  },
+  {
+    kind: 'jawemperor', name: '铰冠帝蠊', title: '落幕剪', def: ENEMY_DEFS.jawemperor,
+    intro: '剪颚张开了',
+    phaseLines: ['帝蠊：剪更快了', '帝蠊：三连剪'],
+    phases: [
+      { hpAbove: 0.65, cycle: 10, timeline: [{ at: 0, move: { kind: 'jaw', spread: 70, len: 98, axis: 0 } }, { at: 5, move: { kind: 'jaw', spread: 70, len: 98, axis: 90 } }] },
+      { hpAbove: 0.3, cycle: 9, timeline: [{ at: 0, move: { kind: 'jaw', spread: 85, len: 106, axis: 45 } }, { at: 4.5, move: { kind: 'jaw', spread: 70, len: 110, axis: 135 } }] },
+      { hpAbove: 0, cycle: 9, speedMul: 1.15, timeline: [{ at: 0, move: { kind: 'jaw', spread: 90, len: 112, axis: 0 } }, { at: 3, move: { kind: 'jaw', spread: 65, len: 100, axis: 90 } }, { at: 6, move: { kind: 'jaw', spread: 75, len: 108, axis: 180 } }] },
     ],
   },
 ];

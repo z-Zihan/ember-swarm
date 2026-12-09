@@ -1,3 +1,4 @@
+import { updateBossProps } from '../systems/BossProps';
 import { RewardState, updateRewards, pactHurtMul, rewardOnHurt } from '../systems/Rewards';
 import { LinkSystem, type LinkDef } from '../systems/Links';
 import { BossSystem } from '../systems/BossSystem';
@@ -204,6 +205,8 @@ export class World {
 
   /** 本局击败的 Boss 数（结算 perBoss 用） */
   bossesKilled = 0;
+  /** 中章胜利（烬神死亡）：锁定 180 信用点，继续远征也保留 */
+  midChapterWon = false;
 
   /** 低功耗模式（多子步时由 main 置真）：分离每 2 步一次、粒子只推进寿命不运动 */
   lowPower = false;
@@ -227,6 +230,21 @@ export class World {
   readonly walls: { x: number; y: number; w: number; life: number; max: number }[] = [];
   /** 静电围裙放电请求（Combat 消费） */
   rewardDischarge = 0;
+  /** v1.0 Boss 场景物（BossProps.ts 推进） */
+  foldWalls: import('../systems/BossProps').FoldWall[] = [];
+  tracePrints: import('../systems/BossProps').TracePrint[] = [];
+  coverBoards: import('../systems/BossProps').CoverBoard[] = [];
+  exposure: { angle: number; t: number; tick: number; left: number } | null = null;
+  stormGate: import('../systems/BossProps').StormGate | null = null;
+  weftLines: import('../systems/BossProps').WeftLine[] = [];
+  weftHook: { line: import('../systems/BossProps').WeftLine | null; left: number } = { line: null, left: 0 };
+  duty: { left: number; allow: number; walked: number; lastX: number; lastY: number } | null = null;
+  mintSeals: import('../systems/BossProps').MintSeal[] = [];
+  sealPuzzle: { order: number[]; progress: number; left: number } | null = null;
+  sealSpots: import('../systems/BossProps').SealSpot[] = [];
+  jaws: import('../systems/BossProps').Jaw[] = [];
+  /** 拾迹螟：待落的脚印（游戏时钟驱动，不用 setTimeout） */
+  traceQueue: { at: number }[] = [];
   /** 最近一次触发的联动（HUD 播报用，1 帧） */
   lastLink: { def: LinkDef } | null = null;
 
@@ -271,7 +289,9 @@ export class World {
    */
   get runCredits(): number {
     const greedy = this.character.passiveKey === 'greedy' ? 1.2 : 1;
-    return computeRunCredits(this.player.totalXp, this.creditMul * (this.difficulty.creditMul ?? 1) * greedy, this.time, this.contract.bonus, this.evacMul);
+    // 中章胜利 +180（继续远征也保留；远征全胜撤离时 evacMul×2 覆盖）
+    const mid = this.midChapterWon && !this.evacuated ? 180 : 0;
+    return computeRunCredits(this.player.totalXp, this.creditMul * (this.difficulty.creditMul ?? 1) * greedy, this.time, this.contract.bonus, this.evacMul) + mid;
   }
 
   /** 撤离阶段刷怪强度倍率（信标部署后、撤离成功前为 1.5，Spawner 读取） */
@@ -638,6 +658,7 @@ export class World {
     this.skill.update(dt, this);
     this.bosses.update(dt, this);
     updateRewards(dt, this);
+    updateBossProps(this, dt);
     if (this.timeStopLeft > 0) this.timeStopLeft = Math.max(0, this.timeStopLeft - dt);
     for (const wall of this.walls) wall.life -= dt;
     removeWhere(this.walls, (x) => x.life <= 0);
