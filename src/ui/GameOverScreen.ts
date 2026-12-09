@@ -7,7 +7,7 @@ import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
 import { type MutationId, mutationDefOf } from '../systems/Mutations';
 import { CHARACTER_BY_ID } from '../systems/Characters';
 import { drawCreditIcon } from './icons';
-import { dimScreen, drawRule, drawTag, drawText, fitTextStyle, measureText, MenuList, shortScale, type TextStyle } from './widgets';
+import { dimScreen, drawRule, drawTag, drawText, fitTextStyle, measureText, MenuList, shortScale, TAG_H, TYPE, type TextStyle } from './widgets';
 
 export type GameOverAction = 'retry' | 'menu';
 
@@ -19,8 +19,12 @@ export interface RunSummary {
   submit: RunSubmitResult;
   /** 本局启用的异变 */
   mutations: readonly MutationId[];
-  /** 本局结算信用点倍率（Phase G 信用点系统读取） */
+  /** 本局结算信用点倍率 = 难度档 × 异变（Phase G 信用点系统读取；v1.3 起界面改用下面两项分开显示） */
   creditMul: number;
+  /** 难度档的信用点倍率（结算页显示「难度 ×数值」） */
+  difficultyMul?: number;
+  /** 异变的信用点倍率（结算页显示「异变 ×数值」） */
+  mutationMul?: number;
   /** 本局是否撤离成功（胜利结算）；缺省视为死亡结算 */
   evacuated?: boolean;
   /** v1.1.0 通关：打掉本关 3 个 Boss（第 15 分钟的通关 Boss 倒地即通关） */
@@ -166,7 +170,7 @@ export class GameOverScreen {
 
     // ── 标题区：小标签 + 大标题 ──
     drawText(ctx, s.levelCleared ? `避难所简报 · ${s.levelName ?? '本关'}已通关` : won ? '避难所简报 · 幸存者已撤离' : '避难所简报 · 幸存者信号丢失', ix, y + 4, {
-      size: 11,
+      size: TYPE.note,
       weight: 600,
       spacing: 0.28,
       align: 'left',
@@ -175,7 +179,7 @@ export class GameOverScreen {
     });
     y += portrait ? 30 : 28;
     drawText(ctx, s.levelCleared ? '通关' : won ? '撤离成功' : '余烬熄灭', ix - 1, y, {
-      size: portrait ? 40 : 44,
+      size: TYPE.title,
       weight: 900,
       spacing: 0.08,
       align: 'left',
@@ -242,7 +246,7 @@ export class GameOverScreen {
       const bigSize = portrait ? (st.value.length > 5 ? 18 : 22) : 22;
       drawText(ctx, st.value, x + 12, y + statH - 18, { size: bigSize, weight: 800, mono: true, spacing: 0.02, align: 'left', color: st.color, alpha: a });
       // 「新纪录」角标压在数据卡右上角的边框上：原先与左侧的「存活时间」同一行，360 宽下会盖住「间」字
-      if (st.best) drawTag(ctx, '新纪录', x + statW - 4, y - 1, { size: 9, bg: TOKENS.signal, align: 'right', alpha: a });
+      if (st.best) drawTag(ctx, '新纪录', x + statW - 4, y - 1, { size: TYPE.note, bg: TOKENS.signal, variant: 'outline', h: TAG_H, align: 'right', alpha: a });
     });
     y += statH + 14;
 
@@ -276,7 +280,10 @@ export class GameOverScreen {
       drawText(ctx, balText, ix + iw - 14, portrait ? y + 44 : y + rowH - 18, fitTextStyle(ctx, balText, iw - 14 - 40 - measureText(ctx, numText, numStyle) - 12, balStyle, 10));
       const parts: string[] = [];
       if (sub.bossesKilled > 0) parts.push(`Boss ${sub.bossesKilled}×${'70'}`);
-      if (s.creditMul !== 1) parts.push(`异变 ×${s.creditMul.toFixed(2)}`);
+      // 倍率拆成两项各写「种类 ×数值」（与关卡页「难度 ×」、异变页「异变 ×」同一种写法）；旧调用方没传拆分值时用合值
+      const diffMul = s.difficultyMul ?? 1;
+      if (diffMul !== 1) parts.push(`难度 ×${diffMul.toFixed(2)}`);
+      if (s.mutations.length) parts.push(`异变 ×${(s.mutationMul ?? s.creditMul / diffMul).toFixed(2)}`);
       if (s.contract?.done) parts.push(`合约 +${s.contract.bonus}`);
       if (s.lastStandKills) parts.push(`临终礼炮 ${s.lastStandKills} 只 +${s.lastStandKills * 4}`);
       if (sub.achievementCredits > 0) parts.push(`成就 +${sub.achievementCredits}`);
@@ -286,16 +293,16 @@ export class GameOverScreen {
       // 竖屏：左侧「信用点入账」+ 大数字占满左边，倍率行在框内底部一行（左对齐、单行自适应宽度），不压住数字
       if (parts.length) {
         const partsText = parts.join(' · ');
-        drawText(ctx, partsText, portrait ? ix + 40 : ix + iw - 14, portrait ? y + 71 : y + 20, fitTextStyle(ctx, partsText, portrait ? iw - 52 : iw, { size: portrait ? 9 : 10, weight: 500, spacing: 0.08, align: portrait ? 'left' : 'right', color: TOKENS.signal, alpha: a * 0.9 }, 8));
+        drawText(ctx, partsText, portrait ? ix + 40 : ix + iw - 14, portrait ? y + 71 : y + 20, fitTextStyle(ctx, partsText, portrait ? iw - 52 : iw, { size: TYPE.note, weight: 500, spacing: 0.08, align: portrait ? 'left' : 'right', color: TOKENS.signal, alpha: a * 0.9 }, 8));
       }
       // 写盘失败：常驻红标，不放成功光效
-      if (!sub.saved) drawTag(ctx, '未保存 · 勿清除数据', ix + iw - 14, y - 12, { size: 10, bg: PALETTE.hp, color: TOKENS.ink, align: 'right', alpha: 1 });
+      if (!sub.saved) drawTag(ctx, '未保存 · 勿清除数据', ix + iw - 14, y - 12, { size: TYPE.note, bg: PALETTE.hp, color: TOKENS.ink, h: TAG_H, align: 'right', alpha: 1 });
       y += rowH + 14;
       // v1.0.8：本局新解锁的成就（最多显示 3 个，多的写「等 N 项」）
       if (sub.newAchievements.length > 0) {
         const names = sub.newAchievements.slice(0, 3).map((id) => ACHIEVEMENT_BY_ID.get(id)?.name ?? id);
         const more = sub.newAchievements.length > 3 ? ` 等 ${sub.newAchievements.length} 项` : '';
-        drawTag(ctx, '成就', ix, y + 10, { size: 9, bg: TOKENS.signal, color: TOKENS.ink, alpha: a });
+        drawTag(ctx, '成就', ix, y + 10, { size: TYPE.note, bg: TOKENS.signal, variant: 'outline', h: TAG_H, alpha: a });
         drawText(ctx, `${names.join(' · ')}${more}`, ix + 38, y + 10, { size: 12, weight: 700, spacing: 0.06, align: 'left', color: TOKENS.signal, alpha: a });
         y += 24;
       }
@@ -307,21 +314,21 @@ export class GameOverScreen {
       const c = s.contract;
       const rowH = 20;
       // 合约
-      drawTag(ctx, '合约', ix, y + 10, { size: 9, bg: c?.done ? PALETTE.gold : TOKENS.steel, color: TOKENS.ink, alpha: a });
+      drawTag(ctx, '合约', ix, y + 10, { size: TYPE.note, bg: c?.done ? PALETTE.gold : TOKENS.steel, variant: 'outline', h: TAG_H, alpha: a });
       const cname = c ? CONTRACT_DEFS[c.id].name : '无';
       drawText(ctx, cname, ix + 44, y + 10, { size: 12, weight: 600, spacing: 0.06, align: 'left', color: TOKENS.bone, alpha: a });
       const status = c?.done ? `达成 +${c.bonus}` : '未达成';
       drawText(ctx, status, ix + iw, y + 10, { size: 11, weight: 600, mono: true, align: 'right', color: c?.done ? PALETTE.gold : TOKENS.steel, alpha: a });
       y += rowH + 4;
       // 异变标签（最多显示 3 个，超出 +N）
-      drawTag(ctx, '异变', ix, y + 10, { size: 9, bg: s.mutations.length ? TOKENS.signal : TOKENS.steel, color: TOKENS.ink, alpha: a });
+      drawTag(ctx, '异变', ix, y + 10, { size: TYPE.note, bg: s.mutations.length ? TOKENS.signal : TOKENS.steel, variant: 'outline', h: TAG_H, alpha: a });
       let mx = ix + 44;
       const show = s.mutations.slice(0, 3);
       for (const id of show) {
         const def = mutationDefOf(id);
-        const tw = measureText(ctx, def.name, { size: 10, weight: 700, spacing: 0.06 }) + 12;
+        const tw = measureText(ctx, def.name, { size: TYPE.note, weight: 800, spacing: 0.06 }) + Math.round(TYPE.note * 0.5) * 2;
         if (mx + tw > ix + iw - 40) break;
-        drawTag(ctx, def.name, mx, y + 10, { size: 10, bg: rgba(def.color, 0.25), color: def.color, alpha: a });
+        drawTag(ctx, def.name, mx, y + 10, { size: TYPE.note, bg: def.color, variant: 'outline', h: TAG_H, alpha: a });
         mx += tw + 6;
       }
       if (s.mutations.length > show.length) drawText(ctx, `+${s.mutations.length - show.length}`, mx, y + 10, { size: 10, mono: true, align: 'left', color: TOKENS.steel, alpha: a });

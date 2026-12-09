@@ -8,13 +8,12 @@ import { CONFIG } from './game/config';
 import { loadRecords, purchaseBaseNode, submitRun, type Records } from './game/save';
 import { GAME_TRANSITIONS, StateMachine, type GameState } from './game/StateMachine';
 import { World } from './game/World';
-import { TOKENS } from './render/color';
 import { Renderer } from './render/Renderer';
 import { layerCacheSize } from './render/spriteCache';
 import { SoundFx } from './systems/Audio';
 import { Input, pauseButtonRect } from './systems/Input';
 import { rollContract, type ContractId } from './systems/Contracts';
-import { rollMutationOffer, type MutationId } from './systems/Mutations';
+import { creditMultiplier, rollMutationOffer, type MutationId } from './systems/Mutations';
 import { difficultyOf, levelAt, type DifficultyTier } from './systems/Levels';
 import { rollUpgrades } from './systems/Upgrades';
 import { BaseScreen } from './ui/BaseScreen';
@@ -24,7 +23,11 @@ import { LevelUpScreen } from './ui/LevelUpScreen';
 import { MutationScreen } from './ui/MutationScreen';
 import { PauseMenu } from './ui/PauseMenu';
 import { TitleScreen } from './ui/TitleScreen';
-import { drawTag, drawText, setKeyHintsDeviceTouch, setKeyHintsVisible } from './ui/widgets';
+import { drawTag, drawText, setKeyHintsDeviceTouch, setKeyHintsVisible, TAG_H } from './ui/widgets';
+import { TOKENS } from './render/color';
+
+/** 地址带 ?debug 时才在暂停页显示帧率（玩家平时不该看到调试信息） */
+const DEBUG_URL = new URLSearchParams(window.location.search).has('debug');
 
 /** 标题画面背景的缓慢漂移速度（像素/秒），让网格和余烬有视差流动感 */
 const MENU_DRIFT = { x: 18, y: -10 };
@@ -465,6 +468,9 @@ class Game {
       levelName: world.level?.name,
       evacMul: world.evacMul,
       contract: { id: world.contract.id, done: world.contract.done, bonus: world.contract.bonus },
+      // 结算页把倍率拆开写：「难度 ×」= 难度档，「异变 ×」= 本局异变加成
+      difficultyMul: difficultyOf(world.difficultyTier).creditMul,
+      mutationMul: creditMultiplier(world.mutations),
       characterId: this.runCharacter,
       lastStandKills: world.lastStandKills,
     });
@@ -525,14 +531,14 @@ class Game {
 
       if (state === 'levelup') this.levelUp.draw(ctx, w, h, world.player.level);
       else if (state === 'paused') {
-        this.pause.perf = { fps: this.fps, minFps: this.minFps === 999 ? this.fps : this.minFps, perfLevel: this.renderer.perfLevel };
+        this.pause.perf = DEBUG_URL ? { fps: this.fps, minFps: this.minFps === 999 ? this.fps : this.minFps, perfLevel: this.renderer.perfLevel } : null;
         this.pause.draw(ctx, world, w, h);
       }
       else if (state === 'gameover') this.gameOver.draw(ctx, w, h);
     }
 
     if (this.audio.muted) {
-      drawTag(ctx, '静音', w - 18, h - 20, { size: 11, bg: TOKENS.steel, align: 'right' });
+      drawTag(ctx, '静音', w - 18, h - 20, { size: 11, bg: TOKENS.steel, variant: 'outline', h: TAG_H, align: 'right' });
     }
     if (this.showDebug) this.drawDebug(ctx);
   }

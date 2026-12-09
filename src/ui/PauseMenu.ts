@@ -6,7 +6,7 @@ import type { Input } from '../systems/Input';
 import {mutationDefOf } from '../systems/Mutations';
 import { PASSIVE_DEFS, PASSIVE_IDS } from '../systems/Passives';
 import { weaponDefOf } from '../weapons/registry';
-import { dimScreen, drawPanel, drawRule, drawText, fitTextStyle, measureText, MenuList, SHORT_H, shortScale, type TextStyle } from './widgets';
+import { dimScreen, drawPanel, drawRule, drawText, fitTextStyle, measureText, MenuList, SHORT_H, shortScale, TYPE, type TextStyle } from './widgets';
 
 export type PauseAction = 'resume' | 'quit';
 
@@ -21,7 +21,7 @@ const N_ROW_H = 24;
 const N_MENU_H = 52;
 
 /** 卡片小标签（参考 .m-k） */
-const KICKER: TextStyle = { size: 12, weight: 600, spacing: 0.28, align: 'left', color: TOKENS.steel };
+const KICKER: TextStyle = { size: TYPE.note, weight: 600, spacing: 0.28, align: 'left', color: TOKENS.steel };
 
 /** 暂停菜单：细线卡片 + 当前构筑一览 + 继续 / 返回标题 */
 export class PauseMenu {
@@ -65,8 +65,8 @@ export class PauseMenu {
     const stats = PASSIVE_IDS.filter((id) => world.player.passiveLevels[id] > 0);
     const statCols = narrow ? 1 : 2;
     const statRows = Math.max(1, Math.ceil(stats.length / statCols));
-    // 窄屏：标题区多两行（本局信息拆两行 + 帧率一行；关卡行太长，与帧率同排会叠字）
-    const headH = narrow ? 123 : 120;
+    // 窄屏：标题区多两行（本局信息拆两行 + 帧率一行；关卡行太长，与帧率同排会叠字）。帧率只在 ?debug 时显示，平时少 15px
+    const headH = narrow ? (this.perf ? 123 : 108) : 120;
     return pad + headH + 34 + world.weapons.length * rowH + 10 + 24 + statRows * rowH + 10 + 24 + rowH + 10 + 24 + rowH + 24 + menuH * 2 + MENU_GAP + pad;
   }
 
@@ -100,8 +100,8 @@ export class PauseMenu {
     const statCols = narrow ? 1 : 2;
     const statRows = Math.max(1, Math.ceil(stats.length / statCols));
     const cw = Math.min(CARD_W, w - 32);
-    // 武器 / 被动 / 本局异变 / 本局合约四节 + 菜单
-    const headH = narrow ? 123 : 120;
+    // 武器 / 被动 / 本局异变 / 本局合约四节 + 菜单（标题区高度与 computeCardH 同算）
+    const headH = narrow ? (this.perf ? 123 : 108) : 120;
     const ch =
       pad + headH + 34 + world.weapons.length * rowH + 10 + 24 + statRows * rowH + 10 + 24 + rowH + 10 + 24 + rowH + 24 + menuH * 2 + MENU_GAP + pad;
     const cx = Math.round((w - cw) / 2);
@@ -111,9 +111,9 @@ export class PauseMenu {
     const ix = cx + pad;
     const iw = cw - pad * 2;
     let y = cy + pad + 8;
-    drawText(ctx, '撤入掩体 · 行动暂停', ix, y, narrow ? { ...KICKER, size: 10 } : KICKER);
+    drawText(ctx, '撤入掩体 · 行动暂停', ix, y, KICKER);
     y += narrow ? 30 : 42;
-    drawText(ctx, '已暂停', ix - 2, y, { size: narrow ? 34 : 48, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone });
+    drawText(ctx, '已暂停', ix - 2, y, { size: TYPE.title, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone });
     y += narrow ? 32 : 42;
     const wave = Math.max(0, world.spawner.wave) + 1;
     const lv = world.level ? `第 ${world.levelIndex + 1} 关 ${world.level.name}${world.difficultyTier ? ` · ${['', '困难', '噩梦'][world.difficultyTier]}` : ''} · ` : '';
@@ -121,7 +121,7 @@ export class PauseMenu {
     // 上行 = 关卡 + 难度 + 波次，下行 = 存活 / 击杀 / 等级；两行都按卡片内宽自适应字号，不出右沿
     const waveText = `第 ${wave} 波`;
     const runText = `存活 ${formatTime(world.time)} · 击杀 ${world.kills} · LV ${world.player.level}`;
-    const infoStyle = { size: 11, mono: true, spacing: 0.04, align: 'left', color: TOKENS.steel } as const;
+    const infoStyle = { size: TYPE.note, mono: true, spacing: 0.04, align: 'left', color: TOKENS.steel } as const;
     if (narrow) {
       // lv 以「 · 」结尾（宽屏用来接波次）；窄屏波次另起一行，去掉行尾的分隔符
       drawText(ctx, lv.replace(/ · $/, ''), ix, y, fitTextStyle(ctx, lv, iw, infoStyle, 9));
@@ -136,7 +136,7 @@ export class PauseMenu {
       this.stackPerf = !!perfText && measureText(ctx, info, { ...infoStyle, size: 9 }) + perfW > iw;
       drawText(ctx, info, ix, y, fitTextStyle(ctx, info, this.stackPerf ? iw : iw - perfW, infoStyle, 9));
     }
-    // 帧率（触屏没有 F3，这里是唯一的性能出口）：宽屏在信息行右端；窄屏（或放不下时）单独占下一行（右对齐）
+    // 帧率：仅 ?debug 时显示（触屏没有 F3，调试时这里是唯一的性能出口）：宽屏在信息行右端；窄屏（或放不下时）单独占下一行（右对齐）
     if (this.perf) {
       const low = this.perf.minFps < 40;
       const plv = this.perf.perfLevel ?? 0;
@@ -233,7 +233,7 @@ export class PauseMenu {
 
   /** 分节标题：字距小标签 + 细线，返回下一行起点 */
   private section(ctx: CanvasRenderingContext2D, label: string, x: number, y: number, w: number): number {
-    drawText(ctx, label, x, y + 12, { ...KICKER, size: 11, color: rgba(TOKENS.bone, 0.6) });
+    drawText(ctx, label, x, y + 12, { ...KICKER, color: rgba(TOKENS.bone, 0.6) });
     drawRule(ctx, x, y + 24, w);
     return y + 24;
   }

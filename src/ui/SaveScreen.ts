@@ -6,7 +6,7 @@ import { clamp, easeOutCubic } from '../game/math';
 import { applyImport, downloadSave, loadRecords, pickAndImportSave, type ImportResult, type Records } from '../game/save';
 import { ACHIEVEMENTS, ACHIEVEMENT_GROUP_NAMES, type AchievementDef } from '../systems/Achievements';
 import type { Input } from '../systems/Input';
-import { drawEmberButton, drawRule, drawText, fitTextStyle, measureText, wrapText, type Rect } from './widgets';
+import { backRectFor, drawBackButton, drawEmberButton, drawRule, drawText, fitTextStyle, measureText, MIN_TOUCH, TYPE, wrapText, type Rect } from './widgets';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 
 export type SaveAction = 'back';
@@ -124,7 +124,7 @@ export class SaveScreen {
     const ph = Math.max(280, h - top - 16);
     this.panel = { x: (w - pw) / 2, y: top, w: pw, h: ph };
     const p = this.panel;
-    this.backRect = { x: w - SIDE - 50, y: 14, w: 50, h: 40 };
+    this.backRect = backRectFor(w);
     const bw = (pw - PAD * 2 - 12) / 2;
     // 导出 / 导入按钮：在「档案」行（p.y+148，字高 11）下方 14px 起，不盖住档案码与换机提示
     const btnY = p.y + 174;
@@ -135,10 +135,11 @@ export class SaveScreen {
     // 标签页
     const tw = (pw - PAD * 2 - 10) / 2;
     this.tabRects = [
-      { x: p.x + PAD, y: p.y + 14, w: tw, h: 40 },
-      { x: p.x + PAD + tw + 10, y: p.y + 14, w: tw, h: 40 },
+      // 标签按钮热区 44 高（视觉仍由 drawEmberButton 画满热区）
+      { x: p.x + PAD, y: p.y + 12, w: tw, h: MIN_TOUCH },
+      { x: p.x + PAD + tw + 10, y: p.y + 12, w: tw, h: MIN_TOUCH },
     ];
-    // 成就列表区域：标签按钮占 p.y+14~54，「已解锁」进度行在 68~82，列表从 88 起（原 70 起，进度行贴着标签按钮）
+    // 成就列表区域：标签按钮占 p.y+12~56，「已解锁」进度行在 68~82，列表从 88 起（原 70 起，进度行贴着标签按钮）
     this.listTop = p.y + 88;
     this.listH = Math.min(p.h, h - p.y) - 88 - 16;
     const rowH = 64;
@@ -167,29 +168,11 @@ export class SaveScreen {
     ctx.fillRect(p.x, p.y, p.w, 3);
     ctx.restore();
 
-    drawText(ctx, '第七避难所 · 档案', SIDE, 22, { size: 10, weight: 600, spacing: 0.28, align: 'left', color: TOKENS.steel, alpha: fade });
-    drawText(ctx, this.tab === 'save' ? '仓库' : '成就', SIDE - 1, 56, { size: 30, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: fade });
-    // 返回
+    // 返回在左上角，眉标排在它右侧；标题在 66（返回按钮底边 50），面板仍从 92 起
     const b = this.backRect;
-    if (b) {
-      ctx.save();
-      ctx.globalAlpha = fade * 0.8;
-      ctx.strokeStyle = rgba(TOKENS.bone, 0.3);
-      ctx.strokeRect(Math.round(b.x) + 0.5, Math.round(b.y) + 0.5, Math.round(b.w) - 1, Math.round(b.h) - 1);
-      ctx.strokeStyle = TOKENS.bone;
-      ctx.lineWidth = 2;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      const ax = b.x + 14;
-      const ay = b.y + b.h / 2;
-      ctx.beginPath();
-      ctx.moveTo(ax + 4, ay - 6);
-      ctx.lineTo(ax - 3, ay);
-      ctx.lineTo(ax + 4, ay + 6);
-      ctx.stroke();
-      ctx.restore();
-      drawText(ctx, '返回', b.x + 24, b.y + b.h / 2 + 1, { size: 12, weight: 700, spacing: 0.12, align: 'left', color: TOKENS.bone, alpha: fade });
-    }
+    if (b) drawBackButton(ctx, b, fade);
+    drawText(ctx, '第七避难所 · 档案', b ? b.x + b.w + 10 : SIDE, 22, { size: TYPE.note, weight: 600, spacing: 0.28, align: 'left', color: TOKENS.steel, alpha: fade });
+    drawText(ctx, this.tab === 'save' ? '仓库' : '成就', SIDE - 1, 66, { size: TYPE.title, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: fade });
     // 标签
     const rec = loadRecords();
     const unlockedCount = ACHIEVEMENTS.filter((a) => rec.achievements[a.id]).length;
@@ -221,9 +204,9 @@ export class SaveScreen {
   private drawSave(ctx: CanvasRenderingContext2D, rec: Records, fade: number): void {
     const p = this.panel;
     let y = p.y + 72;
-    drawText(ctx, '信用点', p.x + PAD, y, { size: 11, weight: 600, spacing: 0.24, align: 'left', color: TOKENS.steel, alpha: fade });
+    drawText(ctx, '信用点', p.x + PAD, y, { size: TYPE.note, weight: 600, spacing: 0.24, align: 'left', color: TOKENS.steel, alpha: fade });
     drawText(ctx, rec.credits.toLocaleString('en-US'), p.x + PAD, y + 34, { size: 34, weight: 900, mono: true, spacing: 0.02, align: 'left', color: TOKENS.signal, alpha: fade });
-    drawText(ctx, `共 ${rec.runs} 局 · 撤离 ${rec.evacs} 次`, p.x + p.w - PAD, y + 22, { size: 11, mono: true, align: 'right', color: TOKENS.boneDim, alpha: fade });
+    drawText(ctx, `共 ${rec.runs} 局 · 撤离 ${rec.evacs} 次`, p.x + p.w - PAD, y + 22, { size: TYPE.note, mono: true, align: 'right', color: TOKENS.boneDim, alpha: fade });
     y += 58;
     drawRule(ctx, p.x + PAD, y, p.w - PAD * 2, rgba(TOKENS.bone, 0.16), fade);
     y += 18;
@@ -243,8 +226,8 @@ export class SaveScreen {
       drawEmberButton(ctx, ir, false, fade, { cut: 10 });
       drawText(ctx, '导入存档', ir.x + ir.w / 2, ir.y + ir.h / 2 + 1, { size: 14, weight: 700, spacing: 0.14, align: 'center', color: TOKENS.bone, alpha: fade });
       // 说明文字从按钮下方 18px 起（按钮高 52）
-      const lines = wrapText(ctx, '存档保存在本机浏览器里，按网址隔离。换了网址或手机，信用点不会自动跟过来——先在旧网址导出，再到新网址导入。', p.w - PAD * 2, 12);
-      lines.slice(0, 4).forEach((line, i) => drawText(ctx, line, p.x + PAD, er.y + er.h + 18 + i * 18, { size: 12, align: 'left', color: TOKENS.boneDim, alpha: fade }));
+      const lines = wrapText(ctx, '存档保存在本机浏览器里，按网址隔离。换了网址或手机，信用点不会自动跟过来——先在旧网址导出，再到新网址导入。', p.w - PAD * 2, TYPE.body);
+      lines.slice(0, 4).forEach((line, i) => drawText(ctx, line, p.x + PAD, er.y + er.h + 18 + i * 18, { size: TYPE.body, align: 'left', color: TOKENS.boneDim, alpha: fade }));
     }
     if (this.pending) {
       const r = this.pending;
@@ -342,7 +325,7 @@ export class SaveScreen {
     // 文字
     const tx = r.x + 52;
     drawText(ctx, a.name, tx, y + 24, { size: 14, weight: 700, spacing: 0.08, align: 'left', color: unlocked ? TOKENS.bone : TOKENS.boneDim, alpha: fade });
-    drawText(ctx, a.desc, tx, y + 44, { size: 11, align: 'left', color: TOKENS.steel, alpha: fade });
+    drawText(ctx, a.desc, tx, y + 44, { size: TYPE.body, align: 'left', color: TOKENS.steel, alpha: fade });
     // 右侧：奖励 / 分组
     drawText(ctx, `+${a.reward}`, r.x + r.w - 12, y + 24, { size: 12, weight: 700, mono: true, align: 'right', color: unlocked ? TOKENS.steel : TOKENS.signal, alpha: fade });
     drawText(ctx, ACHIEVEMENT_GROUP_NAMES[a.group], r.x + r.w - 12, y + 44, { size: 10, spacing: 0.12, align: 'right', color: TOKENS.steel, alpha: fade * 0.8 });

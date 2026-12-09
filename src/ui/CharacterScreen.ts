@@ -7,8 +7,9 @@ import { clamp, easeOutCubic } from '../game/math';
 import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/heroSprites';
 import type { Input } from '../systems/Input';
 import { CHARACTERS, CHARACTER_BY_ID, DEFAULT_CHARACTER_ID, describeMods, type CharacterSpec } from '../systems/Characters';
-import { drawEmberButton, drawRule, drawTag, drawText, measureText, wrapText, type Rect } from './widgets';
+import { backRectFor, drawBackButton, drawEmberButton, drawRule, drawTag, drawText, measureText, TAG_H, TYPE, wrapText, type Rect, type TextStyle } from './widgets';
 import { AFFINITY_DAMAGE_MUL, BUILD_PREF_BY_ID } from '../systems/BuildPrefs';
+import { weaponDefOf } from '../weapons/registry';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 
 export type CharacterAction = 'back' | { kind: 'pick'; id: string };
@@ -99,8 +100,10 @@ export class CharacterScreen {
     const gridW = portrait ? w - side * 2 : Math.min(w * 0.56, 760);
     const cell = Math.floor((gridW - (cols - 1) * 10) / cols);
     const rows = Math.ceil(CHARACTERS.length / cols);
-    this.contentH = rows * (cell + 10);
-    this.gridH = portrait ? Math.max(cell + 10, h * 0.5 - top) : h - top - 120;
+    this.contentH = rows * (cell + 10) - 10;
+    // 竖屏：20 个头像共 4 行，放得下（不超过屏高 56%）就整排露出，不再只露 3 行半；放不下才滚动
+    const full = this.contentH;
+    this.gridH = portrait ? Math.min(full, Math.max(cell + 10, Math.round(h * 0.56) - top)) : h - top - 120;
     this.scroll = clamp(this.scroll, 0, Math.max(0, this.contentH - this.gridH));
     const x0 = portrait ? side : 32;
     const y0 = top - this.scroll;
@@ -118,7 +121,7 @@ export class CharacterScreen {
     const bw = Math.min(240, dw);
     const bh = 52;
     this.startRect = { x: portrait ? (w - bw) / 2 : dx + dw - bw, y: portrait ? h - 70 : this.detailY + dh + 16, w: bw, h: bh };
-    this.backRect = { x: w - SIDE - 50, y: 14, w: 50, h: 40 };
+    this.backRect = backRectFor(w);
   }
 
   private detailRect: Rect = { x: 0, y: 0, w: 0, h: 0 };
@@ -132,32 +135,14 @@ export class CharacterScreen {
     ctx.restore();
     const portrait = w < 640;
     // 标题
-    drawText(ctx, '第七避难所 · 出击名单', SIDE, 22, { size: 10, weight: 600, spacing: 0.28, align: 'left', color: TOKENS.steel, alpha: fade });
-    drawText(ctx, '选择主角', SIDE - 1, 56, { size: portrait ? 30 : 40, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: fade });
-    const cur = CHARACTER_BY_ID.get(this.selected);
-    if (cur) drawText(ctx, `已选：${cur.name}`, portrait ? w - SIDE - 64 : SIDE + 220, 56, { size: 11, weight: 600, spacing: 0.12, align: portrait ? 'right' : 'left', color: TOKENS.signal, alpha: fade });
-    // 返回
+    // 返回在左上角，眉标排在它右侧；标题下移到 66（返回按钮底边 50），网格仍从 92 起
     const b = this.backRect;
-    if (b) {
-      ctx.save();
-      ctx.globalAlpha = fade * 0.8;
-      ctx.strokeStyle = rgba(TOKENS.bone, 0.3);
-      ctx.lineWidth = 1;
-      ctx.strokeRect(Math.round(b.x) + 0.5, Math.round(b.y) + 0.5, Math.round(b.w) - 1, Math.round(b.h) - 1);
-      ctx.strokeStyle = TOKENS.bone;
-      ctx.lineWidth = 2;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      const ax = b.x + 14;
-      const ay = b.y + b.h / 2;
-      ctx.beginPath();
-      ctx.moveTo(ax + 4, ay - 6);
-      ctx.lineTo(ax - 3, ay);
-      ctx.lineTo(ax + 4, ay + 6);
-      ctx.stroke();
-      ctx.restore();
-      drawText(ctx, '返回', b.x + 24, b.y + b.h / 2 + 1, { size: 12, weight: 700, spacing: 0.12, align: 'left', color: TOKENS.bone, alpha: fade });
-    }
+    if (b) drawBackButton(ctx, b, fade);
+    drawText(ctx, '第七避难所 · 出击名单', b ? b.x + b.w + 10 : SIDE, 22, { size: TYPE.note, weight: 600, spacing: 0.28, align: 'left', color: TOKENS.steel, alpha: fade });
+    const titleY = portrait ? 66 : 56;
+    drawText(ctx, '选择主角', SIDE - 1, titleY, { size: TYPE.title, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: fade });
+    const cur = CHARACTER_BY_ID.get(this.selected);
+    if (cur) drawText(ctx, `已选：${cur.name}`, portrait ? w - SIDE : SIDE + 220, titleY, { size: TYPE.note, weight: 600, spacing: 0.12, align: portrait ? 'right' : 'left', color: TOKENS.signal, alpha: fade });
 
     // 网格（裁剪滚动）
     ctx.save();
@@ -215,7 +200,7 @@ export class CharacterScreen {
       ctx.restore();
       }
       // 名字
-      drawText(ctx, c.name, r.x + r.w / 2, y + r.h - 16, { size: portrait ? 12 : 13, weight: 700, spacing: 0.1, align: 'center', color: sel ? TOKENS.bone : TOKENS.boneDim, alpha });
+      drawText(ctx, c.name, r.x + r.w / 2, y + r.h - 15, { size: portrait ? 12 : TYPE.body, weight: 700, spacing: 0.1, align: 'center', color: sel ? TOKENS.bone : TOKENS.boneDim, alpha });
       ctx.restore();
     });
     ctx.restore();
@@ -223,14 +208,16 @@ export class CharacterScreen {
     // 否则半透明的头像/名字会透出来和提示文字叠在一起
     if (this.contentH > this.gridH) {
       const gy = (portrait ? 92 : 84) + this.gridH;
-      const g = ctx.createLinearGradient(0, gy - 48, 0, gy);
+      // 竖屏底部渐隐带收到 22px：原来 48px 会把第 4 行头像的名字压暗
+      const band = portrait ? 22 : 48;
+      const g = ctx.createLinearGradient(0, gy - band, 0, gy);
       g.addColorStop(0, 'rgba(11,13,15,0)');
       g.addColorStop(0.5, 'rgba(11,13,15,0.7)');
       g.addColorStop(1, 'rgba(11,13,15,0.92)');
       ctx.fillStyle = g;
-      ctx.fillRect(0, gy - 48, w, 48);
+      ctx.fillRect(0, gy - band, w, band);
       if (this.scroll < this.contentH - this.gridH - 4) {
-        const hintStyle = { size: 10, weight: 600, spacing: 0.2, align: 'center', color: TOKENS.boneDim, alpha: fade } as const;
+        const hintStyle = { size: TYPE.note, weight: 600, spacing: 0.2, align: 'center', color: TOKENS.boneDim, alpha: fade } as const;
         const hintW = measureText(ctx, '▾ 下滑查看更多', hintStyle);
         ctx.save();
         ctx.globalAlpha = fade;
@@ -262,7 +249,6 @@ export class CharacterScreen {
   }
 
   private drawDetail(ctx: CanvasRenderingContext2D, c: CharacterSpec, r: Rect, fade: number): void {
-    const portrait = r.w > 520 ? false : true;
     // 底卡
     ctx.save();
     ctx.globalAlpha = fade;
@@ -289,54 +275,67 @@ export class CharacterScreen {
       ctx.restore();
       drawHeroSprite(ctx, c.id, r.x + r.w - pad - ps / 2, r.y + pad + ps / 2 + 2, ps, HERO_PORTRAIT_FRAME, 0);
     }
-    let y = r.y + 18;
+    let y = r.y + 16;
+    // 详情面板压缩后（竖屏 4 行头像全露出时约 250~282 高）：正文 13 号、行高 16，
+    // 逐行按卡片底边做预算，放不下的行直接省略，绝不画出卡片外
+    const lh = 16;
+    const bottom = r.y + r.h - 4;
+    const dim: TextStyle = { size: TYPE.body, align: 'left', color: TOKENS.boneDim, alpha: fade };
+    /** 画一行；会越过卡片底边时不画并返回 false */
+    const line = (text: string, tx: number, style: TextStyle): boolean => {
+      if (y + 8 > bottom) return false;
+      drawText(ctx, text, tx, y, style);
+      return true;
+    };
+    /** 折行后逐行画，最多 maxLines 行 */
+    const wrapped = (text: string, width: number, style: TextStyle, maxLines: number): void => {
+      for (const l of wrapText(ctx, text, width, style.size ?? TYPE.body).slice(0, maxLines)) {
+        if (!line(l, x, style)) break;
+        y += lh;
+      }
+    };
+    /** 「标签 + 内容」一行：标签描边、内容与标签同一条中线；内容可折到 maxLines 行 */
+    const tagRow = (label: string, color: string, text: string, textColor: string, maxLines: number): void => {
+      if (y + 10 > bottom) return;
+      const tw = drawTag(ctx, label, x, y, { size: TYPE.note, bg: color, variant: 'outline', h: TAG_H, alpha: fade });
+      const tx = x + tw + 8;
+      const lines = wrapText(ctx, text, x + iw - tx, TYPE.body).slice(0, maxLines);
+      lines.forEach((l, i) => {
+        if (y + i * lh + 8 <= bottom) drawText(ctx, l, tx, y + i * lh, { ...dim, color: textColor, weight: 700 });
+      });
+      y += Math.max(TAG_H + 4, lines.length * lh + 4);
+    };
     // 名字 + 称号
-    drawText(ctx, c.name, x, y, { size: portrait ? 20 : 24, weight: 900, spacing: 0.1, align: 'left', color: TOKENS.bone, alpha: fade });
-    const nw = measureText(ctx, c.name, { size: portrait ? 20 : 24, weight: 900, spacing: 0.1 });
-    drawText(ctx, c.title, x + nw + 12, y + 1, { size: 11, weight: 500, spacing: 0.2, align: 'left', color: c.color, alpha: fade });
-    y += 20;
-    // 简介
-    const intro = wrapText(ctx, c.desc, iw, 12);
-    for (const line of intro.slice(0, portrait ? 3 : 4)) {
-      y += 16;
-      drawText(ctx, line, x, y, { size: 12, align: 'left', color: TOKENS.boneDim, alpha: fade });
-    }
-    y += 14;
+    drawText(ctx, c.name, x, y, { size: TYPE.cardTitle, weight: 900, spacing: 0.1, align: 'left', color: TOKENS.bone, alpha: fade });
+    const nw = measureText(ctx, c.name, { size: TYPE.cardTitle, weight: 900, spacing: 0.1 });
+    drawText(ctx, c.title, x + nw + 12, y + 1, { size: TYPE.note, weight: 500, spacing: 0.2, align: 'left', color: c.color, alpha: fade });
+    y += lh + 6;
+    // 简介（最多 2 行）
+    wrapped(c.desc, iw, dim, 2);
+    y += 6;
+    // v1.3 初始武器：开局自带的那一把
+    tagRow('初始武器', TOKENS.bone, weaponDefOf(c.startWeapon).name, TOKENS.bone, 1);
     // v1.2.0 擅长流派：异变屏默认选中它，用本系武器伤害 +10%
     const pref = BUILD_PREF_BY_ID.get(c.affinity);
     if (pref) {
-      const tagW = drawTag(ctx, '擅长', x, y, { size: 10, bg: pref.color, alpha: fade });
-      drawText(ctx, pref.name, x + tagW + 6, y, { size: 12, weight: 700, spacing: 0.1, align: 'left', color: pref.color, alpha: fade });
-      if (c.affinity !== 'free') {
-        drawText(ctx, `本系武器伤害 +${Math.round((AFFINITY_DAMAGE_MUL - 1) * 100)}%`, x + tagW + 6 + measureText(ctx, pref.name, { size: 12, weight: 700, spacing: 0.1 }) + 10, y, { size: 11, align: 'left', color: TOKENS.boneDim, alpha: fade });
-      }
-      y += 22;
+      const extra = c.affinity !== 'free' ? ` · 本系武器伤害 +${Math.round((AFFINITY_DAMAGE_MUL - 1) * 100)}%` : '';
+      tagRow('擅长', pref.color, `${pref.name}${extra}`, pref.color, 2);
     }
+    if (y + 14 > bottom) return;
+    y += 2;
     drawRule(ctx, x, y, iw, rgba(TOKENS.bone, 0.2), fade);
+    y += 20;
     // 属性
-    y += 16;
-    drawText(ctx, '属性', x, y, { size: 10, weight: 600, spacing: 0.3, align: 'left', color: TOKENS.steel, alpha: fade });
-    const mods = describeMods(c);
-    const modLines = wrapText(ctx, mods, iw, 11);
-    for (const line of modLines.slice(0, 2)) {
-      y += 15;
-      drawText(ctx, line, x, y, { size: 11, align: 'left', color: TOKENS.bone, alpha: fade });
+    if (line('属性', x, { size: TYPE.note, weight: 600, spacing: 0.3, align: 'left', color: TOKENS.steel, alpha: fade })) {
+      y += lh;
+      wrapped(describeMods(c), iw, { ...dim, color: TOKENS.bone }, 2);
     }
+    y += 8;
     // 被动
-    y += 18;
-    drawTag(ctx, '被动', x, y, { size: 10, bg: TOKENS.steel, alpha: fade });
-    const pl = wrapText(ctx, c.passive, iw - 54, 11);
-    pl.slice(0, 2).forEach((line, i) => drawText(ctx, line, x + 54, y + i * 15, { size: 11, align: 'left', color: TOKENS.bone, alpha: fade }));
-    y += Math.max(15, pl.slice(0, 2).length * 15) + 14;
+    tagRow('被动', TOKENS.steel, c.passive, TOKENS.bone, 2);
     // 技能
-    drawTag(ctx, '技能', x, y, { size: 10, bg: c.color, color: TOKENS.ink, alpha: fade });
-    drawText(ctx, `${c.skill.name} · 冷却 ${c.skill.cooldown}s`, x + 54, y, { size: 12, weight: 700, spacing: 0.1, align: 'left', color: c.color, alpha: fade });
-    y += 18;
-    const sl = wrapText(ctx, c.skill.desc, iw, 11);
-    for (const line of sl.slice(0, 2)) {
-      drawText(ctx, line, x, y, { size: 11, align: 'left', color: TOKENS.boneDim, alpha: fade });
-      y += 15;
-    }
+    tagRow('技能', c.color, `${c.skill.name} · 冷却 ${c.skill.cooldown}s`, c.color, 1);
+    wrapped(c.skill.desc, iw, dim, 2);
   }
 }
 

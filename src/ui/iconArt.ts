@@ -1,4 +1,3 @@
-import type { MutationId } from '../systems/Mutations';
 import { drawWeaponSprite, isWeaponIconId } from '../render/weaponSprites';
 import type { PassiveId } from '../systems/Passives';
 import type { UpgradeIcon } from '../systems/Upgrades';
@@ -25,16 +24,12 @@ const WEAPON_ART: Readonly<Partial<Record<WeaponId, string>>> = {
   thorns: 'weapon-thorns',
 };
 
-const MUTATION_ART: Readonly<Record<MutationId, string>> = {
-  swiftHorde: 'mutation-swiftHorde',
-  armoredHorde: 'mutation-armoredHorde',
-  stormRampage: 'mutation-stormRampage',
-  eliteHunt: 'mutation-eliteHunt',
-  dullRounds: 'mutation-dullRounds',
-  greedPenalty: 'mutation-greedPenalty',
+const UPGRADE_ART: Readonly<Record<'heal' | 'supply', string>> = {
+  heal: 'upgrade-heal',
+  supply: 'upgrade-supply',
 };
 
-/** 没有生成图片的被动（追踪仪）：不在这里登记，drawIconArt 返回 false 后由 icons.ts 画几何图标 */
+/** 七个被动都有生成图（v1.3 补了追踪仪） */
 const PASSIVE_ART: Readonly<Partial<Record<PassiveId, string>>> = {
   swiftboots: 'passive-swiftboots',
   power: 'passive-power',
@@ -42,10 +37,11 @@ const PASSIVE_ART: Readonly<Partial<Record<PassiveId, string>>> = {
   magnet: 'passive-magnet',
   armor: 'passive-armor',
   regen: 'passive-regen',
+  homing: 'passive-homing',
 };
 
 function srcFor(id: string): string | null {
-  if (id in MUTATION_ART) return `${base}icons/${MUTATION_ART[id as MutationId]}.webp`;
+  if (id in UPGRADE_ART) return `${base}icons/${UPGRADE_ART[id as 'heal' | 'supply']}.webp`;
   if (id in PASSIVE_ART) return `${base}icons/${PASSIVE_ART[id as PassiveId]}.webp`;
   if (EVOLVED_WEAPON_IDS.has(id as WeaponId)) id = baseWeaponOf(id as WeaponId);
   if (id in WEAPON_ART) return `${base}icons/${WEAPON_ART[id as WeaponId]}.webp`;
@@ -53,7 +49,7 @@ function srcFor(id: string): string | null {
 }
 
 const srcs = new Map<string, string | null>();
-for (const id of [...Object.keys(MUTATION_ART), ...Object.keys(PASSIVE_ART), ...Object.keys(WEAPON_ART)]) {
+for (const id of [...Object.keys(UPGRADE_ART), ...Object.keys(PASSIVE_ART), ...Object.keys(WEAPON_ART)]) {
   srcs.set(id, srcFor(id));
 }
 
@@ -61,7 +57,7 @@ for (const id of [...Object.keys(MUTATION_ART), ...Object.keys(PASSIVE_ART), ...
  * 画一张生成图标（圆形裁切）。返回 false 表示该 id 没有图标或图片还没解码完成，调用方据此回退。
  * size 为圆的直径（世界/屏幕像素，由调用方决定）。
  */
-export function drawIconArt(ctx: CanvasRenderingContext2D, id: UpgradeIcon | MutationId, cx: number, cy: number, size: number): boolean {
+export function drawIconArt(ctx: CanvasRenderingContext2D, id: UpgradeIcon, cx: number, cy: number, size: number): boolean {
   // v1.0.5：武器用 3D 母模着色的专属图标（取代圆形 AI 图标 / 几何线框）
   if (isWeaponIconId(id) && drawWeaponSprite(ctx, id, cx, cy, size * 1.08)) return true;
   let src = srcs.get(id);

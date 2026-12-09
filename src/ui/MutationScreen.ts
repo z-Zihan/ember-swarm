@@ -6,9 +6,8 @@ import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
 import type { Input } from '../systems/Input';
 import {CREDIT_BONUS_PER_MUTATION, creditMultiplier, type MutationId, mutationDefOf } from '../systems/Mutations';
 import { drawMutationIcon } from './icons';
-import { drawIconArt } from './iconArt';
 import { BUILD_PREFS, BUILD_PREF_BY_ID, type BuildPref } from '../systems/BuildPrefs';
-import { contains, dimScreen, drawEmberButton, drawKey, drawKeyRow, drawRule, drawTag, drawText, fitTextStyle, measureText, wrapText, type Rect } from './widgets';
+import { backRectFor, contains, dimScreen, drawBackButton, drawEmberButton, drawKey, drawKeyRow, drawRule, drawTag, drawText, fitTextStyle, measureText, TAG_H, TYPE, wrapText, type Rect } from './widgets';
 
 export type MutationAction = 'start' | 'back';
 
@@ -65,6 +64,10 @@ export class MutationScreen {
   /** v1.1.0 标题旁的本关信息（「第 1 关 · 余烬荒原 · 困难」） */
   runLabel = '出发前 · 可选 0~3 项';
   private prefRects: Rect[] = [];
+  /** 流派标签的热区（比视觉矩形高，见 layoutPrefs） */
+  private prefHit: Rect[] = [];
+  /** 出发按钮文字的实测宽度（drawButton 每帧更新，layout 下一帧用） */
+  private buttonLabelW = 0;
   private prefHintY = 0;
 
   open(offer: MutationId[], contract: ContractId | null = null, defaultPref?: BuildPref): void {
@@ -122,7 +125,7 @@ export class MutationScreen {
     }
     const click = input.consumeClick();
     if (click) {
-      const pi = this.prefRects.findIndex((r) => contains(r, click));
+      const pi = this.prefHit.findIndex((r) => contains(r, click));
       if (pi >= 0) {
         this.buildPref = BUILD_PREFS[pi]?.id ?? 'free';
         return null;
@@ -170,22 +173,27 @@ export class MutationScreen {
     const tagY = headerTop ? top - 76 : top - 100;
     const titleY = headerTop ? top - 44 : narrow ? top - 62 : top - 54;
     const ruleY = headerTop ? top - 20 : top - 24;
-    const tw = drawTag(ctx, '异变协议', left, tagY, { size: 12, alpha: fade });
-    // 信用点倍率实时读数：宽屏在大字右侧，窄屏在角标行右端
+    // 返回按钮在左上角；角标行排在它右侧，标题放不到它下面时（横屏矮屏）整体右移
+    const back = backRectFor(w);
+    drawBackButton(ctx, back, fade);
+    const tagX = Math.max(left, back.x + back.w + 10);
+    const titleX = w < 640 ? left - 2 : Math.max(left - 2, back.x + back.w + 10);
+    const tw = drawTag(ctx, '异变协议', tagX, tagY, { size: 11, bg: TOKENS.steel, variant: 'outline', h: TAG_H, alpha: fade });
+    // 倍率读数（统一写法「异变 ×数值」）：宽屏在大字右侧，窄屏在角标行右端
     const mul = creditMultiplier(this.selected);
     const mulColor = this.chosen.size > 0 ? TOKENS.signal : TOKENS.boneDim;
-    // 窄屏角标行左右两段（左：本局关卡；右：信用点倍率）都单行显示，各按剩余宽度自适应字号，中间至少留 16px
-    const labelX = left + tw + 12;
-    const labelStyle = { size: 12, weight: 600, spacing: narrow ? 0.12 : 0.26, align: 'left', color: TOKENS.boneDim, alpha: fade } as const;
+    // 窄屏角标行左右两段（左：本局关卡；右：异变倍率）都单行显示，各按剩余宽度自适应字号，中间至少留 16px
+    const labelX = tagX + tw + 12;
+    const labelStyle = { size: TYPE.body, weight: 600, spacing: narrow ? 0.12 : 0.26, align: 'left', color: TOKENS.boneDim, alpha: fade } as const;
     const runLabel = this.runLabel ?? '出发前 · 可选 0~3 项';
     let labelMaxW = right - labelX;
     if (narrow) {
-      const mulText = `信用点 ×${mul.toFixed(2)}`;
-      labelMaxW -= measureText(ctx, mulText, { size: 12, weight: 600, mono: true }) + 16;
-      drawText(ctx, mulText, right, tagY, { size: 12, weight: 600, mono: true, align: 'right', color: mulColor, alpha: fade });
+      const mulText = `异变 ×${mul.toFixed(2)}`;
+      labelMaxW -= measureText(ctx, mulText, { size: TYPE.body, weight: 600, mono: true }) + 16;
+      drawText(ctx, mulText, right, tagY, { size: TYPE.body, weight: 600, mono: true, align: 'right', color: mulColor, alpha: fade });
     } else {
-      drawText(ctx, `×${mul.toFixed(2)}`, right, top - 54, {
-        size: 26,
+      drawText(ctx, `异变 ×${mul.toFixed(2)}`, right, top - 54, {
+        size: 22,
         weight: 700,
         mono: true,
         align: 'right',
@@ -193,11 +201,10 @@ export class MutationScreen {
         alpha: fade,
         shadow: true,
       });
-      drawText(ctx, '信用点倍率', right - 96, top - 54, { size: 11, weight: 600, spacing: 0.26, align: 'right', color: TOKENS.steel, alpha: fade });
     }
     drawText(ctx, runLabel, labelX, tagY, fitTextStyle(ctx, runLabel, labelMaxW, labelStyle, 10));
-    drawText(ctx, '选择本局异变', left - 2, titleY, {
-      size: narrow ? 32 : 40,
+    drawText(ctx, '选择本局异变', titleX, titleY, {
+      size: TYPE.title,
       weight: 900,
       spacing: 0.16,
       align: 'left',
@@ -214,7 +221,7 @@ export class MutationScreen {
     ctx.fillRect(left, ruleY - 1, 80, 3);
     ctx.restore();
     // 触屏设备（含横屏手机）一律不显示键盘提示行
-    drawKeyRow(ctx, narrow || this.touch ? [] : KEY_HINTS, right, top - 100, { size: 11, weight: 600, spacing: 0.2, align: 'right', color: TOKENS.steel, alpha: fade });
+    drawKeyRow(ctx, narrow || this.touch ? [] : KEY_HINTS, right, top - 100, { size: TYPE.note, weight: 600, spacing: 0.2, align: 'right', color: TOKENS.steel, alpha: fade });
 
     this.offer.forEach((id, i) => {
       const r = this.rects[i];
@@ -239,14 +246,14 @@ export class MutationScreen {
     if (narrow) {
       const total = Math.min(w - 24, tagW + 10 + Math.max(...lines.map((l) => measureText(ctx, l, style))));
       const x0 = w / 2 - total / 2;
-      drawTag(ctx, '本局合约', x0, y, { size: 11, bg: PALETTE.gold, color: TOKENS.ink, alpha });
+      drawTag(ctx, '本局合约', x0, y, { size: 11, bg: PALETTE.gold, variant: 'outline', h: TAG_H, alpha });
       lines.forEach((l, i) => drawText(ctx, l, x0 + tagW + 10, y + i * 16, style));
       drawText(ctx, `达成信用点 +${CONFIG.contract.bonus}`, x0 + tagW + 10, y + lines.length * 16, { ...style, color: PALETTE.gold });
       return;
     }
     const total = tagW + 10 + measureText(ctx, text, style);
     const x0 = w / 2 - total / 2;
-    drawTag(ctx, '本局合约', x0, y, { size: 11, bg: PALETTE.gold, color: TOKENS.ink, alpha });
+    drawTag(ctx, '本局合约', x0, y, { size: 11, bg: PALETTE.gold, variant: 'outline', h: TAG_H, alpha });
     drawText(ctx, text, x0 + tagW + 10, y, style);
   }
 
@@ -325,9 +332,9 @@ export class MutationScreen {
     barGrad.addColorStop(on ? 1 : 0.55, on ? rgba(TOKENS.signal, 0.8) : rgba(accent, 0.1));
     ctx.fillStyle = barGrad;
     ctx.fillRect(x, y, cw, 3);
-    // 左侧竖色条（异变身份色）
+    // 左侧竖色条（异变身份色，3px，与其它卡片一致）
     ctx.fillStyle = on ? TOKENS.signal : accent;
-    ctx.fillRect(x, y + 3, 4, ch - 3);
+    ctx.fillRect(x, y + 3, 3, ch - 3);
     // 底部一条细线做"厚度"
     ctx.fillStyle = rgba(TOKENS.bone, on ? 0.12 : 0.06);
     ctx.fillRect(x + 1, y + ch - 1, cw - 2, 1);
@@ -369,7 +376,8 @@ export class MutationScreen {
     }
     ctx.restore();
 
-    drawTag(ctx, on ? '已启用' : '异变', narrow ? tx : x + 16, narrow ? y + 22 : y + 26, { size: 11, bg: on ? TOKENS.signal : TOKENS.steel, alpha });
+    // 角标：已启用 = 实底琥珀（「已选中」）；其余描边
+    drawTag(ctx, on ? '已启用' : '异变', narrow ? tx : x + 16, narrow ? y + 22 : y + 26, { size: 11, bg: on ? TOKENS.signal : TOKENS.steel, variant: on ? 'solid' : 'outline', h: TAG_H, alpha });
     if (!narrow && !this.touch) drawKey(ctx, String(i + 1), x + cw - 16, y + 26, { align: 'right', alpha, size: 11 });
 
     // 图标圆盘：异变色径向辉光 + 深色圆盘 + 细环
@@ -420,12 +428,13 @@ export class MutationScreen {
       ctx.arc(cx, iy, pr + 12, 0, Math.PI * 2);
       ctx.stroke();
     }
-    if (!drawIconArt(ctx, id, cx, iy, pr * 1.7)) drawMutationIcon(ctx, id, cx, iy, narrow ? 22 : 26, def.color);
+    // 图标：每个异变一套专属轮廓（icons.ts drawMutationIcon），全部异变同一画法，不再混用生成图
+    drawMutationIcon(ctx, id, cx, iy, narrow ? 24 : 28, def.color);
     ctx.restore();
 
     const titleY = narrow ? y + 50 : y + 192;
     drawText(ctx, def.name, tx, titleY, {
-      size: narrow ? 18 : 22,
+      size: TYPE.cardTitle,
       weight: 800,
       spacing: 0.1,
       align: 'left',
@@ -435,10 +444,10 @@ export class MutationScreen {
     });
     const ruleY = titleY + 22;
     drawRule(ctx, tx, ruleY, tw, rgba(TOKENS.bone, 0.22), alpha);
-    // 窄卡：描述 12 号字、最多 3 行（13 号时「15% / 25%」这类长串会把 % 折到下一行）
-    const descSize = narrow ? 12 : 13;
+    // 窄卡：描述 13 号字、最多 2 行
+    const descSize = TYPE.body;
     const lines = wrapText(ctx, def.description, tw, descSize);
-    const lh = narrow ? 17 : 20;
+    const lh = narrow ? 18 : 20;
     lines.slice(0, narrow ? 2 : 4).forEach((line, li) => {
       drawText(ctx, line, tx, ruleY + 20 + li * lh, { size: descSize, align: 'left', color: TOKENS.boneDim, alpha });
     });
@@ -447,7 +456,7 @@ export class MutationScreen {
     // 窄卡：信用点胶囊放卡片底部右侧（避开标题行；横屏一行三卡时标题会顶到右边）
     const creditX = narrow ? x + cw - 14 : x + 18;
     const creditY = narrow ? y + ch - 16 : y + ch - 20;
-    const ctw = measureText(ctx, creditText, { size: 10, weight: 700, spacing: 0.1, align: narrow ? 'right' : 'left' }) + 14;
+    const ctw = measureText(ctx, creditText, { size: TYPE.note, weight: 700, spacing: 0.1, align: narrow ? 'right' : 'left' }) + 14;
     const cl = narrow ? creditX - ctw : creditX;
     ctx.save();
     ctx.globalAlpha = alpha * 0.9;
@@ -456,7 +465,7 @@ export class MutationScreen {
     ctx.strokeRect(Math.round(cl) + 0.5, Math.round(creditY - 9) + 0.5, Math.round(ctw), 18);
     ctx.restore();
     drawText(ctx, creditText, narrow ? creditX - 7 : creditX + 7, creditY, {
-      size: 10,
+      size: TYPE.note,
       weight: 700,
       spacing: 0.1,
       align: narrow ? 'right' : 'left',
@@ -486,12 +495,12 @@ export class MutationScreen {
       ctx.lineWidth = on ? 1.5 : 1;
       ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
       ctx.restore();
-      drawText(ctx, def.short, x + w / 2, y + h / 2 + 1, { size: narrow ? 12 : 13, weight: 700, spacing: 0.12, align: 'center', color: on ? def.color : TOKENS.boneDim, alpha });
+      drawText(ctx, def.short, x + w / 2, y + h / 2 + 1, { size: narrow ? 12 : TYPE.body, weight: 700, spacing: 0.12, align: 'center', color: on ? def.color : TOKENS.boneDim, alpha });
     });
     const cur = BUILD_PREF_BY_ID.get(this.buildPref);
     const label = `打法偏好 · ${cur?.name ?? '自由'}`;
-    drawText(ctx, label, 12, this.prefHintY - 50, { size: 10, weight: 600, spacing: 0.2, align: 'left', color: TOKENS.steel, alpha });
-    drawText(ctx, cur?.hint ?? '', 12, this.prefHintY, { size: 10, align: 'left', color: cur && this.buildPref !== 'free' ? cur.color : TOKENS.boneDim, alpha });
+    drawText(ctx, label, 12, this.prefHintY - 50, { size: TYPE.note, weight: 600, spacing: 0.2, align: 'left', color: TOKENS.steel, alpha });
+    drawText(ctx, cur?.hint ?? '', 12, this.prefHintY, { size: TYPE.note, align: 'left', color: cur && this.buildPref !== 'free' ? cur.color : TOKENS.boneDim, alpha });
   }
 
   /** 出发按钮：样式对齐 MenuList（焦点时琥珀实底）；窄屏文字居中、不画 Enter 键帽 */
@@ -501,9 +510,10 @@ export class MutationScreen {
     const x = Math.round(b.x);
     const y = Math.round(b.y);
     const n = this.chosen.size;
-    // 倍率与右上角读数同源（按异变难度档：温和 15% / 普通 25% / 激进 40%）
+    // 倍率与右上角读数同源，写法统一为「异变 ×数值」
     const mul = creditMultiplier(this.selected);
-    const label = n === 0 ? `无异变出发 · ×1.00` : `携 ${n} 项出发 · ×${mul.toFixed(2)}`;
+    const label = n === 0 ? `无异变出发 · 异变 ×${mul.toFixed(2)}` : `携 ${n} 项出发 · 异变 ×${mul.toFixed(2)}`;
+    this.buttonLabelW = measureText(ctx, label, { size: 16, weight: 700, spacing: 0.22 });
     drawEmberButton(ctx, { x, y, w: b.w, h: b.h }, active, alpha, { cut: 12 });
     // 文字前加一个「▶」出发符号（触屏上也保留，作为方向感）
     const sym = active ? TOKENS.ink : TOKENS.signal;
@@ -575,7 +585,9 @@ export class MutationScreen {
     const x0 = (w - (cw * n + CARD_GAP * (n - 1))) / 2;
     const y = Math.max(140, (h - CARD_H - BUTTON_GAP - BUTTON_H) / 2 + 30);
     this.rects = this.offer.map((_, i) => ({ x: x0 + i * (cw + CARD_GAP), y, w: cw, h: CARD_H }));
-    const bw = Math.min(BUTTON_W, w - 40);
+    // 桌面：文字后还要放 Enter 键帽，按钮宽度至少容下「▶ 文字 + 键帽」，避免键帽压字（文字宽度在 drawButton 里量）
+    const need = 38 + this.buttonLabelW + 76;
+    const bw = Math.min(Math.max(BUTTON_W, need), w - 40);
     this.button = { x: (w - bw) / 2, y: y + CARD_H + BUTTON_GAP + 56, w: bw, h: BUTTON_H };
     this.layoutPrefs(w, y + CARD_H + 10);
   }
@@ -586,8 +598,9 @@ export class MutationScreen {
       const n = BUILD_PREFS.length;
     const gap = 6;
     const cw = (w - side * 2 - gap * (n - 1)) / n;
-    // 标题行(14) → 标签(30) → 说明(14)
+    // 标题行(14) → 标签(30) → 说明(14)。标签视觉高 28，热区加高到 40（下面 16px 是说明文字，再高会盖住它）
     this.prefRects = BUILD_PREFS.map((_, i) => ({ x: side + i * (cw + gap), y: y + 24, w: cw, h: 28 }));
+    this.prefHit = BUILD_PREFS.map((_, i) => ({ x: side + i * (cw + gap), y: y + 18, w: cw, h: 40 }));
     this.prefHintY = y + 66;
   }
 }

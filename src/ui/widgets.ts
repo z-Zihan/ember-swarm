@@ -5,7 +5,59 @@ import { MONO_FONT, PALETTE, rgba, TOKENS, UI_FONT } from '../render/color';
 /**
  * UI 通用组件与绘制工具（全部在屏幕空间、CSS 像素下工作）。
  * 视觉语言：深墨底板 + 1px 骨白细线 + 琥珀强调条 + 拉开字距的小标签。
+ *
+ * 选择屏统一规则（v1.3）：
+ * - 字号四档 TYPE：标题 28 / 卡标题 18 / 正文 13 / 注脚 10；
+ * - 角标高 20、圆角 3（TAG_H / TAG_RADIUS）；实底琥珀只用于稀有度与「已选中」，其余一律描边（variant: 'outline'）；
+ * - 卡片左侧 3px 色条；主按钮琥珀实底斜切，次按钮描边，触区不小于 MIN_TOUCH；
+ * - 子页返回统一左上角「‹ 返回」（backRectFor + drawBackButton）。
+ * HUD 是局内覆盖层（整体随手机缩一档），仍用紧凑角标，不走这里的固定高度。
  */
+
+/** 字号四档 */
+export const TYPE = { title: 28, cardTitle: 18, body: 13, note: 10 } as const;
+/** 角标高度与圆角 */
+export const TAG_H = 20;
+const TAG_RADIUS = 3;
+/** 触区最小边长（pt） */
+export const MIN_TOUCH = 44;
+
+/** 子页返回按钮的矩形：左上角，72×44（触区不小于 MIN_TOUCH） */
+export function backRectFor(w: number): Rect {
+  return { x: w < 640 ? 8 : 16, y: 6, w: 72, h: MIN_TOUCH };
+}
+
+/** 圆角矩形路径（1px 描边落在半像素上） */
+function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  const X = Math.round(x) + 0.5;
+  const Y = Math.round(y) + 0.5;
+  const W = Math.round(w) - 1;
+  const H = Math.round(h) - 1;
+  const k = Math.min(r, W / 2, H / 2);
+  ctx.beginPath();
+  ctx.moveTo(X + k, Y);
+  ctx.lineTo(X + W - k, Y);
+  ctx.quadraticCurveTo(X + W, Y, X + W, Y + k);
+  ctx.lineTo(X + W, Y + H - k);
+  ctx.quadraticCurveTo(X + W, Y + H, X + W - k, Y + H);
+  ctx.lineTo(X + k, Y + H);
+  ctx.quadraticCurveTo(X, Y + H, X, Y + H - k);
+  ctx.lineTo(X, Y + k);
+  ctx.quadraticCurveTo(X, Y, X + k, Y);
+  ctx.closePath();
+}
+
+/** 子页返回按钮：1px 描边 + 「‹ 返回」 */
+export function drawBackButton(ctx: CanvasRenderingContext2D, r: Rect, alpha = 1): void {
+  ctx.save();
+  ctx.globalAlpha = alpha * 0.8;
+  ctx.strokeStyle = rgba(TOKENS.bone, 0.32);
+  ctx.lineWidth = 1;
+  roundRectPath(ctx, r.x, r.y, r.w, r.h, TAG_RADIUS);
+  ctx.stroke();
+  ctx.restore();
+  drawText(ctx, '‹ 返回', r.x + r.w / 2, r.y + r.h / 2 + 1, { size: 12, weight: 700, spacing: 0.1, align: 'center', color: TOKENS.bone, alpha });
+}
 
 export interface Rect {
   x: number;
@@ -339,31 +391,62 @@ export function drawRule(ctx: CanvasRenderingContext2D, x: number, y: number, w:
   ctx.restore();
 }
 
+export interface TagOpts {
+  size?: number;
+  /** 角标颜色：实底 = 底色；描边 = 描边与文字色 */
+  bg?: string;
+  color?: string;
+  align?: 'left' | 'right';
+  alpha?: number;
+  mono?: boolean;
+  /** solid = 实底（仅稀有度与「已选中」）；outline = 描边 + 淡底（其余）。缺省 solid，供 HUD 的紧凑角标沿用 */
+  variant?: 'solid' | 'outline';
+  /** 高度；缺省随字号（HUD 紧凑角标）。选择屏传 TAG_H */
+  h?: number;
+}
+
+/** 角标占用的宽度与高度（与 drawTag 同一套算法，供调用方居中 / 排版） */
+export function tagSize(ctx: CanvasRenderingContext2D, text: string, opts: TagOpts): { w: number; h: number } {
+  const size = (opts.size ?? 12) * fontScale;
+  const tw = measureText(ctx, text, { size, weight: 800, spacing: 0.06, mono: opts.mono, align: 'left' });
+  const padX = Math.round(size * 0.5);
+  return { w: Math.round(tw + padX * 2), h: opts.h ?? Math.round(size * 1.55) };
+}
+
 /**
- * 实底角标（参考 .m-tag）：琥珀底 + 墨黑粗字。返回占用宽度。
+ * 角标（参考 .m-tag）：高 20、圆角 3；返回占用宽度。
  * align 为 'left' 时 x 是左边缘，'right' 时是右边缘。
+ * 实底琥珀只用于稀有度与「已选中」；其它标签用 variant: 'outline'（描边 + 同色文字）。
  */
-export function drawTag(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  x: number,
-  y: number,
-  opts: { size?: number; bg?: string; color?: string; align?: 'left' | 'right'; alpha?: number; mono?: boolean } = {},
-): number {
+export function drawTag(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, opts: TagOpts = {}): number {
   // 标签随文字缩放（HUD 在手机上整体缩小一档时，标签高度/内边距同步缩小，保持与同行文字对齐）
   const size = (opts.size ?? 12) * fontScale;
   const style: TextStyle = { size, weight: 800, spacing: 0.06, mono: opts.mono, align: 'left', color: opts.color ?? TOKENS.ink };
   const tw = measureText(ctx, text, style);
   const padX = Math.round(size * 0.5);
-  const w = tw + padX * 2;
-  const h = Math.round(size * 1.55);
+  const w = Math.round(tw + padX * 2);
+  const h = opts.h ?? Math.round(size * 1.55);
   const left = opts.align === 'right' ? x - w : x;
+  const top = Math.round(y - h / 2);
+  const outline = opts.variant === 'outline';
+  const bg = opts.bg ?? (outline ? TOKENS.bone : TOKENS.signal);
+  // 描边变体要把颜色调淡：只认 #rrggbb（HUD 传进来的 rgba() 串不走这条分支）
+  const hex = /^#[0-9a-f]{6}$/i.test(bg);
   ctx.save();
   ctx.globalAlpha = opts.alpha ?? 1;
-  ctx.fillStyle = opts.bg ?? TOKENS.signal;
-  ctx.fillRect(Math.round(left), Math.round(y - h / 2), Math.round(w), h);
+  roundRectPath(ctx, left, top, w, h, TAG_RADIUS);
+  if (outline) {
+    ctx.fillStyle = hex ? rgba(bg, 0.12) : 'transparent';
+    ctx.fill();
+    ctx.strokeStyle = hex ? rgba(bg, 0.75) : bg;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = bg;
+    ctx.fill();
+  }
   ctx.restore();
-  drawText(ctx, text, left + padX, y + 0.5, { ...style, alpha: opts.alpha });
+  drawText(ctx, text, left + padX, top + h / 2 + 0.5, { ...style, color: outline ? (opts.color ?? bg) : style.color, alpha: opts.alpha });
   return w;
 }
 
