@@ -5,7 +5,7 @@ import { rgba, TOKENS } from '../render/color';
 import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/heroSprites';
 import { drawCreditIcon } from './icons';
 import type { Input } from '../systems/Input';
-import { contains, drawEmberButton, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, type Rect, type TextStyle } from './widgets';
+import { contains, drawEmberButton, drawKey, drawKeyRow, drawRule, drawTag, drawText, measureText, TAG_H, TYPE, type Rect, type TextStyle } from './widgets';
 
 export type TitleAction = 'start' | 'level' | 'character' | 'save';
 
@@ -150,9 +150,10 @@ export class TitleScreen {
     this.drawBars(ctx, w, h, L.bars);
 
     // 角标行（参考 .m-eyebrow）
-    const eyebrow: TextStyle = { size: 12, weight: 600, spacing: 0.24, align: 'left', color: TOKENS.bone, alpha: intro, shadow: true };
+    const eyebrow: TextStyle = { size: TYPE.body, weight: 600, spacing: 0.24, align: 'left', color: TOKENS.bone, alpha: intro, shadow: true };
     let x = L.left;
-    x += drawTag(ctx, VERSION, x, L.eyebrowY, { size: 13, mono: true, alpha: intro }) + 14;
+    // 版本号角标：描边（实底琥珀只留给稀有度与「已选中」）
+    x += drawTag(ctx, VERSION, x, L.eyebrowY, { size: 11, bg: TOKENS.steel, variant: 'outline', h: TAG_H, mono: true, alpha: intro }) + 14;
     drawText(ctx, '第七避难所', x, L.eyebrowY, eyebrow);
     x += measureText(ctx, '第七避难所', eyebrow) + 14;
     if (w > 560) drawText(ctx, '余烬纪元 · 第 47 夜 · 03:12', x, L.eyebrowY, { ...eyebrow, color: TOKENS.boneDim });

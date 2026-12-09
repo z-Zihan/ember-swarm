@@ -12,7 +12,7 @@ import { weaponDefOf, weaponRarity } from '../weapons/registry';
 import { MAX_WEAPON_LEVEL } from '../weapons/Weapon';
 import { drawMutationIcon, drawUpgradeIcon } from './icons';
 import { drawIconArt } from './iconArt';
-import { RARITY_HEX, drawRule, drawSlotFrame, drawTag, drawText, measureText, setFontScale, wrapText, type TextStyle } from './widgets';
+import { RARITY_HEX, drawRule, drawSlotFrame, drawTag, drawText, measureText, setFontScale, tagSize, wrapText, type TextStyle } from './widgets';
 
 const PAD = 20;
 /** 手机（窄屏）HUD 的布局参数：更小的边距 / 槽位，暂停按钮放右上角 */
@@ -871,11 +871,11 @@ export class HUD {
     }
   }
 
-  /** 水平居中的实底角标 */
+  /** 水平居中的角标 */
   private drawCenteredTag(ctx: CanvasRenderingContext2D, label: string, w: number, y: number, bg: string, color: string): void {
-    // 与 drawTag 内部同样的宽度算法，用于居中
-    const tw = measureText(ctx, label, { size: 11, weight: 800, spacing: 0.06 }) + 11;
-    drawTag(ctx, label, w / 2 - tw / 2, y, { size: 11, bg, color, alpha: 0.9 });
+    const opts = { size: 11, bg, color, alpha: 0.9 } as const;
+    const tw = tagSize(ctx, label, opts).w;
+    drawTag(ctx, label, w / 2 - tw / 2, y, opts);
   }
 
   /** 军械挑战：金色角标 + 已杀/目标 + 倒计时，下方一道进度细条（最后 10 秒倒计时转警报红闪烁） */
