@@ -27,6 +27,7 @@ import {
   textDescent,
   TYPE,
   type Rect,
+  roundPath,
 } from './widgets';
 import { rgba, TOKENS } from '../render/color';
 import { ASSET, loadImage } from '../render/assets';
@@ -101,7 +102,8 @@ export class LevelScreen {
     if (input.pressedAny('ArrowLeft', 'KeyA') && this.tier > 0) this.tier = (this.tier - 1) as DifficultyTier;
     if (input.pressedAny('Tab', 'PageDown')) this.setAct(this.act + 1);
     if (input.pressedAny('PageUp')) this.setAct(this.act - 1);
-    if (input.pressedAny('Enter', 'Space', 'NumpadEnter')) return { kind: 'start', level: this.selected, tier: this.tier };
+    // 键盘可以把光标移到未解锁的关卡上预览，但 Enter/空格不能出发
+    if (input.pressedAny('Enter', 'Space', 'NumpadEnter') && this.unlocked(this.selected)) return { kind: 'start', level: this.selected, tier: this.tier };
 
     if (this.maxScroll > 0) {
       if (input.mouse.y >= this.listTop && input.mouse.y <= this.listBottom) this.scroll += input.wheelY - input.dragDY;
@@ -244,19 +246,19 @@ export class LevelScreen {
 
       ctx.save();
       ctx.globalAlpha = fade;
+      // 圆角卡片；当前关卡为关卡色描边，未解锁整体压暗
+      roundPath(ctx, r.x, ry, r.w, r.h, 12);
       ctx.fillStyle = pressed
-        ? rgba(TOKENS.ink, 0.96)
+        ? '#101316'
         : on
           ? rgba(lv.color, 0.16)
           : open
-            ? rgba(TOKENS.ink2, 0.8)
-            : rgba(TOKENS.ink, 0.68);
-      ctx.fillRect(r.x, ry, r.w, r.h);
-      ctx.strokeStyle = on ? lv.color : open ? rgba(TOKENS.bone, 0.2) : rgba(TOKENS.bone, 0.12);
+            ? rgba('#ffffff', 0.055)
+            : rgba('#ffffff', 0.025);
+      ctx.fill();
+      ctx.strokeStyle = on ? lv.color : open ? rgba('#ffffff', 0.1) : rgba('#ffffff', 0.05);
       ctx.lineWidth = on ? 1.5 : 1;
-      ctx.strokeRect(Math.round(r.x) + 0.5, Math.round(ry) + 0.5, Math.round(r.w) - 1, Math.round(r.h) - 1);
-      ctx.fillStyle = open ? lv.color : TOKENS.muted;
-      ctx.fillRect(r.x, ry, 3, r.h);
+      ctx.stroke();
       ctx.restore();
 
       // 缩略图：去重印 5 次的 9px 幕名条，改清晰编号 01~05
@@ -273,8 +275,10 @@ export class LevelScreen {
         ctx.fillStyle = rgba(TOKENS.ink, 0.85);
         ctx.fillRect(tx0, ty0, th, th);
       }
-      ctx.strokeStyle = rgba(TOKENS.bone, 0.22);
-      ctx.strokeRect(Math.round(tx0) + 0.5, Math.round(ty0) + 0.5, Math.round(th) - 1, Math.round(th) - 1);
+      roundPath(ctx, tx0, ty0, th, th, 8);
+      ctx.strokeStyle = rgba('#ffffff', 0.12);
+      ctx.lineWidth = 1;
+      ctx.stroke();
       ctx.restore();
       // 左下角关卡编号（11px 等宽）
       ctx.save();

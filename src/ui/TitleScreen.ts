@@ -266,7 +266,9 @@ export class TitleScreen {
           : 'WASD 移动 · 武器自动攻击 · M 静音';
     drawText(ctx, note, L.left, L.noteY, { size: TYPE.note, mono: true, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha: intro });
     if (!narrow) {
-      drawText(ctx, '概念美术与图标 · AI 生成', w - Math.max(24, w * 0.045), L.noteY, { size: TYPE.note, mono: true, spacing: 0.08, align: 'right', color: TOKENS.steel, alpha: intro * 0.85 });
+      // 桌面右下角有键位说明时，脚注上移一行，避免叠字
+      const legend = !this.touch && w >= 1000 && h >= 560;
+      drawText(ctx, '概念美术与图标 · AI 生成', w - Math.max(24, w * 0.045), legend ? h - L.bars - 84 : L.noteY, { size: TYPE.note, mono: true, spacing: 0.08, align: 'right', color: TOKENS.steel, alpha: intro * 0.85 });
     }
 
     if (!this.touch && w >= 1000 && h >= 560) this.drawLegend(ctx, w, h - L.bars - 28, intro * (1 - this.helpK));

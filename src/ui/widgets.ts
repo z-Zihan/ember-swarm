@@ -1,27 +1,29 @@
 import type { Vec2 } from '../game/math';
 import type { Input } from '../systems/Input';
 import { ASSET, drawCover, loadImage } from '../render/assets';
+import { glowSprite } from '../render/glow';
 import { mix, MONO_FONT, PALETTE, rgba, TOKENS, UI_FONT } from '../render/color';
 import { drawBoltIcon, drawLockIcon } from './icons';
 
 /**
  * UI 通用组件与绘制工具（全部在屏幕空间、CSS 像素下工作）。
- * 视觉语言：「断电避难所的值班台终端」——深墨底板 + 1px 骨白细线 + 琥珀信号色强调 + 左上斜切铭牌按钮。
+ * 视觉语言（v1.7.0 改版）：「篝火边的深色玻璃」——圆角深色面板 + 柔和的琥珀主色 + 大字层级。
  *
  * 统一规范：
- * - 字号四档 TYPE：标题 28 / 卡标题 18 / 正文 13 / 注脚 11（正文 ≥12pt，注脚 ≥11pt）；
- * - 角标高 20、圆角 2（TAG_H / TAG_RADIUS）；实底仅用于稀有度与「已选中」，其余一律描边 + 不透明深混色底；
- * - 形状二元化：可点按钮统一左上斜切铭牌（小 cut=6、常 10、大 12），卡片/面板/分段页签统一 0px 硬朗直角；
- * - 按钮四变体：primary（琥珀实底，一屏唯一）/ secondary（深底描边）/ danger（警报红警示）/ disabled（哑光灰，无亮条）+ 按下态；
+ * - 字号四档 TYPE：标题 30 / 卡标题 19 / 正文 14 / 注脚 12；
+ * - 角标高 22、圆角 6（TAG_H / TAG_RADIUS）；实底仅用于稀有度与「已选中」，其余为无边框的柔和深色小胶囊；
+ * - 形状：按钮圆角 10、面板圆角 12、页签圆角 9、角标圆角 6；不再使用斜切角与 0px 直角；
+ * - 按钮四变体：primary（琥珀实底 + 柔光，一屏唯一）/ secondary（半透明深底 + 细描边）/ danger（红色描边警示）/ disabled（哑光灰）+ 按下态；
+ * - 主按钮的柔光用预渲染贴图，不在每帧调用 shadowBlur（手机上每次都会触发独立的高斯模糊）；
  * - 子页返回统一左上角 76×44（backRectFor + drawBackButton + drawPageHeader），触区 ≥ MIN_TOUCH(44pt)。
  * HUD 是局内覆盖层（整体随手机缩一档），仍用紧凑角标，不走这里的固定高度。
  */
 
 /** 字号四档 */
-export const TYPE = { title: 28, cardTitle: 18, body: 13, note: 11 } as const;
+export const TYPE = { title: 30, cardTitle: 19, body: 14, note: 12 } as const;
 /** 角标高度与圆角 */
-export const TAG_H = 20;
-const TAG_RADIUS = 2;
+export const TAG_H = 22;
+const TAG_RADIUS = 6;
 /** 触区最小边长（pt） */
 export const MIN_TOUCH = 44;
 /** 手机竖屏标准左右边距（全站对齐） */
@@ -46,20 +48,23 @@ export function backRectFor(_w?: number): Rect {
   return { x: PAGE_SIDE, y: 8, w: 76, h: MIN_TOUCH };
 }
 
-/** 左上斜切角路径（用于所有可点按钮，与值班台铭牌语言统一） */
-function chamferPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, cut: number, halfPixel = false): void {
-  const o = halfPixel ? 0.5 : 0;
-  const X = Math.round(x) + o;
-  const Y = Math.round(y) + o;
-  const W = Math.round(w) - (halfPixel ? 1 : 0);
-  const H = Math.round(h) - (halfPixel ? 1 : 0);
-  const c = Math.min(cut, W / 2, H / 2);
+/** 圆角矩形路径：inset 为向内收缩的像素（填充用 0，描边用 0.5 让 1px 线压满物理像素） */
+export function roundPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, inset = 0): void {
+  const X = x + inset;
+  const Y = y + inset;
+  const W = w - inset * 2;
+  const H = h - inset * 2;
+  const k = Math.max(0, Math.min(r, W / 2, H / 2));
   ctx.beginPath();
-  ctx.moveTo(X + c, Y);
-  ctx.lineTo(X + W, Y);
-  ctx.lineTo(X + W, Y + H);
-  ctx.lineTo(X, Y + H);
-  ctx.lineTo(X, Y + c);
+  ctx.moveTo(X + k, Y);
+  ctx.lineTo(X + W - k, Y);
+  ctx.quadraticCurveTo(X + W, Y, X + W, Y + k);
+  ctx.lineTo(X + W, Y + H - k);
+  ctx.quadraticCurveTo(X + W, Y + H, X + W - k, Y + H);
+  ctx.lineTo(X + k, Y + H);
+  ctx.quadraticCurveTo(X, Y + H, X, Y + H - k);
+  ctx.lineTo(X, Y + k);
+  ctx.quadraticCurveTo(X, Y, X + k, Y);
   ctx.closePath();
 }
 
@@ -83,36 +88,32 @@ function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: n
   ctx.closePath();
 }
 
-/** 子页返回按钮：6px 左上斜切铭牌 + 细描边 + 按下态 + 「‹ 返回」 */
+/** 子页返回按钮：圆形幽灵键 +「返回」，触区仍是 76×44 */
 export function drawBackButton(ctx: CanvasRenderingContext2D, r: Rect, alpha = 1, pressed?: boolean): void {
   const down = pressed ?? isPressed(r);
-  const dy = down ? 1 : 0;
-  const rr = dy ? { x: r.x, y: r.y + dy, w: r.w, h: r.h } : r;
+  const cx = Math.round(r.x) + 20;
+  const cy = Math.round(r.y) + r.h / 2;
   ctx.save();
   ctx.globalAlpha = alpha;
-  chamferPath(ctx, rr.x, rr.y, rr.w, rr.h, 6, false);
-  ctx.fillStyle = down ? rgba(TOKENS.ink, 0.96) : rgba(TOKENS.ink2, 0.86);
+  ctx.beginPath();
+  ctx.arc(cx, cy, 20, 0, Math.PI * 2);
+  ctx.fillStyle = down ? rgba('#ffffff', 0.16) : rgba('#ffffff', 0.07);
   ctx.fill();
-  chamferPath(ctx, rr.x, rr.y, rr.w, rr.h, 6, true);
-  ctx.strokeStyle = down ? rgba(TOKENS.signal, 0.7) : rgba(TOKENS.bone, 0.34);
+  ctx.strokeStyle = rgba('#ffffff', down ? 0.3 : 0.13);
   ctx.lineWidth = 1;
   ctx.stroke();
-  // 左侧 2px 刻线
-  ctx.fillStyle = down ? TOKENS.signal : rgba(TOKENS.signal, 0.65);
-  ctx.fillRect(Math.round(rr.x) + 1, Math.round(rr.y) + 7, 2, Math.round(rr.h) - 9);
-  if (down) {
-    ctx.fillStyle = 'rgba(0,0,0,0.22)';
-    ctx.fillRect(Math.round(rr.x) + 6, Math.round(rr.y) + 1, Math.round(rr.w) - 7, 2);
-  }
+  // 左箭头（2px 单线）
+  ctx.strokeStyle = TOKENS.bone;
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx + 1.5, cy - 5);
+  ctx.lineTo(cx - 3.5, cy);
+  ctx.lineTo(cx + 1.5, cy + 5);
+  ctx.stroke();
   ctx.restore();
-  drawText(ctx, '‹ 返回', rr.x + rr.w / 2 + 1, rr.y + rr.h / 2 + 1, {
-    size: 12,
-    weight: 700,
-    spacing: 0.1,
-    align: 'center',
-    color: down ? TOKENS.signal : TOKENS.bone,
-    alpha,
-  });
+  drawText(ctx, '返回', cx + 30, cy + 1, { size: 14, weight: 700, spacing: 0.06, align: 'left', color: down ? TOKENS.signalHot : TOKENS.bone, alpha });
 }
 
 export interface Rect {
@@ -355,28 +356,32 @@ export function wrapText(
   return lines;
 }
 
+/** 圆角：面板 12 / 按钮 10 / 页签 9 */
+export const RADIUS = { panel: 12, button: 10, tab: 9 } as const;
+
 /**
- * 细线描边面板（参考 .m-card）：深墨底板 + 1px 骨白细线；
- * accent 不为空时在顶部画 3px 强调条。
+ * 深色玻璃面板：圆角 12、上浅下深的竖向渐变、1px 极淡描边。
+ * accent 传入非琥珀色（如警报红）时描边染成该颜色；传 null 不染色。
  */
 export function drawPanel(
   ctx: CanvasRenderingContext2D,
   r: Rect,
   accent: string | null = TOKENS.signal,
   alpha = 1,
-  fill = 0.9,
+  fill = 0.92,
 ): void {
   ctx.save();
   ctx.globalAlpha = alpha;
-  ctx.fillStyle = rgba(PALETTE.panel, fill);
-  ctx.fillRect(r.x, r.y, r.w, r.h);
-  ctx.strokeStyle = rgba(TOKENS.bone, 0.2);
+  roundPath(ctx, r.x, r.y, r.w, r.h, RADIUS.panel);
+  const grad = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
+  grad.addColorStop(0, rgba('#22272d', fill));
+  grad.addColorStop(1, rgba('#14171b', fill));
+  ctx.fillStyle = grad;
+  ctx.fill();
+  const tinted = !!accent && accent !== TOKENS.signal && /^#[0-9a-f]{6}$/i.test(accent);
+  ctx.strokeStyle = tinted ? rgba(accent as string, 0.55) : rgba('#ffffff', 0.08);
   ctx.lineWidth = 1;
-  ctx.strokeRect(Math.round(r.x) + 0.5, Math.round(r.y) + 0.5, Math.round(r.w) - 1, Math.round(r.h) - 1);
-  if (accent) {
-    ctx.fillStyle = accent;
-    ctx.fillRect(r.x, r.y, r.w, 3);
-  }
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -412,8 +417,8 @@ function resolveVariant(v: ButtonVariant | boolean): ButtonVariant {
 }
 
 /**
- * 统一余烬风斜切铭牌按钮：四变体（primary / secondary / danger / disabled）+ 按下态（下沉 1px + 压暗 + 内顶阴影）。
- * 保持琥珀主色与左上斜切轮廓的辨识度，全站所有可点按钮统一复用。
+ * 统一按钮：圆角 10，四变体（primary / secondary / danger / disabled）+ 按下态（下沉 1px + 压暗）。
+ * 主按钮的橙色柔光用预渲染贴图叠加，不用 shadowBlur。
  */
 export function drawEmberButton(
   ctx: CanvasRenderingContext2D,
@@ -426,86 +431,56 @@ export function drawEmberButton(
   const disabled = variant === 'disabled';
   const pressed = !disabled && (opts.pressed ?? isPressed(r, opts.scale ?? 1));
   const hovered = !disabled && !pressed && opts.hovered === true;
-  const x = Math.round(r.x);
-  const y = Math.round(r.y) + (pressed ? 1 : 0);
-  const w = Math.round(r.w);
-  const h = Math.round(r.h);
-  const cut = opts.cut ?? (variant === 'primary' ? 12 : 10);
+  const x = r.x;
+  const y = r.y + (pressed ? 1 : 0);
+  const w = r.w;
+  const h = r.h;
+  const rad = Math.min(RADIUS.button, h / 2 - 1);
 
   ctx.save();
   ctx.globalAlpha = alpha;
   if (variant === 'primary' && !pressed) {
-    ctx.shadowColor = 'rgba(255,138,61,0.42)';
-    ctx.shadowBlur = hovered ? 16 : 12;
-  } else if (variant === 'danger' && hovered) {
-    ctx.shadowColor = rgba(TOKENS.alarm, 0.35);
-    ctx.shadowBlur = 10;
+    // 主按钮柔光：一张预渲染的径向渐变贴图横向拉宽，叠在按钮下方
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = alpha * (hovered ? 0.5 : 0.34);
+    ctx.drawImage(glowSprite('#ff8f35'), x - w * 0.08, y - h * 0.45, w * 1.16, h * 1.9);
+    ctx.restore();
   }
 
-  chamferPath(ctx, x, y, w, h, cut, false);
-  const grad = ctx.createLinearGradient(0, y, 0, y + h);
+  roundPath(ctx, x, y, w, h, rad);
   if (variant === 'primary') {
-    grad.addColorStop(0, hovered ? '#ffd592' : '#ffc977');
-    grad.addColorStop(1, hovered ? '#ff9950' : '#ff8a3d');
+    const grad = ctx.createLinearGradient(0, y, 0, y + h);
+    grad.addColorStop(0, hovered ? '#ffd07f' : pressed ? '#f4a64f' : '#ffc66d');
+    grad.addColorStop(1, hovered ? '#ff9f45' : pressed ? '#dd7f2c' : '#f0923a');
+    ctx.fillStyle = grad;
   } else if (variant === 'danger') {
-    grad.addColorStop(0, hovered ? mix(TOKENS.ink, TOKENS.alarm, 0.24) : mix(TOKENS.ink, TOKENS.alarm, 0.16));
-    grad.addColorStop(1, mix(TOKENS.ink, TOKENS.alarm, 0.08));
+    ctx.fillStyle = rgba(TOKENS.alarm, hovered ? 0.2 : 0.13);
   } else if (variant === 'disabled') {
-    grad.addColorStop(0, rgba(TOKENS.ink2, 0.78));
-    grad.addColorStop(1, rgba(TOKENS.ink, 0.86));
+    ctx.fillStyle = rgba('#ffffff', 0.05);
   } else {
-    grad.addColorStop(0, hovered ? rgba(TOKENS.ink3, 0.96) : rgba(TOKENS.ink2, 0.92));
-    grad.addColorStop(1, rgba(TOKENS.ink, 0.96));
+    ctx.fillStyle = hovered ? rgba('#ffffff', 0.13) : rgba('#ffffff', 0.075);
   }
-  ctx.fillStyle = grad;
   ctx.fill();
-  ctx.shadowBlur = 0;
 
-  // 按下态：立即压暗 14% + 顶内阴影线（机械开关手感，无大动画）
-  if (pressed) {
-    ctx.fillStyle = 'rgba(0,0,0,0.16)';
-    ctx.fill();
-    ctx.fillStyle = 'rgba(0,0,0,0.34)';
-    ctx.fillRect(x + cut, y, w - cut, 2);
+  if (variant === 'primary') {
+    // 顶部 1px 高光
+    ctx.save();
+    roundPath(ctx, x, y, w, h, rad);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.fillRect(x, y, w, 1);
+    ctx.restore();
   } else {
-    // 顶部高光 / 底部暗边
-    ctx.fillStyle = variant === 'primary' ? 'rgba(255,255,255,0.3)' : variant === 'disabled' ? rgba(TOKENS.bone, 0.04) : rgba(TOKENS.bone, 0.1);
-    ctx.fillRect(x + cut, y, w - cut, 1);
-    ctx.fillStyle = variant === 'primary' ? 'rgba(0,0,0,0.25)' : rgba(TOKENS.bone, 0.06);
-    ctx.fillRect(x, y + h - 1, w, 1);
-  }
-
-  // 右侧内侧静止火星（禁用态不画）
-  if (!disabled) {
-    ctx.fillStyle =
-      variant === 'primary'
-        ? 'rgba(0,0,0,0.2)'
-        : variant === 'danger'
-          ? rgba(TOKENS.alarm, 0.38)
-          : rgba(TOKENS.signal, 0.3);
-    for (const [ex, ey, er] of [[0.86, 0.3, 1.5], [0.92, 0.66, 1.2], [0.8, 0.78, 1]] as const) {
-      ctx.beginPath();
-      ctx.arc(x + w * ex, y + h * ey, er, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  // 描边 + 左侧刻线（primary 为实底不描外框；disabled 弱描边且无刻线）
-  if (variant !== 'primary') {
-    chamferPath(ctx, x, y, w, h, cut, true);
     ctx.strokeStyle =
       variant === 'danger'
-        ? rgba(TOKENS.alarm, hovered || pressed ? 0.95 : 0.72)
+        ? rgba(TOKENS.alarm, hovered ? 0.95 : 0.6)
         : variant === 'disabled'
-          ? rgba(TOKENS.bone, 0.14)
-          : rgba(TOKENS.bone, hovered ? 0.52 : 0.34);
-    ctx.lineWidth = variant === 'danger' ? 1.2 : 1;
+          ? rgba('#ffffff', 0.07)
+          : rgba('#ffffff', hovered ? 0.32 : 0.14);
+    ctx.lineWidth = 1;
+    roundPath(ctx, x, y, w, h, rad, 0.5);
     ctx.stroke();
-
-    if (!disabled) {
-      ctx.fillStyle = variant === 'danger' ? TOKENS.alarm : rgba(TOKENS.signal, hovered || pressed ? 0.95 : 0.72);
-      ctx.fillRect(x + 1, y + cut + 2, 2.5, Math.max(4, h - cut - 4));
-    }
   }
   ctx.restore();
 }
@@ -514,9 +489,9 @@ export function drawEmberButton(
 export function buttonTextColor(variant: ButtonVariant): string {
   switch (variant) {
     case 'primary':
-      return TOKENS.ink;
+      return '#1c1206';
     case 'danger':
-      return '#ff8a75';
+      return '#ff9583';
     case 'disabled':
       return TOKENS.muted;
     case 'secondary':
@@ -545,8 +520,8 @@ export function drawActionButton(
   const cy = r.y + r.h / 2 + 1 + dy;
   const color = buttonTextColor(variant);
   const showArrow = opts.arrow === true && !disabled;
-  const baseSize = opts.size ?? (variant === 'primary' ? 15 : 14);
-  const spacing = opts.spacing ?? 0.14;
+  const baseSize = opts.size ?? (variant === 'primary' ? 16 : 15);
+  const spacing = opts.spacing ?? 0.1;
   const hintSpace = opts.hint && opts.showHint && keyHintsVisible && !deviceIsTouch
     ? Math.max(18, measureText(ctx, opts.hint, { size: 10 * fontScale, mono: true, weight: 500 }) + 9) + 8 : 0;
   const cx = labelCenter - hintSpace / 2;
@@ -592,7 +567,7 @@ export function drawActionButton(
   }
 }
 
-/** 子页统一极暗底图：底图 alpha 0.28 + 深墨压暗 + 径向暗角，消灭各屏纯黑割裂 */
+/** 子页统一底图：原图以较低透明度铺满 + 自下而上加深的墨色，保留氛围又不抢文字 */
 export function drawScreenBackdrop(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -600,7 +575,6 @@ export function drawScreenBackdrop(
   fade = 1,
   assetSrc: string = ASSET.title,
 ): void {
-  // 纯墨底兜底（图片未解码或淡入前不露白）
   ctx.save();
   ctx.globalAlpha = fade;
   ctx.fillStyle = TOKENS.ink;
@@ -611,15 +585,16 @@ export function drawScreenBackdrop(
     const img = loadImage(assetSrc);
     if (img) {
       ctx.save();
-      ctx.globalAlpha = fade * 0.28;
+      ctx.globalAlpha = fade * 0.5;
       drawCover(ctx, img, w, h, 1.04);
       ctx.restore();
     }
   }
-  dimScreen(ctx, w, h, fade * 0.42);
-  const vg = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.78);
-  vg.addColorStop(0, 'rgba(6,8,10,0)');
-  vg.addColorStop(1, `rgba(6,8,10,${0.62 * fade})`);
+  // 上部保留画面，向下逐渐压到接近纯墨，内容区始终可读
+  const vg = ctx.createLinearGradient(0, 0, 0, h);
+  vg.addColorStop(0, `rgba(8,10,13,${0.5 * fade})`);
+  vg.addColorStop(0.45, `rgba(8,10,13,${0.78 * fade})`);
+  vg.addColorStop(1, `rgba(8,10,13,${0.94 * fade})`);
   ctx.fillStyle = vg;
   ctx.fillRect(0, 0, w, h);
 }
@@ -722,18 +697,14 @@ export function drawPageHeader(
     drawText(ctx, text, right, titleY + 1, style);
     titleWidth -= measureText(ctx, text, style) + 10;
   }
-  const titleStyle = fitTextStyle(ctx, opts.title, titleWidth, { size: TYPE.title, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha, shadow: true }, TYPE.cardTitle);
+  const titleStyle = fitTextStyle(ctx, opts.title, titleWidth, { size: TYPE.title, weight: 900, spacing: 0.06, align: 'left', color: TOKENS.bone, alpha, shadow: true }, TYPE.cardTitle);
   drawText(ctx, ellipsize(ctx, opts.title, titleWidth, titleStyle), left - 1, titleY, titleStyle);
 
-  let bottomY = titleY + 20;
+  let bottomY = titleY + 22;
   if (opts.rule) {
-    const ruleY = titleY + 22;
-    drawRule(ctx, left, ruleY, right - left, rgba(TOKENS.bone, 0.2), alpha);
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = TOKENS.signal;
-    ctx.fillRect(left, ruleY - 1, 72, 3);
-    ctx.restore();
+    // 一条极淡的分隔线，不再压琥珀短条
+    const ruleY = titleY + 24;
+    drawRule(ctx, left, ruleY, right - left, rgba('#ffffff', 0.09), alpha);
     bottomY = ruleY + 6;
   }
 
@@ -754,7 +725,7 @@ export interface SegmentedTabItem {
 }
 
 /**
- * 统一分段页签 / 选项卡控件（0px 硬朗直角 + 1px 细线 + 激活底条 3px + 按下态 + 矢量锁）。
+ * 统一分段页签 / 选项卡控件：圆角 9；未选中为半透明深底无描边，选中为抬亮的深底 + 琥珀细描边 + 琥珀文字。
  * 关卡页幕/难度、异变页打法偏好、基地页分支、仓库页签全部复用。
  */
 export function drawSegmentedTabs(
@@ -775,40 +746,29 @@ export function drawSegmentedTabs(
     const accent = item.accent ?? TOKENS.signal;
     const disabled = item.disabled === true || item.locked === true;
     const pressed = !disabled && isPressed(hitR, scale);
-    const x = Math.round(r.x);
-    const y = Math.round(r.y) + (pressed ? 1 : 0);
-    const w = Math.round(r.w);
-    const h = Math.round(r.h);
+    const x = r.x;
+    const y = r.y + (pressed ? 1 : 0);
+    const w = r.w;
+    const h = r.h;
 
     ctx.save();
     ctx.globalAlpha = alpha;
+    roundPath(ctx, x, y, w, h, Math.min(RADIUS.tab, h / 2 - 1));
     ctx.fillStyle = item.active
-      ? rgba(accent, 0.2)
+      ? pressed ? '#22262c' : '#2a3037'
       : pressed
-        ? rgba(TOKENS.ink, 0.96)
+        ? rgba('#ffffff', 0.12)
         : item.hovered && !disabled
-          ? rgba(TOKENS.ink3, 0.9)
+          ? rgba('#ffffff', 0.1)
           : disabled
-            ? rgba(TOKENS.ink, 0.65)
-            : rgba(TOKENS.ink2, 0.76);
-    ctx.fillRect(x, y, w, h);
-
-    if (pressed) {
-      ctx.fillStyle = 'rgba(0,0,0,0.22)';
-      ctx.fillRect(x, y, w, 2);
-    }
-
-    ctx.strokeStyle = item.active
-      ? rgba(accent, 0.85)
-      : disabled
-        ? rgba(TOKENS.bone, 0.14)
-        : rgba(TOKENS.bone, item.hovered ? 0.42 : 0.24);
-    ctx.lineWidth = item.active ? 1.5 : 1;
-    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
-
-    if (item.active) {
-      ctx.fillStyle = accent;
-      ctx.fillRect(x, y + h - 3, w, 3);
+            ? rgba('#ffffff', 0.03)
+            : rgba('#ffffff', 0.055);
+    ctx.fill();
+    if (item.active && !disabled) {
+      ctx.strokeStyle = rgba(accent, 0.6);
+      ctx.lineWidth = 1;
+      roundPath(ctx, x, y, w, h, Math.min(RADIUS.tab, h / 2 - 1), 0.5);
+      ctx.stroke();
     }
     ctx.restore();
 
@@ -853,23 +813,14 @@ export function drawSegmentedTabs(
 /** 武器稀有度（目录字符串）→ 五档色（与 Rewards.RARITY_COLOR 同一套） */
 export const RARITY_HEX: Readonly<Record<string, string>> = { common: '#B9B5AC', uncommon: '#8BCAA1', rare: '#93BFFF', epic: '#C9A6F1', legendary: '#FFD878' };
 
-/** 斜切角槽位框（v1.0.6）：深底 + 1px 描边，左上角切掉一个小三角；不铺满底色时传 fill=null */
-export function drawSlotFrame(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, stroke: string, fill: string | null, cut = 6): void {
-  const X = Math.round(x);
-  const Y = Math.round(y);
-  // 描边落在半像素上：1px 线正好压满一个物理像素，不发虚（DPR≥2 时更明显）
-  const o = 0.5;
-  ctx.beginPath();
-  ctx.moveTo(X + cut + o, Y + o);
-  ctx.lineTo(X + w - o, Y + o);
-  ctx.lineTo(X + w - o, Y + h - o);
-  ctx.lineTo(X + o, Y + h - o);
-  ctx.lineTo(X + o, Y + cut + o);
-  ctx.closePath();
+/** 圆角槽位框：深底（可选）+ 1px 描边；描边压在半像素上 */
+export function drawSlotFrame(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, stroke: string, fill: string | null, cut = 10): void {
   if (fill) {
+    roundPath(ctx, Math.round(x), Math.round(y), Math.round(w), Math.round(h), cut);
     ctx.fillStyle = fill;
     ctx.fill();
   }
+  roundPath(ctx, Math.round(x), Math.round(y), Math.round(w), Math.round(h), cut, 0.5);
   ctx.strokeStyle = stroke;
   ctx.lineWidth = 1;
   ctx.stroke();
@@ -933,11 +884,9 @@ export function drawTag(ctx: CanvasRenderingContext2D, text: string, x: number, 
   ctx.globalAlpha = opts.alpha ?? 1;
   roundRectPath(ctx, left, top, w, h, TAG_RADIUS);
   if (outline) {
-    ctx.fillStyle = hex ? mix(TOKENS.ink, bg, 0.14) : TOKENS.ink;
+    // 无边框的柔和深色胶囊，文字用强调色
+    ctx.fillStyle = hex ? mix('#1a1e23', bg, 0.12) : '#1a1e23';
     ctx.fill();
-    ctx.strokeStyle = hex ? rgba(bg, 0.78) : bg;
-    ctx.lineWidth = 1;
-    ctx.stroke();
   } else {
     ctx.fillStyle = bg;
     ctx.fill();
@@ -1115,8 +1064,8 @@ export class MenuList<A extends string> {
         hovered: focused && this.showHints,
         scale,
         arrow: variant === 'primary' || (focused && this.showHints),
-        size: variant === 'primary' ? 15 : 14,
-        spacing: 0.16,
+        size: variant === 'primary' ? 16 : 15,
+        spacing: 0.12,
         hint: item.hint,
         showHint: this.showHints,
       });

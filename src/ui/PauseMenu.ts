@@ -194,7 +194,7 @@ export class PauseMenu {
     // 右上 44×44 静音开关（手机端唯一音频开关入口）
     const mr = this.muteRect;
     const mPressed = isPressed(mr, this.k);
-    drawEmberButton(ctx, mr, this.muted ? 'danger' : 'secondary', 1, { cut: 6, pressed: mPressed });
+    drawEmberButton(ctx, mr, 'secondary', 1, { pressed: mPressed });
     drawSpeakerIcon(
       ctx,
       mr.x + mr.w / 2,

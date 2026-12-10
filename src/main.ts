@@ -87,6 +87,9 @@ class Game {
   private highFpsStreak = 0;
   private fpsFrames = 0;
   private fpsTimer = 0;
+  /** 暂停/升级/结算时冻结的战场底图（进入时抓一次；尺寸变化或回到战斗即作废） */
+  private snapshot: HTMLCanvasElement | null = null;
+  private snapshotKey = '';
   /** F3 性能打点：当帧子步数、模拟/渲染耗时的滑动平均（ms） */
   private lastSteps = 0;
   private simMs = 0;
@@ -565,6 +568,39 @@ class Game {
 
   // ───────────────────────── 绘制 ─────────────────────────
 
+  /**
+   * 冻结界面的战场底图：首次调用时把当前战场画进主画布并复制到离屏画布，之后直接贴图。
+   * 返回 false 表示本次没能提供底图（调用方应按普通方式绘制）。
+   */
+  private worldSnapshot(ctx: CanvasRenderingContext2D): boolean {
+    const { renderer, world } = this;
+    if (!world) return false;
+    const key = `${renderer.canvas.width}x${renderer.canvas.height}`;
+    if (!this.snapshot || this.snapshotKey !== key) {
+      renderer.beginFrame(0, world.camera.x, world.camera.y, renderer.zoom);
+      renderer.drawWorld(world);
+      renderer.drawAtmosphere();
+      renderer.drawBloodMoon(world.events.bloodMoonIntensity);
+      renderer.drawStormEdge(world.storm.warn);
+      if (typeof document === 'undefined') return false;
+      const snap = document.createElement('canvas');
+      snap.width = renderer.canvas.width;
+      snap.height = renderer.canvas.height;
+      const g = snap.getContext('2d');
+      if (!g) return false;
+      g.drawImage(renderer.canvas, 0, 0);
+      this.snapshot = snap;
+      this.snapshotKey = key;
+      return true;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(this.snapshot, 0, 0);
+    ctx.setTransform(renderer.dprScale, 0, 0, renderer.dprScale, 0, 0);
+    return true;
+  }
+
   private draw(dt: number): void {
     const { renderer, world } = this;
     const { ctx, width: w, height: h } = renderer;
@@ -572,17 +608,34 @@ class Game {
 
     if (state === 'menu' || state === 'mutation' || state === 'base' || state === 'character' || state === 'save' || !world) {
       renderer.beginFrame(dt, this.menuCamX, this.menuCamY);
-      renderer.drawAtmosphere();
+      // 这些子页会用自己的不透明底图盖满全屏，背后的大气余烬粒子和（基地页的）标题页不必每帧重画
+      const opaquePage = state === 'mutation' || state === 'character' || state === 'level' || state === 'save' || state === 'base';
+      if (!opaquePage) renderer.drawAtmosphere();
       if (state === 'mutation') this.mutation.draw(ctx, w, h);
       else if (state === 'character') this.characterScreen.draw(ctx, w, h);
       else if (state === 'level') this.levelScreen.draw(ctx, w, h);
       else if (state === 'save') this.saveScreen.draw(ctx, w, h);
       else {
-        this.title.draw(ctx, w, h, this.records);
-        // 基地改装叠在（静止的）标题画面之上
-        if (state === 'base') this.base.draw(ctx, w, h, this.records);
+        // 基地改装页淡入完成后底图完全不透明，标题页就不必再画
+        if (state === 'base' && this.base.settled) this.base.draw(ctx, w, h, this.records);
+        else {
+          this.title.draw(ctx, w, h, this.records);
+          if (state === 'base') this.base.draw(ctx, w, h, this.records);
+        }
       }
+    } else if (state !== 'playing' && this.worldSnapshot(ctx)) {
+      // 暂停 / 升级 / 结算：世界模拟已冻结，底图只在进入时画一次，之后每帧只贴这张图 + HUD + 菜单。
+      // 手机上省掉的是一整帧战场绘制（地面、几百只虫、粒子、大气层），这是静止界面最大的一笔开销。
+      this.hud.draw(ctx, world, w, h, 0, true, this.input);
+      if (state === 'levelup') this.levelUp.draw(ctx, w, h, world.player.level);
+      else if (state === 'paused') {
+        this.pause.muted = this.audio.muted;
+        this.pause.perf = DEBUG_URL ? { fps: this.fps, minFps: this.minFps === 999 ? this.fps : this.minFps, perfLevel: this.renderer.perfLevel } : null;
+        this.pause.draw(ctx, world, w, h);
+      }
+      else if (state === 'gameover') this.gameOver.draw(ctx, w, h);
     } else {
+      this.snapshot = null;
       renderer.beginFrame(dt, world.camera.x, world.camera.y, renderer.zoom);
       renderer.drawWorld(world);
       renderer.drawAtmosphere();

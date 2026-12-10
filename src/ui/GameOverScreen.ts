@@ -10,7 +10,21 @@ import { type MutationId, mutationDefOf } from '../systems/Mutations';
 import { CHARACTER_BY_ID } from '../systems/Characters';
 import { drawCreditIcon } from './icons';
 import { loadImage } from '../render/assets';
-import { dimScreen, drawRule, drawTag, drawText, ellipsize, fitTextStyle, measureText, MenuList, shortScale, TAG_H, TYPE, type TextStyle } from './widgets';
+import {
+  dimScreen,
+  drawRule,
+  drawTag,
+  drawText,
+  ellipsize,
+  fitTextStyle,
+  measureText,
+  MenuList,
+  shortScale,
+  TAG_H,
+  TYPE,
+  type TextStyle,
+  roundPath,
+} from './widgets';
 
 export type GameOverAction = 'retry' | 'menu' | 'base';
 
@@ -102,7 +116,7 @@ function drawCreditBreakdown(ctx: CanvasRenderingContext2D, parts: string[], x: 
 /** 结算界面（v0.9.3 重做）：评级为主视觉 + 三块数据卡 + 信用点入账 + 异变/合约标签 + 按钮 */
 export class GameOverScreen {
   private readonly menu = new MenuList<GameOverAction>([
-    { label: '再来一局', action: 'retry', hint: 'Enter', variant: 'primary' },
+    { label: '再来一局 · 重抽合约', action: 'retry', hint: 'Enter', variant: 'primary' },
     { label: '返回标题', action: 'menu', variant: 'secondary' },
   ]);
   private summary: RunSummary | null = null;
@@ -198,17 +212,23 @@ export class GameOverScreen {
     // ── 背景卡：0px 硬朗直角面板 + 顶 3px 强调条 ──
     ctx.save();
     ctx.globalAlpha = fade;
+    roundPath(ctx, cx, cy, cw, this.cardH, 16);
     ctx.fillStyle = rgba(PALETTE.panel, 0.96);
-    ctx.fillRect(cx, cy, cw, this.cardH);
+    ctx.fill();
     const bar = ctx.createLinearGradient(cx, 0, cx + cw, 0);
     bar.addColorStop(0, accent);
     bar.addColorStop(0.65, rgba(accent, 0.65));
     bar.addColorStop(1, rgba(accent, 0.08));
+    ctx.save();
+    roundPath(ctx, cx, cy, cw, this.cardH, 16);
+    ctx.clip();
     ctx.fillStyle = bar;
     ctx.fillRect(cx, cy, cw, 3);
-    ctx.strokeStyle = rgba(TOKENS.bone, 0.2);
+    ctx.restore();
+    roundPath(ctx, cx, cy, cw, this.cardH, 16, 0.5);
+    ctx.strokeStyle = rgba('#ffffff', 0.1);
     ctx.lineWidth = 1;
-    ctx.strokeRect(cx + 0.5, cy + 0.5, cw - 1, this.cardH - 1);
+    ctx.stroke();
     ctx.fillStyle = rgba(accent, 0.08);
     for (const [ex, ey, er] of [[0.86, 0.12, 2.2], [0.92, 0.3, 1.4], [0.8, 0.22, 1.1], [0.9, 0.5, 1.6]] as const) {
       ctx.beginPath();
@@ -235,8 +255,6 @@ export class GameOverScreen {
       spacing: 0.08,
       align: 'left',
       color: accent,
-      glow: rgba(accent, 0.48),
-      glowBlur: 16,
       alpha: fade,
     });
     // 评级：大字，右侧，带副标题
@@ -301,13 +319,12 @@ export class GameOverScreen {
       const x = ix + i * (statW + 6);
       ctx.save();
       ctx.globalAlpha = a;
-      ctx.fillStyle = rgba(TOKENS.ink, 0.72);
-      ctx.fillRect(x, y, statW, statH);
-      ctx.fillStyle = accent;
-      ctx.fillRect(x, y, 3, statH);
-      ctx.strokeStyle = st.best ? rgba(TOKENS.signal, 0.7) : rgba(TOKENS.bone, 0.16);
+      roundPath(ctx, x, y, statW, statH, 9);
+      ctx.fillStyle = rgba('#ffffff', 0.04);
+      ctx.fill();
+      ctx.strokeStyle = st.best ? rgba(TOKENS.signal, 0.7) : rgba('#ffffff', 0.08);
       ctx.lineWidth = 1;
-      ctx.strokeRect(x + 0.5, y + 0.5, statW - 1, statH - 1);
+      ctx.stroke();
       ctx.restore();
       drawText(ctx, st.label, x + 12, y + 19, { size: TYPE.note, weight: 600, spacing: 0.16, align: 'left', color: TOKENS.steel, alpha: a });
       const bigSize = portrait ? (st.value.length > 5 ? 18 : 22) : 22;
@@ -326,11 +343,12 @@ export class GameOverScreen {
       const rowH = portrait ? 80 : 54;
       ctx.save();
       ctx.globalAlpha = a * 0.9;
+      roundPath(ctx, ix, y, iw, rowH, 10);
       ctx.fillStyle = rgba(TOKENS.signal, 0.08);
-      ctx.fillRect(ix, y, iw, rowH);
+      ctx.fill();
       ctx.strokeStyle = rgba(TOKENS.signal, 0.35);
       ctx.lineWidth = 1;
-      ctx.strokeRect(ix + 0.5, y + 0.5, iw - 1, rowH - 1);
+      ctx.stroke();
       ctx.restore();
       drawCreditIcon(ctx, ix + 20, y + rowH / 2, 11, TOKENS.signal, a);
       drawText(ctx, '信用点入账', ix + 40, y + 20, { size: TYPE.note, weight: 600, spacing: 0.18, align: 'left', color: TOKENS.steel, alpha: a });

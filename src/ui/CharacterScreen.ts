@@ -26,6 +26,8 @@ import {
   wrapText,
   type Rect,
   type TextStyle,
+  drawPanel,
+  roundPath,
 } from './widgets';
 import { AFFINITY_DAMAGE_MUL, BUILD_PREF_BY_ID } from '../systems/BuildPrefs';
 import { weaponDefOf } from '../weapons/registry';
@@ -197,15 +199,13 @@ export class CharacterScreen {
       ctx.save();
       ctx.globalAlpha = alpha;
       // 底
-      ctx.fillStyle = sel ? rgba(c.color, 0.18) : rgba(TOKENS.ink2, 0.9);
-      ctx.fillRect(r.x, y, r.w, r.h);
-      // 左竖色条
-      ctx.fillStyle = c.color;
-      ctx.fillRect(r.x, y + 3, 3, r.h - 3);
-      // 边
-      ctx.strokeStyle = sel ? c.color : rgba(TOKENS.bone, 0.2);
+      // 圆角卡片；选中为角色色描边 + 轻微抬亮
+      roundPath(ctx, r.x, y, r.w, r.h, 12);
+      ctx.fillStyle = sel ? rgba(c.color, 0.2) : rgba('#ffffff', 0.05);
+      ctx.fill();
+      ctx.strokeStyle = sel ? c.color : rgba('#ffffff', 0.09);
       ctx.lineWidth = sel ? 2 : 1;
-      ctx.strokeRect(r.x + 0.75, y + 0.75, r.w - 1.5, r.h - 1.5);
+      ctx.stroke();
       // 头像：画一个小人（用玩家画法）
       const cx = r.x + r.w / 2;
       const cy = y + r.h * 0.46;
@@ -243,7 +243,8 @@ export class CharacterScreen {
     // 底部渐隐（内容可滚动时），提示下面还有
     if (this.contentH > this.gridH) {
       const gy = gt + this.gridH;
-      const band = portrait ? 22 : 44;
+      // 渐隐带加高，让「下滑查看更多」下面不再露出被盖住一半的角色名
+      const band = portrait ? 40 : 44;
       const g = ctx.createLinearGradient(0, gy - band, 0, gy);
       g.addColorStop(0, 'rgba(11,13,15,0)');
       g.addColorStop(0.5, 'rgba(11,13,15,0.7)');
@@ -285,13 +286,14 @@ export class CharacterScreen {
     // 底卡
     ctx.save();
     ctx.globalAlpha = fade;
-    ctx.fillStyle = rgba(TOKENS.ink, 0.88);
-    ctx.fillRect(r.x, r.y, r.w, r.h);
-    ctx.strokeStyle = rgba(c.color, 0.45);
-    ctx.lineWidth = 1;
-    ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
-    ctx.fillStyle = c.color;
-    ctx.fillRect(r.x, r.y, 3, r.h);
+    drawPanel(ctx, r, c.color, fade, 0.94);
+    ctx.save();
+    ctx.globalAlpha = fade * 0.9;
+    ctx.beginPath();
+    ctx.arc(r.x + r.w, r.y, 70, 0, Math.PI * 2);
+    ctx.fillStyle = rgba(c.color, 0.14);
+    ctx.fill();
+    ctx.restore();
     ctx.restore();
     const pad = 14;
     const x = r.x + pad + 4;

@@ -26,6 +26,8 @@ import {
   TYPE,
   wrapText,
   type Rect,
+  roundPath,
+  ellipsize,
 } from './widgets';
 
 /**
@@ -57,6 +59,8 @@ export class BaseScreen {
   private branch: BaseBranch = 'F';
   private focus = 0;
   private time = 0;
+  /** 淡入是否已结束（结束后底图不透明，下层标题页可省略不画） */
+  get settled(): boolean { return this.time >= 0.35; }
   /** 触屏设备：隐藏底部键位提示 */
   private touch = false;
   /** 窄屏（手机竖屏）布局 */
@@ -319,7 +323,7 @@ export class BaseScreen {
     // 持有信用点：对齐在标题行右端（不与左上返回键冲突）
     const creditText = records.credits.toLocaleString('en-US');
     const creditSize = mobile ? 20 : 24;
-    const creditStyle = { size: creditSize, weight: 800, mono: true, align: 'right', color: TOKENS.signal, glow: rgba(TOKENS.signal, 0.4), glowBlur: 10, alpha: fade } as const;
+    const creditStyle = { size: creditSize, weight: 800, mono: true, align: 'right', color: TOKENS.signal, alpha: fade } as const;
     drawText(ctx, creditText, right, titleY + 1, creditStyle);
     const creditW = measureText(ctx, creditText, creditStyle);
     drawCreditIcon(ctx, right - creditW - (mobile ? 13 : 16), titleY, mobile ? 7 : 8, TOKENS.signal, fade);
@@ -369,20 +373,19 @@ export class BaseScreen {
         : locked
           ? rgba(TOKENS.ink, 0.72)
           : rgba(TOKENS.ink2, 0.85);
-    ctx.fillRect(x, y, r.w, r.h);
+    roundPath(ctx, x, y, r.w, r.h, 10);
+    ctx.fill();
     if (fb?.ok && fbK > 0) {
       ctx.fillStyle = rgba(TOKENS.signal, 0.32 * fbK);
-      ctx.fillRect(x, y, r.w, r.h);
+      ctx.fill();
     }
     ctx.strokeStyle = fb && !fb.ok && fbK > 0
       ? rgba(TOKENS.alarm, 0.45 + 0.55 * fbK)
       : activeK > 0
         ? rgba(def.color, 0.85)
-        : rgba(TOKENS.bone, locked ? 0.14 : 0.2);
+        : rgba('#ffffff', locked ? 0.06 : 0.1);
     ctx.lineWidth = 1;
-    ctx.strokeRect(x + 0.5, y + 0.5, r.w - 1, r.h - 1);
-    ctx.fillStyle = locked ? TOKENS.muted : def.color;
-    ctx.fillRect(x, y, 3, r.h);
+    ctx.stroke();
     ctx.restore();
 
     // 物件图（public/base/<id>.webp）：图片没就绪时什么都不画，卡片保持原样
@@ -398,7 +401,7 @@ export class BaseScreen {
     let rightW = 0;
     if (locked) {
       const lockText = missing.join(' ');
-      const opts = { size: TYPE.note, align: 'right' as const, bg: TOKENS.alarm, variant: 'outline' as const, h: TAG_H, icon: 'lock' as const, alpha };
+      const opts = { size: TYPE.note, align: 'right' as const, bg: TOKENS.steel, variant: 'outline' as const, h: TAG_H, icon: 'lock' as const, alpha };
       rightW = tagSize(ctx, lockText, opts).w;
       drawTag(ctx, lockText, rx, row1, opts);
     } else if (price === null) {
@@ -454,7 +457,11 @@ export class BaseScreen {
     if (price === null) text = def.effect(lv);
     else if (lv === 0) text = def.effect(1);
     else text = `${def.effect(lv)} → ${def.effect(lv + 1)}`;
-    const lines = wrapText(ctx, text, availW, es.size).slice(0, compact ? 2 : 1);
+    // 行高够时显示两行；被截断时在末尾补省略号，不再把触发条件硬切掉
+    const maxLines = r.h >= 62 ? 2 : 1;
+    const allLines = wrapText(ctx, text, availW, es.size);
+    const lines = allLines.slice(0, maxLines);
+    if (allLines.length > maxLines && lines.length) lines[lines.length - 1] = ellipsize(ctx, `${lines[lines.length - 1]}…`, availW, { ...es, size: es.size });
     if (fb && !fb.ok && fbK > 0) lines.pop();
     const effectY = y + (this.short ? 35 : compact ? 40 : 42);
     lines.forEach((ln, i) => drawText(ctx, ln, lx, effectY + i * 15, es));

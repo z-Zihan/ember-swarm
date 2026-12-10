@@ -102,9 +102,9 @@ export class HUD {
     }
   }
 
-  /** HUD 文字缩放：手机 0.82，桌面 1（按视口宽度判断，与 renderer.zoom 的口径一致） */
+  /** HUD 文字缩放：手机 0.9，桌面 1（按视口宽度判断，与 renderer.zoom 的口径一致）。0.82 时标签只有 7.4px，太小 */
   private get textScale(): number {
-    return Math.min(this.lastW ?? 9999, this.lastH ?? 9999) < 720 ? 0.82 : 1;
+    return Math.min(this.lastW ?? 9999, this.lastH ?? 9999) < 720 ? 0.9 : 1;
   }
 
   private lastW = 0;
@@ -282,7 +282,7 @@ export class HUD {
         ctx.arc(cx, cy - 4, rad * 0.2, 0, Math.PI * 2);
         ctx.fill();
       }
-      drawText(ctx, '可用', cx, cy + rad * 0.68, { size: 9, weight: 800, spacing: 0.2, align: 'center', color: TOKENS.bone });
+      drawText(ctx, '可用', cx, cy + rad * 0.68, { size: 10, weight: 800, spacing: 0.2, align: 'center', color: TOKENS.bone });
     } else {
       // Codex：冷却时中央画整数秒
       drawText(ctx, String(Math.ceil(sk.state.cooldownLeft)), cx, cy, { size: 22, weight: 800, mono: true, align: 'center', color: TOKENS.bone });
@@ -592,8 +592,8 @@ export class HUD {
       }
     }
     // Codex：HP 标签 + 当前/上限，等宽，掉血不挤动
-    drawText(ctx, 'HP', barRight + 6, y1 + 1, { size: 9, weight: 700, spacing: 0.2, align: 'left', color: TOKENS.steel });
-    drawText(ctx, `${Math.ceil(p.hp)}/${p.maxHp}`, barRight + 20, y1 + 1, {
+    drawText(ctx, 'HP', barRight + 6, y1 + 1, { size: 10, weight: 700, spacing: 0.2, align: 'left', color: TOKENS.steel });
+    drawText(ctx, `${Math.max(0, Math.ceil(p.hp))}/${p.maxHp}`, barRight + 20, y1 + 1, {
       size: 13,
       weight: 700,
       mono: true,
@@ -753,7 +753,7 @@ export class HUD {
       shadow: true,
       alpha: crit ? 0.65 + 0.35 * Math.abs(Math.sin(world.time * 5)) : 1,
     };
-    const hpText = String(Math.ceil(p.hp));
+    const hpText = String(Math.max(0, Math.ceil(p.hp)));
     drawText(ctx, hpText, bx - 1, y + 46, hpStyle);
     const nw = measureText(ctx, hpText, hpStyle);
     drawText(ctx, `/ ${p.maxHp}`, bx + nw + 6, y + 46, {

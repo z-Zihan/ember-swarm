@@ -28,6 +28,8 @@ import {
   TYPE,
   wrapText,
   type Rect,
+  roundPath,
+  drawPanel,
 } from './widgets';
 
 export type MutationAction = 'start' | 'back';
@@ -211,6 +213,17 @@ export class MutationScreen {
       });
     }
 
+    if (this.offer.length === 0 && this.button) {
+      // 兜底：没有任何候选时说明原因，而不是留一片空白让人以为没加载完
+      const top = (shortLandscape ? 98 : 108);
+      const bottom = this.button.y - 96;
+      const box = { x: left, y: Math.max(top, (top + bottom) / 2 - 56), w: right - left, h: Math.min(112, bottom - top) };
+      if (box.h > 60) {
+        drawPanel(ctx, box, null, fade, 0.8);
+        drawText(ctx, '这一班没有可选的异变', box.x + box.w / 2, box.y + box.h / 2 - 12, { size: TYPE.cardTitle, weight: 700, align: 'center', color: TOKENS.bone, alpha: fade });
+        drawText(ctx, '直接出发即可，信用点倍率 ×1.00', box.x + box.w / 2, box.y + box.h / 2 + 16, { size: TYPE.body, weight: 500, align: 'center', color: TOKENS.steel, alpha: fade });
+      }
+    }
     this.offer.forEach((id, i) => {
       const r = this.rects[i];
       if (r) this.drawCard(ctx, id, r, i);
@@ -281,22 +294,22 @@ export class MutationScreen {
     ctx.save();
     ctx.globalAlpha = alpha;
     // ── 卡片底：深色 + 左侧异变色光柱渐隐（克制发光，契合值班台终端）──
-    if (active || on) {
-      ctx.shadowColor = rgba(accent, on ? 0.6 : 0.45);
-      ctx.shadowBlur = on ? 26 : 18;
-    }
     const grad = ctx.createLinearGradient(0, y, 0, y + ch);
     grad.addColorStop(0, rgba(TOKENS.ink2, 0.98));
     grad.addColorStop(1, rgba(TOKENS.ink, 0.98));
     ctx.fillStyle = grad;
-    ctx.fillRect(x, y, cw, ch);
-    ctx.shadowBlur = 0;
+    roundPath(ctx, x, y, cw, ch, 12);
+    ctx.fill();
     // 左侧光柱：从异变色渐隐到透明，宽 ~70px
     const beam = ctx.createLinearGradient(x, 0, x + Math.min(90, cw * 0.3), 0);
     beam.addColorStop(0, rgba(accent, on ? 0.32 : active ? 0.22 : 0.13));
     beam.addColorStop(1, rgba(accent, 0));
+    ctx.save();
+    roundPath(ctx, x, y, cw, ch, 12);
+    ctx.clip();
     ctx.fillStyle = beam;
     ctx.fillRect(x, y, Math.min(90, cw * 0.3), ch);
+    ctx.restore();
     // 右下角淡淡的余烬纹理点（几颗小火星，静止，不闪）
     ctx.fillStyle = rgba(accent, on ? 0.5 : 0.28);
     const embers: readonly (readonly [number, number, number])[] = [
@@ -311,18 +324,20 @@ export class MutationScreen {
       ctx.fill();
     }
     // 边框：已启用 = 琥珀 2px；焦点 = 异变色 1.5px；其它 = 细线
-    ctx.strokeStyle = on ? TOKENS.signal : active ? accent : rgba(TOKENS.bone, 0.22);
+    ctx.strokeStyle = on ? TOKENS.signal : active ? accent : rgba('#ffffff', 0.1);
     ctx.lineWidth = on ? 2 : active ? 1.5 : 1;
-    ctx.strokeRect(x + 0.75, y + 0.75, cw - 1.5, ch - 1.5);
+    roundPath(ctx, x, y, cw, ch, 12, 0.5);
+    ctx.stroke();
     // 顶部能量条：左实右虚（已启用时整条琥珀）
     const barGrad = ctx.createLinearGradient(x, 0, x + cw, 0);
     barGrad.addColorStop(0, on ? TOKENS.signal : accent);
     barGrad.addColorStop(on ? 1 : 0.55, on ? rgba(TOKENS.signal, 0.8) : rgba(accent, 0.1));
+    ctx.save();
+    roundPath(ctx, x, y, cw, ch, 12);
+    ctx.clip();
     ctx.fillStyle = barGrad;
     ctx.fillRect(x, y, cw, 3);
-    // 左侧竖色条（异变身份色，3px，与其它卡片一致）
-    ctx.fillStyle = on ? TOKENS.signal : accent;
-    ctx.fillRect(x, y + 3, 3, ch - 3);
+    ctx.restore();
     // 底部一条细线做"厚度"
     ctx.fillStyle = rgba(TOKENS.bone, on ? 0.12 : 0.06);
     ctx.fillRect(x + 1, y + ch - 1, cw - 2, 1);

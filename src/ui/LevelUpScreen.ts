@@ -34,6 +34,7 @@ import {
   wrapText,
   type Rect,
   type TextStyle,
+  roundPath,
 } from './widgets';
 
 /** 卡片基准尺寸（1280×800 下）；窄屏按可用宽度缩窄，矮屏按高度压缩 */
@@ -466,22 +467,22 @@ export class LevelUpScreen {
     // ── 底板：竖向渐变 + 选中时克制外发光（进化/金卡保留高一档爽感） ──
     ctx.save();
     ctx.globalAlpha = alpha;
-    if (active || golden) {
-      ctx.shadowColor = rgba(q.color, active ? 0.55 : 0.52);
-      ctx.shadowBlur = active ? 28 : 20;
-    }
     const grad = ctx.createLinearGradient(0, y, 0, y + ch);
     grad.addColorStop(0, rgba(TOKENS.ink2, 0.97));
     grad.addColorStop(1, rgba(TOKENS.ink, 0.97));
     ctx.fillStyle = grad;
-    ctx.fillRect(x, y, cw, ch);
-    ctx.shadowBlur = 0;
+    roundPath(ctx, x, y, cw, ch, 12);
+    ctx.fill();
     // 左侧品质色光柱（横版卡：从图标方向渐隐），让卡片有余烬"能量"感而不是素色块
     const beam = ctx.createLinearGradient(x, 0, x + Math.min(110, cw * 0.35), 0);
     beam.addColorStop(0, rgba(q.color, active ? 0.22 : 0.12));
     beam.addColorStop(1, rgba(q.color, 0));
+    ctx.save();
+    roundPath(ctx, x, y, cw, ch, 12);
+    ctx.clip();
     ctx.fillStyle = beam;
     ctx.fillRect(x, y, Math.min(110, cw * 0.35), ch);
+    ctx.restore();
     // 右侧几颗静止小火星
     ctx.fillStyle = rgba(q.color, active ? 0.45 : 0.25);
     for (const [ex, ey, er] of [[0.82, 0.28, 1.8], [0.9, 0.6, 1.3], [0.74, 0.78, 1.1]] as const) {
@@ -489,12 +490,10 @@ export class LevelUpScreen {
       ctx.arc(x + cw * ex, y + ch * ey, er, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.strokeStyle = active || golden ? q.color : rgba(TOKENS.bone, 0.22);
+    ctx.strokeStyle = active || golden ? q.color : rgba('#ffffff', 0.1);
     ctx.lineWidth = active ? 1.5 : 1;
-    ctx.strokeRect(x + 0.75, y + 0.75, cw - 1.5, ch - 1.5);
-    // 左侧竖色条（品质身份色）
-    ctx.fillStyle = q.color;
-    ctx.fillRect(x, y + 3, 3, ch - 3);
+    roundPath(ctx, x, y, cw, ch, 12, 0.5);
+    ctx.stroke();
     if (golden) {
       // 进化卡 / 强化金卡：常驻金色双描边，外圈呼吸闪烁
       ctx.globalAlpha = alpha * (0.45 + 0.35 * Math.sin(this.time * 4));
@@ -506,8 +505,13 @@ export class LevelUpScreen {
     const barGrad = ctx.createLinearGradient(x, 0, x + cw, 0);
     barGrad.addColorStop(0, q.color);
     barGrad.addColorStop(1, rgba(q.color, 0.15));
+    // 顶部品质色条：用圆角内的横向渐变条代替直角通栏
+    ctx.save();
+    roundPath(ctx, x, y, cw, ch, 12);
+    ctx.clip();
     ctx.fillStyle = barGrad;
     ctx.fillRect(x, y, cw, 4);
+    ctx.restore();
     // 选中时四角加取景框
     if (active) {
       const L = 14;

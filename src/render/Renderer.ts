@@ -248,6 +248,8 @@ export class Renderer {
   width = 0;
   height = 0;
   private dpr = 1;
+  /** 当前实际使用的设备像素比（只读，供外部恢复画布变换） */
+  get dprScale(): number { return this.dpr; }
   private time = 0;
 
   // 当前帧的可视范围（世界坐标），用于剔除

@@ -22,6 +22,7 @@ import {
   TYPE,
   wrapText,
   type Rect,
+  roundPath,
 } from './widgets';
 import { ASSET, loadImage } from '../render/assets';
 import { PALETTE, rgba, TOKENS } from '../render/color';
@@ -131,8 +132,8 @@ export class SaveScreen {
     } else if (hit(this.importRect)) {
       pickAndImportSave((r) => {
         if (r.ok) {
-          if (r.after === r.before) {
-            this.say('来档与本机余额相同', TOKENS.steel);
+          if (r.same) {
+            this.say('来档与本机进度完全相同', TOKENS.steel);
             return;
           }
           this.pending = r;
@@ -220,11 +221,12 @@ export class SaveScreen {
       const tw = measureText(ctx, this.message.text, { size: 13, weight: 600, spacing: 0.08 }) + 24;
       ctx.save();
       ctx.globalAlpha = a * 0.94;
-      ctx.fillStyle = rgba(TOKENS.ink, 0.96);
-      ctx.fillRect(p.x + (p.w - tw) / 2, p.y + p.h - 50, tw, 30);
-      ctx.strokeStyle = rgba(this.message.color, 0.7);
+      roundPath(ctx, p.x + (p.w - tw) / 2, p.y + p.h - 50, tw, 30, 8);
+      ctx.fillStyle = '#1a1f24';
+      ctx.fill();
+      ctx.strokeStyle = rgba(this.message.color, 0.55);
       ctx.lineWidth = 1;
-      ctx.strokeRect(Math.round(p.x + (p.w - tw) / 2) + 0.5, Math.round(p.y + p.h - 50) + 0.5, Math.round(tw) - 1, 29);
+      ctx.stroke();
       ctx.restore();
       drawText(ctx, this.message.text, p.x + p.w / 2, p.y + p.h - 35, { size: 13, weight: 600, spacing: 0.08, align: 'center', color: this.message.color, alpha: a });
     }
@@ -324,13 +326,13 @@ export class SaveScreen {
     // 底色 + 左侧 3px 色条（与全站卡片语言一致）
     ctx.save();
     ctx.globalAlpha = fade;
-    ctx.fillStyle = unlocked ? rgba(TOKENS.signal, 0.08) : rgba(TOKENS.ink2, 0.88);
-    ctx.fillRect(r.x, y, r.w, r.h);
-    ctx.strokeStyle = unlocked ? rgba(TOKENS.signal, 0.32) : rgba(TOKENS.bone, 0.14);
+      // 圆角卡片；已解锁为琥珀细描边
+    roundPath(ctx, r.x, y, r.w, r.h, 10);
+    ctx.fillStyle = unlocked ? rgba(TOKENS.signal, 0.07) : rgba('#ffffff', 0.035);
+    ctx.fill();
+    ctx.strokeStyle = unlocked ? rgba(TOKENS.signal, 0.32) : rgba('#ffffff', 0.07);
     ctx.lineWidth = 1;
-    ctx.strokeRect(Math.round(r.x) + 0.5, Math.round(y) + 0.5, Math.round(r.w) - 1, Math.round(r.h) - 1);
-    ctx.fillStyle = unlocked ? TOKENS.signal : TOKENS.muted;
-    ctx.fillRect(r.x, y, 3, r.h);
+    ctx.stroke();
     ctx.restore();
 
     // 左侧徽标：v1.6.11 每个成就一枚生成的徽章（未解锁为灰色版）；图没就绪时退回原来的菱形
@@ -360,7 +362,7 @@ export class SaveScreen {
     // 先算右侧宽度，再限制左侧名称/描述宽度防撞
     const rewardText = `+${a.reward}`;
     const groupText = ACHIEVEMENT_GROUP_NAMES[a.group];
-    const rewardStyle = { size: 12, weight: 700, mono: true, align: 'right' as const, color: unlocked ? TOKENS.steel : TOKENS.signal, alpha: fade };
+    const rewardStyle = { size: 12, weight: 700, mono: true, align: 'right' as const, color: unlocked ? TOKENS.signal : TOKENS.steel, alpha: fade };
     const groupStyle = { size: TYPE.note, spacing: 0.1, align: 'right' as const, color: unlocked ? TOKENS.steel : TOKENS.muted, alpha: fade };
     const rightW = Math.max(measureText(ctx, rewardText, rewardStyle), measureText(ctx, groupText, groupStyle));
     drawText(ctx, rewardText, r.x + r.w - 12, y + 22, rewardStyle);
