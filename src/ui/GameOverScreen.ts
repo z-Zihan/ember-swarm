@@ -67,6 +67,36 @@ function ratingOf(s: RunSummary): { name: string; sub: string } {
   return { name: '余烬', sub: '下一班再回来' };
 }
 
+function drawCreditBreakdown(ctx: CanvasRenderingContext2D, parts: string[], x: number, y: number, width: number, alpha: number): void {
+  const text = parts.join(' · ');
+  const style = fitTextStyle(ctx, text, width, { size: TYPE.note, weight: 500, spacing: 0.06, align: 'left', color: TOKENS.signal, alpha }, 10.5);
+  if (measureText(ctx, text, style) <= width) {
+    drawText(ctx, text, x, y, style);
+    return;
+  }
+
+  // 只在项之间断行，选较长一行最短的切分点。
+  let lines = [text];
+  let best = Infinity;
+  for (let i = 1; i < parts.length; i++) {
+    const pair = [parts.slice(0, i).join(' · '), parts.slice(i).join(' · ')];
+    const widest = Math.max(...pair.map(line => measureText(ctx, line, style)));
+    if (widest < best) {
+      best = widest;
+      lines = pair;
+    }
+  }
+  lines.forEach((line, i) => {
+    // 极端数值连两行也装不下时，仅横向压紧超宽行，不丢掉末项。
+    const scale = Math.min(1, width / measureText(ctx, line, style));
+    ctx.save();
+    ctx.translate(x, y + (lines.length === 1 ? 0 : i * 13 - 8));
+    ctx.scale(scale, 1);
+    drawText(ctx, line, 0, 0, style);
+    ctx.restore();
+  });
+}
+
 /** 结算界面（v0.9.3 重做）：评级为主视觉 + 三块数据卡 + 信用点入账 + 异变/合约标签 + 按钮 */
 export class GameOverScreen {
   private readonly menu = new MenuList<GameOverAction>([
@@ -319,14 +349,14 @@ export class GameOverScreen {
       if (won && (s.evacMul ?? 1) > 1) parts.push(`撤离 ×${s.evacMul}`);
       if (sub.guarantee > 0) parts.push(`保底 +${sub.guarantee}`);
       if (parts.length) {
-        const partsText = parts.join(' · ');
-        drawText(
-          ctx,
-          partsText,
-          portrait ? ix + 40 : ix + iw - 14,
-          portrait ? y + 69 : y + 20,
-          fitTextStyle(ctx, partsText, portrait ? iw - 52 : iw - 120, { size: TYPE.note, weight: 500, spacing: 0.06, align: portrait ? 'left' : 'right', color: TOKENS.signal, alpha: a * 0.92 }, 10.5),
-        );
+        if (portrait) {
+          // 测宽不含末尾字距，另留 2px 容纳字形边缘。
+          drawCreditBreakdown(ctx, parts, ix + 14, y + 69, iw - 30, a * 0.92);
+        } else {
+          const text = parts.join(' · ');
+          const style = fitTextStyle(ctx, text, iw - 120, { size: TYPE.note, weight: 500, spacing: 0.06, align: 'right', color: TOKENS.signal, alpha: a * 0.92 }, 10.5);
+          drawText(ctx, text, ix + iw - 14, y + 20, style);
+        }
       }
       if (!sub.saved) drawTag(ctx, '未保存 · 勿清除数据', ix + iw - 14, y - 12, { size: TYPE.note, bg: TOKENS.alarm, color: TOKENS.ink, h: TAG_H, align: 'right', alpha: 1 });
       y += rowH + 14;
@@ -370,14 +400,16 @@ export class GameOverScreen {
 
     // ── 注脚：历史最佳 ──
     const rec = s.submit.records;
-    drawText(ctx, `历史最佳 ${formatTime(rec.bestTime)} · ${rec.bestKills} 击杀 · 共 ${rec.runs} 局`, ix, y, {
+    const bestText = `历史最佳 ${formatTime(rec.bestTime)} · ${rec.bestKills} 击杀 · 共 ${rec.runs} 局`;
+    const bestStyle = fitTextStyle(ctx, bestText, iw, {
       size: TYPE.note,
       mono: true,
       spacing: 0.04,
       align: 'left',
       color: TOKENS.steel,
       alpha: fade * 0.92,
-    });
+    }, 10.5);
+    drawText(ctx, ellipsize(ctx, bestText, iw, bestStyle), ix, y, bestStyle);
 
     // ── 按钮 ──
     this.menu.layout(ix + iw / 2, menuY, iw, this.menuH, MENU_GAP);
