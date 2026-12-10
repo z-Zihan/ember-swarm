@@ -22,7 +22,7 @@ import { polygonPath } from './shapes';
 import { buildLayer, getLayer, type LayerSprite } from './spriteCache';
 import { drawSummonSprite } from './summonSprites';
 import { drawPickupSprite, prewarmPickupSprites } from './pickupSprites';
-import { drawEffectSolid, prewarmEffectSprites } from './effectSprites';
+import { drawEffectSolid, prewarmEffectSprites, drawEffectGlow } from './effectSprites';
 
 /** 被霜牙减速的敌人叠加的冷色调 */
 const CHILL_TINT = '#9fdcff';
@@ -1287,7 +1287,10 @@ export class Renderer {
   private drawEnemyBullet(b: EnemyBullet): void {
     const ctx = this.ctx;
     const pulse = 1 + Math.sin(b.age * 20) * 0.15;
-    drawGlow(ctx, b.color, b.x, b.y, b.radius * 3.2 * pulse, 0.9);
+    // v1.6.3：外圈换成生成的光球贴图（按弹体颜色着色）；没加载好时回退纯色光晕
+    if (!drawEffectGlow(ctx, 'ebullet', b.color, b.x, b.y, b.radius * 3.2 * pulse)) {
+      drawGlow(ctx, b.color, b.x, b.y, b.radius * 3.2 * pulse, 0.9);
+    }
     ctx.fillStyle = '#ffffff';
     ctx.strokeStyle = b.color;
     ctx.lineWidth = 1.5;
@@ -1469,6 +1472,14 @@ export class Renderer {
     ctx.ellipse(0, 0, 1, 0.86, 0, 0, TAU);
     ctx.fill();
     ctx.restore();
+    // v1.6.3：冰水洼叠一层焦裂地面贴图（冰蓝着色），不再只是一块半透明纯色
+    if (!pd.web) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.5 * k;
+      drawEffectGlow(ctx, 'zone', col, pd.x, pd.y, r * 0.96, (pd.x + pd.y) * 0.01);
+      ctx.restore();
+    }
     if (pd.web) {
       // 蛛网：8 根辐条 + 两圈同心网，随时间轻微抖动
       const wob = this.time * 0.8;

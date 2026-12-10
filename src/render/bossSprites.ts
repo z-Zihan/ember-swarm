@@ -1,7 +1,7 @@
 /**
  * Boss 3D 精灵（v1.0）：public/bosses/<name>.webp 是 Hyper3D 低模经 three.js 渲染的 8 帧俯视序列
  * （frame 0 头朝右、顺时针每帧 45°）。绘制时按朝向选帧；受击闪白用纯白剪影。
- * 10 个 Boss 对应 kind → 文件名。
+ * 15 个 Boss 对应 kind → 文件名（v1.6.3 补上旧 8 场的 5 个：雷冠 / 冰骸 / 血侯 / 骸甲 / 焰蛹）。
  */
 import { loadImage } from './assets';
 
@@ -19,7 +19,11 @@ const BOSS_SPRITE: Readonly<Partial<Record<string, string>>> = {
   sealpriest: 'sealpriest',
   jawemperor: 'jawemperor',
   embergod: 'embergod',
-  // 旧 8 场里复用现有矢量造型的暂时保持矢量（后续按需出模）
+  thorncrown: 'thorncrown',
+  icegiant: 'icegiant',
+  bloodlord: 'bloodlord',
+  bonefort: 'bonefort',
+  emberbrood: 'emberbrood',
 };
 
 const FRAMES = 8;

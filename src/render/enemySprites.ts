@@ -4,7 +4,7 @@ import { loadImage } from './assets';
 /**
  * AI 生成的虫子贴图（v0.7.4）：public/sprites/<kind>.webp，纯黑底生成后按亮度抠成透明，
  * 头部统一朝 +x；绘制时随朝向旋转，受击闪白换成纯白剪影。
- * 没有贴图的种类（Boss / 精英 / 尖叫者 / 护盾兵 / 妨愈虫）继续用程序化矢量画法。
+ * v1.6.3 补上精英 / 妨愈虫 / 护盾兵 / 尖叫者 / 哨戒晶 / 烬之母：全部敌种都有生成图或建模。
  */
 const base = import.meta.env.BASE_URL;
 
@@ -23,6 +23,12 @@ const SPRITE_KINDS: ReadonlySet<EnemyKind> = new Set<EnemyKind>([
   'weaver',
   'leaper',
   'regen',
+  'elite',
+  'healer',
+  'shieldbearer',
+  'screamer',
+  'sentry',
+  'broodmother',
 ]);
 
 /** 每种敌种的贴图路径只拼一次（原来每敌人每帧拼字符串 + 哈希查找） */
@@ -45,6 +51,12 @@ const WIDTH_MUL: Readonly<Partial<Record<EnemyKind, number>>> = {
   weaver: 1.7,
   leaper: 1.45,
   regen: 1.25,
+  elite: 1.45,
+  healer: 1.35,
+  shieldbearer: 1.5,
+  screamer: 1.5,
+  sentry: 1.45,
+  broodmother: 1.45,
 };
 
 const whiteCache = new Map<string, HTMLCanvasElement>();

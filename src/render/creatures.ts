@@ -12,6 +12,7 @@ import { CONFIG } from '../game/config';
 import { TAU, type Vec2 } from '../game/math';
 import { mix, PALETTE, rgba, TOKENS } from './color';
 import { drawGlow } from './glow';
+import { loadImage } from './assets';
 import { drawEnemySprite, preloadEnemySprite } from './enemySprites';
 import { drawBossSprite, preloadBossSprite } from './bossSprites';
 import { blitLayer, buildLayer, getLayer, type LayerSprite } from './spriteCache';
@@ -1019,6 +1020,7 @@ export function drawCreature(ctx: CanvasRenderingContext2D, e: Enemy): void {
     return;
   }
   // v0.7.4：有 AI 生成贴图的种类直接用贴图（随朝向旋转，受击闪白）；其余继续矢量画法
+  if (e.def.kind === 'broodmother' && e.casting) drawBroodCastTell(ctx, e);
   if (drawEnemySprite(ctx, e)) {
     ctx.restore();
     return;
@@ -1807,6 +1809,26 @@ function drawSlime(ctx: CanvasRenderingContext2D, e: Enemy): void {
  * 烬之母：烬王造型的扩展——9 枚内外两圈交错公转的卫星刺 + 身后卵囊腹部（卵泡随心跳发光）+ 前钳 + 四眼。
  * 技能前摇：孵卵前卵囊整体炽亮鼓胀；弹幕环前一圈粉红能量环向身体收拢。
  */
+/**
+ * v1.6.3：烬之母改用生成贴图后，技能前摇（孵卵 / 弹幕环）改用这张通用预警——
+ * 一圈随前摇进度向身体收拢的粉红能量环 + 卵囊方向的炽亮。
+ */
+function drawBroodCastTell(ctx: CanvasRenderingContext2D, e: Enemy): void {
+  const brood = e.def.brood;
+  if (!brood) return;
+  const tell = 1 - Math.max(0, e.skillTimer) / brood.tell;
+  const r = e.def.radius;
+  const ringR = r * (2.6 - 1.5 * tell);
+  ctx.save();
+  ctx.globalAlpha = 0.35 + 0.45 * tell;
+  ctx.strokeStyle = e.def.color;
+  ctx.lineWidth = 2 + 3 * tell;
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR, 0, TAU);
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawBroodmother(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
@@ -1899,6 +1921,7 @@ function drawBroodmother(ctx: CanvasRenderingContext2D, e: Enemy): void {
 }
 
 const EGG_COLOR = ENEMY_DEFS.broodmother.color;
+const EGG_SPRITE_SRC = `${import.meta.env.BASE_URL}sprites/egg.webp`;
 /** 卵壳填色 / 描边（常量，模块加载时预算） */
 const EGG_FILL = mix(EGG_COLOR, '#ffd0a0', 0.4);
 const EGG_STROKE = mix(EGG_COLOR, TOKENS.ink, 0.35);
@@ -2497,6 +2520,24 @@ export function drawEgg(ctx: CanvasRenderingContext2D, x: number, y: number, pro
   ctx.save();
   ctx.translate(x + shake, y);
   glow(ctx, EGG_COLOR, 0, 0, s * 2.6, 0.35 + p * 0.5);
+  // v1.6.3：虫卵换成生成贴图（带半透明幼虫的琥珀卵囊）；临将孵化时叠一道裂纹亮线
+  const eggImg = loadImage(EGG_SPRITE_SRC);
+  if (eggImg) {
+    const d = s * 2.7;
+    ctx.drawImage(eggImg, -d / 2, -d / 2, d, d);
+    if (p > 0.5) {
+      ctx.strokeStyle = rgba(HOT_WHITE, (p - 0.5) * 2);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.5, -s * 0.2);
+      ctx.lineTo(-s * 0.15, -s * 0.45);
+      ctx.lineTo(s * 0.1, -s * 0.15);
+      ctx.lineTo(s * 0.45, -s * 0.5);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
   ctx.fillStyle = EGG_FILL;
   ctx.strokeStyle = EGG_STROKE;
   ctx.lineWidth = 1.3;
@@ -2537,6 +2578,7 @@ export function isNoAffixKind(kind: EnemyKind): boolean {
 export function preloadLevelSprites(enemyKinds: readonly EnemyKind[], bossKinds: readonly string[]): void {
   for (const kind of enemyKinds) preloadEnemySprite(kind);
   for (const kind of bossKinds) preloadBossSprite(kind);
+  if (enemyKinds.includes('broodmother')) loadImage(EGG_SPRITE_SRC);
 }
 
 // ───────────────────────── v0.9 新 Boss 造型 ─────────────────────────

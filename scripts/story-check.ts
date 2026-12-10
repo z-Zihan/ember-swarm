@@ -85,6 +85,7 @@ assert.deepEqual(resultExit(), resultExit(false));
 console.log('结算：通关、未通关、缺省标记 3 种出口均吻合。');
 assert.equal(CINDER_SHELL_KINDS.size, 7);
 for (const k of CINDER_SHELL_KINDS) for (const dir of ['sprites', 'bosses']) {
-  assert.ok(!existsSync(new URL(`../public/${dir}/${k}.webp`, import.meta.url)));
+  // v1.6.3：她要求「不要纯色的代码图形」——7 种甲壳敌种必须都有生成图（sprites）或建模（bosses）
+  assert.ok(['sprites', 'bosses'].some((dir) => existsSync(new URL(`../public/${dir}/${k}.webp`, import.meta.url))), `${k} 缺生成图`);
 }
-console.log('登场：2 场关主吻合；选角与交班迁移合法；7 种甲壳均为矢量敌人。');
+console.log('登场：2 场关主吻合；选角与交班迁移合法；7 种甲壳敌种均有生成图或建模。');

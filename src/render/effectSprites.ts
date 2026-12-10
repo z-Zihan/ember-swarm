@@ -6,10 +6,11 @@ import { loadImage } from './assets';
  * - public/fx/aura.webp：黑底符文光环（灰度，发光部分越亮越强）
  * - public/fx/zone.webp：黑底焦裂地面（灰度）
  * - public/fx/orb.webp：透明底的三刃环绕物（白芯，按武器配色着色）
- * 前两张用「乘法着色 + 叠加」画：黑底在叠加模式下不添色，亮处变成武器色；第三张沿用武器母模的着色法。
+ * - public/fx/ebullet.webp：黑底白芯光球（灰度，v1.6.3 敌方子弹，按弹体颜色着色）
+ * 黑底灰度图用「乘法着色 + 叠加」画：黑底在叠加模式下不添色，亮处变成武器色；第三张沿用武器母模的着色法。
  * 贴图没加载好时各函数返回 false，调用方回退到原来的纯色画法。
  */
-export type GlowKey = 'aura' | 'zone';
+export type GlowKey = 'aura' | 'zone' | 'ebullet';
 export type SolidKey = 'orb' | 'chest' | 'crate' | 'evac';
 
 const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
@@ -27,6 +28,7 @@ export function prewarmEffectSprites(): void {
   img('chest');
   img('crate');
   img('evac');
+  img('ebullet');
 }
 
 const tintCache = new Map<string, HTMLCanvasElement>();
@@ -76,7 +78,7 @@ function tinted(key: string, color: string, glow: boolean): HTMLCanvasElement | 
 }
 
 /** 光环半径 / 区域半径在贴图里占整张图的比例（出图时定好的） */
-const GLOW_RADIUS: Readonly<Record<GlowKey, number>> = { aura: 0.45, zone: 0.47 };
+const GLOW_RADIUS: Readonly<Record<GlowKey, number>> = { aura: 0.45, zone: 0.47, ebullet: 0.4 };
 
 /**
  * 画一张按颜色着色的发光贴图（叠加混合）。radius 是世界单位下的圆半径；返回 false = 贴图没就绪。
