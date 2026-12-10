@@ -152,7 +152,8 @@ export class SaveScreen {
     const pw = Math.min(480, w - SIDE * 2);
     // 顶栏（返回 8..52，标题 74）下方起面板，避免贴死
     const top = 102;
-    const ph = Math.max(280, h - top - 16);
+    // 存档页的内容到换机提示就结束了：面板高度随内容（至少 330），不再空到屏幕底；成就页是长列表，仍占满
+    const ph = this.tab === 'save' && !this.pending ? Math.max(340, Math.min(h - top - 16, 178 + 50 + 16 + 76 + PAD)) : Math.max(280, h - top - 16);
     this.panel = { x: (w - pw) / 2, y: top, w: pw, h: ph };
     const p = this.panel;
     this.backRect = backRectFor(w);

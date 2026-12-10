@@ -4,7 +4,7 @@ import { ASSET } from '../render/assets';
 import { rgba, TOKENS } from '../render/color';
 import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
 import type { Input } from '../systems/Input';
-import { mutationCreditBonus } from '../systems/MutationCatalog';
+import { mutationCreditBonus, mutationTradeoff } from '../systems/MutationCatalog';
 import { creditMultiplier, type MutationId, mutationDefOf } from '../systems/Mutations';
 import { drawMutationDebuffMark, drawMutationIcon } from './icons';
 import { drawMutationArt } from './iconArt';
@@ -447,27 +447,30 @@ export class MutationScreen {
     });
     const ruleY = titleY + 22;
     drawRule(ctx, tx, ruleY, tw, rgba(TOKENS.bone, 0.22), alpha);
-    // 窄卡：描述 13 号字、最多 2 行
-    const descSize = TYPE.body;
-    const lines = wrapText(ctx, def.description, tw, descSize);
+    // 先写代价、再写换来什么：让异变成为知情的风险选择（宽度不够时退回一句原文）
+    const descSize = narrow ? TYPE.note : TYPE.body;
     const lh = narrow ? 18 : 20;
-    lines.slice(0, narrow ? 2 : 4).forEach((line, li) => {
-      drawText(ctx, line, tx, ruleY + 20 + li * lh, { size: descSize, align: 'left', color: TOKENS.boneDim, alpha });
-    });
-    // 信用点奖励：统一走 drawTag 描边变体
+    const trade = mutationTradeoff(id);
     const bonus = mutationCreditBonus(id);
-    if (bonus <= 0) return;
-    const creditText = `信用点 +${Math.round(bonus * 100)}%`;
-    const creditX = narrow ? x + cw - 14 : x + 18;
-    const creditY = narrow ? y + ch - 18 : y + ch - 20;
-    drawTag(ctx, creditText, creditX, creditY, {
-      size: TYPE.note,
-      bg: on ? TOKENS.signal : TOKENS.boneDim,
-      variant: 'outline',
-      h: TAG_H,
-      align: narrow ? 'right' : 'left',
-      alpha,
-    });
+    const costText = trade.cost.length ? trade.cost.join('、') : '没有额外代价';
+    const gainText = [...trade.gain, `信用点 +${Math.round(bonus * 100)}%`].join('、');
+    const maxLines = narrow ? 2 : 4;
+    const rows = [
+      { head: '代价', body: costText, headColor: '#ff9583', bodyColor: TOKENS.bone },
+      { head: '换来', body: gainText, headColor: TOKENS.signal, bodyColor: TOKENS.boneDim },
+    ];
+    let li = 0;
+    for (const row of rows) {
+      if (li >= maxLines) break;
+      const headW = measureText(ctx, row.head, { size: descSize, weight: 800, spacing: 0.04 });
+      const bodyLines = wrapText(ctx, row.body, Math.max(40, tw - headW - 6), descSize);
+      const room = Math.max(1, maxLines - li);
+      bodyLines.slice(0, room).forEach((line, bi) => {
+        const ly = ruleY + 20 + (li++) * lh;
+        if (bi === 0) drawText(ctx, row.head, tx, ly, { size: descSize, weight: 800, spacing: 0.04, align: 'left', color: row.headColor, alpha });
+        drawText(ctx, line, tx + headW + 6, ly, { size: descSize, weight: 500, align: 'left', color: row.bodyColor, alpha });
+      });
+    }
   }
 
   /** 流派偏好分段行：统一走 drawSegmentedTabs（触区 44px），下方一行说明 */

@@ -59,6 +59,57 @@ export function mutationCreditBonus(id: string): number {
   return creditBonusOf(spec?.tier ?? 'normal');
 }
 
+const pct = (v: number): string => (v >= 1 ? `+${Math.round((v - 1) * 100)}%` : `-${Math.round((1 - v) * 100)}%`);
+const add = (v: number): string => `+${Math.round(v * 100)}%`;
+
+/** 每个效果键的中文名与写法 */
+const FX: Readonly<Record<string, { label: string; fmt: (v: number) => string; bad: (v: number) => boolean }>> = {
+  enemySpeedMul: { label: '敌人移速', fmt: pct, bad: (v) => v > 1 },
+  enemyHpMul: { label: '敌人生命', fmt: pct, bad: (v) => v > 1 },
+  enemyDamageMul: { label: '敌人伤害', fmt: pct, bad: (v) => v > 1 },
+  enemySpawnMul: { label: '刷怪数量', fmt: pct, bad: (v) => v > 1 },
+  enemyKnockResistAdd: { label: '敌人击退抗性', fmt: add, bad: (v) => v > 0 },
+  enemyRegenAdd: { label: '敌人每秒回血', fmt: (v) => `+${Math.round(v * 100)}%`, bad: (v) => v > 0 },
+  eliteChanceMul: { label: '精英出现率', fmt: pct, bad: (v) => v > 1 },
+  bossHpMul: { label: '关主生命', fmt: pct, bad: (v) => v > 1 },
+  stormShrinkMul: { label: '烬环收缩间隔', fmt: pct, bad: (v) => v < 1 },
+  stormDamageMul: { label: '烬环伤害', fmt: pct, bad: (v) => v > 1 },
+  playerDamageMul: { label: '武器伤害', fmt: pct, bad: (v) => v < 1 },
+  playerSpeedMul: { label: '移速', fmt: pct, bad: (v) => v < 1 },
+  playerCooldownMul: { label: '武器冷却', fmt: pct, bad: (v) => v > 1 },
+  playerPickupMul: { label: '拾取范围', fmt: pct, bad: (v) => v < 1 },
+  playerHpMul: { label: '最大生命', fmt: pct, bad: (v) => v < 1 },
+  playerCritAdd: { label: '暴击率', fmt: add, bad: (v) => v < 0 },
+  playerLifestealAdd: { label: '吸血', fmt: add, bad: (v) => v < 0 },
+  playerArmorAdd: { label: '护甲（受伤减免）', fmt: add, bad: (v) => v < 0 },
+  playerRegenAdd: { label: '每秒回血', fmt: (v) => `${v.toFixed(1).replace(/\.0$/, '')} 生命`, bad: () => false },
+  xpGainMul: { label: '经验', fmt: pct, bad: (v) => v < 1 },
+  creditMul: { label: '信用点', fmt: pct, bad: (v) => v < 1 },
+  chestChanceMul: { label: '宝箱掉率', fmt: pct, bad: (v) => v < 1 },
+  healMul: { label: '治疗效果', fmt: pct, bad: (v) => v < 1 },
+  reviveCount: { label: '复活次数', fmt: (v) => `+${v} 次`, bad: () => false },
+  nightVisionLoss: { label: '视野', fmt: () => '收缩', bad: (v) => v > 0 },
+  hordeIntervalMul: { label: '波次间隔', fmt: pct, bad: (v) => v < 1 },
+  rangedEnemyChanceAdd: { label: '远程敌人比例', fmt: add, bad: (v) => v > 0 },
+};
+
+/** 把一个异变的效果拆成「代价」（让这局更难的）与「换来」（对玩家有利的），供卡片直接显示 */
+export function mutationTradeoff(id: string): { cost: string[]; gain: string[] } {
+  const spec = MUTATION_CATALOG_BY_ID.get(id);
+  const cost: string[] = [];
+  const gain: string[] = [];
+  if (spec) {
+    for (const [key, raw] of Object.entries(spec.effects)) {
+      const fx = FX[key];
+      if (!fx || raw === undefined) continue;
+      const v = Number(raw);
+      if (!Number.isFinite(v) || v === 0) continue;
+      (fx.bad(v) ? cost : gain).push(`${fx.label} ${fx.fmt(v)}`);
+    }
+  }
+  return { cost, gain };
+}
+
 // 色板：按效果类别偏色
 const C_ENEMY = '#c98a5a';
 const C_SPEED = '#8fb8d8';

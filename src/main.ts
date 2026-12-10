@@ -532,6 +532,8 @@ class Game {
       lastStandKills: world.lastStandKills,
       difficultyTier: world.difficultyTier,
       damageTaken: world.damageTaken,
+      bossesTotal: world.level.bosses.length,
+      lastHurt: world.lastHurt,
     });
     this.fsm.go('gameover');
   }

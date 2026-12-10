@@ -2,7 +2,7 @@ import { clamp, easeOutCubic } from '../game/math';
 import type { Records } from '../game/save';
 import { ASSET } from '../render/assets';
 import { rgba, TOKENS } from '../render/color';
-import { BASE_BRANCHES, BASE_NODE_DEFS, baseNodeMaxLevel, baseNodePrice, baseNodesOfBranch, basePrereqMissing, type BaseBranch, type BaseNodeId } from '../systems/BaseTree';
+import { BASE_BRANCHES, BASE_NODE_DEFS, baseNodeMaxLevel, baseNodePrice, baseNodesOfBranch, basePrereqMissing, baseGoalStatus, getBaseTarget, setBaseTarget, type BaseBranch, type BaseNodeId } from '../systems/BaseTree';
 import type { Input } from '../systems/Input';
 import { baseNodeArtOf, drawNodeIcon } from './baseNodeArt';
 import { drawCreditIcon } from './icons';
@@ -172,7 +172,17 @@ export class BaseScreen {
       const row = this.rowIndexOf(i);
       this.focus = row;
       const hit = nodes[row];
-      if (hit) return this.tryBuy(hit.id);
+      if (!hit) return null;
+      // 行尾的 ☆：设为 / 取消改装目标（已升满的节点不显示也不响应）
+      const vr = this.visibleRects()[i];
+      const lvNow = this.recordsCache?.base[hit.id] ?? 0;
+      if (vr && baseNodePrice(hit.id, lvNow) !== null && contains({ x: vr.x + vr.w - 40, y: vr.y + vr.h - 40, w: 40, h: 40 }, click)) {
+        const next = getBaseTarget() === hit.id ? null : hit.id;
+        setBaseTarget(next);
+        this.feedback[hit.id] = { t: FEEDBACK_TIME, ok: true };
+        return null;
+      }
+      return this.tryBuy(hit.id);
     }
     void this.downAt;
     return null;
@@ -337,13 +347,14 @@ export class BaseScreen {
     });
 
     if (!this.short) {
-      const sub = '效果从下一局开始 · 前两次购买就能改变操作习惯';
+      const goal = baseGoalStatus(records);
+      const sub = goal ? goal.text : '效果从下一局开始 · 前两次购买就能改变操作习惯';
       drawText(ctx, sub, left, titleY + 24, fitTextStyle(ctx, sub, right - left, {
         size: TYPE.note,
         mono: true,
         spacing: 0.04,
         align: 'left',
-        color: TOKENS.steel,
+        color: goal ? (goal.ready ? TOKENS.signal : TOKENS.bone) : TOKENS.steel,
         alpha: fade,
       }, 10.5));
     }
@@ -363,6 +374,9 @@ export class BaseScreen {
     const x = Math.round(r.x + shake);
     const y = Math.round(r.y) + (pressed ? 1 : 0);
     const compact = this.narrow || this.short;
+    // 未升满的节点行尾有 ☆：点亮 = 改装目标（页头和结算页会提醒离它还差多少信用点）
+    const showStar = price !== null;
+    const isGoal = showStar && getBaseTarget() === def.id;
 
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -381,9 +395,11 @@ export class BaseScreen {
     }
     ctx.strokeStyle = fb && !fb.ok && fbK > 0
       ? rgba(TOKENS.alarm, 0.45 + 0.55 * fbK)
-      : activeK > 0
-        ? rgba(def.color, 0.85)
-        : rgba('#ffffff', locked ? 0.06 : 0.1);
+      : isGoal
+        ? rgba(TOKENS.signal, 0.75)
+        : activeK > 0
+          ? rgba(def.color, 0.85)
+          : rgba('#ffffff', locked ? 0.06 : 0.1);
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.restore();
@@ -395,6 +411,9 @@ export class BaseScreen {
     const artPad = baseNodeArtOf(def.id) ? (compact ? 56 : 52) : 0;
     const lx = x + (compact ? 12 : 16) + artPad;
     const rx = x + r.w - (compact ? 10 : 14);
+    if (showStar) {
+      drawText(ctx, isGoal ? '★' : '☆', rx, y + r.h - 18, { size: 16, align: 'right', color: isGoal ? TOKENS.signal : rgba(TOKENS.bone, 0.5), alpha });
+    }
     const row1 = y + (this.short ? 16 : compact ? 20 : 20);
 
     // 先画右侧状态并记录宽度，确保左侧标题与刻度绝不撞右列
@@ -452,7 +471,7 @@ export class BaseScreen {
 
     // 第二行：效果正文（≥12pt）
     const es = { size: 12, align: 'left' as const, color: locked ? TOKENS.muted : TOKENS.boneDim, alpha };
-    const availW = r.w - (compact ? 24 : 32);
+    const availW = r.w - (compact ? 24 : 32) - (showStar ? 26 : 0);
     let text: string;
     if (price === null) text = def.effect(lv);
     else if (lv === 0) text = def.effect(1);
@@ -469,7 +488,7 @@ export class BaseScreen {
     // 失败原因
     if (fb && !fb.ok && fbK > 0) {
       const why = fb.reason ?? (price === null ? '已满级' : '信用点不足');
-      drawText(ctx, why, rx, effectY + lines.length * 15, { size: TYPE.note, weight: 700, spacing: 0.08, align: 'right', color: TOKENS.alarm, alpha: alpha * fbK });
+      drawText(ctx, why, rx - (showStar ? 26 : 0), effectY + lines.length * 15, { size: TYPE.note, weight: 700, spacing: 0.08, align: 'right', color: TOKENS.alarm, alpha: alpha * fbK });
     }
   }
 

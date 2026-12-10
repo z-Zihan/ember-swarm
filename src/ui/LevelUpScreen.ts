@@ -106,7 +106,8 @@ function qualityOf(opt: UpgradeOption): Quality {
         const lv = RARITY_OF[r];
         // v1.3：角标改写「幕名 · 出处」；新武器另补一枚描边小标
         const origin = weaponOriginLabel(opt);
-        if (origin) return lv ? { label: origin, color: RARITY_COLOR[lv], extra: opt.tag === '新武器' ? '新武器' : undefined } : { label: origin, color: TOKENS.signal, extra: opt.tag === '新武器' ? '新武器' : undefined };
+        // 两枚角标：出处（幕名 · 哪儿打的）+ 稀有度（光看颜色认不出品级）
+        if (origin) return lv ? { label: origin, color: RARITY_COLOR[lv], extra: opt.tag === '新武器' ? `新武器 · ${RARITY_NAME[lv]}` : `${RARITY_NAME[lv]} ${ROMAN[lv]}` } : { label: origin, color: TOKENS.signal, extra: opt.tag === '新武器' ? '新武器' : undefined };
         if (lv) return opt.tag === '新武器' ? { label: `新武器 · ${RARITY_NAME[lv]}`, color: RARITY_COLOR[lv] } : { label: `${RARITY_NAME[lv]} ${ROMAN[lv]}`, color: RARITY_COLOR[lv] };
       }
       return opt.tag === '新武器' ? { label: '新武器', color: TOKENS.signal } : { label: '武器强化', color: TOKENS.bone };
@@ -426,7 +427,10 @@ export class LevelUpScreen {
       const c = this.confirmRect;
       const ready = this.tapped !== null;
       const label = ready ? `强化：${this.tapped?.title ?? ''}` : '先点选一张卡';
-      drawActionButton(ctx, c, label, ready ? 'primary' : 'disabled', fade, {
+      // 没选卡时不画一个灰色禁用按钮（像坏了），改成一行提示文字
+      if (!ready) {
+        drawText(ctx, label, c.x + c.w / 2, c.y + c.h / 2 + 1, { size: 14, weight: 600, spacing: 0.08, align: 'center', color: TOKENS.steel, alpha: fade });
+      } else drawActionButton(ctx, c, label, ready ? 'primary' : 'disabled', fade, {
         cut: ready ? 12 : 10,
         arrow: ready,
         size: 15,

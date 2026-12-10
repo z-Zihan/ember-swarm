@@ -14,7 +14,7 @@ import { MAX_WEAPON_LEVEL } from '../weapons/Weapon';
 import { drawMutationIcon, drawUpgradeIcon } from './icons';
 import { drawIconArt } from './iconArt';
 import { drawSkillArt } from './skillArt';
-import { RARITY_HEX, drawRule, drawSlotFrame, drawTag, drawText, measureText, setFontScale, tagSize, wrapText, type TextStyle } from './widgets';
+import { RARITY_HEX, drawRule, drawSlotFrame, drawTag, drawText, fitTextStyle, measureText, roundPath, setFontScale, tagSize, wrapText, type TextStyle } from './widgets';
 
 const PAD = 20;
 /** 手机（窄屏）HUD 的布局参数：更小的边距 / 槽位，暂停按钮放右上角 */
@@ -239,6 +239,21 @@ export class HUD {
     ctx.restore();
   }
 
+  /** 技能教学：只在本机第一次玩到「技能就绪」时出现，玩家放过一次（或 10 秒后）就不再出现 */
+  private tutSeen = false;
+  private tutUntil = 0;
+  private static tutKey = 'ember.skillTut';
+  private shouldShowSkillTut(world: World, ready: boolean): boolean {
+    if (this.tutSeen) return false;
+    let done = false;
+    try { done = localStorage.getItem(HUD.tutKey) === '1'; } catch { done = true; }
+    if (done) { this.tutSeen = true; return false; }
+    if (!ready) return false;
+    if (this.tutUntil === 0) this.tutUntil = world.time + 10;
+    if (world.time > this.tutUntil) { this.tutSeen = true; return false; }
+    return true;
+  }
+
   /** 触屏技能按钮：右下角圆形，就绪时琥珀光、冷却时扇形遮罩 */
   private drawSkillButton(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): void {
     const sk = world.skill;
@@ -286,6 +301,26 @@ export class HUD {
     } else {
       // Codex：冷却时中央画整数秒
       drawText(ctx, String(Math.ceil(sk.state.cooldownLeft)), cx, cy, { size: 22, weight: 800, mono: true, align: 'center', color: TOKENS.bone });
+    }
+    // 首局教学：技能就绪 → 按钮上方一行提示，直到玩家放过一次
+    if (this.shouldShowSkillTut(world, ready)) {
+      const name = world.character.skill.name;
+      const txt = `技能就绪：点这里释放「${name}」`;
+      const st = fitTextStyle(ctx, txt, w - 24, { size: 14, weight: 700, spacing: 0.04, align: 'center', color: TOKENS.ink }, 12);
+      const tw = measureText(ctx, txt, st);
+      const bx = clamp(cx - tw / 2 - 14, 8, w - tw - 36);
+      const by = r.y - 44;
+      ctx.globalAlpha = 0.96;
+      roundPath(ctx, bx, by, tw + 28, 32, 8);
+      ctx.fillStyle = TOKENS.signal;
+      ctx.fill();
+      ctx.restore();
+      drawText(ctx, txt, bx + 14 + tw / 2, by + 17, { ...st, alpha: 1 });
+      ctx.save();
+    } else if (!ready && this.tutUntil !== 0 && !this.tutSeen) {
+      // 放过一次了：记下来，以后不再教
+      this.tutSeen = true;
+      try { localStorage.setItem(HUD.tutKey, '1'); } catch { /* ignore */ }
     }
     // 就绪提示
     if (ready) {
@@ -425,7 +460,11 @@ export class HUD {
     if (w < 640 && world.level) {
       const d = world.difficultyTier;
       const label = `第 ${world.levelIndex + 1} 关 · ${world.level.name}${d > 0 ? ` · ${['', '困难', '噩梦'][d]}` : ''}`;
-      drawText(ctx, label, w / 2, 72, { size: 11, weight: 700, spacing: 0.1, align: 'center', color: world.level.color, shadow: true });
+      // 开局 6 秒后淡出：局内不变的信息不一直占着顶部（桌面同样处理）
+      if (world.time < 6) {
+        const k = world.time < 5 ? 1 : 1 - (world.time - 5);
+        drawText(ctx, label, w / 2, 72, { size: 11, weight: 700, spacing: 0.1, align: 'center', color: world.level.color, shadow: true, alpha: k });
+      }
       return;
     }
     // 窄屏：章节名会压到血量数字，改为不常驻（章节切换仍有横幅播报）

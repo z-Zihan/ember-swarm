@@ -8,6 +8,7 @@ import type { Input } from '../systems/Input';
 import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
 import { type MutationId, mutationDefOf } from '../systems/Mutations';
 import { CHARACTER_BY_ID } from '../systems/Characters';
+import { baseGoalStatus } from '../systems/BaseTree';
 import { drawCreditIcon } from './icons';
 import { loadImage } from '../render/assets';
 import {
@@ -61,6 +62,10 @@ export interface RunSummary {
   difficultyTier?: number;
   /** 本局累计受到的伤害（无伤判定用） */
   damageTaken?: number;
+  /** 本关关主总数（结算页写「关主 1/3」） */
+  bossesTotal?: number;
+  /** 最后一次有效受伤的来源（死亡时写死因） */
+  lastHurt?: { kind: string; by: string } | null;
 }
 
 const PAD = 20;
@@ -172,6 +177,14 @@ export class GameOverScreen {
     this.drawCard(ctx, w, h, fade);
   }
 
+  /** 改装目标一句话（基地页用 ☆ 设定）；没设或已升满时返回空串 */
+  private goalLine(): string {
+    const s = this.summary;
+    if (!s) return '';
+    const g = baseGoalStatus(s.submit.records);
+    return g && !/已升满/.test(g.text) ? g.text : '';
+  }
+
   private scaleFor(w: number, h: number): number {
     const needed = this.computeCardH(w, h) + 24;
     if (w < 640) return Math.max(44 / 50, Math.min(1, h / needed));
@@ -184,9 +197,11 @@ export class GameOverScreen {
     const portrait = w < 640;
     const achH = (this.summary?.submit.newAchievements.length ?? 0) > 0 ? 26 : 0;
     // 竖屏：标题区 + 数据卡 + 信用点 + 新成就 + 合约/异变 + 注脚 + 按钮 2×50+10 + 边距
-    if (portrait) return PAD + 130 + 88 + 80 + 14 + achH + 64 + 18 + 14 + (50 * 2 + MENU_GAP) + PAD;
+    const cause = this.summary && this.summary.lastHurt && !(this.summary.evacuated || this.summary.levelCleared) ? 44 : 0;
+    const goal = this.goalLine() ? 24 : 0;
+    if (portrait) return PAD + 130 + 24 + 88 + 80 + 14 + achH + 64 + 18 + cause + goal + 14 + (50 * 2 + MENU_GAP) + PAD;
     // 横屏 / 桌面
-    return PAD + 122 + 82 + 54 + 14 + achH + 54 + 18 + 14 + (48 * 2 + MENU_GAP) + PAD;
+    return PAD + 122 + 24 + 82 + 54 + 14 + achH + 54 + 18 + cause + goal + 14 + (48 * 2 + MENU_GAP) + PAD;
   }
 
   private layout(w: number, h: number): { cx: number; cy: number; cw: number; ix: number; iw: number; menuY: number } {
@@ -299,10 +314,21 @@ export class GameOverScreen {
       const nameStyle: TextStyle = { size: TYPE.note, weight: 600, spacing: 0.08, align: 'left', color: ch.color, alpha: fade };
       drawText(ctx, ellipsize(ctx, `${ch.name} · ${ch.title}`, iw - 32 - measureText(ctx, rating.sub, ratingStyle), nameStyle), ix + 24, ay, nameStyle);
     }
+    // ── 本局结果：三件事分开写，不把撤离包装成通关 ──
+    {
+      const a = fade * clamp((t - 0.25) / 0.3, 0, 1);
+      const cy2 = y + 68;
+      let x = ix;
+      const chip = (text: string, on: boolean) => { x += drawTag(ctx, text, x, cy2, { size: TYPE.note, bg: on ? TOKENS.signal : TOKENS.steel, variant: 'outline', h: TAG_H, alpha: a }) + 6; };
+      const back = s.evacuated === true || s.levelCleared === true;
+      chip(back ? (s.evacuated && !s.levelCleared ? '✓ 撤离成功' : '✓ 活着回来') : '✗ 本班失守', back);
+      chip(`关主 ${s.submit.bossesKilled}/${s.bossesTotal ?? s.submit.bossesKilled}`, s.submit.bossesKilled > 0);
+      chip(s.levelCleared ? '下一关已解锁' : '下一关未解锁', !!s.levelCleared);
+    }
     if (s.levelCleared && s.clearLine) {
       drawText(ctx, s.clearLine, ix, y + 54, fitTextStyle(ctx, s.clearLine, iw, { size: TYPE.body, weight: 600, spacing: 0.04, align: 'left', color: accent, alpha: fade * clamp((t - 0.1) / 0.3, 0, 1) }, 11));
     }
-    y += portrait ? 86 : 80;
+    y += portrait ? 110 : 104;
     drawRule(ctx, ix, y, iw, rgba(TOKENS.bone, 0.16), fade);
     y += 14;
 
@@ -445,6 +471,29 @@ export class GameOverScreen {
       alpha: fade * 0.92,
     }, 10.5);
     drawText(ctx, ellipsize(ctx, bestText, iw, bestStyle), ix, y, bestStyle);
+    y += 20;
+
+    // ── 死因 + 下一局能执行的一条建议（只陈述已记录的事实，不猜） ──
+    if (!won) {
+      const a = fade * 0.92;
+      const h = s.lastHurt;
+      const byName = (h?.by ?? '').trim();
+      const cause = !h ? '' : h.kind === 'storm' ? '烬环烧尽的' : h.kind === 'bullet' ? `被${byName || '远程虫'}的弹丸打穿的` : h.kind === 'blast' ? '被爆炸波及的' : h.kind === 'zone' ? '被地面伤害区域耗尽的' : `被${byName || '虫群'}贴身撕开的`;
+      const advice = !h ? '' : h.kind === 'storm' ? '下一局：看到边界警示就往圈内走，别在圈边捡材料' : h.kind === 'bullet' ? '下一局：先打掉会远程喷吐的虫，再清近身的' : h.kind === 'blast' ? '下一局：地面出现红色警示圈时先离开再输出' : h.kind === 'zone' ? '下一局：别站在发光的地面上打，绕开再输出' : '下一局：多走位拉开距离，让武器在虫贴上来之前打掉它们';
+      if (cause) {
+        const tw = drawTag(ctx, '死因', ix, y + 10, { size: TYPE.note, bg: TOKENS.alarm, variant: 'outline', h: TAG_H, alpha: a });
+        drawText(ctx, cause, ix + tw + 8, y + 10, { size: TYPE.body, weight: 600, spacing: 0.04, align: 'left', color: TOKENS.bone, alpha: a });
+        drawText(ctx, advice, ix, y + 34, fitTextStyle(ctx, advice, iw, { size: TYPE.note, weight: 500, spacing: 0.04, align: 'left', color: TOKENS.boneDim, alpha: a }, 11));
+      }
+      y += 44;
+    }
+
+    // ── 改装目标：把这一局的入账和下一局的小目标连起来 ──
+    if (this.goalLine()) {
+      const g = baseGoalStatus(s.submit.records)!;
+      const a = fade * 0.92;
+      drawText(ctx, ellipsize(ctx, g.text, iw, { size: TYPE.body, weight: 600, spacing: 0.04, align: 'left', color: g.ready ? TOKENS.signal : TOKENS.bone }), ix, y + 10, { size: TYPE.body, weight: 600, spacing: 0.04, align: 'left', color: g.ready ? TOKENS.signal : TOKENS.bone, alpha: a });
+    }
 
     // ── 按钮 ──
     this.menu.layout(ix + iw / 2, menuY, iw, this.menuH, MENU_GAP);

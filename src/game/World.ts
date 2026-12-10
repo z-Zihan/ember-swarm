@@ -238,6 +238,8 @@ export class World {
   bossesKilled = 0;
   /** v1.0.8 成就：本局实际承受的伤害（护盾吸收的不算） */
   damageTaken = 0;
+  /** 最后一次有效受伤的来源（结算页写死因用）：kind 与凶手名（烬环没有凶手） */
+  lastHurt: { kind: 'contact' | 'bullet' | 'blast' | 'zone' | 'storm'; by: string } | null = null;
   /** v1.0.8 成就：本局是否进化过武器 */
   evolvedThisRun = false;
   /** v1.0.8 流派偏好（出发前选；'free' = 不干预升级候选） */
@@ -1642,7 +1644,7 @@ export class World {
     for (const e of this.enemiesNear(player.x, player.y, player.radius, this.scratch)) {
       // v1.6.4：这一帧正在打炮台 / 宠物的敌人，不再同时伤害玩家
       if (e.allyTouch === this.time) continue;
-      if (this.hurtPlayer(e.damage, 'contact') && e.affix?.id === 'vampiric') {
+      if (this.hurtPlayer(e.damage, 'contact', e.def.name) && e.affix?.id === 'vampiric') {
         // 吸血词缀：命中玩家时回复自身 30% 最大生命
         const healed = Math.min(e.maxHp - e.hp, Math.round(e.maxHp * VAMPIRIC_HEAL_RATIO));
         e.hp += healed;
@@ -1654,7 +1656,7 @@ export class World {
   }
 
   /** 玩家受伤的统一入口（接触/子弹/爆炸/区域），无敌帧内返回 false；source='bullet' 为普通敌弹（黑玻雨伞只挡这种） */
-  hurtPlayer(amount: number, source: 'contact' | 'bullet' | 'blast' | 'zone' = 'contact'): boolean {
+  hurtPlayer(amount: number, source: 'contact' | 'bullet' | 'blast' | 'zone' = 'contact', by?: string): boolean {
     const { player } = this;
     if (this.ashLeft > 0) return false; // A8 灰身：不受伤
     if (this.rewards.phaseLeft > 0 && source === 'contact') return false; // 折返脚跟：穿身
@@ -1696,6 +1698,7 @@ export class World {
     const hurt = player.takeDamage(amount);
     if (hadShield && player.shield <= 0) onShieldBreak(this);
     if (!hurt) return false;
+    this.lastHurt = { kind: source, by: by ?? '' };
     amount = before - player.hp;
     this.damageTaken += amount;
     this.camera.shake(0.35);
@@ -1754,6 +1757,7 @@ export class World {
     amount = amount * (this.difficulty.stormDamageMul ?? 1);
     const dealt = player.takeTrueDamage(amount);
     if (dealt <= 0) return;
+    this.lastHurt = { kind: 'storm', by: '' };
     this.damageTaken += dealt; // v1.0.8 审阅 M3：烬环灼烧也算受伤（无伤成就）
     this.camera.shake(0.12);
     this.particles.burst(player.x, player.y, PALETTE.burn, 8, 180, { kind: 'dot', life: 0.45, size: 2, drag: 2 });

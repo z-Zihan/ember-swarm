@@ -161,6 +161,35 @@ export function baseNodesOfBranch(branch: BaseBranch): BaseNodeDef[] {
 }
 
 /** 节点最高等级：旧节点 = 价格表长度；新节点 = 定义 max */
+// ── 改装目标：玩家在基地页用 ☆ 标记的下一个想买的节点（只存本机，不进存档文件） ──
+const BASE_TARGET_KEY = 'ember.baseTarget';
+export function getBaseTarget(): BaseNodeId | null {
+  try {
+    const v = localStorage.getItem(BASE_TARGET_KEY);
+    return v && BASE_NODE_IDS.includes(v as BaseNodeId) ? (v as BaseNodeId) : null;
+  } catch { return null; }
+}
+export function setBaseTarget(id: BaseNodeId | null): void {
+  try {
+    if (id) localStorage.setItem(BASE_TARGET_KEY, id); else localStorage.removeItem(BASE_TARGET_KEY);
+  } catch { /* 隐私模式下忽略 */ }
+}
+/** 目标节点相对当前记录的一句话：还差多少信用点 / 已经买得起 / 已升满或未设置 */
+export function baseGoalStatus(records: { credits: number; base: Record<string, number> }): { id: BaseNodeId; name: string; text: string; ready: boolean } | null {
+  const id = getBaseTarget();
+  if (!id) return null;
+  const def = BASE_NODE_DEFS[id];
+  const lv = records.base[id] ?? 0;
+  const price = baseNodePrice(id, lv);
+  const missing = basePrereqMissing(id, records.base as never);
+  const name = def?.name ?? id;
+  if (price === null) return { id, name, text: `改装目标「${name}」已升满，去基地换一个吧`, ready: false };
+  if (missing.length > 0) return { id, name, text: `改装目标「${name}」：先买 ${missing.join('、')}`, ready: false };
+  const diff = price - records.credits;
+  if (diff > 0) return { id, name, text: `改装目标「${name}」还差 ${diff} 信用点`, ready: false };
+  return { id, name, text: `信用点够了，可以去基地买「${name}」`, ready: true };
+}
+
 export function baseNodeMaxLevel(id: BaseNodeId): number {
   const prices = (CONFIG.base as Record<string, { prices: readonly number[] } | undefined>)[id];
   return prices ? prices.prices.length : (newById.get(id)?.max ?? 0);
