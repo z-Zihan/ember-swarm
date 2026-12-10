@@ -110,6 +110,11 @@ export function levelValue(arr: readonly number[], lv: number): number {
   return arr[Math.min(arr.length, Math.max(1, lv)) - 1] ?? arr[0] ?? 0;
 }
 
+/** 公共静态谓词：消除 GenericWeapon 每步 6 处 removeWhere 闭包分配 */
+const isDoneQueue = (x: { t: number }): boolean => x.t <= -50;
+const isExpiredT = (x: { t: number }): boolean => x.t <= 0;
+const isExpiredLife = (x: { life: number }): boolean => x.life <= 0;
+
 /** 通用武器实现 */
 export class GenericWeapon extends Weapon {
   override readonly id: WeaponId;
@@ -119,10 +124,22 @@ export class GenericWeapon extends Weapon {
   private angle = 0;
   private tickTimer = 0;
   private readonly scratch: Enemy[] = [];
+  private readonly splashScratch: Enemy[] = [];
   /** 召唤物 */
   private readonly minions: Minion[] = [];
   /** v1.0.8 子弹外观缓存（按武器 + 修饰解析一次） */
   private bulletVisualCache: BulletVisual | null = null;
+  /** 预计算 modifier 标志位，消除每帧/每弹闭包与线性 includes 查找 */
+  private readonly modBurn: boolean;
+  private readonly modChill: boolean;
+  private readonly modKnock: boolean;
+  private readonly modLifesteal: boolean;
+  private readonly modExecute: boolean;
+  private readonly modSlowzone: boolean;
+  private readonly modWeb: boolean;
+  private readonly modPierce: boolean;
+  /** 复用弹体命中回调：全武器共享单一闭包，避免每发子弹新建 onHit 双层闭包 */
+  private readonly boundOnHit: NonNullable<Projectile['onHit']>;
   /** 环绕物 */
   private orbs = 0;
   /** orbit：每个敌人对每颗球的上次命中时间（每球独立冷却）；WeakMap 不阻止死亡敌人被 GC */
@@ -141,6 +158,17 @@ export class GenericWeapon extends Weapon {
   constructor(readonly spec: WeaponSpec) {
     super();
     this.id = spec.id as WeaponId;
+    const mods = spec.modifiers;
+    this.modBurn = mods.includes('burn');
+    this.modChill = mods.includes('chill');
+    this.modKnock = mods.includes('knock');
+    this.modLifesteal = mods.includes('lifesteal');
+    this.modExecute = mods.includes('execute');
+    this.modSlowzone = mods.includes('slowzone');
+    this.modWeb = mods.includes('web');
+    this.modPierce = mods.includes('pierce');
+    this.boundOnHit = (world, e, dealt, dx, dy) =>
+      this.hit(world, e, 0, dx, dy, this.spec.knock ?? 60, dealt, false, dealt);
   }
 
   override deactivate(): void {
@@ -163,7 +191,6 @@ export class GenericWeapon extends Weapon {
     const s = this.spec;
     const st = s.stats;
     const lv = this.level;
-    const has = (m: WeaponModifier) => s.modifiers.includes(m);
     const dmg = levelValue(st.damage, lv);
     const cd = levelValue(st.cooldown, lv) * p.mods.cooldownMul;
     const cnt = levelValue(st.count, lv);
@@ -177,11 +204,11 @@ export class GenericWeapon extends Weapon {
       b.t -= dt;
       if (b.t <= 0 && b.t > -50) {
         const hit = world.enemiesNear(b.x, b.y, b.r, this.scratch);
-        for (const e of hit) this.hit(world, e, b.dmg, e.x - b.x, e.y - b.y, b.knock * 1.4, has, b.dmg);
+        for (const e of hit) this.hit(world, e, b.dmg, e.x - b.x, e.y - b.y, b.knock * 1.4, b.dmg);
         b.t = -99;
       }
     }
-    removeWhere(this.pendingBlast, (b) => b.t <= -50);
+    if (this.pendingBlast.length > 0) removeWhere(this.pendingBlast, isDoneQueue);
     // 回旋镖回程：从最远点朝玩家飞回（高穿透）
     for (const r of this.returns) {
       r.t -= dt;
@@ -201,116 +228,126 @@ export class GenericWeapon extends Weapon {
             knockback: 40,
             target: null,
             visual: this.bulletVisual(),
-            onHit: this.onHit(r.dmg),
+            onHit: this.boundOnHit,
             weapon: this.id,
           }),
         );
         r.t = -99;
       }
     }
-    removeWhere(this.returns, (r) => r.t <= -50);
+    if (this.returns.length > 0) removeWhere(this.returns, isDoneQueue);
     // 视觉衰减
-    for (const b of this.bolts) b.t -= dt;
-    removeWhere(this.bolts, (b) => b.t <= 0);
-    for (const z of this.zones) {
-      z.life -= dt;
-      if (has('slowzone') || s.archetype === 'zone') {
-        // 区域内持续伤害 + 减速
-        const hit = world.enemiesNear(z.x, z.y, z.r, this.scratch);
-        for (const e of hit) {
-          if (s.archetype === 'zone') this.hit(world, e, dmg * dt * 2, 0, 0, 0, has, dmg, true);
-          // v1.2.0（CC 试玩）：原来「留下减速区域」的武器（只有 slowzone、没有 burn/chill）一个分支都进不去，区域内 0 帧减速
-          if (has('slowzone')) chillEnemy(world, e, 0.3, s.chillMul ?? 0.6);
-          if (s.archetype !== 'zone' && (has('burn') || has('chill'))) this.hit(world, e, 0.001, 0, 0, 0, has, dmg);
-        }
-      }
+    if (this.bolts.length > 0) {
+      for (const b of this.bolts) b.t -= dt;
+      removeWhere(this.bolts, isExpiredT);
     }
-    removeWhere(this.zones, (z) => z.life <= 0);
-    for (const pu of this.pulses) pu.t -= dt;
-    removeWhere(this.pulses, (pu) => pu.t <= 0);
-    // 分裂弹
-    for (const sp of this.splinters) {
-      sp.life -= dt;
-      sp.x += sp.vx * dt;
-      sp.y += sp.vy * dt;
-      const hit = world.enemiesNear(sp.x, sp.y, 6, this.scratch);
-      for (const e of hit) {
-        this.hit(world, e, sp.dmg, sp.vx, sp.vy, 20, has, dmg);
-        sp.life = 0;
-      }
-    }
-    removeWhere(this.splinters, (sp) => sp.life <= 0);
-    // 召唤物（v1.0.8：索敌缓存 0.25s；带 sprite 的画精灵图；炮台原地射击）
-    // v1.2.0：索敌半径 300 → SUMMON_TARGET_RANGE，攻击带小范围溅射（流派标志手感）
-    for (const m of this.minions) {
-      m.life -= dt;
-      m.tick -= dt;
-      if (m.life <= 0) continue; // 被替换/到期的炮台不再开最后一枪（Codex）
-      if (m.speed === 0) {
-        // 炮台：固定位置，周期性向射程内最近敌人发射
-        if (m.tick <= 0) {
-          const range = levelValue(s.stats.range, this.level);
-          const t = this.minionTarget(world, m, range, dt);
-          if (t) {
-            m.tick = 0.9 * p.mods.turretFireRateMul; // v1.2 道具：炮台射速
-            m.facing = Math.atan2(t.y - m.y, t.x - m.x);
-            const d = dmg * 0.9 * p.mods.turretDamageMul; // v1.2 道具：炮台伤害
-            world.projectiles.push(
-              new Projectile({
-                x: m.x,
-                y: m.y,
-                angle: m.facing,
-                speed: s.speed ?? 520,
-                damage: d,
-                radius: s.radius ?? 4,
-                life: range / (s.speed ?? 520),
-                pierce: has('pierce') ? 3 : 0,
-                turnRate: 0,
-                color: s.color,
-                knockback: knock,
-                target: null,
-                visual: this.bulletVisual(),
-                onHit: this.onHit(d),
-                weapon: this.id,
-              }),
-            );
-          } else m.tick = 0.2;
-        }
-        continue;
-      }
-      const target = this.minionTarget(world, m, SUMMON_TARGET_RANGE, dt);
-      if (target) {
-        const dx = target.x - m.x;
-        const dy = target.y - m.y;
-        const len = Math.hypot(dx, dy) || 1;
-        m.facing = Math.atan2(dy, dx);
-        if (len > 22) {
-          m.x += (dx / len) * m.speed * dt;
-          m.y += (dy / len) * m.speed * dt;
-        }
-        if (len < 30 && m.tick <= 0) {
-          m.tick = 0.5;
-          const sd = dmg * p.mods.summonDamageMul; // v1.2 道具：召唤物伤害（CC 试玩：合并时丢失，21 件道具无效）
-          this.hit(world, target, sd, dx, dy, knock, has, sd);
-          // 溅射：以被击目标为圆心，附近其它敌人吃 SUMMON_SPLASH_MUL 倍伤害（单体 DPS 预算不变，成群时才有收益）
-          const near = world.enemiesNear(target.x, target.y, SUMMON_SPLASH_RADIUS, this.scratch).slice();
-          for (const e of near) {
-            if (e !== target) this.hit(world, e, sd * SUMMON_SPLASH_MUL, e.x - target.x, e.y - target.y, knock * 0.5, has, sd * SUMMON_SPLASH_MUL);
+    if (this.zones.length > 0) {
+      for (const z of this.zones) {
+        z.life -= dt;
+        if (this.modSlowzone || s.archetype === 'zone') {
+          // 区域内持续伤害 + 减速
+          const hit = world.enemiesNear(z.x, z.y, z.r, this.scratch);
+          for (const e of hit) {
+            if (s.archetype === 'zone') this.hit(world, e, dmg * dt * 2, 0, 0, 0, dmg, true);
+            // v1.2.0（CC 试玩）：原来「留下减速区域」的武器（只有 slowzone、没有 burn/chill）一个分支都进不去，区域内 0 帧减速
+            if (this.modSlowzone) chillEnemy(world, e, 0.3, s.chillMul ?? 0.6);
+            if (s.archetype !== 'zone' && (this.modBurn || this.modChill)) this.hit(world, e, 0.001, 0, 0, 0, dmg);
           }
         }
-      } else {
-        // 没目标时跟随玩家
-        const dx = p.x - m.x;
-        const dy = p.y - m.y;
-        const len = Math.hypot(dx, dy) || 1;
-        if (len > 1) m.facing = Math.atan2(dy, dx);
-        if (len > 40) {
-          m.x += (dx / len) * m.speed * dt;
-          m.y += (dy / len) * m.speed * dt;
+      }
+      removeWhere(this.zones, isExpiredLife);
+    }
+    if (this.pulses.length > 0) {
+      for (const pu of this.pulses) pu.t -= dt;
+      removeWhere(this.pulses, isExpiredT);
+    }
+    // 分裂弹
+    if (this.splinters.length > 0) {
+      for (const sp of this.splinters) {
+        sp.life -= dt;
+        sp.x += sp.vx * dt;
+        sp.y += sp.vy * dt;
+        const hit = world.enemiesNear(sp.x, sp.y, 6, this.scratch);
+        for (const e of hit) {
+          this.hit(world, e, sp.dmg, sp.vx, sp.vy, 20, dmg);
+          sp.life = 0;
         }
       }
+      removeWhere(this.splinters, isExpiredLife);
     }
-    removeWhere(this.minions, (m) => m.life <= 0);
+    // 召唤物（v1.0.8：索敌缓存 0.25s；带 sprite 的画精灵图；炮台原地射击）
+    // v1.2.0：索敌半径 300 → SUMMON_TARGET_RANGE，攻击带小范围溅射（流派标志手感）
+    if (this.minions.length > 0) {
+      for (const m of this.minions) {
+        m.life -= dt;
+        m.tick -= dt;
+        if (m.life <= 0) continue; // 被替换/到期的炮台不再开最后一枪（Codex）
+        if (m.speed === 0) {
+          // 炮台：固定位置，周期性向射程内最近敌人发射
+          if (m.tick <= 0) {
+            const range = levelValue(s.stats.range, this.level);
+            const t = this.minionTarget(world, m, range, dt);
+            if (t) {
+              m.tick = 0.9 * p.mods.turretFireRateMul; // v1.2 道具：炮台射速
+              m.facing = Math.atan2(t.y - m.y, t.x - m.x);
+              const d = dmg * 0.9 * p.mods.turretDamageMul; // v1.2 道具：炮台伤害
+              world.projectiles.push(
+                new Projectile({
+                  x: m.x,
+                  y: m.y,
+                  angle: m.facing,
+                  speed: s.speed ?? 520,
+                  damage: d,
+                  radius: s.radius ?? 4,
+                  life: range / (s.speed ?? 520),
+                  pierce: this.modPierce ? 3 : 0,
+                  turnRate: 0,
+                  color: s.color,
+                  knockback: knock,
+                  target: null,
+                  visual: this.bulletVisual(),
+                  onHit: this.boundOnHit,
+                  weapon: this.id,
+                }),
+              );
+            } else m.tick = 0.2;
+          }
+          continue;
+        }
+        const target = this.minionTarget(world, m, SUMMON_TARGET_RANGE, dt);
+        if (target) {
+          const dx = target.x - m.x;
+          const dy = target.y - m.y;
+          const len = Math.hypot(dx, dy) || 1;
+          m.facing = Math.atan2(dy, dx);
+          if (len > 22) {
+            m.x += (dx / len) * m.speed * dt;
+            m.y += (dy / len) * m.speed * dt;
+          }
+          if (len < 30 && m.tick <= 0) {
+            m.tick = 0.5;
+            const sd = dmg * p.mods.summonDamageMul; // v1.2 道具：召唤物伤害（CC 试玩：合并时丢失，21 件道具无效）
+            this.hit(world, target, sd, dx, dy, knock, sd);
+            // 溅射：复用 splashScratch 数组，避免每击 .slice() 分配
+            const near = world.enemiesNear(target.x, target.y, SUMMON_SPLASH_RADIUS, this.splashScratch);
+            for (const e of near) {
+              if (e !== target) this.hit(world, e, sd * SUMMON_SPLASH_MUL, e.x - target.x, e.y - target.y, knock * 0.5, sd * SUMMON_SPLASH_MUL);
+            }
+          }
+        } else {
+          // 没目标时跟随玩家
+          const dx = p.x - m.x;
+          const dy = p.y - m.y;
+          const len = Math.hypot(dx, dy) || 1;
+          if (len > 1) m.facing = Math.atan2(dy, dx);
+          if (len > 40) {
+            m.x += (dx / len) * m.speed * dt;
+            m.y += (dy / len) * m.speed * dt;
+          }
+        }
+      }
+      removeWhere(this.minions, isExpiredLife);
+    }
 
     // 光环：每 tick 结算
     if (s.archetype === 'aura') {
@@ -318,7 +355,7 @@ export class GenericWeapon extends Weapon {
       if (this.tickTimer <= 0) {
         this.tickTimer = s.tick ?? 0.5;
         const hit = world.enemiesNear(p.x, p.y, area, this.scratch);
-        for (const e of hit) this.hit(world, e, dmg, e.x - p.x, e.y - p.y, knock, has, dmg);
+        for (const e of hit) this.hit(world, e, dmg, e.x - p.x, e.y - p.y, knock, dmg);
       }
       return;
     }
@@ -342,7 +379,7 @@ export class GenericWeapon extends Weapon {
           const last = m.get(i) ?? -99;
           if (world.time - last < 0.35) continue;
           m.set(i, world.time);
-          this.hit(world, e, dmg, Math.cos(a), Math.sin(a), knock, has, dmg);
+          this.hit(world, e, dmg, Math.cos(a), Math.sin(a), knock, dmg);
         }
       }
       return;
@@ -363,7 +400,7 @@ export class GenericWeapon extends Weapon {
           while (d > Math.PI) d -= Math.PI * 2;
           while (d < -Math.PI) d += Math.PI * 2;
           if (Math.abs(d) > half) continue;
-          this.hit(world, e, dmg, Math.cos(fa), Math.sin(fa), knock, has, dmg);
+          this.hit(world, e, dmg, Math.cos(fa), Math.sin(fa), knock, dmg);
         }
       }
       return;
@@ -376,7 +413,7 @@ export class GenericWeapon extends Weapon {
       if (this.volleyTimer <= 0) {
         this.volleyTimer = s.volleyGap ?? 0.08;
         this.queued--;
-        this.fireBolt(world, this.angle + randRange(-0.05, 0.05), dmg, range, has, knock);
+        this.fireBolt(world, this.angle + randRange(-0.05, 0.05), dmg, range, knock);
       }
     }
     if (this.cooldown > 0) return;
@@ -400,13 +437,13 @@ export class GenericWeapon extends Weapon {
           this.cooldown = 0.1;
           return;
         }
-        for (const t of targets) this.fireMissile(world, t, dmg, has, knock);
+        for (const t of targets) this.fireMissile(world, t, dmg, knock);
         this.cooldown = cd;
         break;
       }
       case 'burst': {
         // 环形弹幕：等角分布
-        for (let i = 0; i < cnt; i++) this.fireBolt(world, (i / cnt) * Math.PI * 2 + this.angle, dmg, range, has, knock);
+        for (let i = 0; i < cnt; i++) this.fireBolt(world, (i / cnt) * Math.PI * 2 + this.angle, dmg, range, knock);
         this.angle += 0.3;
         this.cooldown = cd;
         break;
@@ -414,8 +451,8 @@ export class GenericWeapon extends Weapon {
       case 'nova': {
         const hit = world.enemiesNear(p.x, p.y, area, this.scratch);
         for (const e of hit) {
-          this.hit(world, e, dmg, e.x - p.x, e.y - p.y, knock * 1.6, has, dmg);
-          if (has('chill')) chillEnemy(world, e, 1, e.chillMul);
+          this.hit(world, e, dmg, e.x - p.x, e.y - p.y, knock * 1.6, dmg);
+          if (this.modChill) chillEnemy(world, e, 1, e.chillMul);
         }
         this.pulses.push({ x: p.x, y: p.y, r: area, max: area, t: 0.35 });
         this.cooldown = cd;
@@ -434,7 +471,7 @@ export class GenericWeapon extends Weapon {
         let py = p.y;
         for (let i = 0; i < cnt && cur; i++) {
           visited.add(cur);
-          this.hit(world, cur, curDmg, cur.x - px, cur.y - py, 10, has, dmg);
+          this.hit(world, cur, curDmg, cur.x - px, cur.y - py, 10, dmg);
           this.bolts.push({ x1: px, y1: py, x2: cur.x, y2: cur.y, t: 0.18 });
           px = cur.x;
           py = cur.y;
@@ -463,7 +500,7 @@ export class GenericWeapon extends Weapon {
           this.cooldown = 0.1;
           return;
         }
-        for (const t of targets) this.fireLob(t.x, t.y, dmg, area, has, knock, dur);
+        for (const t of targets) this.fireLob(t.x, t.y, dmg, area, knock, dur);
         this.cooldown = cd;
         break;
       }
@@ -513,14 +550,6 @@ export class GenericWeapon extends Weapon {
     }
   }
 
-  /** 弹体命中回调：统一走 hit()，保证 bolt/missile/burst/boomerang 的修饰生效 */
-  private onHit(baseDmg: number): NonNullable<Projectile['onHit']> {
-    // v1.2.0：World.updateProjectiles 已按 p.damage 结算过一次伤害，这里只追加修饰（灼烧/冰缓/联动），
-    // 不再重复打伤害——原来远程弹体每次命中实际结算 2 次，是召唤/工程「看起来弱」的根因之一
-    return (world, e, _dmg, dx, dy) =>
-      this.hit(world, e, 0, dx, dy, this.spec.knock ?? 60, (m) => this.spec.modifiers.includes(m), baseDmg, false, _dmg);
-  }
-
   /** v1.0.8：本武器子弹的固定外观（形状/尾迹/颜色），按武器 id + 修饰解析一次 */
   private bulletVisual(): BulletVisual {
     if (!this.bulletVisualCache) this.bulletVisualCache = resolveBulletLook(this.spec.color, this.spec.archetype, this.spec.modifiers, undefined, this.spec.id);
@@ -550,14 +579,14 @@ export class GenericWeapon extends Weapon {
     return null;
   }
 
-  /** 统一命中结算：伤害 + 修饰 */
-  private hit(world: World, e: Enemy, dmg: number, dx: number, dy: number, knock: number, has: (m: WeaponModifier) => boolean, baseDmg: number, fractional = false, dealt = dmg): void {
+  /** 统一命中结算：伤害 + 修饰（直接读预计算标志，零闭包） */
+  private hit(world: World, e: Enemy, dmg: number, dx: number, dy: number, knock: number, baseDmg: number, fractional = false, dealt = dmg): void {
     const len = Math.hypot(dx, dy) || 1;
     if (dmg > 0) damageEnemy(world, e, dmg, dx / len, dy / len, knock, { weapon: this.id, fractional });
     const wasChill = e.chillTime > 0;
-    if (has('burn')) applyBurn(e, baseDmg * (this.spec.burnMul ?? 0.3), world);
+    if (this.modBurn) applyBurn(e, baseDmg * (this.spec.burnMul ?? 0.3), world);
     if (this.spec.archetype === 'beam') world.links.fire('beamFocus', e, e.x, e.y);
-    if (has('chill')) {
+    if (this.modChill) {
       e.chillTime = Math.max(e.chillTime, 1.2);
       e.chillMul = this.spec.chillMul ?? 0.6;
     }
@@ -568,16 +597,16 @@ export class GenericWeapon extends Weapon {
       // 刃击冰缓者
       if (wasChill && (this.spec.archetype === 'boomerang' || this.spec.archetype === 'orbit')) world.links.fire('bladeChill', e, e.x, e.y);
       // 带击退的命中打到冰缓者（"推入区域"的近似）
-      if (has('knock') && wasChill) world.links.fire('pushedIntoZone', e, e.x, e.y);
+      if (this.modKnock && wasChill) world.links.fire('pushedIntoZone', e, e.x, e.y);
       // 击杀冰缓者
       if (e.dead && wasChill) world.links.fire('killWhileChilled', e, e.x, e.y);
     }
-    if (has('lifesteal')) {
+    if (this.modLifesteal) {
       // v1.2.0（CC 试玩）：弹体路径的 dmg=0（伤害已由 World 结算），吸血要按实际结算伤害 dealt 算
       const heal = dealt * (this.spec.lifesteal ?? 0.05);
       world.player.hp = Math.min(world.player.maxHp, world.player.hp + heal);
     }
-    if (has('execute') && !e.dead && e.hp > 0 && e.hp < e.maxHp * (this.spec.executeAt ?? 0.15) && !e.def.isBoss) {
+    if (this.modExecute && !e.dead && e.hp > 0 && e.hp < e.maxHp * (this.spec.executeAt ?? 0.15) && !e.def.isBoss) {
       damageEnemy(world, e, e.hp + 1, dx / len, dy / len, 0);
     }
     if (this.spec.splinter && e.dead) {
@@ -586,16 +615,16 @@ export class GenericWeapon extends Weapon {
         this.splinters.push({ x: e.x, y: e.y, vx: Math.cos(a) * 260, vy: Math.sin(a) * 260, life: 0.5, dmg: baseDmg * 0.4 });
       }
     }
-    if (has('slowzone') && e.dead) {
+    if (this.modSlowzone && e.dead) {
       this.zones.push({ x: e.x, y: e.y, r: 40, life: 2, max: 2 });
     }
-    if (has('web') && !e.dead) {
+    if (this.modWeb && !e.dead) {
       e.snareTime = Math.max(e.snareTime, 0.6);
       e.snareMul = Math.min(e.snareMul, 0.5);
     }
   }
 
-  private fireBolt(world: World, angle: number, dmg: number, range: number, has: (m: WeaponModifier) => boolean, knock: number): void {
+  private fireBolt(world: World, angle: number, dmg: number, range: number, knock: number): void {
     const p = world.player;
     const speed = this.spec.speed ?? 520;
     world.projectiles.push(
@@ -607,20 +636,19 @@ export class GenericWeapon extends Weapon {
         damage: dmg,
         radius: this.spec.radius ?? 4,
         life: range / speed,
-        pierce: has('pierce') ? 3 : 0,
+        pierce: this.modPierce ? 3 : 0,
         turnRate: 0,
         color: this.spec.color,
         knockback: knock,
         target: null,
         visual: this.bulletVisual(),
-        onHit: this.onHit(dmg),
+        onHit: this.boundOnHit,
         weapon: this.id,
       }),
     );
-    void has;
   }
 
-  private fireMissile(world: World, target: Enemy, dmg: number, has: (m: WeaponModifier) => boolean, knock: number): void {
+  private fireMissile(world: World, target: Enemy, dmg: number, knock: number): void {
     const p = world.player;
     const a = Math.atan2(target.y - p.y, target.x - p.x) + randRange(-0.08, 0.08);
     world.projectiles.push(
@@ -632,23 +660,23 @@ export class GenericWeapon extends Weapon {
         damage: dmg,
         radius: this.spec.radius ?? 5,
         life: 2.2,
-        pierce: has('pierce') ? 2 : 0,
+        pierce: this.modPierce ? 2 : 0,
         // v1.2.0：追踪弹默认直线飞行，只有装了被动「追踪仪」才恢复转弯率（homingMul，0 = 不转向）
         turnRate: (this.spec.turnRate ?? 6) * p.mods.homingMul,
         color: this.spec.color,
         knockback: knock,
         target,
         visual: this.bulletVisual(),
-        onHit: this.onHit(dmg),
+        onHit: this.boundOnHit,
         weapon: this.id,
       }),
     );
   }
 
-  private fireLob(tx: number, ty: number, dmg: number, area: number, has: (m: WeaponModifier) => boolean, knock: number, dur: number): void {
+  private fireLob(tx: number, ty: number, dmg: number, area: number, knock: number, dur: number): void {
     // 抛物线用 zone 模拟落点：短暂延迟后在落点造成范围伤害 + 残留区域
     const flight = 0.35;
-    if (has('slowzone')) this.zones.push({ x: tx, y: ty, r: area, life: flight + dur, max: flight + dur });
+    if (this.modSlowzone) this.zones.push({ x: tx, y: ty, r: area, life: flight + dur, max: flight + dur });
     this.pendingBlast.push({ x: tx, y: ty, r: area, dmg, t: flight, knock });
   }
 
@@ -670,7 +698,7 @@ export class GenericWeapon extends Weapon {
       knockback: knock,
       target: null,
       visual: this.bulletVisual(),
-      onHit: this.onHit(dmg),
+      onHit: this.boundOnHit,
       weapon: this.id,
     });
     world.projectiles.push(proj);

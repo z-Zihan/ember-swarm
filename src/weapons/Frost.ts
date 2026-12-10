@@ -51,6 +51,8 @@ interface Spike {
   readonly hit: Set<Enemy>;
 }
 
+const isSpikeDead = (s: Spike): boolean => s.life <= 0;
+
 /** 霜牙：发射直线穿透冰锥，命中造成伤害并施加减速 */
 export class Frost extends Weapon {
   override readonly id = 'frost' as const;
@@ -93,7 +95,7 @@ export class Frost extends Weapon {
         }
       }
     }
-    removeWhere(this.spikes, (s) => s.life <= 0);
+    removeWhere(this.spikes, isSpikeDead);
   }
 
   private fire(world: World): void {
@@ -123,22 +125,28 @@ export class Frost extends Weapon {
   }
 
   override draw(ctx: CanvasRenderingContext2D): void {
+    if (this.spikes.length === 0) return;
+    // 性能：拆为「辉光+冷雾（统一 lighter）」与「锥身（source-over）」两遍，避免逐根冰锥切换混合模式
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineWidth = HALF_WIDTH * 1.4;
+    ctx.lineCap = 'round';
     for (const s of this.spikes) {
       const alpha = Math.min(1, s.life / 0.12);
       const bx = s.x - s.dirX * LENGTH;
       const by = s.y - s.dirY * LENGTH;
-      ctx.globalCompositeOperation = 'lighter';
       drawGlow(ctx, FROST_COLOR, s.x - s.dirX * LENGTH * 0.35, s.y - s.dirY * LENGTH * 0.35, LENGTH * 0.75, 0.55 * alpha);
       // 冷雾拖尾
       ctx.strokeStyle = rgba(FROST_COLOR, 0.3 * alpha);
-      ctx.lineWidth = HALF_WIDTH * 1.4;
-      ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(bx, by);
       ctx.lineTo(bx - s.dirX * 18, by - s.dirY * 18);
       ctx.stroke();
-      ctx.globalCompositeOperation = 'source-over';
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
 
+    for (const s of this.spikes) {
+      const alpha = Math.min(1, s.life / 0.12);
       // 锥身：尖端 → 两翼 → 尾部内凹，冰白高光沿中线
       ctx.save();
       ctx.globalAlpha = alpha;

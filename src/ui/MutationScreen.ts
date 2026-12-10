@@ -294,15 +294,19 @@ export class MutationScreen {
     ctx.globalAlpha = alpha;
     // ── 卡片底：深色 + 左侧异变色光柱渐隐（余烬协议的"能量条"感）──
     if (active || on) {
-      ctx.shadowColor = rgba(accent, on ? 0.6 : 0.45);
-      ctx.shadowBlur = on ? 26 : 18;
+      // 替代 shadowBlur=18~26：双层半透明外框模拟柔和外发光
+      ctx.strokeStyle = rgba(accent, on ? 0.16 : 0.12);
+      ctx.lineWidth = on ? 10 : 8;
+      ctx.strokeRect(x - 1, y - 1, cw + 2, ch + 2);
+      ctx.strokeStyle = rgba(accent, on ? 0.32 : 0.24);
+      ctx.lineWidth = 4;
+      ctx.strokeRect(x - 0.5, y - 0.5, cw + 1, ch + 1);
     }
     const grad = ctx.createLinearGradient(0, y, 0, y + ch);
     grad.addColorStop(0, rgba(TOKENS.ink2, 0.98));
     grad.addColorStop(1, rgba(TOKENS.ink, 0.98));
     ctx.fillStyle = grad;
     ctx.fillRect(x, y, cw, ch);
-    ctx.shadowBlur = 0;
     // 左侧光柱：从异变色渐隐到透明，宽 ~70px
     const beam = ctx.createLinearGradient(x, 0, x + Math.min(90, cw * 0.3), 0);
     beam.addColorStop(0, rgba(accent, on ? 0.32 : active ? 0.22 : 0.13));

@@ -124,8 +124,8 @@ export interface PlayerModifiers {
   readonly speedMul: number;
   /** 全武器伤害倍率（含灼烧） */
   readonly damageMul: number;
-  /** 武器冷却倍率（越小越快） */
-  readonly cooldownMul: number;
+  /** 武器冷却倍率（越小越快；每子步由 World.update 就地并入技能 buff） */
+  cooldownMul: number;
   /** 拾取范围倍率 */
   readonly pickupMul: number;
   /** 接触伤害承受倍率 */
@@ -149,8 +149,8 @@ export interface PlayerModifiers {
   readonly bigChestHealRatio: number;
   /** 追踪类武器的转弯率倍率（0 = 默认直线飞行；被动「追踪仪」每级 +50%） */
   readonly homingMul: number;
-  /** 范围乘区（新星 / 荆棘领域 / 环绕刃 / 榴弹），协同套装可放大 */
-  readonly areaMul: number;
+  /** 范围乘区（新星 / 荆棘领域 / 环绕刃 / 榴弹），协同套装可放大；每子步由 World.update 就地并入技能 buff */
+  areaMul: number;
   /** 额外幽狼数（协同「领地」） */
   readonly extraWolves: number;
   // ── v1.2 道具专属乘区（Items.ts；玩家侧 9 个键已并入上面同名字段，这里是其余战斗键） ──

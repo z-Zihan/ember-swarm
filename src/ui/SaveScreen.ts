@@ -28,6 +28,9 @@ export class SaveScreen {
   private cancelRect: Rect | null = null;
   private message: { text: string; color: string; until: number } | null = null;
   private profileId = '';
+  /** 存档快照缓存：仅在 open() 与导入成功时读一次 localStorage，消除 60Hz 同步读盘与 JSON.parse */
+  private cachedRecords: Records | null = null;
+  private cachedUnlockedCount = 0;
   /** 成就列表滚动 */
   private scroll = 0;
   private rows: Rect[] = [];
@@ -37,12 +40,22 @@ export class SaveScreen {
 
   constructor(private readonly openTab: Tab = 'save') {}
 
+  private refreshRecords(): Records {
+    const rec = loadRecords();
+    this.cachedRecords = rec;
+    let count = 0;
+    for (const a of ACHIEVEMENTS) if (rec.achievements[a.id]) count++;
+    this.cachedUnlockedCount = count;
+    return rec;
+  }
+
   open(tab?: Tab): void {
     this.time = 0;
     this.tab = tab ?? this.openTab;
     this.pending = null;
     this.message = null;
     this.scroll = 0;
+    this.refreshRecords();
     try {
       this.profileId = localStorage.getItem('ember-swarm.profile') ?? '';
     } catch {
@@ -87,6 +100,7 @@ export class SaveScreen {
     if (this.pending) {
       if (hit(this.confirmRect)) {
         applyImport(this.pending.records);
+        this.refreshRecords();
         this.say(`已导入 · 可用 ${this.pending.records.credits}`, TOKENS.signal);
         this.pending = null;
       } else if (hit(this.cancelRect)) {
@@ -173,9 +187,9 @@ export class SaveScreen {
     if (b) drawBackButton(ctx, b, fade);
     drawText(ctx, '第七避难所 · 档案', b ? b.x + b.w + 10 : SIDE, 22, { size: TYPE.note, weight: 600, spacing: 0.28, align: 'left', color: TOKENS.steel, alpha: fade });
     drawText(ctx, this.tab === 'save' ? '仓库' : '成就', SIDE - 1, 66, { size: TYPE.title, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: fade });
-    // 标签
-    const rec = loadRecords();
-    const unlockedCount = ACHIEVEMENTS.filter((a) => rec.achievements[a.id]).length;
+    // 标签（读 open()/导入时缓存的存档快照，不再 60Hz 读盘解析 JSON）
+    const rec = this.cachedRecords ?? this.refreshRecords();
+    const unlockedCount = this.cachedUnlockedCount;
     const labels: readonly [string, string][] = [['存档', '导出 / 导入'], ['成就', `${unlockedCount} / ${ACHIEVEMENTS.length}`]];
     this.tabRects.forEach((r, i) => {
       const lab = labels[i] ?? ['存档', ''];
@@ -255,7 +269,7 @@ export class SaveScreen {
     const p = this.panel;
     // 进度条
     const total = ACHIEVEMENTS.length;
-    const done = ACHIEVEMENTS.filter((a) => rec.achievements[a.id]).length;
+    const done = this.cachedUnlockedCount;
     const barX = p.x + PAD;
     const barW = p.w - PAD * 2;
     const barY = this.listTop - 5;

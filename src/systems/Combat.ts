@@ -81,8 +81,8 @@ export function damageEnemy(
   const mul = (blocked && enemy.def.shield ? enemy.def.shield.mul : 1) * armorMul(enemy);
   // v1.2.0 角色擅长流派：造成伤害的武器属于角色 affinity 时 ×1.1（召唤物/炮台/光环/区域的伤害都带武器 id，同样生效）
   const affinityMul = opts?.weapon && isAffinityWeapon(world.character.affinity, opts.weapon) ? AFFINITY_DAMAGE_MUL : 1;
-  // 主角专属：对特定敌人伤害修正 + 被动的伤害乘区（行者静止/驭兽者多武器等）
-  const skillMul = world.skill ? world.skill.damageMulAgainst(enemy) * world.skill.frameMods(world).damageMul : 1;
+  // 主角专属：对特定敌人伤害修正 + 被动的伤害乘区（由 World.update 每子步算一次写入 cachedFrameMods）
+  const skillMul = world.skill ? world.skill.damageMulAgainst(enemy) * world.skill.cachedFrameMods.damageMul : 1;
   let dmg = baseDamage * affinityMul * world.player.mods.damageMul * mul * skillMul * pactDamageMul(world) * world.baseOpeningDamageMul;
   // 标记粉：首次命中 +50%
   if ((enemy as Enemy & { marked?: number }).marked) { dmg *= 1 + ((enemy as Enemy & { markBonus?: number }).markBonus ?? 0.5); (enemy as Enemy & { marked?: number }).marked = 0; }

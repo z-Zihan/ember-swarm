@@ -31,8 +31,11 @@ const BIOME_TILE = 1500;
 /** 只取源图左上这一比例的正方形：生图水印「Z.AI生成」在右下角（x≥0.81、y≥0.92），镜像平铺后会在每块瓦片四角各出现一次 */
 const BIOME_SRC_CROP = 0.78;
 
+/** 预拼各章节贴图路径，避免每帧重复模板字符串拼接 */
+const BIOME_SRCS: readonly string[] = BIOMES.map((b) => `${import.meta.env.BASE_URL}biomes/${b.file}.webp`);
+
 function biomeSrc(idx: number): string {
-  return `${import.meta.env.BASE_URL}biomes/${BIOMES[idx]?.file ?? 'b1'}.webp`;
+  return BIOME_SRCS[idx] ?? BIOME_SRCS[0]!;
 }
 
 /** 主网格线间隔（格） */
@@ -66,11 +69,17 @@ export class Background {
   private fade = 1;
   private shownBiome = -1;
 
+  /** 当前章节已解码的图片引用缓存（避免每帧在 drawBase / drawBiome 重复查询） */
+  private curBiomeImg: HTMLImageElement | null = null;
+  private curBiomeIdx = -1;
+
   /** 新开一局时调用：忘掉上一局显示到的章节，避免从旧章节背景交叉淡入 */
   reset(): void {
     this.biome = 0;
     this.fade = 1;
     this.shownBiome = -1;
+    this.curBiomeImg = null;
+    this.curBiomeIdx = -1;
   }
 
   /** 余烬密度（0~1）：手机 / 低帧率时降低，drawEmbers 按 stride 抽稀 */
@@ -92,7 +101,8 @@ export class Background {
         });
       }
     }
-    this.vignette = this.buildVignette(w, h);
+    // 暗角固定 256×256 离屏画布，全局只建一次，resize 时不再重建大画布
+    if (!this.vignette) this.vignette = this.buildVignette();
   }
 
   /** 切换章节背景（序号不变则无操作）；下一张提前预载 */
@@ -100,16 +110,25 @@ export class Background {
     if (idx === this.biome) return false;
     this.biome = idx;
     this.fade = 0;
-    loadImage(`${biomeSrc(idx)}`);
-    const next = BIOMES[idx + 1];
-    if (next) loadImage(`${import.meta.env.BASE_URL}biomes/${next.file}.webp`);
+    this.curBiomeImg = null;
+    this.curBiomeIdx = -1;
+    loadImage(biomeSrc(idx));
+    if (idx + 1 < BIOME_SRCS.length) loadImage(biomeSrc(idx + 1));
     return true;
   }
 
   /** 某章的贴图是否已解码（没好之前继续画旧网格） */
   biomeReady(idx: number): boolean {
+    if (idx === this.curBiomeIdx && this.curBiomeImg) return true;
     const img = loadImage(biomeSrc(idx));
-    return !!img && img.complete && img.naturalWidth > 0;
+    if (img && img.complete && img.naturalWidth > 0) {
+      if (idx === this.biome) {
+        this.curBiomeImg = img;
+        this.curBiomeIdx = idx;
+      }
+      return true;
+    }
+    return false;
   }
 
   update(dt: number, camX: number, camY: number): void {
@@ -195,18 +214,19 @@ export class Background {
     if (this.vignette) ctx.drawImage(this.vignette, 0, 0, this.w, this.h);
   }
 
-  private buildVignette(w: number, h: number): HTMLCanvasElement {
+  private buildVignette(): HTMLCanvasElement {
+    const S = 256;
     const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.floor(w));
-    c.height = Math.max(1, Math.floor(h));
+    c.width = S;
+    c.height = S;
     const g = c.getContext('2d');
     if (!g) return c;
-    const r = Math.hypot(w, h) / 2;
-    const grad = g.createRadialGradient(w / 2, h / 2, r * 0.35, w / 2, h / 2, r);
+    const r = Math.hypot(S, S) / 2;
+    const grad = g.createRadialGradient(S / 2, S / 2, r * 0.35, S / 2, S / 2, r);
     grad.addColorStop(0, 'rgba(6,8,10,0)');
     grad.addColorStop(1, 'rgba(6,8,10,0.85)');
     g.fillStyle = grad;
-    g.fillRect(0, 0, w, h);
+    g.fillRect(0, 0, S, S);
     return c;
   }
 
@@ -237,35 +257,55 @@ export class Background {
 
   zoomHint = 1;
 
+  /** 按精确视口范围平铺地面瓦片（[Math.floor(l/T), Math.floor(r/T)]，消除 6.25× 过绘与每帧闭包分配） */
+  private drawBiomeTiles(
+    ctx: CanvasRenderingContext2D,
+    img: HTMLImageElement,
+    l: number,
+    t: number,
+    r: number,
+    b: number,
+    alpha: number,
+  ): void {
+    const x0 = Math.floor(l / BIOME_TILE);
+    const y0 = Math.floor(t / BIOME_TILE);
+    const x1 = Math.floor(r / BIOME_TILE);
+    const y1 = Math.floor(b / BIOME_TILE);
+    const sw = img.naturalWidth * BIOME_SRC_CROP;
+    const sh = img.naturalHeight * BIOME_SRC_CROP;
+    const half = BIOME_TILE / 2;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    for (let ix = x0; ix <= x1; ix++) {
+      const sx = ix & 1 ? -1 : 1;
+      const cx = (ix + 0.5) * BIOME_TILE;
+      for (let iy = y0; iy <= y1; iy++) {
+        ctx.save();
+        ctx.translate(cx, (iy + 0.5) * BIOME_TILE);
+        // 奇数格镜像：贴图不是无缝的，镜像拼起来看不出接缝
+        ctx.scale(sx, iy & 1 ? -1 : 1);
+        ctx.drawImage(img, 0, 0, sw, sh, -half, -half, BIOME_TILE, BIOME_TILE);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
   /** 章节地面：镜像平铺覆盖视野 [l,r]×[t,b]（世界坐标）；切换时与上一张交叉淡入 */
   drawBiome(ctx: CanvasRenderingContext2D, l: number, t: number, r: number, b: number): void {
-    const cur = loadImage(biomeSrc(this.biome));
-    if (!cur || !cur.complete || cur.naturalWidth === 0) return;
+    let cur = this.curBiomeIdx === this.biome ? this.curBiomeImg : null;
+    if (!cur) {
+      cur = loadImage(biomeSrc(this.biome));
+      if (!cur || !cur.complete || cur.naturalWidth === 0) return;
+      this.curBiomeImg = cur;
+      this.curBiomeIdx = this.biome;
+    }
     const prev = this.shownBiome >= 0 && this.shownBiome !== this.biome ? loadImage(biomeSrc(this.shownBiome)) : null;
-    const tile = (img: HTMLImageElement, alpha: number): void => {
-      const x0 = Math.floor(l / BIOME_TILE) - 1;
-      const y0 = Math.floor(t / BIOME_TILE) - 1;
-      const x1 = Math.ceil(r / BIOME_TILE) + 1;
-      const y1 = Math.ceil(b / BIOME_TILE) + 1;
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      for (let ix = x0; ix <= x1; ix++) {
-        for (let iy = y0; iy <= y1; iy++) {
-          ctx.save();
-          ctx.translate((ix + 0.5) * BIOME_TILE, (iy + 0.5) * BIOME_TILE);
-          // 奇数格镜像：贴图不是无缝的，镜像拼起来看不出接缝
-          ctx.scale(ix & 1 ? -1 : 1, iy & 1 ? -1 : 1);
-          ctx.drawImage(img, 0, 0, img.naturalWidth * BIOME_SRC_CROP, img.naturalHeight * BIOME_SRC_CROP, -BIOME_TILE / 2, -BIOME_TILE / 2, BIOME_TILE, BIOME_TILE);
-          ctx.restore();
-        }
-      }
-      ctx.restore();
-    };
-    if (prev && prev.complete && this.fade < 1) {
-      tile(prev, 1);
-      tile(cur, this.fade);
+    if (prev && prev.complete && prev.naturalWidth > 0 && this.fade < 1) {
+      this.drawBiomeTiles(ctx, prev, l, t, r, b, 1);
+      this.drawBiomeTiles(ctx, cur, l, t, r, b, this.fade);
     } else {
-      tile(cur, 1);
+      this.drawBiomeTiles(ctx, cur, l, t, r, b, 1);
       this.shownBiome = this.biome;
     }
   }

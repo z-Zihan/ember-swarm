@@ -433,15 +433,19 @@ export class LevelUpScreen {
     ctx.save();
     ctx.globalAlpha = alpha;
     if (active) {
-      ctx.shadowColor = rgba(q.color, 0.55);
-      ctx.shadowBlur = 28;
+      // 替代 shadowBlur=28：双层半透明外框模拟柔和外发光
+      ctx.strokeStyle = rgba(q.color, 0.14);
+      ctx.lineWidth = 10;
+      ctx.strokeRect(x - 1, y - 1, cw + 2, ch + 2);
+      ctx.strokeStyle = rgba(q.color, 0.28);
+      ctx.lineWidth = 4;
+      ctx.strokeRect(x - 0.5, y - 0.5, cw + 1, ch + 1);
     }
     const grad = ctx.createLinearGradient(0, y, 0, y + ch);
     grad.addColorStop(0, rgba(TOKENS.ink2, 0.97));
     grad.addColorStop(1, rgba(TOKENS.ink, 0.97));
     ctx.fillStyle = grad;
     ctx.fillRect(x, y, cw, ch);
-    ctx.shadowBlur = 0;
     // 左侧品质色光柱（横版卡：从图标方向渐隐），让卡片有余烬"能量"感而不是素色块
     const beam = ctx.createLinearGradient(x, 0, x + Math.min(110, cw * 0.35), 0);
     beam.addColorStop(0, rgba(q.color, active ? 0.22 : 0.12));

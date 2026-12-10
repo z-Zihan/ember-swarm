@@ -38,6 +38,42 @@ export function isWeaponIconId(id: string): boolean {
   return id in HAND || /^g_[a-z]+_\d+$/.test(id);
 }
 
+/** 武器图标深色圆底预渲染画布（全局只建一次，消除手机 HUD 每帧 6 次 createRadialGradient） */
+let roundBgCanvas: HTMLCanvasElement | null = null;
+function getRoundBg(): HTMLCanvasElement | null {
+  if (roundBgCanvas) return roundBgCanvas;
+  if (typeof document === 'undefined') return null;
+  const S = 64;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const g = c.getContext('2d');
+  if (!g) return null;
+  const r = S / 2;
+  const grad = g.createRadialGradient(r, r, r * 0.2, r, r, r);
+  grad.addColorStop(0, 'rgba(40,36,30,0.95)');
+  grad.addColorStop(1, 'rgba(16,14,12,0.95)');
+  g.fillStyle = grad;
+  g.beginPath();
+  g.arc(r, r, r, 0, Math.PI * 2);
+  g.fill();
+  roundBgCanvas = c;
+  return c;
+}
+
+function drawRoundBg(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number): void {
+  const bg = getRoundBg();
+  const r = size / 2;
+  if (bg) {
+    ctx.drawImage(bg, cx - r, cy - r, size, size);
+    return;
+  }
+  ctx.fillStyle = 'rgba(24,22,19,0.95)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
 /** 画某把武器的专属图标（带深色圆底）；返回 false = 还没加载好 */
 export function drawWeaponSprite(ctx: CanvasRenderingContext2D, id: string, cx: number, cy: number, size: number, round = true): boolean {
   const r = size / 2;
@@ -48,57 +84,51 @@ export function drawWeaponSprite(ctx: CanvasRenderingContext2D, id: string, cx: 
     if (HAND[id] || !/^g_[a-z]+_\d+$/.test(id)) return false;
     const model = loadImage(`${base}wmodels/${weaponModelOf(id)}.webp`);
     if (!model || !model.complete || model.naturalWidth === 0) return false;
-    if (round) {
-      const g = ctx.createRadialGradient(cx, cy, r * 0.2, cx, cy, r);
-      g.addColorStop(0, 'rgba(40,36,30,0.95)');
-      g.addColorStop(1, 'rgba(16,14,12,0.95)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    if (round) drawRoundBg(ctx, cx, cy, size);
     drawComposedWeapon(ctx, id, model, cx, cy, size);
     return true;
   }
-  ctx.save();
-  if (round) {
-    const g = ctx.createRadialGradient(cx, cy, r * 0.2, cx, cy, r);
-    g.addColorStop(0, 'rgba(40,36,30,0.95)');
-    g.addColorStop(1, 'rgba(16,14,12,0.95)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  if (round) drawRoundBg(ctx, cx, cy, size);
   ctx.drawImage(img, cx - r, cy - r, size, size);
-  ctx.restore();
   return true;
 }
 
-const TINT_MAX = 240;
+const TINT_MAX = 64;
+const TINT_SIZE = 96;
 const tintCache = new Map<string, HTMLCanvasElement>();
 
-/** 母模按武器自身配色着色（'color' 混合：只换色相与饱和度，保留模型的明暗）；同一母模 + 颜色只算一次 */
+/** 切局时释放武器母模着色缓存 */
+export function clearWeaponTintCache(): void {
+  for (const c of tintCache.values()) {
+    c.width = 0;
+    c.height = 0;
+  }
+  tintCache.clear();
+}
+
+/** 母模按武器自身配色着色（'color' 混合：只换色相与饱和度，保留模型的明暗）；同一母模 + 颜色只算一次，尺寸上限 96×96 */
 function tintedModel(model: HTMLImageElement, color: string): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
   const key = `${model.src}|${color}`;
   let c = tintCache.get(key);
   if (!c) {
-    if (tintCache.size >= TINT_MAX) tintCache.clear();
+    if (tintCache.size >= TINT_MAX) clearWeaponTintCache();
     c = document.createElement('canvas');
-    c.width = model.naturalWidth;
-    c.height = model.naturalHeight;
+    const tw = Math.min(TINT_SIZE, model.naturalWidth);
+    const th = Math.min(TINT_SIZE, model.naturalHeight);
+    c.width = tw;
+    c.height = th;
     const g = c.getContext('2d');
     if (!g) return null;
-    g.drawImage(model, 0, 0);
+    g.drawImage(model, 0, 0, tw, th);
     g.globalCompositeOperation = 'color';
     g.globalAlpha = 0.9;
     g.fillStyle = color;
-    g.fillRect(0, 0, c.width, c.height);
+    g.fillRect(0, 0, tw, th);
     // 混合模式在透明底上等同直接覆盖：着色后用模型本身当遮罩，把四角的透明通道还原回去
     g.globalCompositeOperation = 'destination-in';
     g.globalAlpha = 1;
-    g.drawImage(model, 0, 0);
+    g.drawImage(model, 0, 0, tw, th);
     tintCache.set(key, c);
   }
   return c;

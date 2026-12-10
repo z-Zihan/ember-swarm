@@ -1,11 +1,8 @@
 import {
   AFFIX_DEFS,
-  AFFIX_IDS,
   BROOD_SHOT_COLOR,
   Enemy,
   ENEMY_DEFS,
-  SPLITTER_MINI,
-  WISP_MINI,
   type EnemyKind,
   type VisualVariant,
 } from '../entities/Enemy';
@@ -14,8 +11,8 @@ import { CONFIG } from '../game/config';
 import { TAU, type Vec2 } from '../game/math';
 import { mix, PALETTE, rgba, TOKENS } from './color';
 import { drawGlow } from './glow';
-import { drawEnemySprite } from './enemySprites';
-import { drawBossSprite } from './bossSprites';
+import { drawEnemySprite, preloadEnemySprite } from './enemySprites';
+import { drawBossSprite, preloadBossSprite } from './bossSprites';
 import { blitLayer, buildLayer, getLayer, type LayerSprite } from './spriteCache';
 
 /**
@@ -55,12 +52,11 @@ const DARK_SHADE = kindMix(TOKENS.ink, SHADE_T);
 /** 主色提亮：幻影眼缝 */
 const HOT_50 = kindMix(HOT_WHITE, 0.5);
 
-/** drawGlow 会把 globalAlpha 重置为 1；这里乘上并恢复当前 alpha，保证淡入/闪烁不被打断 */
+/** drawGlow 会把 globalAlpha 重置为 1；这里乘上并恢复当前 alpha，保证淡入/闪烁不被打断。
+ *  性能：在暗色生物本体上直接用 source-over 叠径向亮色渐变贴图，避免每只矢量怪每只眼/光环反复切 lighter ↔ source-over */
 function glow(ctx: CanvasRenderingContext2D, color: string, x: number, y: number, radius: number, alpha: number): void {
   const base = ctx.globalAlpha;
-  ctx.globalCompositeOperation = 'lighter';
   drawGlow(ctx, color, x, y, radius, alpha * base);
-  ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = base;
 }
 
@@ -2511,37 +2507,22 @@ export function drawEgg(ctx: CanvasRenderingContext2D, x: number, y: number, pro
   ctx.restore();
 }
 
-// ───────────────────────── 预热 ─────────────────────────
+// ───────────────────────── 按关异步预载 ─────────────────────────
 
-/** 不会带精英词缀的种类（Boss 与固定精英，只用基础 / ELITE_VARIANT 贴图） */
-const NO_AFFIX_KINDS: ReadonlySet<EnemyKind> = new Set<EnemyKind>(['boss', 'broodmother', 'elite']);
-let prewarmed = false;
+/** 不会带精英词缀的种类（按 def.isBoss 覆盖全部 Boss，加上固定精英，避免未来扩展时漏判） */
+export function isNoAffixKind(kind: EnemyKind): boolean {
+  const def = ENEMY_DEFS[kind];
+  return def.isBoss === true || kind === 'elite';
+}
 
 /**
- * 开局预热：把所有敌种 × 视觉变体的静态层贴图（及其用到的辉光贴图）预先生成一遍，
- * 避免战斗中某个「种类 × 词缀」首次出现时同步 buildLayer 造成 1~3ms 的单帧卡顿。
- * 全局只做一次（贴图缓存跨局复用）；在 1×1 离屏画布上走一遍正常绘制流程即可命中所有层。
+ * 按当前关敌人池 + 本关 Boss 异步预载图片（经 img.decode() 解码完成后再上屏）。
+ * 已移除原先同步烘焙 272 张离屏画布（34.8 MB）的 prewarmCreatureLayers()；
+ * 无贴图的矢量怪改为首次登场时惰性 buildLayer，开局同步离屏画布降至 0。
  */
-export function prewarmCreatureLayers(): void {
-  if (prewarmed) return;
-  prewarmed = true;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 1;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  const paint = (e: Enemy): void => {
-    ctx.save();
-    drawCreature(ctx, e);
-    ctx.restore();
-  };
-  for (const kind of Object.keys(ENEMY_DEFS) as EnemyKind[]) {
-    const def = ENEMY_DEFS[kind];
-    paint(new Enemy(def, 0, 0));
-    if (NO_AFFIX_KINDS.has(kind)) continue;
-    for (const id of AFFIX_IDS) paint(new Enemy(def, 0, 0, 1, 1, id));
-  }
-  paint(new Enemy(SPLITTER_MINI, 0, 0));
-  paint(new Enemy(WISP_MINI, 0, 0));
+export function preloadLevelSprites(enemyKinds: readonly EnemyKind[], bossKinds: readonly string[]): void {
+  for (const kind of enemyKinds) preloadEnemySprite(kind);
+  for (const kind of bossKinds) preloadBossSprite(kind);
 }
 
 // ───────────────────────── v0.9 新 Boss 造型 ─────────────────────────

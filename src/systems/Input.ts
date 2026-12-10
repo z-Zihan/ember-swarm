@@ -71,7 +71,7 @@ export class Input {
   resumeJoystickIfHeld(): void {
     const tap = this.tapDown;
     if (!tap || this.joyId !== null) return;
-    const r = this.target.getBoundingClientRect();
+    const r = this.getRect();
     // 只在左半屏（摇杆区）起摇杆；其它区域的手指视为误触，不转
     if (tap.x < 0 || tap.x > r.width * JOY_ZONE) return;
     this.joyId = tap.id;
@@ -140,7 +140,19 @@ export class Input {
   private readonly joyPoint: Vec2 = { x: 0, y: 0 };
   private readonly joyVec: Vec2 = { x: 0, y: 0 };
 
+  /** 画布位置与尺寸缓存：避免每次 pointermove / mousemove 触发同步布局回流 getBoundingClientRect() */
+  private rect: DOMRect | null = null;
+  private getRect(): DOMRect {
+    if (!this.rect) this.rect = this.target.getBoundingClientRect();
+    return this.rect;
+  }
+
   constructor(private readonly target: HTMLElement) {
+    const invalidateRect = (): void => {
+      this.rect = null;
+    };
+    window.addEventListener('resize', invalidateRect);
+    window.addEventListener('orientationchange', invalidateRect);
     window.addEventListener('keydown', (e) => {
       if (PREVENT_DEFAULT.has(e.code)) e.preventDefault();
       // 只有「像真实键盘」的按键才算用键盘：安卓 WebView / 部分浏览器会为返回键、音量键或输入法派发
@@ -190,14 +202,13 @@ export class Input {
         this.fireGesture();
         this.tapDown = { id: e.pointerId, x: this.mouse.x, y: this.mouse.y, t: performance.now() };
         // 技能按钮：按下即触发（不等抬起，手感更跟手）
-        const rb = target.getBoundingClientRect();
-        const sb = skillButtonRect(rb.width, rb.height);
+        const r = this.getRect();
+        const sb = skillButtonRect(r.width, r.height);
         if (this.mouse.x >= sb.x && this.mouse.x <= sb.x + sb.w && this.mouse.y >= sb.y && this.mouse.y <= sb.y + sb.h) {
           this.skillPressed = true;
           this.tapDown = null;
           return;
         }
-        const r = target.getBoundingClientRect();
         // 只有游戏进行中才在左半屏起摇杆（菜单里按按钮不应有摇杆副作用）
         if (this.joystickEnabled && this.joyId === null && e.clientX - r.left < r.width * JOY_ZONE) {
           this.joyId = e.pointerId;
@@ -222,7 +233,7 @@ export class Input {
         if (e.pointerType === 'mouse') return;
         // 非摇杆触点的拖动（列表滚动）
         if (e.pointerId !== this.joyId) {
-          const r0 = target.getBoundingClientRect();
+          const r0 = this.getRect();
           const y = e.clientY - r0.top;
           if (this.lastDragY !== null) this.dragDY += y - this.lastDragY;
           this.lastDragY = y;
@@ -340,13 +351,13 @@ export class Input {
   }
 
   private updateMouse(e: MouseEvent): void {
-    const r = this.target.getBoundingClientRect();
+    const r = this.getRect();
     this.mouse.x = e.clientX - r.left;
     this.mouse.y = e.clientY - r.top;
   }
 
   private updatePointer(e: PointerEvent): void {
-    const r = this.target.getBoundingClientRect();
+    const r = this.getRect();
     this.mouse.x = e.clientX - r.left;
     this.mouse.y = e.clientY - r.top;
   }

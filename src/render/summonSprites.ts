@@ -1,22 +1,14 @@
+import { loadImage } from './assets';
+
 /**
  * 召唤物 3D 精灵（v1.0.8）：public/summons/<key>.webp 是 Hyper3D polygen 低模经 three.js
  * 渲染的 8 帧俯视序列（frame 0 头朝右、顺时针每帧 45°），与主角精灵同一套约定。
- * 未加载时返回 false，调用方回退到色块。
- *
- * 注意：本模块只被 GenericWeapon.draw() 调用，自带图片缓存，不依赖 assets.ts
- * （assets.ts 顶层读 import.meta.env，武器逻辑层在测试环境里不应被它拖垮）。
+ * 未加载时返回 false，调用方回退到色块。统一收敛至 assets.ts 的 loadImage（带上限与异步解码）。
  */
-const cache = new Map<string, HTMLImageElement>();
-
 function img(key: string): HTMLImageElement | null {
   if (typeof document === 'undefined') return null;
-  let el = cache.get(key);
-  if (!el) {
-    el = document.createElement('img');
-    el.src = `${import.meta.env.BASE_URL}summons/${key}.webp`;
-    cache.set(key, el);
-  }
-  return el;
+  const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+  return loadImage(`${base}summons/${key}.webp`);
 }
 
 export function summonSpriteReady(key: string): boolean {

@@ -14,6 +14,7 @@
  */
 import type { BuildPref } from './BuildPrefs';
 import { BENEFIT_BY_KEY, BENEFIT_SELF, ITEM_EFFECT_NAME, itemPrimaryKeyOf } from './ItemBenefit';
+import { loadImage } from '../render/assets';
 
 export type ItemEffectKey =
   | 'playerDamageMul' | 'playerSpeedMul' | 'playerCooldownMul' | 'playerPickupMul' | 'playerHpMul'
@@ -712,20 +713,11 @@ export function itemCategory(def: ItemDef): string {
 /** 全部类别图的 key（public/items/<key>.webp） */
 export const ITEM_CATEGORIES: readonly string[] = [...new Set(Object.values(ITEM_CATEGORY_BY_KEY))];
 
-const artCache = new Map<string, HTMLImageElement>();
-
-/** 类别图缓存（与 summonSprites 同一套做法：按需建 img，没解码完返回 null）。无 DOM 的测试环境直接返回 null */
+/** 类别图缓存：统一走 assets.ts 的 loadImage（带缓存上限与异步 img.decode）；无 DOM 的测试环境直接返回 null */
 function itemArt(key: string): HTMLImageElement | null {
   if (typeof document === 'undefined') return null;
-  let el = artCache.get(key);
-  if (!el) {
-    const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
-    el = document.createElement('img');
-    el.decoding = 'async';
-    el.src = `${base}items/${key}.webp`;
-    artCache.set(key, el);
-  }
-  return el.complete && el.naturalWidth > 0 ? el : null;
+  const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+  return loadImage(`${base}items/${key}.webp`);
 }
 
 /**

@@ -25,6 +25,21 @@ const BOSS_SPRITE: Readonly<Partial<Record<string, string>>> = {
 const FRAMES = 8;
 const whiteCache = new Map<string, HTMLCanvasElement>();
 
+/** 预载指定 Boss 贴图（按当前关 Boss 按需触发，避免开局并发拉取全 10 个 Boss） */
+export function preloadBossSprite(kind: string): void {
+  const name = BOSS_SPRITE[kind];
+  if (name) loadImage(`${base}bosses/${name}.webp`);
+}
+
+/** 切局时释放 Boss 纯白剪影画布（大尺寸画布主动归零宽高，便于 iOS Safari 及时回收显存） */
+export function clearBossWhiteCache(): void {
+  for (const c of whiteCache.values()) {
+    c.width = 0;
+    c.height = 0;
+  }
+  whiteCache.clear();
+}
+
 function whiteSilhouette(src: HTMLImageElement, key: string): HTMLCanvasElement {
   const hit = whiteCache.get(key);
   if (hit) return hit;

@@ -12,6 +12,20 @@ export const HERO_PORTRAIT_FRAME = 2;
 
 const whiteCache = new Map<string, HTMLCanvasElement>();
 
+/** 按需预载当前出战主角贴图 */
+export function preloadHeroSprite(id: string): void {
+  loadImage(`${base}heroes/${id}.webp`);
+}
+
+/** 切局时释放主角纯白剪影画布 */
+export function clearHeroWhiteCache(): void {
+  for (const c of whiteCache.values()) {
+    c.width = 0;
+    c.height = 0;
+  }
+  whiteCache.clear();
+}
+
 function whiteSilhouette(src: HTMLImageElement, key: string): HTMLCanvasElement {
   const hit = whiteCache.get(key);
   if (hit) return hit;

@@ -63,11 +63,15 @@ interface NoiseOptions {
   delay?: number;
 }
 
+/** WebAudio 同时活跃发声上限：防止密集混战时节点堆积导致音频线程爆音/卡顿 */
+const MAX_ACTIVE_VOICES = 14;
+
 export class SoundFx {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private readonly lastPlayed = new Map<SoundName, number>();
+  private activeVoices = 0;
   /** 连续拾取会逐步升调，增加爽感 */
   private pickupStreak = 0;
   private lastPickupAt = 0;
@@ -193,7 +197,8 @@ export class SoundFx {
   private tone(o: ToneOptions): void {
     const ctx = this.ctx;
     const master = this.master;
-    if (!ctx || !master) return;
+    if (!ctx || !master || this.activeVoices >= MAX_ACTIVE_VOICES) return;
+    this.activeVoices++;
     const t0 = ctx.currentTime + (o.delay ?? 0);
     const osc = ctx.createOscillator();
     osc.type = o.type;
@@ -204,6 +209,11 @@ export class SoundFx {
     g.gain.exponentialRampToValueAtTime(o.gain, t0 + 0.005);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + o.dur);
     osc.connect(g).connect(master);
+    osc.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+      osc.disconnect();
+      g.disconnect();
+    };
     osc.start(t0);
     osc.stop(t0 + o.dur + 0.02);
   }
@@ -211,7 +221,8 @@ export class SoundFx {
   private noise(o: NoiseOptions): void {
     const ctx = this.ctx;
     const master = this.master;
-    if (!ctx || !master || !this.noiseBuffer) return;
+    if (!ctx || !master || !this.noiseBuffer || this.activeVoices >= MAX_ACTIVE_VOICES) return;
+    this.activeVoices++;
     const t0 = ctx.currentTime + (o.delay ?? 0);
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
@@ -223,6 +234,12 @@ export class SoundFx {
     g.gain.setValueAtTime(o.gain, t0);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + o.dur);
     src.connect(filter).connect(g).connect(master);
+    src.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+      src.disconnect();
+      filter.disconnect();
+      g.disconnect();
+    };
     src.start(t0);
     src.stop(t0 + o.dur + 0.02);
   }

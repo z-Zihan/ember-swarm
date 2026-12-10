@@ -1066,7 +1066,7 @@ export class Enemy {
     this.burnCarry = 0;
   }
 
-  update(dt: number, targetX: number, targetY: number): void {
+  update(dt: number, targetX: number, targetY: number, knockDecay = Math.exp(-9 * dt)): void {
     this.age += dt;
     this.flash = Math.max(0, this.flash - dt);
     this.blockFlash = Math.max(0, this.blockFlash - dt);
@@ -1177,9 +1177,8 @@ export class Enemy {
     speed *= this.slowMul * this.bossSpeedMul;
     this.x += (dirX * speed + this.vx) * dt;
     this.y += (dirY * speed + this.vy) * dt;
-    const decay = Math.exp(-9 * dt);
-    this.vx *= decay;
-    this.vy *= decay;
+    this.vx *= knockDecay;
+    this.vy *= knockDecay;
     // 远程型始终面朝玩家（而非移动方向）
     // 尖叫者进入射程 / 蓄力 / 硬直时同样面朝玩家
     const faceTarget = keep !== undefined || (scream !== undefined && (this.screamPhase !== 'idle' || dist <= scream.triggerRange));
