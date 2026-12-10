@@ -545,7 +545,7 @@ export class MutationScreen {
   /** 流派标签行：一行 6 个分段，触区与视觉高度均为 MIN_TOUCH(44) 不重叠下方说明 */
   private layoutPrefs(x0: number, width: number, y: number): void {
     const n = BUILD_PREFS.length;
-    const gap = 6;
+    const gap = 4;
     const cw = (width - gap * (n - 1)) / n;
     this.prefLabelY = y + 8;
     const tabY = y + 20;

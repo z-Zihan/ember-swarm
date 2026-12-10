@@ -8,7 +8,7 @@ import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
 import { type MutationId, mutationDefOf } from '../systems/Mutations';
 import { CHARACTER_BY_ID } from '../systems/Characters';
 import { drawCreditIcon } from './icons';
-import { dimScreen, drawRule, drawTag, drawText, fitTextStyle, measureText, MenuList, shortScale, TAG_H, TYPE, type TextStyle } from './widgets';
+import { dimScreen, drawRule, drawTag, drawText, ellipsize, fitTextStyle, measureText, MenuList, shortScale, TAG_H, TYPE, type TextStyle } from './widgets';
 
 export type GameOverAction = 'retry' | 'menu';
 
@@ -96,7 +96,7 @@ export class GameOverScreen {
   update(dt: number, input: Input, w: number, h: number): GameOverAction | null {
     this.time += dt;
     this.menu.showHints = input.showKeyHints;
-    const k = shortScale(w, h, this.computeCardH(w, 600) + 32);
+    const k = this.scaleFor(w, h);
     this.k = k;
     const { ix, iw, menuY } = this.layout(w / k, h / k);
     this.menu.layout(ix + iw / 2, menuY, iw, this.menuH, MENU_GAP);
@@ -114,7 +114,7 @@ export class GameOverScreen {
     if (!s) return;
     const fade = clamp(this.time / 0.5, 0, 1);
     dimScreen(ctx, w, h, 0.72 * fade);
-    this.k = shortScale(w, h, this.computeCardH(w, h) + 32);
+    this.k = this.scaleFor(w, h);
     if (this.k < 1) {
       ctx.save();
       ctx.scale(this.k, this.k);
@@ -123,6 +123,12 @@ export class GameOverScreen {
       return;
     }
     this.drawCard(ctx, w, h, fade);
+  }
+
+  private scaleFor(w: number, h: number): number {
+    const needed = this.computeCardH(w, h) + 24;
+    if (w < 640) return Math.max(44 / 50, Math.min(1, h / needed));
+    return shortScale(w, h, needed + 8);
   }
 
   /** 卡片高度：按布局分支与新解锁成就动态算（update / draw / shortScale 共用），彻底消除底部挤压 */
@@ -210,7 +216,8 @@ export class GameOverScreen {
       color: TOKENS.signal,
       alpha: ra,
     });
-    drawText(ctx, rating.sub, ix + iw, y + 23, { size: TYPE.note, weight: 500, spacing: 0.16, align: 'right', color: TOKENS.steel, alpha: ra });
+    const ratingStyle: TextStyle = { size: TYPE.note, weight: 500, spacing: 0.16, align: 'right', color: TOKENS.steel, alpha: ra };
+    drawText(ctx, rating.sub, ix + iw, y + 23, ratingStyle);
     // 主角：优先 3D 立绘小头像，未就绪时回退圆点
     if (ch) {
       const ay = y + 27;
@@ -236,7 +243,8 @@ export class GameOverScreen {
         ctx.fill();
         ctx.restore();
       }
-      drawText(ctx, `${ch.name} · ${ch.title}`, ix + 24, ay, { size: TYPE.note, weight: 600, spacing: 0.08, align: 'left', color: ch.color, alpha: fade });
+      const nameStyle: TextStyle = { size: TYPE.note, weight: 600, spacing: 0.08, align: 'left', color: ch.color, alpha: fade };
+      drawText(ctx, ellipsize(ctx, `${ch.name} · ${ch.title}`, iw - 32 - measureText(ctx, rating.sub, ratingStyle), nameStyle), ix + 24, ay, nameStyle);
     }
     if (s.levelCleared && s.clearLine) {
       drawText(ctx, s.clearLine, ix, y + 54, fitTextStyle(ctx, s.clearLine, iw, { size: TYPE.body, weight: 600, spacing: 0.04, align: 'left', color: accent, alpha: fade * clamp((t - 0.1) / 0.3, 0, 1) }, 11));
@@ -337,9 +345,11 @@ export class GameOverScreen {
       const rowH = 22;
       const ctw = drawTag(ctx, '合约', ix, y + 10, { size: TYPE.note, bg: c?.done ? TOKENS.signal : TOKENS.steel, variant: 'outline', h: TAG_H, alpha: a });
       const cname = c ? CONTRACT_DEFS[c.id].name : '无';
-      drawText(ctx, cname, ix + ctw + 8, y + 10, { size: 12, weight: 600, spacing: 0.06, align: 'left', color: TOKENS.bone, alpha: a });
       const status = c?.done ? `达成 +${c.bonus}` : '未达成';
-      drawText(ctx, status, ix + iw, y + 10, { size: TYPE.note, weight: 600, mono: true, align: 'right', color: c?.done ? TOKENS.signal : TOKENS.steel, alpha: a });
+      const statusStyle: TextStyle = { size: TYPE.note, weight: 600, mono: true, align: 'right', color: c?.done ? TOKENS.signal : TOKENS.steel, alpha: a };
+      const nameStyle: TextStyle = { size: 12, weight: 600, spacing: 0.06, align: 'left', color: TOKENS.bone, alpha: a };
+      drawText(ctx, ellipsize(ctx, cname, iw - ctw - 16 - measureText(ctx, status, statusStyle), nameStyle), ix + ctw + 8, y + 10, nameStyle);
+      drawText(ctx, status, ix + iw, y + 10, statusStyle);
       y += rowH + 4;
       const mtw = drawTag(ctx, '异变', ix, y + 10, { size: TYPE.note, bg: s.mutations.length ? TOKENS.signal : TOKENS.steel, variant: 'outline', h: TAG_H, alpha: a });
       let mx = ix + mtw + 8;

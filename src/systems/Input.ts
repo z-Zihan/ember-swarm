@@ -60,6 +60,8 @@ export class Input {
    * 之后抬起不应被当成本界面的点击），并丢弃本帧已排队的点击。
    */
   cancelPendingTouch(): void {
+    this.dragDY = 0;
+    this.dragOwner = null;
     this.tapDown = null;
     this.mouseDownPt = null;
     this.click = null;
@@ -78,11 +80,12 @@ export class Input {
     this.joyId = tap.id;
     this.joyOrigin.x = tap.x;
     this.joyOrigin.y = tap.y;
-    this.joyPoint.x = this.mouse.x;
-    this.joyPoint.y = this.mouse.y;
+    this.joyPoint.x = tap.cx;
+    this.joyPoint.y = tap.cy;
     this.joyVec.x = 0;
     this.joyVec.y = 0;
     // 这个触点不再作为点击
+    this.dragOwner = null;
     this.tapDown = null;
     this.click = null;
     try {
@@ -136,7 +139,8 @@ export class Input {
   private tapDown: { id: number; x: number; y: number; cx: number; cy: number; t: number } | null = null;
   /** 桌面鼠标左键按住时的当前坐标（用于按钮按下态反馈） */
   private mouseDownPt: Vec2 | null = null;
-  private lastDragY: number | null = null;
+  private dragOwner: number | null = null;
+  private lastDragY = 0;
   private readonly TAP_MAX_MS = 400;
   private readonly TAP_SLOP = 14;
   private readonly joyOrigin: Vec2 = { x: 0, y: 0 };
@@ -154,6 +158,7 @@ export class Input {
     const invalidateRect = (): void => {
       this.rect = null;
     };
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(invalidateRect).observe(target);
     window.addEventListener('resize', invalidateRect);
     window.addEventListener('orientationchange', invalidateRect);
     window.addEventListener('keydown', (e) => {
@@ -169,8 +174,7 @@ export class Input {
     // 窗口失焦时清空按键，避免"粘键"导致角色一直移动
     window.addEventListener('blur', () => {
       this.down.clear();
-      this.mouseDownPt = null;
-      this.tapDown = null;
+      this.cancelPendingTouch();
       this.releaseJoystick();
     });
     target.addEventListener('mousemove', (e) => {
@@ -212,18 +216,16 @@ export class Input {
         // 实际收到触摸 / 手写笔事件：无论启动时系统怎么报告，都按触屏设备处理
         this.touchSeen = true;
         this.lastTouchAt = performance.now();
-        this.lastDragY = null;
         e.preventDefault();
+        if (!this.joystickEnabled && this.dragOwner !== null) return;
         this.updatePointer(e);
         this.fireGesture();
-        this.tapDown = { id: e.pointerId, x: this.mouse.x, y: this.mouse.y, cx: this.mouse.x, cy: this.mouse.y, t: performance.now() };
         const r = this.getRect();
         // 技能按钮：仅战斗进行中（joystickEnabled）生效，避免非战斗菜单右下角点击被误吞
         if (this.joystickEnabled) {
           const sb = skillButtonRect(r.width, r.height);
           if (this.mouse.x >= sb.x && this.mouse.x <= sb.x + sb.w && this.mouse.y >= sb.y && this.mouse.y <= sb.y + sb.h) {
             this.skillPressed = true;
-            this.tapDown = null;
             return;
           }
         }
@@ -241,6 +243,10 @@ export class Input {
           } catch {
             // 某些浏览器在合成事件下不支持捕获，忽略
           }
+        } else if (this.dragOwner === null) {
+          this.dragOwner = e.pointerId;
+          this.lastDragY = this.mouse.y;
+          this.tapDown = { id: e.pointerId, x: this.mouse.x, y: this.mouse.y, cx: this.mouse.x, cy: this.mouse.y, t: performance.now() };
         }
       },
       { passive: false },
@@ -251,9 +257,15 @@ export class Input {
         if (e.pointerType === 'mouse') return;
         // 非摇杆触点的拖动（列表滚动）
         if (e.pointerId !== this.joyId) {
+          if (e.pointerId !== this.dragOwner) return;
           const r0 = this.getRect();
           const px = e.clientX - r0.left;
           const y = e.clientY - r0.top;
+          if (px < 0 || px > r0.width || y < 0 || y > r0.height) {
+            this.dragOwner = null;
+            this.tapDown = null;
+            return;
+          }
           if (this.tapDown && e.pointerId === this.tapDown.id) {
             this.tapDown.cx = px;
             this.tapDown.cy = y;
@@ -262,7 +274,7 @@ export class Input {
               this.tapDown = null;
             }
           }
-          if (this.lastDragY !== null) this.dragDY += y - this.lastDragY;
+          this.dragDY += y - this.lastDragY;
           this.lastDragY = y;
           return;
         }
@@ -290,7 +302,7 @@ export class Input {
       { passive: false },
     );
     const end = (e: PointerEvent): void => {
-      this.lastDragY = null;
+      if (e.pointerId === this.dragOwner) this.dragOwner = null;
       if (e.pointerId === this.joyId) this.releaseJoystick();
       // 触屏点按在「抬起」时确认：和按下同一触点、位移小、未超时才算一次点击
       const tap = this.tapDown;
@@ -298,16 +310,23 @@ export class Input {
         this.tapDown = null;
         this.updatePointer(e);
         const moved = Math.hypot(this.mouse.x - tap.x, this.mouse.y - tap.y);
-        if (moved <= this.TAP_SLOP && performance.now() - tap.t <= this.TAP_MAX_MS) {
+        const r = this.getRect();
+        const inside = this.mouse.x >= 0 && this.mouse.x <= r.width && this.mouse.y >= 0 && this.mouse.y <= r.height;
+        if (inside && moved <= this.TAP_SLOP && performance.now() - tap.t <= this.TAP_MAX_MS) {
           this.click = { x: tap.x, y: tap.y };
         }
       }
     };
     target.addEventListener('pointerup', end);
-    target.addEventListener('pointercancel', (e) => {
-      if (e.pointerId === this.tapDown?.id) this.tapDown = null;
+    const cancel = (e: PointerEvent): void => {
+      if (e.pointerId === this.dragOwner) {
+        this.tapDown = null;
+        this.dragOwner = null;
+      }
       if (e.pointerId === this.joyId) this.releaseJoystick();
-    });
+    };
+    target.addEventListener('pointerleave', cancel);
+    target.addEventListener('pointercancel', cancel);
   }
 
   /** 首次用户交互时回调（浏览器要求手势后才能播放音频） */

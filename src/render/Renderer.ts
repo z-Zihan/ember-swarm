@@ -322,12 +322,16 @@ export class Renderer {
     if (!ctx) throw new Error('浏览器不支持 Canvas 2D');
     this.ctx = ctx;
     this.resize();
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => {
+      if (this.height !== document.body.clientHeight) this.resize();
+    }).observe(document.body);
     window.addEventListener('resize', () => this.resize());
   }
 
   resize(): void {
     this.width = window.innerWidth;
-    this.height = window.innerHeight;
+    // 容器已通过 CSS 扣除底部手势区，逻辑尺寸与显示尺寸共用这一高度。
+    this.height = document.body.clientHeight;
     this.applyCanvasResolution();
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
