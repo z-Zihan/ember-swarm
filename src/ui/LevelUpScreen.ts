@@ -1,3 +1,4 @@
+import { cardBenefit } from '../systems/CardBenefit';
 import { ACT_NAMES } from '../systems/Levels';
 import { ITEM_BY_ID } from '../systems/Items';
 import { RARITY_NAME, RARITY_COLOR } from '../systems/Rewards';
@@ -22,6 +23,7 @@ import {
   drawScreenBackdrop,
   drawTag,
   drawText,
+  ellipsize,
   fitTextStyle,
   isPressed,
   measureText,
@@ -132,22 +134,21 @@ interface CardText {
   body: string;
   synergy: string | null;
   links: string | null;
-  /** 只有道具卡有：来历一句 + 底行「出处 · 受益」+「需要」标签（缺省 ''） */
-  item?: { flavor: string; meta: string; need: string };
+  benefit: string;
+  flavor?: string;
 }
 const CARD_TEXT = new WeakMap<UpgradeOption, CardText>();
 
-function cardTextOf(opt: UpgradeOption): CardText {
+function cardTextOf(opt: UpgradeOption, world: World | null): CardText {
   const hit = CARD_TEXT.get(opt);
   if (hit) return hit;
-  const t: CardText = { q: qualityOf(opt), ...splitSynergy(opt.description) };
+  const t: CardText = { q: qualityOf(opt), ...splitSynergy(opt.description), benefit: world ? cardBenefit(opt, world).line : `当前受益：${opt.title}` };
   if (isItemCard(opt)) {
     const def = ITEM_BY_ID.get(opt.key.slice(ITEM_KEY_PREFIX.length));
     if (def) {
-      const origin = actName(def.homeAct) || '通用';
-      // 「X部分需要：Y」（只缺一条效果的受益对象）自带说法，不再套「需要：」
-      const need = opt.needs ? (opt.needs.includes('部分需要：') ? opt.needs : `需要：${opt.needs}`) : '';
-      t.item = { flavor: def.flavor, meta: `${origin} · 受益：${def.benefit}`, need };
+      t.q.label += ` · ${actName(def.homeAct) || '通用'}`;
+      if (def.fieldUse) t.body = `${def.fieldUse}${t.body}`;
+      t.flavor = def.flavor;
     }
   }
   CARD_TEXT.set(opt, t);
@@ -423,7 +424,7 @@ export class LevelUpScreen {
     const k = easeOutCubic(clamp(local / 0.35, 0, 1));
     const alpha = clamp(local / 0.2, 0, 1);
     const active = i === this.selected && this.time >= INPUT_DELAY && !(this.touch && this.tapped === null);
-    const text = cardTextOf(opt);
+    const text = cardTextOf(opt, this.world);
     const q = text.q;
     const evolve = opt.kind === 'evolve';
     // 进化卡与强化金卡共用金色描边视觉，靠角标文字（进化 / 强化）区分
@@ -598,11 +599,10 @@ export class LevelUpScreen {
     const bodySize = TYPE.body;
     const lines = wrapSegments(ctx, body, tw, bodySize);
     const lh = compact ? 18 : 20;
-    const hasBottomRow = !!(text.item || synergy || links);
-    const maxLines = hasBottomRow && compact ? (wideTag ? 2 : 3) : compact ? (wideTag ? 3 : 4) : 5;
-    const flavor = active ? (text.item?.flavor ?? '') : '';
-    const bottomLimitY = hasBottomRow ? y + ch - 38 : y + ch - 12;
-    const flavorY = flavor ? y + ch - 24 - lh : Number.POSITIVE_INFINITY;
+    const maxLines = compact ? (wideTag ? 2 : 3) : 5;
+    const flavor = active && (!compact || ch >= 145) ? text.flavor : undefined;
+    const bottomLimitY = y + ch - (synergy || links ? 49 : 29);
+    const flavorY = flavor ? bottomLimitY - 5 : Number.POSITIVE_INFINITY;
     const firstLineY = ruleY + (compact ? 18 : 22);
     lines.slice(0, maxLines).forEach((line, li) => {
       const ly = firstLineY + li * lh;
@@ -613,16 +613,16 @@ export class LevelUpScreen {
       drawText(ctx, flavor, tx, flavorY, fitTextStyle(ctx, flavor, tw, { size: 12, weight: 600, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha }));
     }
     // 协同 / 联动提示：卡片底部各一枚描边标签（用矢量闪电替代 Emoji ⚡）
-    let tagX = tx;
-    const item = text.item;
-    if (item) {
-      const metaStyle: TextStyle = { size: TYPE.note, weight: 600, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha };
-      drawText(ctx, item.meta, tx, y + ch - 22, metaStyle);
-      tagX += measureText(ctx, item.meta, metaStyle) + 10;
-      if (item.need) tagX += drawTag(ctx, item.need, tagX, y + ch - 22, { size: TYPE.note, bg: TOKENS.signal, variant: 'outline', h: TAG_H, alpha }) + 6;
-    }
-    if (synergy) tagX += drawTag(ctx, `协同 → ${synergy}`, tagX, y + ch - 22, { size: TYPE.note, bg: TOKENS.signal, variant: 'outline', h: TAG_H, icon: 'bolt', alpha }) + 6;
-    if (links && tagX < x + cw - 60) drawTag(ctx, `联动 → ${links}`, tagX, y + ch - 22, { size: TYPE.note, bg: TOKENS.signal, variant: 'outline', h: TAG_H, alpha });
+    const left = x + 14;
+    const available = cw - 28;
+    const style: TextStyle = fitTextStyle(ctx, text.benefit, available, { size: 13, weight: 700, align: 'left', color: TOKENS.signal, alpha }, 10);
+    ctx.save();
+    ctx.translate(left, y + ch - 13);
+    ctx.scale(Math.min(1, available / Math.max(1, measureText(ctx, text.benefit, style))), 1);
+    drawText(ctx, text.benefit, 0, 0, style);
+    ctx.restore();
+    const hint = [synergy && `协同 → ${synergy}`, links && `联动 → ${links}`].filter(Boolean).join(' · ');
+    if (hint && bottomLimitY > ruleY) drawText(ctx, ellipsize(ctx, hint, tw, style), tx, y + ch - 34, { ...style, color: TOKENS.steel });
   }
 
   /**

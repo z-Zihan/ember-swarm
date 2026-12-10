@@ -71,6 +71,7 @@ export function onVolley(world: World, weapon: Weapon, start: number): void {
     rs.steadyReady = false;
     const mul = 1 + arg('P16', 1, 30) / 100;
     for (const q of volley) q.dmgMul = (q.dmgMul ?? 1) * mul;
+    world.links.witness('steady', '站稳了，三脚底座让这轮子弹更疼');
   }
   // 风向袖标：朝移动反方向射出的弹体寿命 +35%
   if (rs.owned.has('P17') && p.moving) {
@@ -79,7 +80,10 @@ export function onVolley(world: World, weapon: Weapon, start: number): void {
     const fy = p.facing.y / fl;
     const lifeMul = 1 + arg('P17', 0, 0.35);
     for (const q of volley) {
-      if ((q.vx * fx + q.vy * fy) / (q.speed || 1) < -0.2) q.life *= lifeMul;
+      if ((q.vx * fx + q.vy * fy) / (q.speed || 1) < -0.2) {
+        q.life *= lifeMul;
+        world.links.witness('backward', '朝身后打，风向袖标让子弹飞得更远');
+      }
     }
   }
   // F2 加长夹具：直射 / 穿透类射程 +

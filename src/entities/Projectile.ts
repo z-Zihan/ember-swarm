@@ -80,12 +80,14 @@ export class Projectile {
     this.visual = init.visual ?? null;
   }
 
-  update(dt: number): void {
+  /** 返回这一帧是否真的改变了飞行方向。 */
+  update(dt: number): boolean {
+    let turned = false;
     this.age += dt;
     this.life -= dt;
     if (this.life <= 0) {
       this.dead = true;
-      return;
+      return false;
     }
     const t = this.target;
     if (t && !t.dead && this.turnRate > 0) {
@@ -93,10 +95,12 @@ export class Projectile {
       const desired = Math.atan2(t.y - this.y, t.x - this.x);
       const maxTurn = this.turnRate * dt;
       const angle = current + clamp(wrapAngle(desired - current), -maxTurn, maxTurn);
+      turned = Math.abs(angle - current) > 1e-6 && this.speed > 0;
       this.vx = Math.cos(angle) * this.speed;
       this.vy = Math.sin(angle) * this.speed;
     }
     this.x += this.vx * dt;
     this.y += this.vy * dt;
+    return turned;
   }
 }

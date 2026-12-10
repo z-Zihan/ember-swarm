@@ -80,7 +80,7 @@ export const LINKS: readonly LinkDef[] = [
   { id: 'stringLights', name: '串灯', a: 'chain', b: 'pierce', on: 'pierceSecond', cd: 2, toast: '整条街都亮了。',
     run: (w, e, H) => { if (!e) return; const t = w.nearestEnemies(e.x, e.y, 60, 1, [])[0]; if (t) damageEnemy(w, t, 0.8 * H, t.x - e.x, t.y - e.y, 30); } },
   { id: 'receipt', name: '回执', a: 'boomerang', b: 'execute', on: 'returnHit', cd: 3, toast: '投递成功。',
-    run: (w, e, _H) => { if (!e) return; w.dropXp(e.x, e.y, 2); } },
+    run: (w, e, _H) => { if (!e) return; w.dropXp(e.x, e.y, 2); w.links.witness('receipt', '回程镖碰上处决，额外打出了经验'); } },
   { id: 'stepHere', name: '请踩这里', a: 'zone', b: 'knock', on: 'pushedIntoZone', cd: 3, toast: '退一步，正合适。',
     run: (w, e, H) => { if (e) aoe(w, e.x, e.y, 64, H); } },
   { id: 'satellite', name: '护星', a: 'orbit', b: 'shield', on: 'shieldAbsorb', cd: 5, toast: '盾外还有一圈天。',
@@ -159,6 +159,31 @@ export function computeLinks(weaponIds: readonly WeaponId[], prev: readonly Acti
 
 /** 联动系统：持有激活列表，按事件分发 */
 export class LinkSystem {
+  private witnessed = new Set<string>();
+  private notices: string[] = [];
+  private noticeLeft = 2.4;
+
+  /** 真正落地的效果才入队。两件武器的组合与追踪仪各记一次。 */
+  witness(id: string, message: string): void {
+    if (this.witnessed.has(id)) return;
+    this.witnessed.add(id);
+    this.notices.push(message);
+  }
+
+  homingTurn(id: WeaponId | undefined): void {
+    if (!id || this.witnessed.has('homing')) return;
+    if (id === 'missile' || id === 'missile_prime' || CATALOG_MAP.get(id)?.archetype === 'missile') this.witness('homing', `追踪仪让${weaponDefOf(id).name}拐弯了`);
+  }
+
+  /** 被警报或菜单挡住时连计时也暂停，等空下来再读完。 */
+  notice(dt: number, blocked: boolean): string | undefined {
+    if (blocked || !this.notices.length) return undefined;
+    const line = this.notices[0];
+    this.noticeLeft -= dt;
+    if (this.noticeLeft <= 0) { this.notices.shift(); this.noticeLeft = 2.4; }
+    return line;
+  }
+
   active: ActiveLink[] = [];
   private queue: { on: LinkDef['on']; e: Enemy | null; x: number; y: number }[] = [];
 

@@ -1,12 +1,13 @@
+import { cardBenefit } from './CardBenefit';
 import { linkHintFor } from './Links';
-import { ALL_REWARDS, PASSIVE_REWARDS, PACT_REWARDS, RARITY_NAME, RARITY_COLOR, applyReward, bossAlive, type RewardDef } from './Rewards';
+import { ALL_REWARDS, PACT_REWARDS, RARITY_NAME, RARITY_COLOR, applyReward, bossAlive, type RewardDef } from './Rewards';
 import type { World } from '../game/World';
 
 import { PALETTE } from '../render/color';
-import { ALL_WEAPON_IDS, EVOLUTIONS, MAX_WEAPON_SLOTS, RARITY_WEIGHT, weaponDefOf, weaponOriginOf, weaponPrefMul, weaponRarity, type EvolutionDef } from '../weapons/registry';
+import { ALL_WEAPON_IDS, CATALOG_MAP, EVOLUTIONS, MAX_WEAPON_SLOTS, RARITY_WEIGHT, weaponDefOf, weaponOriginOf, weaponPrefMul, weaponRarity, type EvolutionDef } from '../weapons/registry';
 import type { BuildPref } from './BuildPrefs';
-import { ITEM_BY_ID, ITEM_DEFS, itemHash, itemLevelDesc, type ItemDef } from './Items';
-import { itemNeeds, itemPrimaryKey } from './ItemBenefit';
+import { ITEM_BY_ID, ITEM_DEFS, itemHash, itemLevelDesc, type ItemDef, type ItemEffectKey } from './Items';
+import { hasBeneficiary, itemNeeds, itemPrimaryKey, weaponArch } from './ItemBenefit';
 import { MAX_WEAPON_LEVEL, type WeaponId } from '../weapons/Weapon';
 import { FEATURED_NEW_MUL, FEATURED_PASSIVE_MUL, FEATURED_UPGRADE_MUL, isFeaturedWeapon } from './Chapters';
 import { PASSIVE_DEFS, PASSIVE_IDS, passiveMaxLevel, type PassiveId } from './Passives';
@@ -177,7 +178,7 @@ function buildPool(world: World): PoolEntry[] {
     const lv = player.items[d.id] ?? 0;
     if (lv >= d.max) continue;
     const needs = itemNeeds(d, world);
-    if (skipNeeds && needs) continue;
+    if (skipNeeds && needs && !needs.includes('部分需要')) continue;
     const w = WEIGHT_ITEM * (RARITY_WEIGHT[ITEM_RARITY_NAME[d.rarity - 1] ?? 'common'] / RARITY_WEIGHT.common) * (prefNow !== 'free' && d.pref === prefNow ? 2 : 1)
       * (lv > 0 ? HELD_ITEM_UPGRADE_MUL : 1) * (needs ? NO_BENEFICIARY_MUL : 1) * (d.homeAct >= 0 && d.homeAct === act ? HOME_ACT_MUL : 1);
     pool.push({ value: itemOption(d, lv, needs), weight: w, baseWeight: w });
@@ -241,6 +242,53 @@ function itemCardKey(o: Pick<UpgradeOption, 'key'>): string {
   if (!isItemCard(o)) return '';
   const def = ITEM_BY_ID.get(o.key.slice(ITEM_KEY_PREFIX.length));
   return def ? String(itemPrimaryKey(def)) : o.key;
+}
+
+const HAND_BEHAVIOR: Readonly<Record<string, readonly string[]>> = {
+  missile: ['pierce'], missile_prime: ['pierce', '齐射'],
+  flamethrower: ['burn', '锥形'], frost: ['chill', 'pierce'], thorns: ['绊脚'], wolf: ['扑咬重生'],
+};
+const SHARED_FAMILY: Readonly<Record<string, string>> = {
+  'passive:power': 'playerDamageMul', 'passive:swiftboots': 'playerSpeedMul', 'passive:cooldown': 'playerCooldownMul',
+  'passive:magnet': 'playerPickupMul', 'passive:armor': 'playerArmorAdd', 'reward:P14': 'burnMul',
+};
+
+/** 效果族忽略名字、出处与加成大小。效果键本身包含受益对象与触发方式。 */
+export function effectFamily(o: UpgradeOption): string {
+  if (isItemCard(o)) return itemCardKey(o);
+  if (o.key.startsWith('weapon:')) {
+    const spec = CATALOG_MAP.get(o.icon);
+    const arch = spec?.archetype ?? weaponArch({ id: o.icon });
+    if (!arch) return o.key;
+    // 手写武器也按实际出手归族；只有不同的出手方式才另列。
+    const mods = spec ? [...spec.modifiers] : [...(HAND_BEHAVIOR[o.icon] ?? [])];
+    if (spec?.splinter) mods.push('碎片');
+    return `打法:${arch}:${mods.sort().join('+')}`;
+  }
+  return SHARED_FAMILY[o.key] ?? o.key;
+}
+
+/** 保留点名卡，先收下互不撞族的有效卡，再用全池补空位，最后才用缺装备的卡。 */
+export function settleHand(hand: UpgradeOption[], pool: PoolEntry[], inactive: ReadonlySet<string>, locked: ReadonlySet<string>, limit: number): UpgradeOption[] {
+  const used = new Set<string>();
+  const keys = new Set<string>();
+  let held = false;
+  const out: (UpgradeOption | undefined)[] = Array.from({length: limit});
+  const legal = (o: UpgradeOption) => !keys.has(o.key) && !used.has(effectFamily(o)) && !(held && isHeldItemUpgrade(o));
+  const put = (o: UpgradeOption, i: number) => { out[i] = o; used.add(effectFamily(o)); keys.add(o.key); held ||= isHeldItemUpgrade(o); };
+  hand.slice(0, limit).forEach((o,i) => { if (locked.has(o.key) || o.kind === 'evolve' || o.kind === 'boost') put(o,i); });
+  hand.slice(0, limit).forEach((o,i) => { if (!out[i] && o.kind !== 'heal' && !inactive.has(o.key) && legal(o)) put(o,i); });
+  for (const deferred of [false,true]) {
+    for (let i = 0; i < limit; i++) {
+      if (out[i]) continue;
+      const candidates = pool.filter(e => legal(e.value) && inactive.has(e.value.key) === deferred && (e.value.kind !== 'pact' || (hand[i]?.slot === 'C' && !out.some(o => o?.kind === 'pact'))));
+      const entry = drawOne(candidates);
+      if (!entry) continue;
+      put({...entry.value, slot: hand[i]?.slot}, i);
+    }
+  }
+  const result = out.filter((o): o is UpgradeOption => !!o);
+  return result.length ? result : [healOption()];
 }
 
 /** 被动升级卡 */
@@ -360,7 +408,7 @@ function drawOne(pool: PoolEntry[]): PoolEntry | undefined {
  * 2. 已抽中的都不可强化时，从未抽中的可强化项里按权重补一张，替换末位非进化卡；
  * 3. 整池都无可强化项时退化为普通选项，计数不消耗（顺延到下一次升级）。
  */
-function injectRarityBoost(world: World, result: UpgradeOption[], picks: (PoolEntry | null)[], rest: PoolEntry[]): void {
+function injectRarityBoost(world: World, result: UpgradeOption[], picks: (PoolEntry | null)[], rest: PoolEntry[], locked: ReadonlySet<string>): void {
   if (world.challengeBoostRemaining <= 0) return;
   const drawn: number[] = [];
   picks.forEach((p, i) => {
@@ -378,7 +426,7 @@ function injectRarityBoost(world: World, result: UpgradeOption[], picks: (PoolEn
       const fresh = result.filter(isFreshCard).length;
       for (let i = result.length - 1; i >= 0; i--) {
         const r = result[i];
-        if (r?.kind !== 'evolve' && !(fresh === 1 && isFreshCard(r))) {
+        if (r && !locked.has(r.key) && r.kind !== 'evolve' && !(fresh === 1 && isFreshCard(r))) {
           slot = i;
           break;
         }
@@ -396,7 +444,22 @@ function injectRarityBoost(world: World, result: UpgradeOption[], picks: (PoolEn
  * 最后经稀有度注入点（军械挑战奖励）决定是否升格一张强化金卡。
  */
 export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
-  const pool = buildPool(world);
+  const all = buildPool(world);
+  const inactive = new Set<string>();
+  const mark = (o: UpgradeOption) => {
+    if (cardBenefit(o, world).inactive) inactive.add(o.key);
+  };
+  for (const e of all) {
+    const o = e.value;
+    if (isItemCard(o)) {
+      const d = ITEM_BY_ID.get(o.key.slice(ITEM_KEY_PREFIX.length))!;
+      if (!(Object.keys(d.effects) as ItemEffectKey[]).some(k => hasBeneficiary(world, k))) inactive.add(o.key);
+    } else if (o.key === 'passive:homing' || o.key === 'passive:cooldown') mark(o);
+  }
+  const rewards = ALL_REWARDS.filter(r => !world.banished.has(`reward:${r.id}`) && !world.rewards.owned.has(r.id) && (r.kind !== 'pact' || (!world.rewards.pact && (r.op !== 'pactDuel' || bossAlive(world)))));
+  for (const r of rewards) mark(rewardOption(r, 'B'));
+  const pool = all.filter(e => !inactive.has(e.value.key));
+  const locked = new Set<string>();
   const evolutions = availableEvolutions(world);
   // v1.0 三桶（Codex）：A 稳定成长 / B 规则变化 / C 惊喜位
   const a: UpgradeOption[] = [];
@@ -533,7 +596,7 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   if (!a.length) picks.pop();
 
   // ── B：规则变化（70% 被动 / 30% 补给）──
-  const availRewards = ALL_REWARDS.filter((r) => r.kind !== 'pact' && !rs.owned.has(r.id));
+  const availRewards = rewards.filter(r => r.kind !== 'pact' && !inactive.has(`reward:${r.id}`));
   const newPassives = availRewards.filter((r) => r.kind === 'passive');
   const supplies = availRewards.filter((r) => r.kind === 'supply');
   // v1.2：奖励被动 / 道具 / 补给 ≈ 40 / 40 / 20（原来 70 / 0 / 30，道具完全进不来）
@@ -586,8 +649,9 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
     if (r) cPick = rewardOption(r, 'C');
   }
   // 金色票根：惊喜位保证史诗+（只在真正换到史诗卡时才消耗；修 CC P1-3）
+  const ticket = rs.guaranteeHighNext;
   if (rs.guaranteeHighNext && cPick && (cPick.rarity ?? 1) < 4) {
-    const hi = [...supplies, ...newPassives, ...PASSIVE_REWARDS.filter((r) => !rs.owned.has(r.id) && !world.banished.has(`reward:${r.id}`))].filter((r) => r.rarity >= 4);
+    const hi = [...supplies, ...newPassives].filter(r => r.rarity >= 4 && !seen.has(`reward:${r.id}`));
     const r = take(hi);
     // v1.2：奖励里没有史诗以上时，用史诗以上的道具卡兑现（否则票根白耗）
     const e = r ? null : takeWeighted(items.filter((x) => (x.value.rarity ?? 1) >= 4));
@@ -681,8 +745,9 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   // 池里还有新武器 / 新道具时，这一手至少留 1 张新卡（已持有道具的升级卡不算新卡）
   if (want.length === 0 && !hasWeapon() && !hasNewItem()) want.push(Math.random() < 0.5);
   // 被钉的卡这一手自己抽到了（key 已在 seen 里，上面没走「占 B 位」那支）：保底同样不顶掉它，去换别的位
+  if (c[0] && c[0].key === cPick?.key && ((ticket && !rs.guaranteeHighNext) || (world.base('L4') && world.levelUpCount === 2 && (cPick.rarity ?? 1) >= 3) || (world.base('L8') && world.levelUpCount === 7))) locked.add(c[0].key);
   const pinnedDrawn = rs.pinned?.key ?? null;
-  const holdsPinned = (bk: UpgradeOption[]): boolean => !!pinnedDrawn && bk[0]?.key === pinnedDrawn;
+  const holdsPinned = (bk: UpgradeOption[]): boolean => !!bk[0] && (bk[0].key === pinnedDrawn || locked.has(bk[0].key));
   const replaceable: UpgradeOption[][] = pinnedNow ? [] : [b];
   replaceable.push(c);
   want.forEach((asWeapon, i) => {
@@ -719,17 +784,24 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
     }
     if (buckets.some((bk) => bk.some(isStartUp))) world.startUpOfferHand = hand;
   }
-  if (hasWeapon()) world.newWeaponOffers++;
-  if (hasItem()) {
+  if (pinnedKey ?? pinnedDrawn) locked.add((pinnedKey ?? pinnedDrawn)!);
+  const start = buckets.flat().find(o => o.icon === world.character.startWeapon && o.tag !== '新武器');
+  if (start && world.levelUpCount < 4) locked.add(start.key);
+  // 首选保住已抽到的新卡与保底类别，若与点名卡同族则在该类别另挑。
+  const result = [...a, ...b, ...c, ...extra];
+  injectRarityBoost(world, result, picks, pool, locked);
+  const rest = [...all, ...rewards.map(r => ({ value: rewardOption(r, 'B'), weight: 1 }))];
+  const fresh = result.find(isFreshCard);
+  for (const o of [fresh, ...(lastChance || world.levelUpCount - world.lastItemOfferAt >= ITEM_DROUGHT ? [result.find(isItemCard), result.find(isFreshWeapon)] : [])]) {
+    if (o && !result.some(x => x !== o && (locked.has(x.key) || x.kind === 'boost') && effectFamily(x) === effectFamily(o))) locked.add(o.key);
+  }
+  const settled = settleHand(result, rest, inactive, locked, count + extra.length);
+  if (settled.some(isFreshWeapon)) world.newWeaponOffers++;
+  if (settled.some(isItemCard)) {
     world.itemOffers++;
     world.lastItemOfferAt = world.levelUpCount;
   }
-
-  const result = [...a, ...b, ...c, ...extra];
-  injectRarityBoost(world, result, picks, pool);
-  // 末尾兜底：四选一的 extra、强化金卡补位之后再看一眼，犯规的同样「先换合法的新卡、换不到才用恢复卡」
-  tidyHand([result], pinnedKey);
-  return result.slice(0, count + extra.length);
+  return settled;
 }
 
 /**

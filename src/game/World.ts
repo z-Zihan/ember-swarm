@@ -1481,7 +1481,7 @@ export class World {
       if (p.turnRate > 0 && (!p.target || p.target.dead || p.target.phased)) {
         p.target = this.nearestIn(this.retargetPool(), p.x, p.y, RETARGET_RANGE, p.hitSet, true);
       }
-      p.update(dt);
+      if (p.update(dt) && this.player.passiveLevels.homing > 0) this.links.homingTurn(p.weapon);
       if (p.dead) continue;
 
       for (const e of this.enemiesNear(p.x, p.y, p.radius, this.scratch)) {

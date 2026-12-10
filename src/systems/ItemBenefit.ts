@@ -52,7 +52,7 @@ export const NEEDS_BY_KEY: Readonly<Partial<Record<ItemEffectKey, string>>> = {
   meleeAreaMul: '近战武器',
   zoneAreaMul: '区域武器',
   burnMul: '灼烧武器', chillMul: '冰缓武器',
-  critDamageMul: '暴击率',
+  critDamageMul: '暴击来源', projSpeedMul: '射击武器', projSizeMul: '射击武器', playerCooldownMul: '吃冷却加成的武器',
 };
 
 /** 通用效果键（每件带它的道具每幕都出，homeAct = -1） */
@@ -86,48 +86,51 @@ const LEGACY_ARCH: Readonly<Record<string, Archetype>> = {
 const LEGACY_BURN = new Set(['flamethrower']);
 const LEGACY_CHILL = new Set(['frost']);
 
-function weaponArch(w: { id: string; arch?: Archetype }): Archetype | undefined {
-  return w.arch ?? LEGACY_ARCH[w.id];
+export function weaponArch(w: { id: string; arch?: Archetype }): Archetype | undefined {
+  return w.arch ?? LEGACY_ARCH[w.id.replace(/_prime$/, '')];
 }
 
 function weaponMods(w: { id: string; spec?: { modifiers?: readonly string[] } }): readonly string[] {
   return w.spec?.modifiers ?? [];
 }
 
-/** 带某个修饰的武器（目录武器看 modifiers，手写武器按 id） */
-function hasWeaponWithMod(world: World, mod: 'burn' | 'chill'): boolean {
-  const legacy = mod === 'burn' ? LEGACY_BURN : LEGACY_CHILL;
-  return world.weapons.some((w) => weaponMods(w).includes(mod) || legacy.has(w.id));
+/** 从真正读取乘区的攻击来源取对象；返回武器编号或角色技能名，由界面翻译武器名。 */
+export function effectTargets(world: World, key: ItemEffectKey): string[] {
+  const skill = world.character.skill;
+  const pass = world.character.passiveKey;
+  const targets = world.weapons.filter(w => {
+    const arch = weaponArch(w);
+    switch (key) {
+      case 'turretDamageMul': case 'turretFireRateMul': return arch === 'turret';
+      case 'summonDamageMul': case 'summonSpeedMul': case 'summonCountAdd': return arch === 'summon';
+      case 'thornsMul': return w.id === 'thorns';
+      case 'meleeAreaMul': return arch === 'orbit' || arch === 'nova' || arch === 'aura' || w.id === 'grenade';
+      case 'zoneAreaMul': return arch === 'zone' || arch === 'lob';
+      case 'burnMul': return weaponMods(w).includes('burn') || LEGACY_BURN.has(w.id) || (arch === 'summon' && world.character.id === 'beast');
+      case 'chillMul': return weaponMods(w).some(m => ['chill','slowzone'].includes(m)) || LEGACY_CHILL.has(w.id);
+      case 'projSpeedMul': case 'projSizeMul': return emitsProjectile(w);
+      case 'playerCooldownMul': return w.id !== 'orbit' && w.id !== 'orbit_prime' && w.id !== 'thorns';
+      case 'critDamageMul': return (world.player.character?.mods.crit ?? 0) + world.player.mods.critAdd > 0 || (world.rewards.owned.has('P13') && w === world.weapons[0] && emitsProjectile(w));
+      default: return BENEFIT_BY_KEY[key] === BENEFIT_ALL;
+    }
+  }).map(w => w.id as string);
+  if ((key.startsWith('turret') && skill.kind === 'turret') ||
+      ((key === 'summonSpeedMul' || key === 'summonDamageMul') && skill.kind === 'summon') ||
+      ((key === 'projSpeedMul' || key === 'projSizeMul') && (skill.kind === 'barrage' || skill.kind === 'turret')) ||
+      (key === 'burnMul' && (skill.kind === 'meteor' || pass === 'burnTouch' || (skill.kind === 'summon' && (world.character.id === 'beast' || world.base('T4') > 0)))) || (key === 'chillMul' && skill.kind === 'freeze')) targets.push(skill.name);
+  if ((pass === 'thorn' && key === 'thornsMul') || (BENEFIT_BY_KEY[key] === BENEFIT_SELF && key !== 'playerCooldownMul')) targets.push(world.character.name);
+  if (skill.kind !== 'summon' && (key === 'summonDamageMul' || key === 'summonSpeedMul') && world.skill.passive.minions.length) targets.push('临时僚机');
+  if (key === 'burnMul' && world.rewards.owned.has('P02')) targets.push('折角地图');
+  return targets;
 }
 
-/** 这一局里，某条效果键现在有没有东西接它 */
+/** 能从武器更新里射出通用弹体，才吃弹速、弹体和开火钩子。 */
+export function emitsProjectile(w: {id: string; arch?: Archetype}): boolean {
+  return weaponArch(w) === 'missile' || (!!w.arch && ['bolt','burst','boomerang','turret'].includes(w.arch));
+}
+
 export function hasBeneficiary(world: World, key: ItemEffectKey): boolean {
-  const skill = world.character.skill.kind;
-  const arches = world.weapons.map((w) => weaponArch(w));
-  const ids = world.weapons.map((w) => w.id);
-  switch (key) {
-    case 'turretDamageMul':
-    case 'turretFireRateMul':
-      return arches.includes('turret') || skill === 'turret';
-    case 'summonDamageMul':
-    case 'summonSpeedMul':
-    case 'summonCountAdd':
-      return arches.includes('summon') || ids.includes('wolf') || skill === 'summon';
-    case 'thornsMul':
-      return ids.includes('thorns') || skill === 'fortify' || world.character.passiveKey === 'thorn';
-    case 'meleeAreaMul':
-      return arches.some((a) => a === 'orbit' || a === 'nova' || a === 'aura');
-    case 'zoneAreaMul':
-      return arches.some((a) => a === 'zone' || a === 'lob');
-    case 'burnMul':
-      return hasWeaponWithMod(world, 'burn');
-    case 'chillMul':
-      return hasWeaponWithMod(world, 'chill');
-    case 'critDamageMul':
-      return ((world.player.character?.mods.crit ?? 0) + (world.player.mods.critAdd ?? 0)) > 0;
-    default:
-      return true;
-  }
+  return effectTargets(world, key).length > 0;
 }
 
 /** 缺的受益对象（'' = 不缺）。升级池用它给权重打折，卡面用它写「需要：X」。

@@ -148,6 +148,10 @@ export class HUD {
       this.drawEvacProgress(ctx, world, world.evac, w, h);
     }
     if (world.boss && !world.boss.dead) this.drawBossBar(ctx, world, w, h);
+    const nextBoss = world.spawner.nextBoss;
+    const arriving = nextBoss && nextBoss.time > world.time && nextBoss.time - world.time <= 30;
+    const notice = world.links.notice(dt, !!(overlay || world.banner || arriving || (world.boss && !world.boss.dead) || world.storm.warn > 0));
+    if (notice) drawText(ctx, notice, w / 2, h - 112, { size: 14, color: TOKENS.signal, weight: 700, shadow: true });
     if (world.banner && !overlay) this.drawRadio(ctx, world.banner, w, h);
     if (!overlay) this.drawStormWarning(ctx, world, w, h);
     // 触屏：虚拟摇杆 + 暂停按钮（暂停 / 升级等叠加层由各自的菜单处理输入）

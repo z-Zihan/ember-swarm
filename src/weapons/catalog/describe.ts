@@ -80,7 +80,16 @@ export function originByName(name: string): WeaponOrigin {
   return { act: actByName(name), maker: '' };
 }
 
+const FIELD_ACTION: Readonly<Record<string, string>> = {
+  g_missile_01: '想先打远处的虫，飞镖飞得快、锁得远',
+  g_missile_02: '灰蛾弹出手勤，配追踪仪拐弯更灵',
+  g_orbit_01: '石片个头大，拿外沿去蹭虫',
+  g_orbit_02: '铁屑片多转得快，适合贴身扫虫',
+};
+
 function actionOf(spec: DescribableSpec): string {
+  const special = FIELD_ACTION[spec.id];
+  if (special) return special;
   const a = ACTION[spec.archetype] ?? ACTION.bolt;
   return a[itemHash(spec.id) % a.length] ?? a[0] ?? '';
 }

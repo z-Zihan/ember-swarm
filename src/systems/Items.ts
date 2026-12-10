@@ -66,6 +66,8 @@ export interface ItemDef {
   readonly color: string;
   /** 出处幕（0~4）；-1 = 通用件，每一幕的升级池都出 */
   readonly homeAct: ItemAct;
+  /** 配装时的一句用途；不替换已有出处。 */
+  readonly fieldUse?: string;
   /** 物件来历：街坊班组撤走前留下的东西，一句话 */
   readonly flavor: string;
   /** 受益对象（炮塔 / 随从 / 反伤来源 / 近战武器 / 区域武器 / 灼烧武器 / 冰缓武器 / 全部武器 / 自身） */
@@ -548,6 +550,18 @@ function effectKey(effects: ItemEffects): string {
  * 合并 + 起名：效果完全相同的只留 id 最小的一件；再按「幕物件 + 用途」起名，
  * 同幕同用途的依次换物件词，用完了加一个字（旧 / 厚 / 长 / 短）。
  */
+/** 同一套零件没有隐藏机制，区别在伸多远、打多重，以及顺带照顾谁。 */
+const FIELD_USE: Readonly<Record<string, string>> = {
+  i001: '够不着边上的虫？近战圈伸长一点。', i005: '想隔一步扫虫，就再加长些。', i007: '想扫得更远，这根比隘口的还长。',
+  i062: '边跑边扫，人跑得快，近战圈也大。', i065: '只想把近战圈撑大，就拿长的。', i068: '扫得宽，还能把虫推远。',
+  i002: '靠反伤清虫，先让它挨一下疼的。', i004: '虫撞上来，反打比车场那件重些。', i008: '专挑反伤，这件比隘口的更狠。',
+  i063: '挨打有护甲，反打也更重。', i066: '不补护甲，把力气都用在反打上。', i069: '反打更疼，回口血也更多。',
+  i021: '喂给随从，让它每口咬重一点。', i023: '想补随从伤害，这块比哨站的足。', i026: '想让随从咬得更疼，这块比巢口的更顶用。',
+  i028: '让随从咬得比灰窑那块更疼。', i030: '随从吃了长劲，你也添点护甲。', i083: '想把随从伤害再往上提，就喂这块。',
+  i042: '让炮塔少等一会儿就能再开火。', i046: '催炮塔连射，比泵站那根更紧凑。', i101: '炮塔打得勤，每发也更疼。',
+  i105: '只催射速，比管道那根还快。', i109: '炮塔打快些，你身上也多层护甲。', i153: '炮塔开火更勤，两拨虫潮之间也能多歇会儿。',
+};
+
 function finalizeItems(rows: readonly ItemRow[]): ItemDef[] {
   const kept = new Map<string, ItemRow>();
   for (const r of [...rows].sort((a, b) => a.id.localeCompare(b.id))) {
@@ -570,7 +584,7 @@ function finalizeItems(rows: readonly ItemRow[]): ItemDef[] {
     out.push({
       id: r.id, name, rarity: r.rarity, pref: r.pref, max: r.max, effects: r.effects,
       desc: effectsDesc(r.effects), color: ITEM_RARITY_COLOR[r.rarity],
-      homeAct: act, flavor: FLAVOR_BY_KEY[key], benefit: BENEFIT_BY_KEY[key] ?? BENEFIT_SELF,
+      homeAct: act, flavor: FLAVOR_BY_KEY[key], fieldUse: FIELD_USE[r.id], benefit: BENEFIT_BY_KEY[key] ?? BENEFIT_SELF,
     });
   }
   return out;
