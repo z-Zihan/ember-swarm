@@ -150,34 +150,67 @@ function applyFont(ctx: CanvasRenderingContext2D, s: TextStyle): number {
   return px;
 }
 
+/** measureText 宽度缓存（上限 512，满时清空，消除手机 HUD 每帧重复测字） */
+const measureCache = new Map<string, number>();
+const MEASURE_CACHE_LIMIT = 512;
+/** wrapText 结果缓存（上限 256，满时清空） */
+const wrapCache = new Map<string, string[]>();
+const WRAP_CACHE_LIMIT = 256;
+/** 中文避头标点与自然停顿标点（模块级只建一次，避免 wrapText 每次重建 Set） */
+const NO_LINE_START = new Set(['.', ',', ':', ';', '!', '?', '，', '。', '：', '；', '！', '？', '、', '）', '」', '』', '”', '’', '%']);
+const BREAK_AFTER = new Set(['，', '、', '；', '：', '。']);
+const WORD_CHAR_RE = /[0-9A-Za-z.%+×:→/]/;
+
 export function drawText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, s: TextStyle): void {
   ctx.save();
   const sp = applyFont(ctx, s);
   const align = s.align ?? 'center';
   ctx.textAlign = align;
   ctx.textBaseline = s.baseline ?? 'middle';
-  ctx.fillStyle = s.color ?? PALETTE.text;
-  ctx.globalAlpha = s.alpha ?? 1;
-  if (s.glow) {
-    ctx.shadowColor = s.glow;
-    ctx.shadowBlur = s.glowBlur ?? 16;
-  } else if (s.shadow) {
-    ctx.shadowColor = 'rgba(0,0,0,0.7)';
-    ctx.shadowBlur = 4;
-    ctx.shadowOffsetY = 1;
-  }
+  const baseAlpha = s.alpha ?? 1;
+  ctx.globalAlpha = baseAlpha;
   // 字距会在末字后多留一段空白，居中/右对齐时补回去（同参考里的 margin-right: -.24em）
   const dx = align === 'center' ? sp / 2 : align === 'right' || align === 'end' ? sp : 0;
+  // 性能：去 shadowBlur，glow 改轻量外描边晕，shadow 改 1px 偏移深墨实底 fillText
+  if (s.glow) {
+    ctx.strokeStyle = s.glow;
+    ctx.lineWidth = Math.max(2, (s.glowBlur ?? 16) * 0.25);
+    ctx.lineJoin = 'round';
+    ctx.globalAlpha = baseAlpha * 0.28;
+    ctx.strokeText(text, x + dx, y);
+    ctx.globalAlpha = baseAlpha;
+  } else if (s.shadow) {
+    ctx.fillStyle = 'rgba(0,0,0,0.78)';
+    ctx.fillText(text, x + dx, y + 1);
+  }
+  ctx.fillStyle = s.color ?? PALETTE.text;
   ctx.fillText(text, x + dx, y);
   ctx.restore();
 }
 
 /** 测量文字宽度（不含末尾字距） */
 export function measureText(ctx: CanvasRenderingContext2D, text: string, s: TextStyle): number {
+  if (!text) return 0;
+  const font = fontCss(s);
+  const sp = (s.spacing ?? 0) * s.size;
+  const key = `${font}|${sp}|${text}`;
+  const cached = measureCache.get(key);
+  if (cached !== undefined) return cached;
   ctx.save();
-  const sp = applyFont(ctx, s);
-  const w = ctx.measureText(text).width - (text ? sp : 0);
+  ctx.font = font;
+  if (sp !== 0) {
+    let css = spacingCache.get(sp);
+    if (css === undefined) {
+      css = `${sp}px`;
+      if (spacingCache.size >= CSS_CACHE_LIMIT) spacingCache.clear();
+      spacingCache.set(sp, css);
+    }
+    ctx.letterSpacing = css;
+  }
+  const w = ctx.measureText(text).width - sp;
   ctx.restore();
+  if (measureCache.size >= MEASURE_CACHE_LIMIT) measureCache.clear();
+  measureCache.set(key, w);
   return w;
 }
 
@@ -197,16 +230,15 @@ export function fitTextStyle(ctx: CanvasRenderingContext2D, text: string, maxW: 
  * 断点落在这种词里时，把整个词挪到下一行（词本身比一行还长时才照常逐字切）。
  */
 export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, size: number): string[] {
+  const scaled = Math.round(size * fontScale * 10) / 10;
+  const cacheKey = `${scaled}|${Math.round(maxWidth)}|${text}`;
+  const cached = wrapCache.get(cacheKey);
+  if (cached) return cached;
   ctx.save();
-  ctx.font = `normal ${Math.round(size * fontScale * 10) / 10}px ${UI_FONT}`;
+  ctx.font = `normal ${scaled}px ${UI_FONT}`;
   ctx.letterSpacing = '0px';
   const lines: string[] = [];
   let line = '';
-  // 中文避头标点：句号/逗号等不能出现在行首，宁可挤在上一行末尾（允许略微超宽）
-  const NO_LINE_START = new Set(['.', ',', ':', ';', '!', '?', '，', '。', '：', '；', '！', '？', '、', '）', '」', '』', '”', '’', '%']);
-  const isWord = (ch: string): boolean => /[0-9A-Za-z.%+×:→/]/.test(ch);
-  // 优先跟在上一行末尾的自然停顿标点
-  const BREAK_AFTER = new Set(['，', '、', '；', '：', '。']);
   for (const ch of text) {
     const next = line + ch;
     if (ctx.measureText(next).width > maxWidth && line) {
@@ -217,10 +249,10 @@ export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: 
           line = '';
           continue;
         }
-      } else if (isWord(ch) && isWord(line[line.length - 1] ?? '')) {
+      } else if (WORD_CHAR_RE.test(ch) && WORD_CHAR_RE.test(line[line.length - 1] ?? '')) {
         // 断点落在连写的数字 / 单位里：回退到这个词的开头再断
         let j = line.length - 1;
-        while (j > 0 && isWord(line[j - 1] ?? '')) j--;
+        while (j > 0 && WORD_CHAR_RE.test(line[j - 1] ?? '')) j--;
         if (j > 0) {
           lines.push(line.slice(0, j));
           line = line.slice(j) + ch;
@@ -251,6 +283,8 @@ export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: 
   }
   if (line) lines.push(line);
   ctx.restore();
+  if (wrapCache.size >= WRAP_CACHE_LIMIT) wrapCache.clear();
+  wrapCache.set(cacheKey, lines);
   return lines;
 }
 
@@ -305,10 +339,6 @@ export function drawEmberButton(
   const cut = opts.cut ?? 10;
   ctx.save();
   ctx.globalAlpha = alpha;
-  if (active) {
-    ctx.shadowColor = 'rgba(255,138,61,0.45)';
-    ctx.shadowBlur = 20;
-  }
   // 斜切角路径：左上角切掉一个三角
   ctx.beginPath();
   ctx.moveTo(x + cut, y);
@@ -317,6 +347,15 @@ export function drawEmberButton(
   ctx.lineTo(x, y + h);
   ctx.lineTo(x, y + cut);
   ctx.closePath();
+  // 性能：active 外发光改双层半透明描边（替代 shadowBlur=20，保持按钮尺寸与样式不变）
+  if (active) {
+    ctx.strokeStyle = 'rgba(255,138,61,0.16)';
+    ctx.lineWidth = 8;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,138,61,0.28)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
   if (active) {
     const grad = ctx.createLinearGradient(0, y, 0, y + h);
     grad.addColorStop(0, '#ffc977');
@@ -329,7 +368,6 @@ export function drawEmberButton(
     ctx.fillStyle = grad;
   }
   ctx.fill();
-  ctx.shadowBlur = 0;
   // 顶部高光 / 底部暗边
   ctx.fillStyle = active ? 'rgba(255,255,255,0.3)' : rgba(TOKENS.bone, 0.1);
   ctx.fillRect(x + cut, y, w - cut, 1);

@@ -49,6 +49,21 @@ const WIDTH_MUL: Readonly<Partial<Record<EnemyKind, number>>> = {
 
 const whiteCache = new Map<string, HTMLCanvasElement>();
 
+/** 按当前关敌人池按需预载敌人贴图 */
+export function preloadEnemySprite(kind: EnemyKind): void {
+  const src = SRC[kind];
+  if (src) loadImage(src);
+}
+
+/** 切局时释放敌人纯白剪影画布 */
+export function clearEnemyWhiteCache(): void {
+  for (const c of whiteCache.values()) {
+    c.width = 0;
+    c.height = 0;
+  }
+  whiteCache.clear();
+}
+
 /** 受击闪白用的纯白剪影（按图片缓存） */
 function whiteSilhouette(src: HTMLImageElement, key: string): HTMLCanvasElement {
   const hit = whiteCache.get(key);

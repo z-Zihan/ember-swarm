@@ -58,7 +58,33 @@ export class ParticleSystem {
   private viewR = Infinity;
   private viewB = Infinity;
 
-  constructor(private readonly max: number) {}
+  private maxLimit: number;
+
+  constructor(private readonly max: number) {
+    this.maxLimit = max;
+  }
+
+  /** 按当前性能档位动态调节粒子上限（0 正常 / 1 降为 600 / 2 降为 300） */
+  setMax(limit: number): void {
+    this.maxLimit = Math.max(50, Math.min(this.max, limit));
+    // 超出新上限时立即回收最旧的非 ring 粒子，让帧率快速恢复
+    const items = this.items;
+    if (items.length > this.maxLimit) {
+      let drop = items.length - this.maxLimit;
+      let w = 0;
+      for (let i = 0; i < items.length; i++) {
+        const p = items[i] as Particle;
+        if (drop > 0 && p.kind !== 'ring') {
+          this.pool.push(p);
+          drop--;
+          continue;
+        }
+        items[w++] = p;
+      }
+      items.length = w;
+      this.evictHint = 0;
+    }
+  }
 
   get count(): number {
     return this.items.length;
@@ -84,7 +110,7 @@ export class ParticleSystem {
     drag = 3,
   ): void {
     let p: Particle;
-    if (this.items.length >= this.max) {
+    if (this.items.length >= this.maxLimit) {
       if (kind !== 'ring') return;
       const victim = this.oldestNonRing();
       if (victim < 0) return;
@@ -151,6 +177,9 @@ export class ParticleSystem {
   update(dt: number): void {
     const items = this.items;
     let w = 0;
+    // 粒子 drag 高度集中在 0/2/3/4 等少数常量，复用上一次 Math.exp 结果减少超越函数调用
+    let lastDrag = -1;
+    let lastDecay = 1;
     for (let i = 0; i < items.length; i++) {
       const p = items[i] as Particle;
       p.life -= dt;
@@ -160,9 +189,12 @@ export class ParticleSystem {
       }
       // 视野外：只计寿命，不推进运动
       if (!this.lowPower && p.kind !== 'ring' && this.inView(p)) {
-        const decay = Math.exp(-p.drag * dt);
-        p.vx *= decay;
-        p.vy *= decay;
+        if (p.drag !== lastDrag) {
+          lastDrag = p.drag;
+          lastDecay = p.drag === 0 ? 1 : Math.exp(-p.drag * dt);
+        }
+        p.vx *= lastDecay;
+        p.vy *= lastDecay;
         p.x += p.vx * dt;
         p.y += p.vy * dt;
       }

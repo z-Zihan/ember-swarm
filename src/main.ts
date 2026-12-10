@@ -10,6 +10,12 @@ import { GAME_TRANSITIONS, StateMachine, type GameState } from './game/StateMach
 import { World } from './game/World';
 import { Renderer } from './render/Renderer';
 import { layerCacheSize } from './render/spriteCache';
+import { clearBossWhiteCache } from './render/bossSprites';
+import { clearEnemyWhiteCache } from './render/enemySprites';
+import { clearHeroWhiteCache, preloadHeroSprite } from './render/heroSprites';
+import { clearWeaponTintCache } from './render/weaponSprites';
+import { preloadLevelSprites } from './render/creatures';
+import { BOSSES } from './systems/Bosses';
 import { SoundFx } from './systems/Audio';
 import { Input, pauseButtonRect } from './systems/Input';
 import { rollContract, type ContractId } from './systems/Contracts';
@@ -413,7 +419,14 @@ class Game {
     this.runContract = rollContract();
     // v1.2.0：异变屏流派标签默认选中该角色的擅长流派
     this.mutation.open(rollMutationOffer(), this.runContract, CHARACTER_BY_ID.get(this.runCharacter)?.affinity ?? 'free');
-    this.mutation.runLabel = `第 ${this.runLevel + 1} 关 · ${levelAt(this.runLevel).name} · ${difficultyOf(this.runTier).name}`;
+    const lv = levelAt(this.runLevel);
+    this.mutation.runLabel = `第 ${this.runLevel + 1} 关 · ${lv.name} · ${difficultyOf(this.runTier).name}`;
+    // 提前异步预载本关敌人池 + 本关 Boss + 主角贴图，既省内存又消除开局首见闪烁
+    preloadLevelSprites(
+      ['swarmer', ...lv.enemies.map((e) => e.kind)],
+      lv.bosses.map((idx) => BOSSES[idx]?.kind).filter((k): k is NonNullable<typeof k> => !!k),
+    );
+    preloadHeroSprite(this.runCharacter);
     this.audio.play('select');
     this.fsm.go('mutation');
   }
@@ -423,12 +436,18 @@ class Game {
   runTier: DifficultyTier = 0;
 
   private startRun(): void {
+    // 切局释放上一局的白剪影与武器着色离屏画布，防止 iOS Safari 显存阶梯上涨
+    clearBossWhiteCache();
+    clearEnemyWhiteCache();
+    clearHeroWhiteCache();
+    clearWeaponTintCache();
     const world = new World(this.audio, this.runMutations, this.records.base, this.runContract, this.runCharacter, { levelIndex: this.runLevel, difficultyTier: this.runTier });
     // v1.0.8：出发前选的流派偏好（只加权新武器候选）
     world.buildPref = this.mutation.buildPref;
     world.camera.snap(world.player.x, world.player.y);
     this.syncView(world);
     this.world = world;
+    this.syncPerfToWorld();
     this.minFps = 999;
     this.hud.reset();
     // 新开一局：章节背景从第 1 章直接显示，不要从上一局的章节交叉淡入
@@ -499,6 +518,10 @@ class Game {
       this.menuCamY = this.world.camera.y;
     }
     this.world = null;
+    clearBossWhiteCache();
+    clearEnemyWhiteCache();
+    clearHeroWhiteCache();
+    clearWeaponTintCache();
     this.fsm.go('menu');
   }
 
@@ -544,6 +567,18 @@ class Game {
     if (this.showDebug) this.drawDebug(ctx);
   }
 
+  /** 把当前性能档位的粒子上限同步给 World（0: 满载 / 1: 600 / 2: 300） */
+  private syncPerfToWorld(): void {
+    if (!this.world) return;
+    const cap = [CONFIG.render.maxParticles, 600, 300][this.renderer.perfLevel] ?? CONFIG.render.maxParticles;
+    this.world.particles.setMax(cap);
+  }
+
+  private applyPerfLevel(level: number): void {
+    this.renderer.setPerfLevel(level);
+    this.syncPerfToWorld();
+  }
+
   private updateFps(dt: number): void {
     this.fpsFrames++;
     this.fpsTimer += dt;
@@ -555,13 +590,13 @@ class Game {
         // 自适应：触屏开局先降一档；之后连续 4 次（2s）低于 45 再降，直到 perfLevel 2
         if (!this.perfSeeded && this.input.isTouch) {
           this.perfSeeded = true;
-          this.renderer.setPerfLevel(1);
+          this.applyPerfLevel(1);
         }
         if (this.fps < 45 && this.renderer.perfLevel < 2) {
           this.lowFpsStreak++;
           if (this.lowFpsStreak >= 4) {
             this.lowFpsStreak = 0;
-            this.renderer.setPerfLevel(this.renderer.perfLevel + 1);
+            this.applyPerfLevel(this.renderer.perfLevel + 1);
             this.perfDrops++;
           }
         } else if (this.fps > 55) {

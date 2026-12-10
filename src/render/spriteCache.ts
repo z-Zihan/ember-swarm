@@ -4,8 +4,11 @@
  * 贴图按局部坐标绘制：原点在贴图中心，单位与世界像素一致，绘制时按 SPRITE_RES 超采样保证缩放/高 DPR 下清晰。
  */
 
-/** 超采样倍率：DPR 2 + 精英 1.3x 放大时仍不发虚 */
-const SPRITE_RES = 3;
+/** 超采样倍率：桌面 DPR 2 + 精英 1.3x 用 3；触屏端降至 2 省 55% 离屏像素内存 */
+const IS_TOUCH_DEVICE =
+  typeof window !== 'undefined' &&
+  (Boolean(window.matchMedia?.('(pointer: coarse)').matches) || (typeof navigator !== 'undefined' && (navigator.maxTouchPoints ?? 0) > 0));
+const SPRITE_RES = IS_TOUCH_DEVICE ? 2 : 3;
 
 export interface LayerSprite {
   readonly canvas: HTMLCanvasElement;

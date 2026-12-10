@@ -4,12 +4,15 @@
  * loadImage 返回 null 表示尚未解码完成，调用方跳过绘制即可（下一帧再试）。
  */
 const cache = new Map<string, HTMLImageElement>();
+/** 已通过 img.decode() 异步解码完成的图片集合：避免大图首帧绘制时主线程同步解码卡 20~60ms */
+const decoded = new WeakSet<HTMLImageElement>();
 /** 加载失败的图片下次调用时重试（原来失败一次就永远 null）；间隔逐次加倍，最长 8s */
 const retryState = new Map<string, { at: number; tries: number }>();
 /** 缓存上限：超过后删掉最早未在使用的条目（原来无上限，长时间挂机会一直涨） */
 const CACHE_MAX = 320;
 
 export function loadImage(src: string): HTMLImageElement | null {
+  if (typeof Image === 'undefined') return null;
   let img = cache.get(src);
   const now = performance.now();
   if (img && img.complete && img.naturalWidth === 0) {
@@ -31,11 +34,31 @@ export function loadImage(src: string): HTMLImageElement | null {
     img.decoding = 'async';
     img.src = src;
     cache.set(src, img);
+    const el = img;
+    if (typeof el.decode === 'function') {
+      el.decode().then(
+        () => {
+          if (el.naturalWidth > 0) decoded.add(el);
+        },
+        () => {
+          // 部分环境对 SVG/未完成图可能提前 reject：已加载完直接放行，未加载完则挂一次性 load 兜底
+          if (el.complete && el.naturalWidth > 0) {
+            decoded.add(el);
+          } else if (typeof el.addEventListener === 'function') {
+            el.addEventListener('load', () => {
+              if (el.naturalWidth > 0) decoded.add(el);
+            }, { once: true });
+          }
+        },
+      );
+    } else {
+      decoded.add(el);
+    }
   }
-  return img.complete && img.naturalWidth > 0 ? img : null;
+  return img.complete && img.naturalWidth > 0 && decoded.has(img) ? img : null;
 }
 
-const base = import.meta.env.BASE_URL;
+const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
 
 export const ASSET = {
   /** 标题屏主视觉：幸存者 + 火狼面对虫群 */

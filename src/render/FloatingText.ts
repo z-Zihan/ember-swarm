@@ -186,15 +186,26 @@ export class FloatingTexts {
   }
 
   draw(ctx: CanvasRenderingContext2D): void {
+    if (this.size === 0) return;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    // v0.9.5 性能：去掉 strokeText（手机上描边=再光栅化一遍），改用 shadow 做暗边（阴影跟随填充，一次光栅化）；
-    // 字号量化到 2px 档，pop 不再每帧生成新 font 串；按颜色分组减少 fillStyle 切换
-    ctx.shadowColor = 'rgba(0,0,0,0.75)';
-    ctx.shadowBlur = 3;
-    ctx.shadowOffsetY = 1;
-    let lastColor = '';
+    // 性能：彻底去掉 shadowBlur（手机/iOS 上每次触发独立高斯模糊缓冲），
+    // 改用 1px 偏移深墨实底 fillText 垫底，两遍绘制减少 fillStyle 切换
     let lastFont = '';
+    ctx.fillStyle = 'rgba(0,0,0,0.82)';
+    for (let i = 0; i < this.size; i++) {
+      const t = this.ring[(this.head + i) % this.max] as FloatText;
+      const k = t.life / t.maxLife;
+      const pop = k > 0.8 ? 1 + (k - 0.8) * 2 : 1;
+      ctx.globalAlpha = Math.min(1, k * 2.5);
+      const f = fontOf(Math.round((t.size * pop) / 2) * 2);
+      if (f !== lastFont) {
+        ctx.font = f;
+        lastFont = f;
+      }
+      ctx.fillText(t.text, t.x, t.y + 1);
+    }
+    let lastColor = '';
     for (let i = 0; i < this.size; i++) {
       const t = this.ring[(this.head + i) % this.max] as FloatText;
       const k = t.life / t.maxLife;
@@ -212,9 +223,6 @@ export class FloatingTexts {
       }
       ctx.fillText(t.text, t.x, t.y);
     }
-    ctx.shadowColor = 'transparent';
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetY = 0;
     ctx.globalAlpha = 1;
   }
 }

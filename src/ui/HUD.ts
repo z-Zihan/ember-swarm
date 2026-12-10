@@ -3,6 +3,7 @@ import { CONFIG } from '../game/config';
 import { clamp, formatTime } from '../game/math';
 import type { Banner, World } from '../game/World';
 import { PALETTE, rgba, TOKENS } from '../render/color';
+import { drawGlow } from '../render/glow';
 import { EVAC_COLOR, type EvacBeacon } from '../systems/Evac';
 import { BLOOD_MOON_COLOR, type ArmoryChallenge, type EventBanner } from '../systems/Events';
 import {mutationDefOf } from '../systems/Mutations';
@@ -175,8 +176,11 @@ export class HUD {
     const size = Math.round((22 + Math.min(14, n * 0.08)) * pop);
     const y = 152;
     ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    drawGlow(ctx, PALETTE.emberHot, w / 2, y, size * 1.45, 0.55 * fade);
+    ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = fade;
-    drawText(ctx, `×${n}`, w / 2, y, { size, weight: 800, mono: true, color: PALETTE.emberHot, glow: PALETTE.emberHot, glowBlur: 18, shadow: true });
+    drawText(ctx, `×${n}`, w / 2, y, { size, weight: 800, mono: true, color: PALETTE.emberHot, shadow: true });
     drawText(ctx, '连杀', w / 2, y + size * 0.72, { ...LABEL, size: 10, align: 'center', color: rgba(TOKENS.bone, 0.85) });
     ctx.restore();
     void h;
@@ -242,17 +246,18 @@ export class HUD {
     ctx.beginPath();
     ctx.arc(cx, cy, rad, 0, Math.PI * 2);
     ctx.fill();
-    // 就绪外发光
+    // 就绪外发光（用预渲染 drawGlow 贴图替代 shadowBlur=16）
     if (ready) {
-      ctx.shadowColor = world.character.color;
-      ctx.shadowBlur = 16;
+      ctx.globalCompositeOperation = 'lighter';
+      drawGlow(ctx, world.character.color, cx, cy, rad * 1.55, 0.55);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 0.85;
     }
     ctx.strokeStyle = ready ? world.character.color : rgba(TOKENS.bone, 0.3);
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(cx, cy, rad, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.shadowBlur = 0;
     // 冷却扇形（从顶部顺时针，随进度缩小）
     if (!ready) {
       ctx.fillStyle = rgba(TOKENS.ink, 0.75);
@@ -459,10 +464,11 @@ export class HUD {
       const by = Math.round(METER_Y - METER_BAR_H / 2);
       ctx.save();
       ctx.strokeStyle = BLOOD_MOON_COLOR;
+      ctx.globalAlpha = 0.18 + 0.18 * pulse;
+      ctx.lineWidth = 5;
+      ctx.strokeRect(bx - 2.5, by - 2.5, METER_BAR_W + 5, METER_BAR_H + 5);
       ctx.globalAlpha = 0.45 + 0.55 * pulse;
       ctx.lineWidth = 1.5;
-      ctx.shadowColor = BLOOD_MOON_COLOR;
-      ctx.shadowBlur = 6 + 6 * pulse;
       ctx.strokeRect(bx - 2.5, by - 2.5, METER_BAR_W + 5, METER_BAR_H + 5);
       ctx.restore();
     }

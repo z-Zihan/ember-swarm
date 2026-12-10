@@ -89,8 +89,152 @@ function gemSprite(tier: GemTier, r: number): LayerSprite {
  * 世界渲染器：负责画布尺寸/DPR、相机变换以及所有实体的程序化绘制。
  * UI 由 ui/ 下各模块在屏幕空间自行绘制。
  */
-/** 百叶圣甲板影渐变缓存（key = 角度|板宽；CanvasGradient 不能跨帧复用的浏览器上会退化为每帧新建，无副作用） */
-const shadowGrad = new Map<string, CanvasGradient>();
+/** 弹体立体着色精灵缓存（LRU，上限 64）：离线执行一次 clip+明暗+高光+描边，每帧单次 drawImage，0 次 clip */
+interface BulletSprite {
+  readonly canvas: HTMLCanvasElement;
+  readonly half: number;
+  readonly rBucket: number;
+}
+
+const BULLET_SPRITE_MAX = 64;
+const BULLET_SPRITE_RES = 2;
+const bulletSpriteCache = new Map<string, BulletSprite>();
+
+/** 弹体轮廓路径（局部坐标，沿 +x 为弹头方向；供离屏预渲染复用） */
+function traceBulletPath(ctx: CanvasRenderingContext2D, shape: BulletShape, r: number): void {
+  const s = r * 1.15;
+  ctx.beginPath();
+  switch (shape) {
+    case 'needle':
+      ctx.moveTo(s * 1.8, 0);
+      ctx.lineTo(s * 0.5, s * 0.6);
+      ctx.lineTo(-s * 1.1, s * 0.6);
+      ctx.lineTo(-s * 1.1, -s * 0.6);
+      ctx.lineTo(s * 0.5, -s * 0.6);
+      ctx.closePath();
+      break;
+    case 'dart':
+      ctx.moveTo(s * 1.5, 0);
+      ctx.lineTo(s * 0.2, s * 0.55);
+      ctx.lineTo(-s * 0.2, s * 0.28);
+      ctx.lineTo(-s * 1.1, s * 0.7);
+      ctx.lineTo(-s * 0.85, 0);
+      ctx.lineTo(-s * 1.1, -s * 0.7);
+      ctx.lineTo(-s * 0.2, -s * 0.28);
+      ctx.lineTo(s * 0.2, -s * 0.55);
+      ctx.closePath();
+      break;
+    case 'shard':
+      ctx.moveTo(s * 1.4, 0);
+      for (let i = 1; i < 6; i++) {
+        const a = (i / 6) * TAU;
+        ctx.lineTo(Math.cos(a) * s * 0.9, Math.sin(a) * s * 0.55);
+      }
+      ctx.closePath();
+      break;
+    case 'blob':
+      ctx.arc(0, 0, s, 0, TAU);
+      break;
+    case 'star':
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * TAU;
+        const rr = i % 2 === 0 ? s * 1.3 : s * 0.55;
+        if (i === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+        else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+      }
+      ctx.closePath();
+      break;
+    case 'leaf':
+      ctx.moveTo(s * 1.5, 0);
+      ctx.quadraticCurveTo(0, s * 1.1, -s * 1.3, s * 0.2);
+      ctx.quadraticCurveTo(-s * 0.3, s * 0.35, s * 0.6, 0);
+      ctx.quadraticCurveTo(-s * 0.3, -s * 0.35, -s * 1.3, -s * 0.2);
+      ctx.quadraticCurveTo(0, -s * 1.1, s * 1.5, 0);
+      break;
+    case 'disc':
+      ctx.ellipse(0, 0, s * 1.1, s * 0.62, 0, 0, TAU);
+      break;
+    case 'ring':
+      ctx.arc(0, 0, s, 0, TAU);
+      break;
+    case 'spark':
+    default:
+      ctx.arc(0, 0, s, 0, TAU);
+      break;
+  }
+}
+
+function getBulletSprite(shape: BulletShape, color: string, stretch: number, r: number): BulletSprite | null {
+  if (typeof document === 'undefined') return null;
+  const rBucket = Math.max(4, Math.round(r / 2) * 2);
+  const stretchQ = Math.max(5, Math.round(stretch * 10));
+  const key = `${shape}|${color}|${stretchQ}|${rBucket}`;
+  const hit = bulletSpriteCache.get(key);
+  if (hit) {
+    // LRU 刷新
+    bulletSpriteCache.delete(key);
+    bulletSpriteCache.set(key, hit);
+    return hit;
+  }
+  if (bulletSpriteCache.size >= BULLET_SPRITE_MAX) {
+    const oldestKey = bulletSpriteCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      const old = bulletSpriteCache.get(oldestKey);
+      if (old) {
+        old.canvas.width = 0;
+        old.canvas.height = 0;
+      }
+      bulletSpriteCache.delete(oldestKey);
+    }
+  }
+  const st = stretchQ / 10;
+  const half = Math.ceil(rBucket * Math.max(2.2 * st, 1.8)) + 4;
+  const size = half * 2 * BULLET_SPRITE_RES;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const g = canvas.getContext('2d');
+  if (!g) return null;
+  const c = bulletShade(color);
+  g.translate(size / 2, size / 2);
+  g.scale(BULLET_SPRITE_RES * st, BULLET_SPRITE_RES);
+  traceBulletPath(g, shape, rBucket);
+  g.fillStyle = color;
+  g.fill();
+  if (shape === 'disc') {
+    g.globalAlpha = 0.75;
+    g.fillStyle = c.dark;
+    g.beginPath();
+    g.ellipse(0, 0, rBucket * 0.42, rBucket * 0.22, 0, 0, TAU);
+    g.fill();
+    g.globalAlpha = 1;
+  }
+  g.save();
+  g.clip();
+  g.fillStyle = c.light;
+  g.globalAlpha = 0.42;
+  g.fillRect(-rBucket * 3, -rBucket * 3, rBucket * 6, rBucket * 2.1);
+  g.fillStyle = c.dark;
+  g.globalAlpha = 0.6;
+  g.fillRect(-rBucket * 3, rBucket * 0.9, rBucket * 6, rBucket * 2.1);
+  g.restore();
+  g.globalAlpha = 0.5;
+  g.strokeStyle = '#ffffff';
+  g.lineWidth = Math.max(0.8, rBucket * 0.18);
+  g.beginPath();
+  g.moveTo(rBucket * 0.9, -rBucket * 0.22);
+  g.lineTo(-rBucket * 0.6, -rBucket * 0.3);
+  g.stroke();
+  g.globalAlpha = 1;
+  g.strokeStyle = c.dark;
+  g.lineWidth = Math.max(1, rBucket * 0.28);
+  traceBulletPath(g, shape, rBucket);
+  g.stroke();
+
+  const sprite: BulletSprite = { canvas, half, rBucket };
+  bulletSpriteCache.set(key, sprite);
+  return sprite;
+}
 
 export class Renderer {
   readonly ctx: CanvasRenderingContext2D;
@@ -113,11 +257,28 @@ export class Renderer {
    * HUD 与世界坐标换算时乘该值（见 World.viewZoom）。
    */
   zoom = 1;
-  /** 性能档：0 正常 / 1 降级（余烬减半、跳过部分氛围）/ 2 低（余烬 1/4、关暗角动画） */
+  /** 性能档：0 正常 / 1 降级（关余烬、跳过宝石与普通小怪辉光、粒子限 600）/ 2 低（降 DPR≤1.35、粒子限 300、跳过地面网格与子弹尾迹） */
   perfLevel = 0;
   setPerfLevel(level: number): void {
-    this.perfLevel = Math.max(0, Math.min(2, level));
-    this.background.density = [1, 0.5, 0.25][this.perfLevel] ?? 1;
+    const next = Math.max(0, Math.min(2, level));
+    const prev = this.perfLevel;
+    this.perfLevel = next;
+    this.background.density = [1, 0, 0][next] ?? 1;
+    // perfLevel 2 降 DPR 至 <=1.35（像素 -54%）；跨入或退出 2 档时同步重设画布分辨率
+    if ((prev >= 2) !== (next >= 2) && this.width > 0 && this.height > 0) {
+      this.applyCanvasResolution();
+    }
+  }
+
+  /** 当前性能档对应的 DPR 上限 */
+  private maxDpr(): number {
+    return this.perfLevel >= 2 ? 1.35 : 2;
+  }
+
+  private applyCanvasResolution(): void {
+    this.dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr());
+    this.canvas.width = Math.floor(this.width * this.dpr);
+    this.canvas.height = Math.floor(this.height * this.dpr);
   }
 
   /** 当前可见的世界尺寸（世界单位，已计入缩放） */
@@ -145,6 +306,16 @@ export class Renderer {
   private puddleGrad: CanvasGradient | null = null;
   /** 蛛网水洼的径向渐变（与冰水洼分开缓存） */
   private puddleGradWeb: CanvasGradient | null = null;
+  /** 焦土径向渐变缓存（单位圆坐标系） */
+  private emberPatchGrad: CanvasGradient | null = null;
+  /** 遮光板板影渐变缓存（已 rotate 抵消角度，仅需一张） */
+  private boardShadowGrad: CanvasGradient | null = null;
+  /** 撤离信标地面圈径向渐变缓存（单位圆） */
+  private evacZoneGrad: CanvasGradient | null = null;
+  /** 撤离信标竖直光柱渐变缓存（单位高度 0 → -1） */
+  private evacBeamGrad: CanvasGradient | null = null;
+  /** 补给箱光柱渐变缓存（0 → -140） */
+  private crateBeamGrad: CanvasGradient | null = null;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -155,11 +326,9 @@ export class Renderer {
   }
 
   resize(): void {
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.width = window.innerWidth;
     this.height = window.innerHeight;
-    this.canvas.width = Math.floor(this.width * this.dpr);
-    this.canvas.height = Math.floor(this.height * this.dpr);
+    this.applyCanvasResolution();
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
     // 390 宽的手机 ≈ 0.55×（可见世界 ~709 宽，人物 14px），平板与桌面 1×
@@ -181,9 +350,9 @@ export class Renderer {
     this.background.drawBase(ctx, camX, camY, zoom);
   }
 
-  /** 世界之上、UI 之下的氛围层 */
+  /** 世界之上、UI 之下的氛围层（perfLevel >= 1 关闭纯装饰余烬） */
   drawAtmosphere(): void {
-    if (this.perfLevel < 2) this.background.drawEmbers(this.ctx);
+    if (this.perfLevel === 0) this.background.drawEmbers(this.ctx);
     this.background.drawVignette(this.ctx);
   }
 
@@ -213,20 +382,28 @@ export class Renderer {
     }
     this.background.setBiome(biome);
     this.background.drawBiome(ctx, this.viewL, this.viewT, this.viewR, this.viewB);
-    this.background.drawGridWorld(ctx, this.viewL, this.viewT, this.viewR, this.viewB);
+    // perfLevel 2 跳过世界地面网格，减轻低端机填充压力
+    if (this.perfLevel < 2) this.background.drawGridWorld(ctx, this.viewL, this.viewT, this.viewR, this.viewB);
 
     for (const pd of world.puddles) if (this.visible(pd.x, pd.y, pd.radius)) this.drawPuddle(pd);
     // v1.0.3/4 地面物：焦土（折角地图）/ 灰印（冷灰步）/ 挡弹板（地契碎角、遮风墙）
-    for (const z of world.emberPatches) {
-      if (!this.visible(z.x, z.y, z.r)) continue;
-      ctx.save();
-      ctx.globalAlpha = 0.5 * Math.min(1, z.life / 0.6);
-      const g = ctx.createRadialGradient(z.x, z.y, 4, z.x, z.y, z.r);
-      g.addColorStop(0, rgba(PALETTE.emberHot, 0.55));
-      g.addColorStop(1, rgba(PALETTE.emberHot, 0));
-      ctx.fillStyle = g;
-      ctx.fillRect(z.x - z.r, z.y - z.r, z.r * 2, z.r * 2);
-      ctx.restore();
+    if (world.emberPatches.length > 0) {
+      if (!this.emberPatchGrad) {
+        const g = ctx.createRadialGradient(0, 0, 0.08, 0, 0, 1);
+        g.addColorStop(0, rgba(PALETTE.emberHot, 0.55));
+        g.addColorStop(1, rgba(PALETTE.emberHot, 0));
+        this.emberPatchGrad = g;
+      }
+      for (const z of world.emberPatches) {
+        if (!this.visible(z.x, z.y, z.r)) continue;
+        ctx.save();
+        ctx.translate(z.x, z.y);
+        ctx.scale(z.r, z.r);
+        ctx.globalAlpha = 0.5 * Math.min(1, z.life / 0.6);
+        ctx.fillStyle = this.emberPatchGrad;
+        ctx.fillRect(-1, -1, 2, 2);
+        ctx.restore();
+      }
     }
     for (const z of world.ashPatches) {
       if (!this.visible(z.x, z.y, z.r)) continue;
@@ -254,7 +431,7 @@ export class Renderer {
     }
     // S7 纸壳替身
     const dc = world.decoy;
-    if (dc) {
+    if (dc && this.visible(dc.x, dc.y, 24)) {
       ctx.save();
       ctx.globalAlpha = Math.min(1, dc.left / 0.4) * 0.9;
       const wob = Math.sin(this.time * 9) * 2;
@@ -270,26 +447,32 @@ export class Renderer {
     }
     const evac = world.evac;
     if (evac && this.visible(evac.x, evac.y, evac.radius)) this.drawEvacZone(evac);
-    ctx.globalCompositeOperation = 'lighter';
-    for (const g of world.gems) if (this.visible(g.x, g.y, 10)) this.drawGemGlow(g);
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = 1;
+    // perfLevel >= 1 跳过宝石辉光（宝石本体贴图自带亮面与白核，依然醒目）
+    if (this.perfLevel === 0 && world.gems.length > 0) {
+      ctx.globalCompositeOperation = 'lighter';
+      for (const g of world.gems) if (this.visible(g.x, g.y, 10)) this.drawGemGlow(g);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+    }
     for (const g of world.gems) if (this.visible(g.x, g.y, 10)) this.drawGem(g);
-    for (const c of world.chests) this.drawChest(c);
+    for (const c of world.chests) if (this.visible(c.x, c.y, c.radius * 5)) this.drawChest(c);
     const crate = world.events.crate;
-    if (crate) this.drawSupplyCrate(crate);
+    if (crate && this.visible(crate.x, crate.y, CRATE_DROP_HEIGHT + 40)) this.drawSupplyCrate(crate);
     for (const w of world.weapons) if (w.layer === 'under') w.draw(ctx, world);
     for (const egg of world.eggs) {
       if (this.visible(egg.x, egg.y, 20)) drawEgg(ctx, egg.x, egg.y, 1 - egg.time / egg.maxTime);
     }
     // 尖叫蓄力的预警波纹远大于本体，剔除半径按波纹最大半径放宽
-    // v0.9.5 性能：辉光一遍 lighter、本体一遍 source-over（原来每只怪切两次，420 只 = 840 次切换）
-    ctx.globalCompositeOperation = 'lighter';
-    for (const e of world.enemies) {
-      if (this.visible(e.x, e.y, e.radius * (e.isBoss ? 3 : 2.4))) this.drawEnemyGlow(e);
+    // 辉光一遍 lighter（含灼烧/冰缓/尖叫蓄力冷光）、本体一遍 source-over，消除逐怪混合模式切换
+    if (world.enemies.length > 0) {
+      ctx.globalCompositeOperation = 'lighter';
+      for (const e of world.enemies) {
+        const reach = e.screamPhase === 'channel' && e.def.scream ? e.def.scream.ringRadius : e.radius * (e.isBoss ? 3 : 2.4);
+        if (this.visible(e.x, e.y, reach)) this.drawEnemyGlow(e);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
     }
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = 1;
     for (const e of world.enemies) {
       const reach = e.screamPhase === 'channel' && e.def.scream ? e.def.scream.ringRadius : e.radius * 2;
       if (this.visible(e.x, e.y, reach)) this.drawEnemy(e);
@@ -305,7 +488,7 @@ export class Renderer {
     // Boss 火雨预警圈（落地前 0.7s 内渐显）
     if (world.bosses) {
       for (const r of world.bosses.pendingRain()) {
-        if (r.t > 0.7) continue;
+        if (r.t > 0.7 || !this.visible(r.x, r.y, r.r)) continue;
         const a = 1 - r.t / 0.7;
         this.ctx.save();
         this.ctx.globalAlpha = 0.15 + a * 0.35;
@@ -320,13 +503,27 @@ export class Renderer {
         this.ctx.restore();
       }
     }
-    ctx.globalCompositeOperation = 'lighter';
-    // v1.0 Boss 场景物（上层：墙 / 线 / 剪颚 / 曝光光束）
-    this.drawBossPropsOver(world);
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.globalCompositeOperation = 'source-over';
-    // v1.0.8：子弹改为实体绘制（不再用 lighter 叠加，否则弹体会被洗成白色发光片）
-    for (const p of world.projectiles) if (this.visible(p.x, p.y, 24)) this.drawProjectile(p);
+    // v1.0 Boss 场景物（上层：墙 / 线 / 剪颚 / 曝光光束）；无内容时不切换 lighter
+    if (world.weftLines.length > 0 || world.jaws.length > 0) {
+      ctx.globalCompositeOperation = 'lighter';
+      this.drawBossPropsOver(world);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    // v1.0.8：子弹实体绘制（预渲染精灵缓存，0 次 clip / 0 次渐变），火尾与火花抽到统一 lighter 遍
+    let hasBulletGlow = false;
+    for (const p of world.projectiles) {
+      if (!this.visible(p.x, p.y, 24)) continue;
+      if (this.drawProjectile(p)) hasBulletGlow = true;
+    }
+    if (hasBulletGlow) {
+      ctx.globalCompositeOperation = 'lighter';
+      for (const p of world.projectiles) {
+        if (p.visual && (p.visual.tail === 'smoke' || p.visual.tail === 'sparkle') && this.visible(p.x, p.y, 24)) {
+          this.drawProjectileGlow(p);
+        }
+      }
+      ctx.globalCompositeOperation = 'source-over';
+    }
     ctx.globalAlpha = 1;
     this.ashForm = world.ashLeft > 0;
     if (!world.player.dead) {
@@ -335,10 +532,12 @@ export class Renderer {
       this.drawSkillMinions(world);
     }
     // 敌方子弹画在玩家之上，保证始终可见
-    ctx.globalCompositeOperation = 'lighter';
-    for (const b of world.enemyProjectiles) if (this.visible(b.x, b.y, 12)) this.drawEnemyBullet(b);
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = 1;
+    if (world.enemyProjectiles.length > 0) {
+      ctx.globalCompositeOperation = 'lighter';
+      for (const b of world.enemyProjectiles) if (this.visible(b.x, b.y, 12)) this.drawEnemyBullet(b);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+    }
     for (const w of world.weapons) if (w.layer === 'over' && !world.player.dead) w.draw(ctx, world);
     world.particles.draw(ctx);
     world.texts.draw(ctx);
@@ -481,6 +680,7 @@ export class Renderer {
     }
     // 脚印
     for (const pr of world.tracePrints) {
+      if (!this.visible(pr.x, pr.y, 20)) continue;
       ctx.save();
       if (pr.hot) {
         ctx.globalAlpha = 0.6;
@@ -500,7 +700,7 @@ export class Renderer {
     }
     // 遮光板 + 板影（曝光期间）
     for (const b of world.coverBoards) {
-      if (b.broken) continue;
+      if (b.broken || !this.visible(b.x, b.y, Math.max(b.w, b.h))) continue;
       ctx.save();
       ctx.fillStyle = b.unbreakable ? '#c9a060' : '#5a5448';
       ctx.fillRect(b.x - b.w / 2, b.y - b.h / 2, b.w, b.h);
@@ -516,22 +716,19 @@ export class Renderer {
       ctx.fillStyle = '#ffd878';
       ctx.fillRect(this.viewL, this.viewT, this.viewR - this.viewL, this.viewB - this.viewT);
       ctx.restore();
+      if (!this.boardShadowGrad) {
+        const sg = ctx.createLinearGradient(0, 0, 200, 0);
+        sg.addColorStop(0, 'rgba(0,0,0,0.6)');
+        sg.addColorStop(1, 'rgba(0,0,0,0)');
+        this.boardShadowGrad = sg;
+      }
       for (const b of world.coverBoards) {
-        if (b.broken) continue;
+        if (b.broken || !this.visible(b.x, b.y, 220 + b.w)) continue;
         ctx.save();
-        // 板影：柔和渐变（远处淡出）；渐变按 (角度, 板宽) 缓存，不每帧新建
+        // 板影：已通过 rotate 抵消角度，仅需一张局部渐变
         ctx.translate(b.x, b.y);
         ctx.rotate(ex.angle);
-        const key = `${ex.angle.toFixed(3)}|${b.w}`;
-        let sg = shadowGrad.get(key);
-        if (!sg) {
-          if (shadowGrad.size > 12) shadowGrad.clear();
-          sg = ctx.createLinearGradient(0, 0, 200, 0);
-          sg.addColorStop(0, 'rgba(0,0,0,0.6)');
-          sg.addColorStop(1, 'rgba(0,0,0,0)');
-          shadowGrad.set(key, sg);
-        }
-        ctx.fillStyle = sg;
+        ctx.fillStyle = this.boardShadowGrad;
         ctx.fillRect(0, -b.w / 2, 200, b.w);
         ctx.restore();
       }
@@ -578,6 +775,7 @@ export class Renderer {
     }
     // 税印
     for (const s of world.mintSeals) {
+      if (!this.visible(s.x, s.y, 24)) continue;
       ctx.save();
       ctx.globalAlpha = s.used ? 0.2 : 0.7;
       ctx.strokeStyle = PALETTE.gold;
@@ -594,6 +792,7 @@ export class Renderer {
     }
     // 解印点
     for (const sp of world.sealSpots) {
+      if (!this.visible(sp.x, sp.y, 28)) continue;
       ctx.save();
       ctx.globalAlpha = 0.8;
       ctx.strokeStyle = sp.on ? PALETTE.gold : '#f0ece0';
@@ -615,6 +814,7 @@ export class Renderer {
     const ctx = this.ctx;
     // 线
     for (const l of world.weftLines) {
+      if (!this.visible((l.x1 + l.x2) * 0.5, (l.y1 + l.y2) * 0.5, Math.hypot(l.x2 - l.x1, l.y2 - l.y1) * 0.5 + 16)) continue;
       ctx.save();
       ctx.globalAlpha = l.hooked ? 0.9 : 0.6;
       ctx.strokeStyle = l.hooked ? PALETTE.hp : '#b04050';
@@ -637,6 +837,7 @@ export class Renderer {
     }
     // 剪颚：两条旋转胶囊，从 spread 合到 0
     for (const j of world.jaws) {
+      if (!this.visible(j.cx, j.cy, j.len + 20)) continue;
       ctx.save();
       const warn = j.state === 0;
       ctx.globalAlpha = warn ? 0.3 + 0.3 * Math.abs(Math.sin(j.t * 8)) : 0.85;
@@ -672,26 +873,27 @@ export class Renderer {
     const ctx = this.ctx;
     const p = world.player;
     const n = world.weapons.length;
-    if (n === 0) return;
     const r = 34;
+    if (n === 0 || !this.visible(p.x, p.y, r + 20)) return;
+    // 后坐方向：远离主角朝向（像开火后被顶回去），提到循环外只算一次 Math.hypot
+    const fl = Math.hypot(p.facing.x, p.facing.y) || 1;
+    const fx = -(p.facing.x / fl);
+    const fy = -(p.facing.y / fl);
+    const baseAngle = world.time * 0.35;
     for (let i = 0; i < n; i++) {
-      const key = weaponModelOf(world.weapons[i]?.id ?? '');
-      if (!this.visible(p.x, p.y, r + 20)) continue;
-      const a = world.time * 0.35 + (i / n) * Math.PI * 2;
+      const wid = world.weapons[i]?.id ?? '';
+      const key = weaponModelOf(wid);
+      const a = baseAngle + (i / n) * Math.PI * 2;
       const kick = world.weaponKick[i] ?? 0;
-      // 后坐方向：远离主角朝向（像开火后被顶回去）
-      const fl = Math.hypot(p.facing.x, p.facing.y) || 1;
-      const kx = -(p.facing.x / fl) * kick * 5;
-      const ky = -(p.facing.y / fl) * kick * 5;
+      const kx = fx * kick * 5;
+      const ky = fy * kick * 5;
       const x = p.x + Math.cos(a) * r + kx;
       const y = p.y - 8 + Math.sin(a) * r * 0.72 + ky + Math.sin(world.time * 3 + i) * 1.5;
-      ctx.save();
       ctx.fillStyle = 'rgba(0,0,0,0.3)';
       ctx.beginPath();
       ctx.ellipse(x, y + 10, 7, 2.4, 0, 0, TAU);
       ctx.fill();
-      ctx.restore();
-      drawWeaponModel(ctx, key, x, y, 26, 0.95, weaponDefOf(world.weapons[i]?.id ?? 'missile').color);
+      drawWeaponModel(ctx, key, x, y, 26, 0.95, weaponDefOf(wid || 'missile').color);
     }
   }
 
@@ -773,20 +975,31 @@ export class Renderer {
     ctx.globalAlpha = 1;
   }
 
-  /** 敌人辉光（第一遍，调用方统一设 lighter）：与本体分开画，避免每只怪切换两次混合模式 */
+  /** 敌人辉光（第一遍，调用方统一设 lighter）：合并冰缓冷光与尖叫蓄力光晕，perfLevel >= 1 跳过普通小怪底辉光 */
   private drawEnemyGlow(e: Enemy): void {
     const ctx = this.ctx;
     const def = e.def;
     const alpha = Math.min(1, e.age * 4) * (1 - (1 - PHANTOM_ALPHA) * e.phaseFade);
     const r = e.radius;
-    const glowBoost =
-      e.dashPhase === 'windup' || e.fusing || e.screamPhase === 'channel'
-        ? 1 + Math.sin(e.age * 40) * 0.5
-        : e.burning
-          ? 0.6
-          : 0.35;
-    drawGlow(ctx, def.color, e.x, e.y, r * (e.isBoss ? 3 : 2.4), glowBoost * alpha);
+    const telegraph = e.dashPhase === 'windup' || e.fusing || e.screamPhase === 'channel';
+    // perfLevel >= 1 跳过普通无状态小怪的底辉光，精英/Boss/灼烧/预警怪始终保留
+    const important = e.isBoss || !!e.affix || def.kind === 'elite' || telegraph || e.burning;
+    if (this.perfLevel === 0 || important) {
+      const glowBoost = telegraph ? 1 + Math.sin(e.age * 40) * 0.5 : e.burning ? 0.6 : 0.35;
+      drawGlow(ctx, def.color, e.x, e.y, r * (e.isBoss ? 3 : 2.4), glowBoost * alpha);
+    }
     if (e.burning) drawGlow(ctx, PALETTE.burn, e.x, e.y - r * 0.3, r * 1.8, (0.45 + Math.sin(e.age * 25) * 0.15) * alpha);
+    // 霜牙减速冷光并入统一 lighter 遍，不再在 drawEnemy 里逐怪切换混合模式
+    if (e.chilled) {
+      const k = Math.min(1, e.chillTime / 0.4);
+      drawGlow(ctx, CHILL_TINT, e.x, e.y, r * 2, 0.55 * k * alpha);
+    }
+    // 尖叫蓄力辉光并入统一 lighter 遍
+    if (e.screamPhase === 'channel' && def.scream) {
+      const charge = e.screamCharge;
+      const R = def.scream.ringRadius * charge;
+      drawGlow(ctx, SCREAM_COLOR, e.x, e.y, Math.max(r * 3, R * 0.9), 0.35 * charge * alpha);
+    }
   }
 
   private drawEnemy(e: Enemy): void {
@@ -816,13 +1029,10 @@ export class Renderer {
 
     drawCreature(ctx, e);
 
-    // 霜牙减速：叠一层淡蓝冷光 + 半透明霜壳
+    // 霜牙减速：半透明霜壳（冷光已合并至 drawEnemyGlow 统一 lighter 遍）
     if (e.chilled) {
       // 末段 0.4s 渐隐
       const k = Math.min(1, e.chillTime / 0.4);
-      ctx.globalCompositeOperation = 'lighter';
-      drawGlow(ctx, CHILL_TINT, e.x, e.y, r * 2, 0.55 * k * alpha);
-      ctx.globalCompositeOperation = 'source-over';
       ctx.fillStyle = rgba(CHILL_TINT, 0.22 * k);
       ctx.strokeStyle = rgba('#e6f6ff', 0.4 * k);
       ctx.lineWidth = 1;
@@ -830,7 +1040,6 @@ export class Renderer {
       ctx.arc(e.x, e.y, r * 0.95, 0, TAU);
       ctx.fill();
       ctx.stroke();
-      ctx.globalAlpha = alpha;
     }
 
     // v0.9：小怪不再显示血条（子涵：除了 Boss 其它都去掉）；只有词缀精英保留血条 + 词缀名（它是「小 Boss」）
@@ -869,9 +1078,6 @@ export class Renderer {
     const charge = e.screamCharge;
     const R = scream.ringRadius * charge;
     const blink = 0.75 + 0.25 * Math.sin(e.age * (14 + charge * 26));
-    ctx.globalCompositeOperation = 'lighter';
-    drawGlow(ctx, SCREAM_COLOR, e.x, e.y, Math.max(e.radius * 3, R * 0.9), 0.35 * charge * alpha);
-    ctx.globalCompositeOperation = 'source-over';
 
     ctx.fillStyle = rgba(SCREAM_COLOR, 0.1 * blink);
     ctx.beginPath();
@@ -911,13 +1117,14 @@ export class Renderer {
     ctx.setLineDash([]);
   }
 
-  private drawProjectile(p: Projectile): void {
+  /** 返回 true 表示该弹体在统一 lighter 遍还有火尾/弹头火花需要绘制 */
+  private drawProjectile(p: Projectile): boolean {
     const ctx = this.ctx;
     const v = p.visual;
     if (!v) {
       // 没有外观信息的弹（技能弹等）：简单立体小球
       this.drawBulletLegacy(p);
-      return;
+      return false;
     }
     const sp = Math.hypot(p.vx, p.vy) || 1;
     const ux = p.vx / sp;
@@ -925,66 +1132,64 @@ export class Renderer {
     // 手机上原始半径只有 3~6px，太小看不清形状：统一放大 1.5 倍，再乘该弹体的外观大小（碰撞半径不变）
     const r = p.radius * 1.5 * v.size;
     const ang = Math.atan2(uy, ux);
-    // ── 尾迹（在弹体之下，半透明，不发光） ──
-    if (v.tail !== 'none' && v.tailLen > 0) this.drawBulletTail(p, v, ux, uy, r);
-    // ── 地面投影：让子弹看起来有体积、贴在地面上方飞 ──
-    ctx.globalAlpha = 0.28;
-    ctx.fillStyle = '#000000';
-    ctx.beginPath();
-    ctx.ellipse(p.x + 3, p.y + r * 1.6, r * v.stretch * 0.9, r * 0.42, ang, 0, TAU);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    // ── 弹体：立体着色（暗边 → 主色 → 受光面 → 高光） ──
-    const c = bulletShade(v.color);
-    ctx.save();
-    ctx.translate(p.x, p.y);
-    ctx.rotate(ang + (v.spin !== 0 ? p.age * v.spin : 0));
-    ctx.scale(v.stretch, 1);
-    this.bulletPath(v.shape, r);
-    // 底色：主色
-    ctx.fillStyle = v.color;
-    ctx.fill();
-    // 盘形弹：中心压出一个暗色圆孔，侧看像一只旋转的碟
-    if (v.shape === 'disc') {
-      ctx.globalAlpha = 0.75;
-      ctx.fillStyle = c.dark;
+    // ── 尾迹（perfLevel 2 跳过子弹尾迹与地面投影以换取流畅帧率） ──
+    if (this.perfLevel < 2) {
+      if (v.tail !== 'none' && v.tailLen > 0) this.drawBulletTail(p, v, ux, uy, r);
+      // ── 地面投影：让子弹看起来有体积、贴在地面上方飞 ──
+      ctx.globalAlpha = 0.28;
+      ctx.fillStyle = '#000000';
       ctx.beginPath();
-      ctx.ellipse(0, 0, r * 0.42, r * 0.22, 0, 0, TAU);
+      ctx.ellipse(p.x + 3, p.y + r * 1.6, r * v.stretch * 0.9, r * 0.42, ang, 0, TAU);
       ctx.fill();
       ctx.globalAlpha = 1;
     }
-    // 受光面：上半部分叠一层亮色（光从左上来）
-    ctx.save();
-    ctx.clip();
-    ctx.fillStyle = c.light;
-    ctx.globalAlpha = 0.42;
-    ctx.fillRect(-r * 3, -r * 3, r * 6, r * 2.1);
-    // 暗面：右下叠暗色
-    ctx.fillStyle = c.dark;
-    ctx.globalAlpha = 0.6;
-    ctx.fillRect(-r * 3, r * 0.9, r * 6, r * 2.1);
-    ctx.restore();
-    // 金属质感：弹头到弹尾的镜面高光条
-    ctx.globalAlpha = 0.5;
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = Math.max(0.8, r * 0.18);
-    ctx.beginPath();
-    ctx.moveTo(r * 0.9, -r * 0.22);
-    ctx.lineTo(-r * 0.6, -r * 0.3);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-    // 轮廓：暗色描边，把弹体从背景里「抠」出来
-    ctx.strokeStyle = c.dark;
-    ctx.lineWidth = Math.max(1, r * 0.28);
-    this.bulletPath(v.shape, r);
-    ctx.stroke();
-    ctx.restore();
-    // ── 弹头火花：只在有火光的弹上画，很小 ──
-    if (v.tail === 'smoke' || v.tail === 'sparkle') {
-      ctx.globalCompositeOperation = 'lighter';
-      drawGlow(ctx, v.color, p.x + ux * r, p.y + uy * r, r * 1.6, 0.5);
-      ctx.globalCompositeOperation = 'source-over';
+    // ── 弹体：预渲染立体精灵（单次 drawImage，0 次 clip） ──
+    const sprite = getBulletSprite(v.shape, v.color, v.stretch, r);
+    const rot = ang + (v.spin !== 0 ? p.age * v.spin : 0);
+    if (sprite) {
+      const half = sprite.half * (r / sprite.rBucket);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(rot);
+      ctx.drawImage(sprite.canvas, -half, -half, half * 2, half * 2);
+      ctx.restore();
+    } else {
+      this.drawBulletLegacy(p);
     }
+    return v.tail === 'smoke' || v.tail === 'sparkle';
+  }
+
+  /** 弹体火尾与弹头火花（统一在 lighter 遍调用，0 次 createLinearGradient / 0 次逐弹状态切换） */
+  private drawProjectileGlow(p: Projectile): void {
+    const v = p.visual;
+    if (!v) return;
+    const ctx = this.ctx;
+    const sp = Math.hypot(p.vx, p.vy) || 1;
+    const ux = p.vx / sp;
+    const uy = p.vy / sp;
+    const r = p.radius * 1.5 * v.size;
+    // smoke 弹的火尾（perfLevel < 2 才画尾迹）：用双层半透明三角替代逐弹 createLinearGradient
+    if (this.perfLevel < 2 && v.tail === 'smoke' && v.tailLen > 0) {
+      const len = v.tailLen * 0.55;
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = v.color;
+      ctx.beginPath();
+      ctx.moveTo(p.x - ux * r * 0.5 - uy * r * 0.75, p.y - uy * r * 0.5 + ux * r * 0.75);
+      ctx.lineTo(p.x - ux * len, p.y - uy * len);
+      ctx.lineTo(p.x - ux * r * 0.5 + uy * r * 0.75, p.y - uy * r * 0.5 - ux * r * 0.75);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 0.8;
+      ctx.fillStyle = '#ffd27a';
+      ctx.beginPath();
+      ctx.moveTo(p.x - ux * r * 0.5 - uy * r * 0.42, p.y - uy * r * 0.5 + ux * r * 0.42);
+      ctx.lineTo(p.x - ux * len * 0.55, p.y - uy * len * 0.55);
+      ctx.lineTo(p.x - ux * r * 0.5 + uy * r * 0.42, p.y - uy * r * 0.5 - ux * r * 0.42);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // 弹头火花
+    drawGlow(ctx, v.color, p.x + ux * r, p.y + uy * r, r * 1.6, 0.5);
   }
 
   /** 没有外观信息的弹：立体小球（暗边 + 主色 + 高光） */
@@ -1008,96 +1213,30 @@ export class Renderer {
     ctx.globalAlpha = 1;
   }
 
-  /** 弹体轮廓路径（以原点为中心，沿 +x 为弹头方向） */
-  private bulletPath(shape: BulletShape, r: number): void {
-    const ctx = this.ctx;
-    const s = r * 1.15;
-    ctx.beginPath();
-    switch (shape) {
-      case 'needle':
-        // 细长针：尖头、直身、平尾（v1.2.0 加宽到 0.6s：手机上 0.42s 只剩一条看不清颜色的细线）
-        ctx.moveTo(s * 1.8, 0);
-        ctx.lineTo(s * 0.5, s * 0.6);
-        ctx.lineTo(-s * 1.1, s * 0.6);
-        ctx.lineTo(-s * 1.1, -s * 0.6);
-        ctx.lineTo(s * 0.5, -s * 0.6);
-        ctx.closePath();
-        break;
-      case 'dart':
-        // 镖形：尖头、收腰、尾翼
-        ctx.moveTo(s * 1.5, 0);
-        ctx.lineTo(s * 0.2, s * 0.55);
-        ctx.lineTo(-s * 0.2, s * 0.28);
-        ctx.lineTo(-s * 1.1, s * 0.7);
-        ctx.lineTo(-s * 0.85, 0);
-        ctx.lineTo(-s * 1.1, -s * 0.7);
-        ctx.lineTo(-s * 0.2, -s * 0.28);
-        ctx.lineTo(s * 0.2, -s * 0.55);
-        ctx.closePath();
-        break;
-      case 'shard':
-        // 冰晶：六角棱柱（自转）
-        ctx.moveTo(s * 1.4, 0);
-        for (let i = 1; i < 6; i++) {
-          const a = (i / 6) * TAU;
-          ctx.lineTo(Math.cos(a) * s * 0.9, Math.sin(a) * s * 0.55);
-        }
-        ctx.closePath();
-        break;
-      case 'blob':
-        // 火团：不规则圆
-        ctx.arc(0, 0, s, 0, TAU);
-        break;
-      case 'star':
-        for (let i = 0; i < 10; i++) {
-          const a = (i / 10) * TAU;
-          const rr = i % 2 === 0 ? s * 1.3 : s * 0.55;
-          if (i === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
-          else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
-        }
-        ctx.closePath();
-        break;
-      case 'leaf':
-        // 回旋镖：弯月
-        ctx.moveTo(s * 1.5, 0);
-        ctx.quadraticCurveTo(0, s * 1.1, -s * 1.3, s * 0.2);
-        ctx.quadraticCurveTo(-s * 0.3, s * 0.35, s * 0.6, 0);
-        ctx.quadraticCurveTo(-s * 0.3, -s * 0.35, -s * 1.3, -s * 0.2);
-        ctx.quadraticCurveTo(0, -s * 1.1, s * 1.5, 0);
-        break;
-      case 'disc':
-        // 圆盘弹：压扁的椭圆（环形弹幕专用），配合自转像一只飞碟
-        ctx.ellipse(0, 0, s * 1.1, s * 0.62, 0, 0, TAU);
-        break;
-      case 'ring':
-        ctx.arc(0, 0, s, 0, TAU);
-        break;
-      case 'spark':
-      default:
-        ctx.arc(0, 0, s, 0, TAU);
-        break;
-    }
-  }
-
-  /** 子弹尾迹：火光 / 烟 / 火花 / 螺旋，都是半透明、贴着弹体后方 */
+  /** 子弹尾迹：火光 / 烟 / 火花 / 螺旋，都是半透明、贴着弹体后方（0 次 createLinearGradient / 0 次混合模式切换） */
   private drawBulletTail(p: Projectile, v: BulletVisual, ux: number, uy: number, r: number): void {
     const ctx = this.ctx;
     const tail = v.tail;
     const len = v.tailLen;
     if (tail === 'streak') {
-      // 直线拖尾：细长、从弹尾向后渐隐
-      const g = ctx.createLinearGradient(p.x, p.y, p.x - ux * len, p.y - uy * len);
-      g.addColorStop(0, rgba(v.color, 0.55));
-      g.addColorStop(1, rgba(v.color, 0));
-      ctx.strokeStyle = g;
+      // 直线拖尾：两段透明线段模拟渐隐，替代每弹每帧 createLinearGradient
+      const mid = r + (len - r) * 0.5;
       ctx.lineWidth = r * 0.9;
       ctx.lineCap = 'round';
+      ctx.strokeStyle = v.color;
+      ctx.globalAlpha = 0.45;
       ctx.beginPath();
       ctx.moveTo(p.x - ux * r, p.y - uy * r);
+      ctx.lineTo(p.x - ux * mid, p.y - uy * mid);
+      ctx.stroke();
+      ctx.globalAlpha = 0.16;
+      ctx.beginPath();
+      ctx.moveTo(p.x - ux * mid, p.y - uy * mid);
       ctx.lineTo(p.x - ux * len, p.y - uy * len);
       ctx.stroke();
+      ctx.globalAlpha = 1;
     } else if (tail === 'smoke') {
-      // 烟尾：沿轨迹渐大渐淡的灰团
+      // 烟尾：沿轨迹渐大渐淡的灰团（火尾移至统一 lighter 遍 drawProjectileGlow）
       for (let i = 1; i <= 5; i++) {
         const k = i / 5;
         const d = len * k;
@@ -1108,21 +1247,6 @@ export class Renderer {
         ctx.arc(p.x - ux * d - uy * wobble, p.y - uy * d + ux * wobble, r * (0.9 + k * 1.1), 0, TAU);
         ctx.fill();
       }
-      // 火尾：紧贴弹尾的亮橙（先把烟团循环留下的 alpha=0 复位，否则火尾全透明）
-      ctx.globalAlpha = 0.9;
-      ctx.globalCompositeOperation = 'lighter';
-      const fg = ctx.createLinearGradient(p.x, p.y, p.x - ux * len * 0.55, p.y - uy * len * 0.55);
-      fg.addColorStop(0, rgba('#ffd27a', 0.85));
-      fg.addColorStop(0.4, rgba(v.color, 0.5));
-      fg.addColorStop(1, rgba(v.color, 0));
-      ctx.fillStyle = fg;
-      ctx.beginPath();
-      ctx.moveTo(p.x - ux * r * 0.5 - uy * r * 0.75, p.y - uy * r * 0.5 + ux * r * 0.75);
-      ctx.lineTo(p.x - ux * len * 0.55, p.y - uy * len * 0.55);
-      ctx.lineTo(p.x - ux * r * 0.5 + uy * r * 0.75, p.y - uy * r * 0.5 - ux * r * 0.75);
-      ctx.closePath();
-      ctx.fill();
-      ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
     } else if (tail === 'sparkle') {
       // 火花尾：沿轨迹散落的细小火星
@@ -1185,21 +1309,29 @@ export class Renderer {
     ctx.drawImage(sprite.canvas, g.x - half, g.y + bob - half, half * 2, half * 2);
   }
 
-  /** 撤离信标地面圈：绿色柔光底 + 脉动描边 + 沿圈顺时针增长的坚守进度弧（玩家在圈内时更亮） */
+  /** 撤离信标地面圈：绿色柔光底 + 脉动描边 + 沿圈顺时针增长的坚守进度弧（单位圆渐变缓存） */
   private drawEvacZone(evac: EvacBeacon): void {
     const ctx = this.ctx;
     const k = Math.min(1, evac.age / EVAC_DEPLOY_TIME);
     const r = evac.radius * (0.4 + 0.6 * k);
     const hot = evac.inside ? 1 : 0.55;
     const pulse = 0.75 + 0.25 * Math.sin(this.time * 4);
-    const grad = ctx.createRadialGradient(evac.x, evac.y, r * 0.15, evac.x, evac.y, r);
-    grad.addColorStop(0, rgba(EVAC_COLOR, 0.05 * hot));
-    grad.addColorStop(0.85, rgba(EVAC_COLOR, 0.16 * hot * pulse));
-    grad.addColorStop(1, rgba(EVAC_COLOR, 0));
-    ctx.fillStyle = grad;
+    if (!this.evacZoneGrad) {
+      const grad = ctx.createRadialGradient(0, 0, 0.15, 0, 0, 1);
+      grad.addColorStop(0, rgba(EVAC_COLOR, 0.05));
+      grad.addColorStop(0.85, rgba(EVAC_COLOR, 0.16));
+      grad.addColorStop(1, rgba(EVAC_COLOR, 0));
+      this.evacZoneGrad = grad;
+    }
+    ctx.save();
+    ctx.translate(evac.x, evac.y);
+    ctx.scale(r, r);
+    ctx.globalAlpha = hot * pulse;
+    ctx.fillStyle = this.evacZoneGrad;
     ctx.beginPath();
-    ctx.arc(evac.x, evac.y, r, 0, TAU);
+    ctx.arc(0, 0, 1, 0, TAU);
     ctx.fill();
+    ctx.restore();
 
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -1225,23 +1357,30 @@ export class Renderer {
     ctx.restore();
   }
 
-  /** 撤离光柱：自信标中心向上的竖直渐变光束 + 底部辉光，随时间呼吸 */
+  /** 撤离光柱：自信标中心向上的竖直渐变光束 + 底部辉光，单位高度渐变缓存 */
   private drawEvacBeam(evac: EvacBeacon): void {
     const ctx = this.ctx;
     const k = Math.min(1, evac.age / EVAC_DEPLOY_TIME);
     const breathe = 0.8 + 0.2 * Math.sin(this.time * 2.6);
-    const top = evac.y - EVAC_BEAM_HEIGHT * k;
+    const beamH = EVAC_BEAM_HEIGHT * k;
+    if (!this.evacBeamGrad) {
+      const grad = ctx.createLinearGradient(0, 0, 0, -1);
+      grad.addColorStop(0, rgba(EVAC_COLOR, 1));
+      grad.addColorStop(1, rgba(EVAC_COLOR, 0));
+      this.evacBeamGrad = grad;
+    }
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    for (const [half, alpha] of [
-      [26, 0.16],
-      [9, 0.4],
-    ] as const) {
-      const grad = ctx.createLinearGradient(0, evac.y, 0, top);
-      grad.addColorStop(0, rgba(EVAC_COLOR, alpha * breathe));
-      grad.addColorStop(1, rgba(EVAC_COLOR, 0));
-      ctx.fillStyle = grad;
-      ctx.fillRect(evac.x - half, top, half * 2, evac.y - top);
+    if (beamH > 0.5) {
+      ctx.save();
+      ctx.translate(evac.x, evac.y);
+      ctx.scale(1, beamH);
+      ctx.fillStyle = this.evacBeamGrad;
+      ctx.globalAlpha = 0.16 * breathe;
+      ctx.fillRect(-26, -1, 52, 1);
+      ctx.globalAlpha = 0.4 * breathe;
+      ctx.fillRect(-9, -1, 18, 1);
+      ctx.restore();
     }
     drawGlow(ctx, EVAC_COLOR, evac.x, evac.y, 60, 0.5 * breathe * k);
     ctx.restore();
@@ -1412,13 +1551,20 @@ export class Renderer {
       this.drawCrateBox(c.x, fy, 1);
       return;
     }
-    // 光柱
+    // 光柱（局部坐标渐变缓存）
     const pulse = 0.6 + Math.sin(c.age * 4) * 0.3;
-    const beam = ctx.createLinearGradient(c.x, c.y - 140, c.x, c.y);
-    beam.addColorStop(0, rgba(gold, 0));
-    beam.addColorStop(1, rgba(gold, 0.22 * pulse));
-    ctx.fillStyle = beam;
-    ctx.fillRect(c.x - 9, c.y - 140, 18, 140);
+    if (!this.crateBeamGrad) {
+      const beam = ctx.createLinearGradient(0, -140, 0, 0);
+      beam.addColorStop(0, rgba(gold, 0));
+      beam.addColorStop(1, rgba(gold, 0.22));
+      this.crateBeamGrad = beam;
+    }
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = this.crateBeamGrad;
+    ctx.fillRect(-9, -140, 18, 140);
+    ctx.restore();
     ctx.globalCompositeOperation = 'lighter';
     drawGlow(ctx, gold, c.x, c.y, CRATE_RADIUS * 4, pulse);
     ctx.globalCompositeOperation = 'source-over';

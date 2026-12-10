@@ -3,6 +3,7 @@ import type { BuildPref } from '../systems/BuildPrefs';
 import { RewardState, updateRewards, pactHurtMul, rewardOnHurt, pactCooldownMul, pactSpeedMul, pactNoMagnet, bossAlive } from '../systems/Rewards';
 import { onVolley, onPickup, onChest, onChillEnd, onShieldBreak } from '../systems/PassiveHooks';
 import { LinkSystem, type LinkDef } from '../systems/Links';
+import { BOSSES } from '../systems/Bosses';
 import { BossSystem } from '../systems/BossSystem';
 import { CHARACTER_BY_ID, DEFAULT_CHARACTER_ID, type CharacterSpec } from '../systems/Characters';
 import { SkillSystem } from '../systems/SkillSystem';
@@ -27,7 +28,8 @@ import { Player } from '../entities/Player';
 import { Projectile } from '../entities/Projectile';
 import { Camera } from '../render/Camera';
 import { CreatureFx } from '../render/creatureFx';
-import { prewarmCreatureLayers } from '../render/creatures';
+import { preloadLevelSprites } from '../render/creatures';
+import { preloadHeroSprite } from '../render/heroSprites';
 import { PALETTE } from '../render/color';
 import { FloatingTexts } from '../render/FloatingText';
 import { ParticleSystem } from '../render/Particles';
@@ -50,6 +52,13 @@ import { baseWeaponOf, CATALOG_MAP, weaponDefOf, type EvolutionDef } from '../we
 import type { Weapon, WeaponId } from '../weapons/Weapon';
 import { CONFIG } from './config';
 import { distSq, randInt, randRange, removeWhere, TAU, type Vec2 } from './math';
+
+/** 公共静态谓词：避免每子步 removeWhere 重复创建匿名闭包 */
+const isDeadEntity = (x: { dead: boolean }): boolean => x.dead;
+const isLifeExpired = (x: { life: number }): boolean => x.life <= 0;
+const isTimeExpired = (x: { time: number }): boolean => x.time <= 0;
+/** 单怪分离循环最多推开的重叠邻居数（满潮时砍半内层 sqrt 耗时，手感无差异） */
+const MAX_SEPARATION_NEIGHBORS = 8;
 
 /** 无线电呼叫字幕（波次、Boss 等），HUD 以打字机效果逐字显示 */
 export interface Banner {
@@ -536,8 +545,11 @@ export class World {
     // 关卡主推：替换章节主推（升级池只读 chapters.current）
     const lv = this.level;
     this.chapters.override = { name: lv.name, short: lv.name.slice(0, 2), color: lv.color, sub: lv.sub, weapons: lv.weapons, passives: lv.passives, armoryBonus: 0 };
-    // 开局预热全部敌种 × 变体的静态层贴图（全局一次），消除战斗中首次出现时的卡顿
-    prewarmCreatureLayers();
+    // 仅按当前关敌人池 + 本关 Boss + 主角异步预载图片（0 张同步离屏画布）
+    const enemyKinds = ['swarmer' as const, ...lv.enemies.map((e) => e.kind)];
+    const bossKinds = lv.bosses.map((idx) => BOSSES[idx]?.kind).filter((k): k is NonNullable<typeof k> => !!k);
+    preloadLevelSprites(enemyKinds, bossKinds);
+    preloadHeroSprite(this.character.id);
     this.applyBaseOpening();
     this.applyHomeActOpening();
   }
@@ -842,11 +854,26 @@ export class World {
     if (cand.length > 0) {
       const b = this.bossFocus(x, y, range, undefined);
       if (b) {
-        // Boss 置于首位，其余按原距离顺序保留（多目标武器不会丢掉原来的目标）
-        const rest = cand.filter((e) => e !== b).sort((a, c) => distSq(x, y, a.x, a.y) - distSq(x, y, c.x, c.y));
+        // Boss 置于首位，其余 count-1 个直接走 top-k 插入法，零临时数组与 sort 闭包分配
         out[0] = b;
-        for (let i = 1; i < count && i - 1 < rest.length; i++) out[i] = rest[i - 1] as Enemy;
-        out.length = Math.min(count, rest.length + 1);
+        const limit = count - 1;
+        let n = 0;
+        if (limit > 0) {
+          for (const e of cand) {
+            if (e === b) continue;
+            const d = distSq(x, y, e.x, e.y);
+            if (n === limit && d >= (dist[n - 1] as number)) continue;
+            let i = n < limit ? n++ : n - 1;
+            while (i > 0 && (dist[i - 1] as number) > d) {
+              dist[i] = dist[i - 1] as number;
+              out[i + 1] = out[i] as Enemy;
+              i--;
+            }
+            dist[i] = d;
+            out[i + 1] = e;
+          }
+        }
+        out.length = 1 + n;
         return out;
       }
     }
@@ -985,8 +1012,8 @@ export class World {
       this.creatureFx.update(dt, this);
       this.particles.update(dt);
       this.texts.update(dt);
-      removeWhere(this.enemies, (e) => e.dead);
-      removeWhere(this.enemyProjectiles, (b) => b.dead);
+      removeWhere(this.enemies, isDeadEntity);
+      removeWhere(this.enemyProjectiles, isDeadEntity);
       return;
     }
 
@@ -1010,8 +1037,9 @@ export class World {
     // v1.0.3：行军糖 / 轻装急送的移速乘区
     if (this.rewards.speedBuffLeft > 0) this.player.moveMul *= this.rewards.speedBuffMul;
     this.player.moveMul *= pactSpeedMul(this);
-    // 技能 buff 的冷却/范围乘区：并入 mods（武器每帧读 mods.cooldownMul / areaMul）
-    this.player.mods = { ...this.player.mods, cooldownMul: this.player.baseCooldownMul * fm.cooldownMul * pactCooldownMul(this), areaMul: this.player.baseAreaMul * fm.areaMul };
+    // 技能 buff 的冷却/范围乘区：就地写入 mods（避免每子步 { ...player.mods } 浅拷贝 30+ 字段）
+    this.player.mods.cooldownMul = this.player.baseCooldownMul * fm.cooldownMul * pactCooldownMul(this);
+    this.player.mods.areaMul = this.player.baseAreaMul * fm.areaMul;
     // 单挑契：Boss 存活期间治疗无效
     this.player.healBlocked = this.rewards.pact?.def.op === 'pactDuel' && bossAlive(this);
     this.player.update(dt, move);
@@ -1022,7 +1050,7 @@ export class World {
     this.updateBasePerFrame(dt);
     if (this.timeStopLeft > 0) this.timeStopLeft = Math.max(0, this.timeStopLeft - dt);
     for (const wall of this.walls) wall.life -= dt;
-    removeWhere(this.walls, (x) => x.life <= 0);
+    removeWhere(this.walls, isLifeExpired);
     if (this.airdropPending) { this.airdropPending.t -= dt; if (this.airdropPending.t <= 0) { const a = this.airdropPending; this.player.hp = Math.min(this.player.maxHp, this.player.hp + a.hp); this.dropXp(this.player.x, this.player.y, a.xp); this.player.shield = Math.max(this.player.shield ?? 0, a.shield); this.airdropPending = null; this.particles.ring(this.player.x, this.player.y, PALETTE.gold, 120, 0.5, 5); } }
     const fired = this.links.update(dt, this);
     if (fired) {
@@ -1054,11 +1082,11 @@ export class World {
     this.texts.update(dt);
     this.camera.follow(this.player.x, this.player.y, dt);
 
-    removeWhere(this.enemies, (e) => e.dead);
-    removeWhere(this.projectiles, (p) => p.dead);
-    removeWhere(this.enemyProjectiles, (b) => b.dead);
-    removeWhere(this.gems, (g) => g.dead);
-    removeWhere(this.chests, (c) => c.dead);
+    removeWhere(this.enemies, isDeadEntity);
+    removeWhere(this.projectiles, isDeadEntity);
+    removeWhere(this.enemyProjectiles, isDeadEntity);
+    removeWhere(this.gems, isDeadEntity);
+    removeWhere(this.chests, isDeadEntity);
   }
 
   /**
@@ -1131,25 +1159,31 @@ export class World {
     this.separateTick++;
     // 停摆砂：普通敌完全静止（Boss 在 BossSystem 里减速 30%）
     if (this.timeStopLeft > 0) {
-      for (const e of this.enemies) if (!e.def.isBoss) continue;
+      const bossDt = dt * 0.7;
+      const bossDecay = Math.exp(-9 * bossDt);
       // 只推进 Boss 的 update
       for (const e of this.enemies) {
         if (e.dead || !e.def.isBoss) continue;
-        e.update(dt * 0.7, player.x, player.y);
+        e.update(bossDt, player.x, player.y, bossDecay);
       }
       return;
     }
+    // 击退衰减只依赖 dt，提到循环外只算一次 Math.exp
+    const knockDecay = Math.exp(-9 * dt);
+    const skipSep = this.lowPower && (this.separateTick & 1) === 1;
+    const hidden = this.skill.hidden;
+    const decoy = this.decoy;
     for (const e of this.enemies) {
       if (e.dead) continue;
       e.chillAmp = player.mods.chillMul; // v1.2 道具：冰缓强度
       // 匿踪（刺客技能）：敌人朝反方向追一个虚拟目标
-      if (this.skill.hidden) e.update(dt, player.x - (player.x - e.x) * 0.5, player.y - (player.y - e.y) * 0.5);
-      else if (this.decoy && !e.def.isBoss) e.update(dt, this.decoy.x, this.decoy.y); // S7 纸壳替身
-      else e.update(dt, player.x, player.y);
+      if (hidden) e.update(dt, player.x - (player.x - e.x) * 0.5, player.y - (player.y - e.y) * 0.5, knockDecay);
+      else if (decoy && !e.def.isBoss) e.update(dt, decoy.x, decoy.y, knockDecay); // S7 纸壳替身
+      else e.update(dt, player.x, player.y, knockDecay);
 
-      // 分离：把重叠的邻居推开，避免怪物挤成一个点；只移动自己，邻居会在它自己的回合处理
-      // 低功耗（多子步）时隔一步做一次：分离是 O(n×邻居) 的第二大模拟开销
-      if (this.lowPower && (this.separateTick & 1) === 1) continue;
+      // 分离：把重叠的邻居推开，避免怪物挤成一个点；单怪最多推开前 8 个重叠邻居，满潮砍半内层 sqrt
+      if (skipSep) continue;
+      let pushed = 0;
       for (const o of this.enemyGrid.query(e.x, e.y, e.radius, this.scratch)) {
         if (o === e || o.dead) continue;
         const dx = e.x - o.x;
@@ -1163,6 +1197,7 @@ export class World {
         const push = (minD - d) * SEPARATION * weight * dt;
         e.x += (dx / d) * push;
         e.y += (dy / d) * push;
+        if (++pushed >= MAX_SEPARATION_NEIGHBORS) break;
       }
 
       if (e.def.summonInterval > 0 && !player.dead) {
@@ -1385,7 +1420,7 @@ export class World {
   /** 地面/延时危害：水洼计时、遗爆结算、卵孵化 */
   private updateHazards(dt: number): void {
     for (const pd of this.puddles) pd.life -= dt;
-    removeWhere(this.puddles, (pd) => pd.life <= 0);
+    removeWhere(this.puddles, isLifeExpired);
 
     const { player } = this;
     for (const b of this.blasts) {
@@ -1399,7 +1434,7 @@ export class World {
       this.particles.burst(b.x, b.y, PALETTE.emberHot, 10, 160, { kind: 'dot', life: 0.7, size: 3, drag: 2 });
       this.particles.ring(b.x, b.y, b.color, b.radius, 0.35, 5);
     }
-    removeWhere(this.blasts, (b) => b.time <= 0);
+    removeWhere(this.blasts, isTimeExpired);
 
     if (this.eggs.length > 0) {
       const p = waveParams(Math.max(0, this.spawner.wave));
@@ -1415,7 +1450,7 @@ export class World {
         const shell = ENEMY_DEFS.broodmother.color;
         this.particles.burst(egg.x, egg.y, shell, 8, 160, { kind: 'shard', life: 0.4, size: 2, drag: 3 });
       }
-      removeWhere(this.eggs, (egg) => egg.dead);
+      removeWhere(this.eggs, isDeadEntity);
     }
   }
 

@@ -2,6 +2,7 @@ import { clamp, formatTime } from '../game/math';
 import type { Records } from '../game/save';
 import { ASSET, drawCover, loadImage } from '../render/assets';
 import { rgba, TOKENS } from '../render/color';
+import { drawGlow } from '../render/glow';
 import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/heroSprites';
 import { drawCreditIcon } from './icons';
 import type { Input } from '../systems/Input';
@@ -265,14 +266,7 @@ export class TitleScreen {
       : Math.min(Math.max(x + mw + 56 + heroSize / 2, L.left + titleW + heroSize / 2 + 16), w - heroSize / 2 - 12);
     const hy = narrow ? premiseTop - 6 - heroSize / 2 : py + 28 - heroSize / 2;
     if (heroReady) {
-      ctx.save();
-      ctx.globalAlpha = intro * 0.9;
-      const g = ctx.createRadialGradient(hx, hy, 10, hx, hy, heroSize * 0.62);
-      g.addColorStop(0, 'rgba(255,173,72,0.22)');
-      g.addColorStop(1, 'rgba(255,173,72,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(hx - heroSize, hy - heroSize, heroSize * 2, heroSize * 2);
-      ctx.restore();
+      drawGlow(ctx, '#ffad48', hx, hy, heroSize * 0.62, intro * 0.25);
       // 缓慢呼吸浮动
       drawHeroSprite(ctx, this.heroId, hx, hy + Math.sin(this.time * 1.6) * 4, heroSize, HERO_PORTRAIT_FRAME, 0);
       // 窄屏不写名字（主按钮右侧已有「以X出击」，且下方紧挨前提文字）；桌面写在立绘下方
@@ -302,18 +296,29 @@ export class TitleScreen {
     drawText(ctx, `${this.hover === 'help' ? '▸ ' : ''}操作说明${this.touch ? '' : '（H）'}`, x + 2, this.helpRect.y + 22, { size: 11, weight: 600, spacing: 0.14, align: 'left', color: this.hover === 'help' ? TOKENS.signal : TOKENS.steel, alpha: intro });
   }
 
-  /** 阅读用压暗：左侧横向 + 底部纵向两层渐变（参考 title 的 .m-veil） */
+  private scrimW = 0;
+  private scrimH = 0;
+  private scrimGx: CanvasGradient | null = null;
+  private scrimGy: CanvasGradient | null = null;
+
+  /** 阅读用压暗：左侧横向 + 底部纵向两层渐变（按视口尺寸缓存，不每帧新建） */
   private drawScrim(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    const gx = ctx.createLinearGradient(0, 0, w, 0);
-    gx.addColorStop(0, 'rgba(6,8,10,0.82)');
-    gx.addColorStop(0.38, 'rgba(6,8,10,0.5)');
-    gx.addColorStop(0.72, 'rgba(6,8,10,0)');
-    ctx.fillStyle = gx;
+    if (!this.scrimGx || !this.scrimGy || this.scrimW !== w || this.scrimH !== h) {
+      const gx = ctx.createLinearGradient(0, 0, w, 0);
+      gx.addColorStop(0, 'rgba(6,8,10,0.82)');
+      gx.addColorStop(0.38, 'rgba(6,8,10,0.5)');
+      gx.addColorStop(0.72, 'rgba(6,8,10,0)');
+      const gy = ctx.createLinearGradient(0, h, 0, 0);
+      gy.addColorStop(0, 'rgba(6,8,10,0.7)');
+      gy.addColorStop(0.46, 'rgba(6,8,10,0)');
+      this.scrimGx = gx;
+      this.scrimGy = gy;
+      this.scrimW = w;
+      this.scrimH = h;
+    }
+    ctx.fillStyle = this.scrimGx;
     ctx.fillRect(0, 0, w, h);
-    const gy = ctx.createLinearGradient(0, h, 0, 0);
-    gy.addColorStop(0, 'rgba(6,8,10,0.7)');
-    gy.addColorStop(0.46, 'rgba(6,8,10,0)');
-    ctx.fillStyle = gy;
+    ctx.fillStyle = this.scrimGy;
     ctx.fillRect(0, 0, w, h);
   }
 

@@ -475,7 +475,10 @@ export class SkillSystem {
     return mul;
   }
 
-  /** 每帧的属性修正（被动/技能 buff） */
+  /** 复用的每帧属性修正对象：由 World.update 每子步写入一次，Combat 等热路径直接读取，零分配 */
+  readonly cachedFrameMods = { speedMul: 1, damageMul: 1, cooldownMul: 1, areaMul: 1, xpMul: 1 };
+
+  /** 每帧的属性修正（被动/技能 buff）：原地写入 cachedFrameMods 返回 */
   frameMods(world: World): { speedMul: number; damageMul: number; cooldownMul: number; areaMul: number; xpMul: number } {
     const ps = this.passive;
     const player = world.player;
@@ -502,7 +505,13 @@ export class SkillSystem {
       // 吸血在命中时处理
     }
     if (this.spec.id === 'scout') xp *= 1;
-    return { speedMul: speed, damageMul: dmg, cooldownMul: cd, areaMul: area, xpMul: xp };
+    const out = this.cachedFrameMods;
+    out.speedMul = speed;
+    out.damageMul = dmg;
+    out.cooldownMul = cd;
+    out.areaMul = area;
+    out.xpMul = xp;
+    return out;
   }
 
   /** 是否敌人应该忽略玩家（匿踪） */

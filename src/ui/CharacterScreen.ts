@@ -146,13 +146,14 @@ export class CharacterScreen {
     if (cur) drawText(ctx, `已选：${cur.name}`, portrait ? w - SIDE : SIDE + 220, titleY, { size: TYPE.note, weight: 600, spacing: 0.12, align: portrait ? 'right' : 'left', color: TOKENS.signal, alpha: fade });
 
     // 网格（裁剪滚动）
+    const gridTop = portrait ? 92 : 84;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, portrait ? 92 : 84, w, this.gridH);
+    ctx.rect(0, gridTop, w, this.gridH);
     ctx.clip();
     this.cells.forEach((r, i) => {
       const c = CHARACTERS[i];
-      if (!c || r.y + r.h < 84 - this.scroll || r.y > 84 + this.gridH + this.scroll) return;
+      if (!c || r.y + r.h < gridTop || r.y > gridTop + this.gridH) return;
       const sel = c.id === this.selected;
       const k = easeOutCubic(clamp((this.time - i * 0.02) / 0.3, 0, 1));
       const alpha = fade * k;
