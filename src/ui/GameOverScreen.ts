@@ -1,3 +1,4 @@
+import { resultExit } from '../game/StateMachine';
 import { clamp, easeOutCubic, formatTime } from '../game/math';
 import { ACHIEVEMENT_BY_ID } from '../systems/Achievements';
 import type { RunSubmitResult } from '../game/save';
@@ -10,7 +11,7 @@ import { CHARACTER_BY_ID } from '../systems/Characters';
 import { drawCreditIcon } from './icons';
 import { dimScreen, drawRule, drawTag, drawText, ellipsize, fitTextStyle, measureText, MenuList, shortScale, TAG_H, TYPE, type TextStyle } from './widgets';
 
-export type GameOverAction = 'retry' | 'menu';
+export type GameOverAction = 'retry' | 'menu' | 'base';
 
 /** 一局的结算数据 */
 export interface RunSummary {
@@ -114,6 +115,7 @@ export class GameOverScreen {
 
   open(summary: RunSummary): void {
     this.summary = summary;
+    this.menu.setLabel('menu', resultExit(summary.levelCleared).label);
     this.menu.selected = 0;
     this.time = 0;
     this.creditsShown = 0;
@@ -135,8 +137,8 @@ export class GameOverScreen {
       input.consumeClick();
       return null;
     }
-    if (k === 1) return this.menu.update(input);
-    return this.menu.updateScaled(input, k);
+    const action = k === 1 ? this.menu.update(input) : this.menu.updateScaled(input, k);
+    return action === 'menu' ? resultExit(this.summary?.levelCleared).action : action;
   }
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number): void {

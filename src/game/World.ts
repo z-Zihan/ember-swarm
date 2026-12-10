@@ -43,7 +43,7 @@ import { EventDirector } from '../systems/Events';
 import { LEVEL_EVAC_HOLD, LEVEL_EVENT_INTERVAL, LEVEL_EVENT_START, levelScaling } from '../systems/Levels';
 import { applyDifficultyTier, computeMutationModifiers, creditMultiplier, type MutationId, type MutationModifiers } from '../systems/Mutations';
 import { itemBonuses, itemWorldEffects, itemsForAct, type ItemBonuses } from '../systems/Items';
-import { difficultyOf, levelAt, type DifficultyTier, type LevelDef } from '../systems/Levels';
+import { hitsSlopeEgg, difficultyOf, levelAt, type DifficultyTier, type LevelDef } from '../systems/Levels';
 import { Spawner, waveParams } from '../systems/Spawner';
 import { SpatialHash } from '../systems/SpatialHash';
 import { Storm } from '../systems/Storm';
@@ -1415,6 +1415,12 @@ export class World {
     this.audio.play('spit');
   }
 
+  private breakEgg(egg: Egg): void {
+    egg.dead = true;
+    this.particles.burst(egg.x, egg.y, ENEMY_DEFS.broodmother.color, 8, 160, { kind: 'shard', life: 0.4 });
+    this.texts.add(egg.x, egg.y - 12, '卵碎了', PALETTE.emberHot, 12);
+  }
+
   /** 地面/延时危害：水洼计时、遗爆结算、卵孵化 */
   private updateHazards(dt: number): void {
     for (const pd of this.puddles) pd.life -= dt;
@@ -1437,6 +1443,11 @@ export class World {
     if (this.eggs.length > 0) {
       const p = waveParams(Math.max(0, this.spawner.wave));
       for (const egg of this.eggs) {
+        if (egg.dead) continue;
+        if (hitsSlopeEgg(this.level, player, egg)) {
+          this.breakEgg(egg);
+          continue;
+        }
         egg.time -= dt;
         if (egg.time > 0) continue;
         egg.dead = true;
@@ -1484,6 +1495,14 @@ export class World {
       if (p.update(dt) && this.player.passiveLevels.homing > 0) this.links.homingTurn(p.weapon);
       if (p.dead) continue;
 
+      if (this.eggs.length && this.level.id === 'l03') {
+        for (const egg of this.eggs) {
+          if (egg.dead || !hitsSlopeEgg(this.level, p, egg)) continue;
+          this.breakEgg(egg);
+          if (--p.pierce <= 0) { p.dead = true; break; }
+        }
+        if (p.dead) continue;
+      }
       for (const e of this.enemiesNear(p.x, p.y, p.radius, this.scratch)) {
         if (p.hitSet.has(e)) continue;
         p.hitSet.add(e);

@@ -32,7 +32,7 @@ interface Runtime {
  * 这位关主登场时播的那一句（本关 story.bossLine，v1.3 接线）。
  * 本关只有一位关主、或这句拆不开：整句；幕终关两位（bosses 长度 2，按 bossTimes 分先后）：各取半句。
  */
-function bossStoryLine(spec: BossSpec, level: LevelDef | null): string {
+export function bossStoryLine(spec: BossSpec, level: LevelDef | null): string {
   const line = level?.story?.bossLine ?? '';
   if (!line) return spec.intro;
   const at = BOSSES.indexOf(spec);

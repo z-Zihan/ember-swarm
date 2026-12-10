@@ -6,8 +6,9 @@
 import { clamp, easeOutCubic } from '../game/math';
 import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/heroSprites';
 import type { Input } from '../systems/Input';
-import { CHARACTERS, CHARACTER_BY_ID, DEFAULT_CHARACTER_ID, describeMods, type CharacterSpec } from '../systems/Characters';
-import { ACT_INFO } from '../systems/Levels';
+import { CHARACTERS, CHARACTER_BY_ID, DEFAULT_CHARACTER_ID, describeMods, shiftAdvice, shiftRoute, type CharacterSpec } from '../systems/Characters';
+import { ACT_INFO, levelAt, type LevelDef } from '../systems/Levels';
+import { BOSSES } from '../systems/Bosses';
 import {
   backRectFor,
   contains,
@@ -45,7 +46,10 @@ export class CharacterScreen {
   private contentH = 0;
   private dragStartY: number | null = null;
 
-  open(current: string): void {
+  private level = levelAt(0);
+
+  open(current: string, level: LevelDef): void {
+    this.level = level;
     this.selected = current;
     this.time = 0;
     this.scroll = 0;
@@ -126,9 +130,9 @@ export class CharacterScreen {
     const full = this.contentH;
     const bh = 50;
     const btnY = portrait ? h - bh - 14 : 0;
-    // 竖屏保底给详情卡至少 210px（极矮屏也不压扁详情），其余归网格滚动
+    // 竖屏给详情卡和本班建议留足空间，其余归网格滚动
     this.gridH = portrait
-      ? Math.min(full, Math.max(cell + 10, Math.min(Math.round(h * 0.54) - top, btnY - top - 12 - 210 - 10)))
+      ? Math.min(full, Math.max(cell + 10, Math.min(Math.round(h * 0.54) - top, btnY - top - 12 - 270 - 10)))
       : Math.max(160, h - top - 90);
     this.scroll = clamp(this.scroll, 0, Math.max(0, this.contentH - this.gridH));
     const x0 = portrait ? side : 28;
@@ -350,7 +354,11 @@ export class CharacterScreen {
     drawText(ctx, c.title, x + nw + 12, y + 1, { size: TYPE.note, weight: 500, spacing: 0.16, align: 'left', color: c.color, alpha: fade });
     y += lh + 7;
     // 出身 + 简语
+    const lv = this.level;
     const home = ACT_INFO[c.homeAct];
+    wrapped(shiftRoute(c, lv), { ...dim, color: lv.color, weight: 700 }, 2);
+    const boss = BOSSES[lv.bosses.at(-1) ?? 0];
+    tagRow('本班建议', lv.color, shiftAdvice(c, lv, boss?.name ?? '关主'), TOKENS.bone, 3);
     tagRow(`出身 · ${home?.name ?? ''}`, home?.color ?? TOKENS.steel, c.homeLine, TOKENS.bone, 2);
     // 简介（最多 2 行）
     wrapped(c.desc, dim, 2);
