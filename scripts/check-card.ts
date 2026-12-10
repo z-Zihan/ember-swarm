@@ -51,11 +51,14 @@ assert.deepEqual(settleHand([d,a,b], [a,b,d,power].map(entry), unavailable, empt
 assert.equal(settleHand([d,a], [d,a,power].map(entry), unavailable, new Set([d.key]), 2)[0]?.key, d.key);
 assert.equal(settleHand([a,b,d], [a,b,d].map(entry), unavailable, empty, 3).length, 2);
 assert.deepEqual(settleHand([d,a], [d,a].map(entry), unavailable, empty, 2).map(o=>o.key), [a.key,d.key]);
+const pact: UpgradeOption = {...power,key:'reward:C01',kind:'pact',slot:'C'};
+assert.deepEqual(settleHand([{...d,slot:'A'},{...a,slot:'B'},pact], [d,a,pact].map(entry), unavailable, empty, 3)
+  .map(o=>[o.slot,o.key]), [['A',a.key],['B',d.key],['C',pact.key]]);
 assert.notEqual(effectFamily(d),effectFamily(item('i109')));
 assert.equal(effectFamily(item('i388')),effectFamily(item('i394')));
 const installed = shift(['g_turret_01']);
-assert.equal(cardBenefit(item('i109'),installed).line, `当前受益：${weaponDefOf('g_turret_01').name}、幸存者｜炮塔射击间隔 ×1 → ×0.94`);
-assert.equal(cardBenefit(item('i109'),w).line, '当前受益：幸存者｜护甲 +0 → +0.03');
+assert.equal(cardBenefit(item('i109'),installed).line, `当前受益：${weaponDefOf('g_turret_01').name}、幸存者｜道具炮塔射击间隔 ×1 → ×0.94`);
+assert.equal(cardBenefit(item('i109'),w).line, '当前受益：幸存者｜道具护甲 +0 → +0.03');
 assert.equal(cardBenefit(d,w).line, '尚无炮塔｜本班暂不生效');
 assert.match(cardBenefit(item('i109'),w).line, /幸存者.*护甲.*0 → \+0.03/);
 assert.match(cardBenefit(d,shift(['g_turret_01','g_turret_02'])).line, /等 2 件.*×1 → ×0.95/);
@@ -137,10 +140,15 @@ try {
 
   const named = {...weapon('g_missile_01'),tag:'Lv 1 → 2',slot:'B' as const};
   const guaranteed = {...weapon('g_missile_02'),slot:'C' as const};
+  const epic = {...guaranteed,rarity:4 as const};
+  const reward: UpgradeOption = {...power,key:'reward:U15',kind:'supply',rarity:4};
+  const split = settleHand([{...power,slot:'A'},named,epic], [epic,weapon('orbit'),reward].map(entry), empty, new Set([named.key]), 3,
+    new Map([[2,o=>o.tag==='新武器']]), {index:2,rule:o=>(o.rarity ?? 1)>=4});
+  assert.deepEqual(split.map(o=>[o.slot,o.key]), [['A','weapon:orbit'],['B',named.key],['C',reward.key]]);
   const pool = [power,guaranteed,weapon('orbit')].map(entry);
   assert.deepEqual(settleHand([named,guaranteed],pool,empty,new Set([named.key]),2,new Map([[1,o=>o.tag==='新武器']])).map(o=>[o.slot,o.key]),[['B',named.key],['C','weapon:orbit']]);
   assert.deepEqual(settleHand([a,b],[power,d].map(entry),empty,new Set([a.key]),2,new Map([[1,o=>o.tag==='新道具']])).map(o=>o.key),[a.key,d.key]);
-  for (const slot of ['A','B'] as const) {
+  for (const slot of ['A','B','C'] as const) {
     const same = {...b,slot};
     const refill = settleHand([a,same],[weapon('orbit'),power].map(entry),empty,empty,2);
     assert.equal(refill[1]?.key,slot==='A'?'weapon:orbit':power.key); assert.equal(refill[1]?.slot,slot);
@@ -155,7 +163,10 @@ const longCard = ITEM_DEFS.filter(d=>Object.keys(d.effects).length>1).map(d=>ite
 const partial = itemOption(ITEM_BY_ID.get('i109')!,0,itemNeeds(ITEM_BY_ID.get('i109')!,w));
 const partialLine = cardBenefit(partial,w).line;
 assert.match(partialLine,/部分需要/);
-assert.equal(benefitLayout(ctx,partialLine,160).lines.join(''),partialLine.split('；')[0]!.replace('｜',''));
+const partialLayout = benefitLayout(ctx,partialLine,160);
+assert.ok(partialLayout.lines.length <= 2 && partialLayout.lines.every(s=>measure(s,partialLayout.style.size)<=160));
+assert.ok(partialLayout.lines.join('').includes(partial.needs!));
+assert.match(partialLayout.lines.join(''), /幸存者/);
 const longest = cardBenefit(longCard,layoutWorld).line;
 const screen = new LevelUpScreen(); screen.open([a,b,d,longCard],layoutWorld); screen['layout'](360,700);
 assert.equal(screen['rects'].length,4);
@@ -171,7 +182,7 @@ for (const rect of screen['rects']) {
 // 记录第四张卡的实际绘制调用，避免只测量了文案、绘制时却又压扁文字。
 const drawn: string[] = [];
 const rect = screen['rects'][3]!;
-const expected = benefitLayout(ctx,longest,rect.w-28).lines;
+let expected = benefitLayout(ctx,longest,rect.w-28).lines;
 const canvas = new Proxy(ctx,{get(obj,key){
   if (key === 'scale') return (sx:number,sy:number)=>assert.equal(sx,sy);
   if (key === 'fillText') return (s:string,x:number,y:number,maxWidth?:number)=>{
@@ -185,6 +196,10 @@ const canvas = new Proxy(ctx,{get(obj,key){
 }});
 screen['touch']=true; screen['time']=1; screen['drawCard'](canvas,longCard,rect,3);
 assert.deepEqual(drawn,expected);
+screen.open([a,b,d,partial],w); screen['layout'](360,700);
+expected = benefitLayout(ctx,partialLine,rect.w-28).lines; drawn.length = 0;
+screen['time']=1; screen['drawCard'](canvas,partial,rect,3);
+assert.deepEqual(drawn,expected); assert.ok(drawn.join('').includes(partial.needs!));
 
 const target = {x:-100,y:0,dead:false};
 Object.assign(w,{eggs:[],enemiesNear:()=>[], nearestEnemies:(_x:number,_y:number,_r:number,_n:number,out:unknown[])=>{out.splice(0,out.length,target);return out;},particles:{burst(){}},audio:{play(){}},storm:{warn:0},boss:{dead:false},spawner:{nextBoss:{time:30}},time:1});

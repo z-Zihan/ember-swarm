@@ -36,7 +36,7 @@ export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
     const v = item.effects[key]!;
     const fmt = (n: number) => `${add ? '+' : '×'}${+n.toFixed(4)}`;
     const condition = o.needs?.includes('部分需要') ? `；${o.needs}` : '';
-    return yes([groups.join('、')], `${ITEM_EFFECT_NAME[key]} ${fmt(before)} → ${fmt(add ? before + v : before * v)}${condition}`);
+    return yes([groups.join('、')], `道具${ITEM_EFFECT_NAME[key]} ${fmt(before)} → ${fmt(add ? before + v : before * v)}${condition}`);
   }
   if (o.key.startsWith('weapon:') || o.kind === 'evolve') {
     const from = w.getWeapon(o.icon)?.level ?? 0;

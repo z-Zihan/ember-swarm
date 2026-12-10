@@ -270,8 +270,13 @@ export function effectFamily(o: UpgradeOption): string {
 
 type SlotRule = (o: UpgradeOption) => boolean;
 
+function surpriseCandidate(o: UpgradeOption, linked: SlotRule): boolean {
+  return isItemCard(o) || o.kind === 'pact' || (o.kind === 'supply' && (o.rarity ?? 1) >= 3)
+    || (o.kind === 'passive' && (o.key.startsWith('reward:') || o.tag === '被动')) || (o.kind === 'weapon' && linked(o));
+}
+
 /** 点名和特殊卡先落座，其次兑现槽位保底，普通槽只在本桶无解时跨桶补。 */
-export function settleHand(hand: UpgradeOption[], pool: PoolEntry[], inactive: ReadonlySet<string>, locked: ReadonlySet<string>, limit: number, rules: ReadonlyMap<number, SlotRule> = new Map()): UpgradeOption[] {
+export function settleHand(hand: UpgradeOption[], pool: PoolEntry[], inactive: ReadonlySet<string>, locked: ReadonlySet<string>, limit: number, rules: ReadonlyMap<number, SlotRule> = new Map(), high?: { index: number; rule: SlotRule }, linked: SlotRule = () => false): UpgradeOption[] {
   const used = new Set<string>();
   const keys = new Set<string>();
   let held = false;
@@ -283,28 +288,54 @@ export function settleHand(hand: UpgradeOption[], pool: PoolEntry[], inactive: R
   const fill = (i: number, deferred: boolean, rule?: SlotRule) => {
     const slot = hand[i]?.slot;
     const candidates = pool.filter(({value: o}) => legal(o) && inactive.has(o.key) === deferred && (!rule || rule(o)) && (o.kind !== 'pact' || (slot === 'C' && !out.some(x => x?.kind === 'pact'))));
-    const preferred = candidates.filter(({value: o}) => slot === 'A' ? o.kind === 'weapon' : slot === 'B' ? o.kind !== 'weapon' : slot === 'C' ? !o.key.startsWith('passive:') : true);
+    const preferred = candidates.filter(({value: o}) => slot === 'A' ? o.kind === 'weapon' : slot === 'B' ? o.kind !== 'weapon' : slot === 'C' ? surpriseCandidate(o, linked) : true);
     const fallback = slot === 'A' ? candidates.filter(e => !e.value.key.startsWith('reward:')) : [];
     const picked = drawOne(preferred.length ? preferred : fallback.length ? fallback : candidates);
     if (picked) put({...picked.value, slot}, i);
   };
-  for (const [i,rule] of rules) {
+  const unsatisfied = new Set<number>();
+  const reserve = (i: number, rule: SlotRule) => {
     const original = hand[i];
-    if (!original || i >= limit || out[i]) continue;
-    if (rule(original) && legal(original) && !inactive.has(original.key)) put(original,i);
+    if (original && rule(original) && legal(original) && !inactive.has(original.key)) put(original,i);
     else {
       fill(i,false,rule);
       if (!out[i]) fill(i,true,rule);
+    }
+  };
+  if (high && high.index < limit && !out[high.index]) {
+    const other = rules.get(high.index);
+    reserve(high.index, o => high.rule(o) && (!other || other(o)));
+    if (!out[high.index]) reserve(high.index, high.rule);
+  }
+  for (const [i,rule] of rules) {
+    if (!hand[i] || i >= limit) continue;
+    if (!out[i]) reserve(i,rule);
+    if (!out[i] || !rule(out[i]!)) unsatisfied.add(i);
+  }
+  // 稀有度留在惊喜位；同位的新卡保底若没兑现，另找空位。
+  const reassigned = new Set<number>();
+  for (const i of unsatisfied) {
+    const rule = rules.get(i)!;
+    if (out.some(o => o && rule(o))) continue;
+    for (let j = 0; j < limit; j++) {
+      if (out[j] || rules.has(j)) continue;
+      reserve(j,rule);
+      if (out[j]) { reassigned.add(j); break; }
     }
   }
   hand.slice(0, limit).forEach((o,i) => { if (!out[i] && o.kind !== 'heal' && !inactive.has(o.key) && legal(o)) put(o,i); });
   for (const deferred of [false,true]) {
     for (let i = 0; i < limit; i++) if (!out[i]) fill(i,deferred);
   }
-  const movable = out.flatMap((o,i) => o && !fixed(o) && !rules.get(i)?.(o) ? [o] : []);
+  const movableAt = (o: UpgradeOption, i: number) => o.kind !== 'pact' && !fixed(o) && !rules.get(i)?.(o) && !reassigned.has(i) && !(high?.index === i && high.rule(o));
+  const movable = out.flatMap((o,i) => o && movableAt(o,i) ? [o] : []);
   movable.sort((a,b) => Number(inactive.has(a.key)) - Number(inactive.has(b.key)));
   let next = 0;
-  out.forEach((o,i) => { if (o && !fixed(o) && !rules.get(i)?.(o)) out[i] = movable[next++]; });
+  out.forEach((o,i) => {
+    if (!o || !movableAt(o,i)) return;
+    const card = movable[next++]!;
+    out[i] = card.slot === o.slot ? card : {...card, slot: o.slot};
+  });
   const result = out.filter((o): o is UpgradeOption => !!o);
   return result.length ? result : [healOption()];
 }
@@ -633,12 +664,13 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
 
   // ── C：惊喜位（35% 联动 / 25% 未见被动 / 20% 挑战 / 20% 高稀有补给）──
   const ownedIds = world.weapons.map((w) => w.id);
+  const linked: SlotRule = o => linkHintFor(o.icon as WeaponId, ownedIds).length > 0;
   const dir = Math.random();
   let cPick: UpgradeOption | null = null;
   let cEntry: PoolEntry | null = null;
   if (dir < 0.35) {
     // 能拼出联动的武器：只从 A/B 没拿走的剩余武器里选（修 CC P1-1：原来从未扣减的 pool 重抽，key 冲突时整桶落空）
-    const linkable = [...weaponUps, ...weaponNew].filter((e) => linkHintFor(e.value.icon as WeaponId, ownedIds).length > 0);
+    const linkable = [...weaponUps, ...weaponNew].filter(e => linked(e.value));
     const e = takeWeighted(linkable, true) ?? takeWeighted(weaponNew) ?? takeWeighted(weaponUps);
     if (e) {
       cPick = { ...e.value, slot: 'C' };
@@ -819,10 +851,10 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   const requireSlot = (rule: SlotRule) => {
     const matches = (o: UpgradeOption, i: number) => rule(o) && (rules.get(i)?.(o) ?? true);
     const existing = result.find((o,i) => matches(o,i) && (locked.has(o.key) || rules.has(i))) ?? result.find(matches);
-    const free = (o: UpgradeOption, i: number) => !locked.has(o.key) && !rules.has(i) && o.kind !== 'evolve';
+    const free = (o: UpgradeOption, i: number) => !locked.has(o.key) && !rules.has(i) && i !== high?.index && o.kind !== 'evolve';
     protect(existing ?? result.find((o,i) => o.slot !== 'A' && free(o,i)) ?? result.find(free), rule);
   };
-  if (highSlot && c[0]) protect(c[0], o => (o.rarity ?? 1) >= highSlot);
+  const high = highSlot && c[0] ? {index: result.indexOf(c[0]), rule: (o: UpgradeOption) => (o.rarity ?? 1) >= highSlot} : undefined;
   if (lastChance && world.newWeaponOffers === 0) requireSlot(isFreshWeapon);
   if ((lastChance && world.itemOffers === 0) || (world.itemOffers > 0 && world.levelUpCount - world.lastItemOfferAt >= ITEM_DROUGHT)) {
     const target = result.find(isItemCard);
@@ -830,9 +862,10 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   }
   if (result.some(isFreshCard) || (!rules.size && pool.some(e => isFreshCard(e.value)))) requireSlot(isFreshCard);
   const boostLocks = new Set([...locked, ...Array.from(rules.keys(), i => result[i]!.key)]);
+  if (high) boostLocks.add(result[high.index]!.key);
   injectRarityBoost(world, result, picks, pool, boostLocks);
   const rest = [...all, ...rewards.map(r => ({ value: rewardOption(r, 'B'), weight: 1 }))];
-  const settled = settleHand(result, rest, inactive, locked, count + extra.length, rules);
+  const settled = settleHand(result, rest, inactive, locked, count + extra.length, rules, high, linked);
   if (ticket) rs.guaranteeHighNext = (settled.find(o => o.slot === 'C')?.rarity ?? 1) < 4;
   if (rs.pinned && settled.some(o => o.key === rs.pinned?.key)) rs.pinned = null;
   if (settled.some(isFreshWeapon)) world.newWeaponOffers++;

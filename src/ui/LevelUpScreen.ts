@@ -142,10 +142,27 @@ const CARD_TEXT = new WeakMap<UpgradeOption, CardText>();
 export function benefitLayout(ctx: CanvasRenderingContext2D, text: string, width: number) {
   const style: TextStyle = fitTextStyle(ctx, text, width, { size: 13, weight: 700, align: 'left', color: TOKENS.signal }, 10.5);
   if (measureText(ctx, text, style) <= width) return { style, lines: [text] };
-  const main = text.split('；')[0]!;
-  if (measureText(ctx, main, style) <= width) return { style, lines: [main] };
-  const lines = main.split('｜').flatMap(part => wrapText(ctx, part, width, style.size, 700));
-  return { style, lines };
+  const [main, condition] = text.split('；');
+  const [objects, detail] = main!.split('｜');
+  const fits = (s: string) => measureText(ctx, s, style) <= width;
+  // 先在语义分隔处断行；必要时再挪动断点，以免白白丢掉数值。
+  const pair = (left: string, right?: string) => right && fits(left) && fits(right) ? [left, right] : undefined;
+  const natural = pair(main!, condition) ?? pair(objects!, detail && (condition ? `${detail}；${condition}` : detail));
+  if (natural) return {style, lines: natural};
+  const halves = (s: string) => {
+    for (let i = s.length - 1; i > 0; i--) {
+      const lines = pair(s.slice(0,i), s.slice(i));
+      if (lines) return lines;
+    }
+    return undefined;
+  };
+  const full = halves(text);
+  if (full) return {style, lines: full};
+  if (condition) {
+    const short = pair(objects!, condition) ?? halves(`${objects}；${condition}`);
+    return {style, lines: short ?? [ellipsize(ctx, objects!, width, style), condition]};
+  }
+  return {style, lines: halves(objects!) ?? [ellipsize(ctx, objects!, width, style)]};
 }
 
 function cardTextOf(opt: UpgradeOption, world: World | null): CardText {
