@@ -23,7 +23,7 @@ import {
   wrapText,
   type Rect,
 } from './widgets';
-import { ASSET } from '../render/assets';
+import { ASSET, loadImage } from '../render/assets';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 
 export type SaveAction = 'back';
@@ -333,22 +333,28 @@ export class SaveScreen {
     ctx.fillRect(r.x, y, 3, r.h);
     ctx.restore();
 
-    // 左侧徽标：已解锁 = 琥珀实心菱形；未解锁 = 固定灰空心
+    // 左侧徽标：v1.6.11 每个成就一枚生成的徽章（未解锁为灰色版）；图没就绪时退回原来的菱形
     const cx = r.x + 26;
     const cy = y + r.h / 2;
+    const badge = loadImage(`ach/${a.id}${unlocked ? '' : '-off'}.webp`);
     ctx.save();
-    ctx.globalAlpha = fade;
-    ctx.fillStyle = unlocked ? TOKENS.signal : 'transparent';
-    ctx.strokeStyle = unlocked ? TOKENS.signal : TOKENS.muted;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 10);
-    ctx.lineTo(cx + 10, cy);
-    ctx.lineTo(cx, cy + 10);
-    ctx.lineTo(cx - 10, cy);
-    ctx.closePath();
-    if (unlocked) ctx.fill();
-    ctx.stroke();
+    ctx.globalAlpha = fade * (unlocked ? 1 : 0.7);
+    if (badge) {
+      const bs = Math.min(44, r.h - 12);
+      ctx.drawImage(badge, cx - bs / 2, cy - bs / 2, bs, bs);
+    } else {
+      ctx.fillStyle = unlocked ? TOKENS.signal : 'transparent';
+      ctx.strokeStyle = unlocked ? TOKENS.signal : TOKENS.muted;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 10);
+      ctx.lineTo(cx + 10, cy);
+      ctx.lineTo(cx, cy + 10);
+      ctx.lineTo(cx - 10, cy);
+      ctx.closePath();
+      if (unlocked) ctx.fill();
+      ctx.stroke();
+    }
     ctx.restore();
 
     // 先算右侧宽度，再限制左侧名称/描述宽度防撞

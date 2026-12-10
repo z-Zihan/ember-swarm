@@ -22,6 +22,7 @@ import { polygonPath } from './shapes';
 import { buildLayer, getLayer, type LayerSprite } from './spriteCache';
 import { drawSummonSprite } from './summonSprites';
 import { drawPickupSprite, prewarmPickupSprites } from './pickupSprites';
+import { loadImage } from './assets';
 import { drawEffectSolid, prewarmEffectSprites, drawEffectGlow } from './effectSprites';
 
 /** 被霜牙减速的敌人叠加的冷色调 */
@@ -433,6 +434,18 @@ export class Renderer {
       const k = Math.min(1, wl.life / 0.6);
       ctx.save();
       ctx.globalAlpha = 0.25 + 0.6 * k;
+      // v1.6.11：挡弹板换成铆接钢板图（按板宽横向平铺）；图没就绪时退回色块
+      const plank = loadImage('fx/wall.webp');
+      if (plank) {
+        const ph = 30;
+        ctx.beginPath();
+        ctx.rect(wl.x - wl.w / 2 - 4, wl.y - ph / 2, wl.w + 8, ph);
+        ctx.clip();
+        // 板宽差异不大，整张图按板宽拉伸即可（平铺会在接缝处出现一串亮点）
+        ctx.drawImage(plank, wl.x - wl.w / 2 - 4, wl.y - ph / 2, wl.w + 8, ph);
+        ctx.restore();
+        continue;
+      }
       ctx.fillStyle = '#c9b78f';
       ctx.fillRect(wl.x - wl.w / 2, wl.y - 7, wl.w, 14);
       ctx.fillStyle = rgba(TOKENS.ink, 0.35);
@@ -1320,6 +1333,19 @@ export class Renderer {
     const ctx = this.ctx;
     const bob = Math.sin(g.age * 5 + g.x * 0.05) * 1.5;
     const r = g.radius;
+    // v1.6.11：烫手纪念币（精英掉的热币）换成发红的硬币图，和普通经验晶体区分开；图没就绪时按普通晶体画
+    if (g.hot !== undefined) {
+      const coin = loadImage('fx/hotcoin.webp');
+      if (coin) {
+        const d = r * 5.6;
+        ctx.save();
+        ctx.translate(g.x, g.y + bob);
+        ctx.rotate(Math.sin(g.age * 6) * 0.35);
+        ctx.drawImage(coin, -d / 2, -d / 2, d, d);
+        ctx.restore();
+        return;
+      }
+    }
     const sprite = gemSprite(g.tier, r);
     const half = sprite.half;
     ctx.drawImage(sprite.canvas, g.x - half, g.y + bob - half, half * 2, half * 2);
