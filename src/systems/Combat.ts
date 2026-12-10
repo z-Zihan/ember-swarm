@@ -127,7 +127,10 @@ export function damageEnemy(
     if (whole <= 0) return 0;
     dmg = whole;
   } else dmg = Math.max(1, Math.round(dmg));
+  const hpBefore = enemy.hp;
   const dealt = deductHealth(world, enemy, dmg);
+  // v1.6.2（子涵：秒杀就不要展示具体的伤害了）：满血的怪被一下打死时不跳伤害数字（Boss 除外）
+  const oneShot = enemy.hp <= 0 && !enemy.isBoss && hpBefore >= enemy.maxHp - 1e-6;
   // 自愈型：受伤后进入压制期，期间不回血
   if (enemy.def.regen) enemy.regenHold = enemy.def.regen.delay;
   enemy.flash = 0.1;
@@ -149,6 +152,9 @@ export function damageEnemy(
     const fy = enemy.y + Math.sin(enemy.angle) * enemy.radius * 1.1;
     world.texts.addDamage(enemy, TEXT_BLOCKED, enemy.x, enemy.y - enemy.radius - 4, dmg, PALETTE.steel, 10);
     world.particles.burst(fx, fy, BLOCK_SPARK, 5, 260, { life: 0.2, size: 1.4 });
+  } else if (oneShot) {
+    // 秒杀：只出火花，不出数字
+    world.particles.burst(enemy.x, enemy.y, '#ffffff', 3, 220, { life: 0.18, size: 1.6 });
   } else if (opts?.fractional) {
     // v1.6：区域 / 光环的持续伤害走节拍——飘字按敌人合并、不出白色命中火花
     world.texts.addDamage(enemy, TEXT_ZONE, enemy.x, enemy.y - enemy.radius - 4, dmg, PALETTE.text, 12, HOT_HIT, PALETTE.emberHot, ZONE_TEXT_WINDOW);

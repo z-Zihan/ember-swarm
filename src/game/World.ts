@@ -1107,10 +1107,10 @@ export class World {
     this.evac = beacon;
     this.announce(
       '避难所 · 撤离频道',
-      `撤离信标已部署——坚守信标 ${beacon.holdTime} 秒`,
+      `撤离通道已开启——走进绿色光圈，坚守 ${beacon.holdTime} 秒`,
       EVAC_COLOR,
       6,
-      '撤离信标已部署',
+      '撤离通道已开启',
     );
     this.particles.ring(beacon.x, beacon.y, EVAC_COLOR, beacon.radius * 2, 0.8, 6);
     this.particles.burst(beacon.x, beacon.y, EVAC_COLOR, 40, 360, { life: 0.9, size: 2.4 });

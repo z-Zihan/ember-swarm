@@ -112,7 +112,6 @@ function statLine(spec: DescribableSpec, lv: number, withDamage: boolean): strin
   const range = Math.round(at(st.range, lv));
   const area = Math.round(at(st.area, lv));
   const dur = num(at(st.duration, lv));
-  const life = num(Math.max(spec.summonLife ?? at(st.duration, lv), at(st.cooldown, lv)));
   let s: string;
   switch (spec.archetype) {
     case 'bolt': s = `每 ${cd} 秒打 ${cnt} 枚`; break;
@@ -125,7 +124,7 @@ function statLine(spec: DescribableSpec, lv: number, withDamage: boolean): strin
     case 'zone': s = `留 ${dur} 秒`; break;
     case 'lob': s = `炸开半径 ${area}`; break;
     case 'boomerang': s = `每 ${cd} 秒一轮`; break;
-    case 'summon': s = cnt > 1 ? `一次 ${cnt} 个，跟 ${life} 秒` : `跟 ${life} 秒`; break;
+    case 'summon': s = cnt > 1 ? `${cnt} 只，一直跟着你` : '一直跟着你'; break;
     case 'turret': s = `同时 ${cnt} 座`; break;
     case 'aura': s = `半径 ${area}`; break;
     case 'burst': s = `一圈 ${cnt} 发`; break;

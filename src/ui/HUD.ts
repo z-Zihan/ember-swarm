@@ -181,7 +181,7 @@ export class HUD {
     // v1.6：关主降临 / 精英预警那两秒，同一位置要放大字，连杀先让位（原来两行叠在一起）
     if (world.banner?.warn && world.banner.time < WARN_DURATION) return;
     const fade = Math.min(1, world.comboTimer / 0.6);
-    const pop = 1 + world.comboPop * 0.18;
+    const pop = Math.min(1.5, 1 + world.comboPop * 0.18); // 烬环一次烧死几十只时弹跳封顶，免得数字盖住半屏
     const size = Math.round((22 + Math.min(14, n * 0.08)) * pop);
     const y = 152;
     ctx.save();
@@ -355,7 +355,7 @@ export class HUD {
     const done = world.evacuated;
     const inside = evac.inside || done;
     drawText(ctx, '撤离进度', x, y - 12, { ...LABEL, size: 11, color: EVAC_COLOR });
-    const status = done ? '撤离成功' : inside ? '坚守信标中' : '离开信标 · 进度暂停';
+    const status = done ? '撤离成功' : inside ? '坚守通道中' : '离开光圈 · 进度暂停';
     drawText(ctx, status, x + 70, y - 12, {
       size: 11,
       weight: 600,
@@ -415,7 +415,7 @@ export class HUD {
     ctx.closePath();
     ctx.fill();
     ctx.restore();
-    drawText(ctx, `信标 ${dist}m`, px, py + 18, { size: 10, mono: true, color: EVAC_COLOR, shadow: true });
+    drawText(ctx, `撤离通道 ${dist}m`, px, py + 18, { size: 10, mono: true, color: EVAC_COLOR, shadow: true });
   }
 
   /** 计时器左侧：当前章节（「第 N 章」小标签 + 章节短字，章节色），与右侧烬环倒计时对称 */

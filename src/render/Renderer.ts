@@ -49,6 +49,8 @@ const STORM_EDGE_ALPHA = 0.5;
 const EVAC_BEAM_HEIGHT = 520;
 /** 撤离信标部署的展开时长（秒） */
 const EVAC_DEPLOY_TIME = 0.6;
+/** v1.6.2：撤离闸门立在坚守圈北侧，门口比圈心高这么多 */
+const EVAC_GATE_LIFT = 70;
 /** 宝石贴图缓存键（按档位，常量串避免每帧拼接） */
 const GEM_KEYS = ['gem.0', 'gem.1', 'gem.2'] as const;
 /** 宝石描边色 */
@@ -1053,7 +1055,7 @@ export class Renderer {
       ctx.stroke();
     }
 
-    // v0.9：小怪不再显示血条（子涵：除了 Boss 其它都去掉）；只有词缀精英保留血条 + 词缀名（它是「小 Boss」）
+    // v0.9：小怪不显示血条；只有词缀精英保留一条血条（它是「小 Boss」），头顶不写字
     const affix = e.affix;
     if (!e.isBoss && affix) {
       const w = r * 2;
@@ -1062,16 +1064,7 @@ export class Renderer {
       ctx.fillRect(e.x - w / 2, y, w, 3);
       ctx.fillStyle = affix.color;
       ctx.fillRect(e.x - w / 2, y, (w * Math.max(0, e.hp)) / e.maxHp, 3);
-      if (affix) {
-        ctx.font = `bold 10px ${UI_FONT}`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'bottom';
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-        ctx.strokeText(affix.name, e.x, y - 2);
-        ctx.fillStyle = affix.color;
-        ctx.fillText(affix.name, e.x, y - 2);
-      }
+      // v1.6.2（子涵：小怪 / 精英怪头上不要带文字）：词缀名不再显示，只留一条血条；词缀仍靠体型、角和颜色区分
     }
 
     ctx.globalAlpha = 1;
@@ -1141,7 +1134,7 @@ export class Renderer {
     const ux = p.vx / sp;
     const uy = p.vy / sp;
     // 手机上原始半径只有 3~6px，太小看不清形状：统一放大 1.5 倍，再乘该弹体的外观大小（碰撞半径不变）
-    const r = p.radius * 1.5 * v.size;
+    const r = p.radius * 1.5 * v.size * p.scale;
     const ang = Math.atan2(uy, ux);
     // ── 尾迹（perfLevel 2 跳过子弹尾迹与地面投影以换取流畅帧率） ──
     if (this.perfLevel < 2) {
@@ -1178,7 +1171,7 @@ export class Renderer {
     const sp = Math.hypot(p.vx, p.vy) || 1;
     const ux = p.vx / sp;
     const uy = p.vy / sp;
-    const r = p.radius * 1.5 * v.size;
+    const r = p.radius * 1.5 * v.size * p.scale;
     // smoke 弹的火尾（perfLevel < 2 才画尾迹）：用双层半透明三角替代逐弹 createLinearGradient
     if (this.perfLevel < 2 && v.tail === 'smoke' && v.tailLen > 0) {
       const len = v.tailLen * 0.55;
@@ -1357,6 +1350,20 @@ export class Renderer {
     ctx.lineDashOffset = -this.time * 24;
     ctx.stroke();
     ctx.setLineDash([]);
+    // v1.6.2：圈南半边三道朝北（指向闸门）的行进箭头，站进圈里也能看出该往哪走
+    for (let i = 0; i < 3; i++) {
+      const ph = (this.time * 0.6 + i / 3) % 1;
+      const yy = evac.y + evac.radius * (0.82 - ph * 1.1);
+      ctx.strokeStyle = rgba(EVAC_COLOR, (1 - ph) * 0.75 * hot);
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(evac.x - 17, yy + 10);
+      ctx.lineTo(evac.x, yy - 6);
+      ctx.lineTo(evac.x + 17, yy + 10);
+      ctx.stroke();
+    }
     // 进度弧：从正上方顺时针
     if (evac.progress > 0) {
       ctx.strokeStyle = rgba('#e9ffe9', 0.85);
@@ -1368,7 +1375,46 @@ export class Renderer {
     ctx.restore();
   }
 
-  /** 撤离光柱：自信标中心向上的竖直渐变光束 + 底部辉光，单位高度渐变缓存 */
+  /**
+   * v1.6.2（子涵：没发现撤离通道在哪）：原来只有一个绿色光圈 + 光柱，看不出是「通道」。
+   * 现在在圈的北侧立一座避难所闸门（生成的实物图，门里透绿光），头顶常驻一块「撤离通道」标牌。
+   */
+  private drawEvacGate(evac: EvacBeacon): void {
+    const ctx = this.ctx;
+    const k = Math.min(1, evac.age / EVAC_DEPLOY_TIME);
+    const size = evac.radius * 1.5;
+    const baseY = evac.y - evac.radius * 0.5;
+    const y = baseY - size * 0.31 + (1 - k) * 14;
+    // 门口地面的绿光
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.35 * k;
+    ctx.fillStyle = EVAC_COLOR;
+    ctx.beginPath();
+    ctx.ellipse(evac.x, baseY - 4, size * 0.3, size * 0.1, 0, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    ctx.save();
+    ctx.globalAlpha = k;
+    drawEffectSolid(ctx, 'evac', undefined, evac.x, y, size);
+    ctx.restore();
+    // 标牌：淡入后一直挂着，轻微上下浮动
+    const bob = Math.sin(this.time * 2.4) * 2;
+    const ly = y - size * 0.42 + bob;
+    ctx.save();
+    ctx.font = `bold 13px ${UI_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.globalAlpha = Math.min(1, Math.max(0, (evac.age - 0.6) / 0.6));
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+    ctx.strokeText('撤离通道', evac.x, ly);
+    ctx.fillStyle = EVAC_COLOR;
+    ctx.fillText('撤离通道', evac.x, ly);
+    ctx.restore();
+  }
+
+  /** 撤离光柱：自闸门口向上的竖直渐变光束 + 底部辉光，单位高度渐变缓存 */
   private drawEvacBeam(evac: EvacBeacon): void {
     const ctx = this.ctx;
     const k = Math.min(1, evac.age / EVAC_DEPLOY_TIME);
@@ -1384,7 +1430,7 @@ export class Renderer {
     ctx.globalCompositeOperation = 'lighter';
     if (beamH > 0.5) {
       ctx.save();
-      ctx.translate(evac.x, evac.y);
+      ctx.translate(evac.x, evac.y - EVAC_GATE_LIFT);
       ctx.scale(1, beamH);
       ctx.fillStyle = this.evacBeamGrad;
       ctx.globalAlpha = 0.16 * breathe;
@@ -1393,7 +1439,8 @@ export class Renderer {
       ctx.fillRect(-9, -1, 18, 1);
       ctx.restore();
     }
-    drawGlow(ctx, EVAC_COLOR, evac.x, evac.y, 60, 0.5 * breathe * k);
+    drawGlow(ctx, EVAC_COLOR, evac.x, evac.y - EVAC_GATE_LIFT, 60, 0.5 * breathe * k);
+    this.drawEvacGate(evac);
     ctx.restore();
   }
 

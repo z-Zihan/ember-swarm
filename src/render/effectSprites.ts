@@ -10,13 +10,13 @@ import { loadImage } from './assets';
  * 贴图没加载好时各函数返回 false，调用方回退到原来的纯色画法。
  */
 export type GlowKey = 'aura' | 'zone';
-export type SolidKey = 'orb' | 'chest' | 'crate';
+export type SolidKey = 'orb' | 'chest' | 'crate' | 'evac';
 
 const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
 
 function img(key: string): HTMLImageElement | null {
   if (typeof document === 'undefined') return null;
-  return loadImage(`${base}${key === 'chest' || key === 'crate' ? 'pickups' : 'fx'}/${key}.webp`);
+  return loadImage(`${base}${key === 'chest' || key === 'crate' || key === 'evac' ? 'pickups' : 'fx'}/${key}.webp`);
 }
 
 /** 开局预热 */
@@ -26,6 +26,7 @@ export function prewarmEffectSprites(): void {
   img('orb');
   img('chest');
   img('crate');
+  img('evac');
 }
 
 const tintCache = new Map<string, HTMLCanvasElement>();

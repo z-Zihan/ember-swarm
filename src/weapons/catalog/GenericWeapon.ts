@@ -25,7 +25,7 @@ import { bulletColorOf, resolveBulletLook, type BulletVisual } from '../../rende
 import { drawEffectGlow, drawEffectSolid } from '../../render/effectSprites';
 import { drawGlow } from '../../render/glow';
 import { drawSummonSprite } from '../../render/summonSprites';
-import { Weapon, type StatLabel, type WeaponId } from '../Weapon';
+import { MAX_WEAPON_LEVEL, Weapon, type StatLabel, type WeaponId } from '../Weapon';
 import { describeWeaponUpgrade, type WeaponOrigin } from './describe';
 
 export type Archetype =
@@ -230,6 +230,7 @@ export class GenericWeapon extends Weapon {
             knockback: 40,
             target: null,
             visual: this.bulletVisual(),
+            scale: this.bulletScale(),
             onHit: this.boundOnHit,
             weapon: this.id,
           }),
@@ -283,6 +284,8 @@ export class GenericWeapon extends Weapon {
       for (const m of this.minions) {
         m.life -= dt;
         m.tick -= dt;
+        // v1.6.2：宠物撑到下一次召唤再续命（原来寿命正好在冷却到期前一帧用完，每次都等于重新生成一只）
+        if (m.speed > 0 && m.life <= 0 && m.life + dt > 0 && this.cooldown <= dt * 3 && s.archetype === 'summon') m.life = 0.05;
         if (m.life <= 0) continue; // 被替换/到期的炮台不再开最后一枪（Codex）
         if (m.speed === 0) {
           // 炮台：固定位置，周期性向射程内最近敌人发射
@@ -308,6 +311,7 @@ export class GenericWeapon extends Weapon {
                   knockback: knock,
                   target: null,
                   visual: this.bulletVisual(),
+                  scale: this.bulletScale(),
                   onHit: this.boundOnHit,
                   weapon: this.id,
                 }),
@@ -546,8 +550,12 @@ export class GenericWeapon extends Weapon {
         const life = Math.max(s.summonLife ?? dur, cd);
         const n = cnt + Math.floor(p.mods.summonCountAdd + 1e-9); // v1.2 道具：召唤数量
         const spd = (s.summonSpeed ?? 180) * p.mods.summonSpeedMul; // v1.2 道具：召唤物移速
-        for (let i = 0; i < n; i++) {
-          const a = (i / n) * Math.PI * 2;
+        // v1.6.2（子涵：养的宠物会来回闪现，不合理）：原来每次冷却都把整群宠物删掉、在脚边重新生成一窝。
+        // 现在到冷却时给活着的宠物续命（数量不变），只补足缺少的那几只
+        const alive = this.minions.filter((m) => m.speed > 0 && m.life > 0);
+        for (const m of alive) m.life = life;
+        for (let i = alive.length; i < n; i++) {
+          const a = (i / n) * Math.PI * 2 + this.angle;
           this.minions.push({ x: p.x + Math.cos(a) * 30, y: p.y + Math.sin(a) * 30, life, speed: spd, tick: 0, sprite: summonSpriteOf(s.name) });
         }
         this.cooldown = cd;
@@ -557,16 +565,34 @@ export class GenericWeapon extends Weapon {
         // v1.0.8 定点炮台：同时最多 cnt 座，每座占一个槽位（放新的腾出最旧槽位，Codex：避免站定时重叠）
         if (cnt <= 0) break;
         const mine = this.minions.filter((m) => m.speed === 0 && m.life > 0);
-        let slot = mine.length;
-        if (mine.length >= cnt) {
-          const old = mine.reduce((a, b) => (a.life <= b.life ? a : b));
-          old.life = 0;
-          slot = old.slot ?? 0;
-        }
         const base = Math.atan2(p.facing.y, p.facing.x);
-        const a = base + (slot - (cnt - 1) / 2) * 0.6;
-        const dist = 70 + slot * 14;
-        this.minions.push({ x: p.x + Math.cos(a) * dist, y: p.y + Math.sin(a) * dist, life: s.summonLife ?? dur, speed: 0, tick: 0.15 * slot, sprite: 'turret', facing: base, slot });
+        let slot = mine.length;
+        let px: number;
+        let py: number;
+        let facing = base;
+        if (mine.length >= cnt) {
+          // v1.6.2（子涵：炮台会来回移动，不合理）：炮台是钉在地上的，架好以后一直留到本关结束，
+          // 不再每隔几秒拆掉重建。只有最旧的那座离玩家太远、射程已经罩不住玩家周围时，才收掉它、在玩家附近重新架设
+          const old = mine.reduce((a, b) => (a.life <= b.life ? a : b));
+          slot = old.slot ?? 0;
+          const range = levelValue(s.stats.range, this.level);
+          const tooFar = Math.hypot(p.x - old.x, p.y - old.y) > range * 0.9;
+          if (!tooFar) {
+            this.cooldown = 0.5;
+            break;
+          }
+          old.life = 0;
+          const a = base + (slot - (cnt - 1) / 2) * 0.6;
+          const dist = 70 + slot * 14;
+          px = p.x + Math.cos(a) * dist;
+          py = p.y + Math.sin(a) * dist;
+        } else {
+          const a = base + (slot - (cnt - 1) / 2) * 0.6;
+          const dist = 70 + slot * 14;
+          px = p.x + Math.cos(a) * dist;
+          py = p.y + Math.sin(a) * dist;
+        }
+        this.minions.push({ x: px, y: py, life: Number.POSITIVE_INFINITY, speed: 0, tick: 0.15 * slot, sprite: 'turret', facing, slot });
         this.cooldown = cd;
         break;
       }
@@ -576,6 +602,11 @@ export class GenericWeapon extends Weapon {
   }
 
   /** v1.0.8：本武器子弹的固定外观（形状/尾迹/颜色），按武器 id + 修饰解析一次 */
+  /** v1.6.2：子弹随武器等级略微变大（只改外观，碰撞半径不变） */
+  private bulletScale(): number {
+    return 1 + 0.06 * (this.level - 1);
+  }
+
   private bulletVisual(): BulletVisual {
     if (!this.bulletVisualCache) this.bulletVisualCache = resolveBulletLook(this.spec.color, this.spec.archetype, this.spec.modifiers, undefined, this.spec.id);
     return this.bulletVisualCache;
@@ -667,6 +698,7 @@ export class GenericWeapon extends Weapon {
         knockback: knock,
         target: null,
         visual: this.bulletVisual(),
+        scale: this.bulletScale(),
         onHit: this.boundOnHit,
         weapon: this.id,
       }),
@@ -693,6 +725,7 @@ export class GenericWeapon extends Weapon {
         knockback: knock,
         target,
         visual: this.bulletVisual(),
+        scale: this.bulletScale(),
         onHit: this.boundOnHit,
         weapon: this.id,
       }),
@@ -724,6 +757,7 @@ export class GenericWeapon extends Weapon {
       knockback: knock,
       target: null,
       visual: this.bulletVisual(),
+      scale: this.bulletScale(),
       onHit: this.boundOnHit,
       weapon: this.id,
     });
@@ -814,7 +848,7 @@ export class GenericWeapon extends Weapon {
         drawGlow(ctx, s.color, ox, oy, (s.radius ?? 9) * 3.2, 0.5);
         ctx.restore();
         // v1.6.1：三刃环绕物实物图（按武器色着色）；贴图没就绪时回退到色块
-        if (drawEffectSolid(ctx, 'orb', fx, ox, oy, (s.radius ?? 9) * 3.8, a + Math.PI / 2 + world.time * 6)) continue;
+        if (drawEffectSolid(ctx, 'orb', fx, ox, oy, (s.radius ?? 9) * 3.8 * (1 + 0.05 * (this.level - 1)), a + Math.PI / 2 + world.time * 6)) continue;
         ctx.save();
         ctx.fillStyle = s.color;
         ctx.beginPath();
@@ -824,14 +858,29 @@ export class GenericWeapon extends Weapon {
       }
     }
     // 召唤物（v1.0.8：有精灵图画精灵，否则色块）
+    // v1.6.2（子涵：宠物、武器升级，外形会变吗）：原来升到几级都长一个样。现在随从 / 炮台随武器等级变大，
+    // 3 级起脚下多一圈蓝光、5 级换成金光；子弹也随之变大
+    const tier = this.level >= MAX_WEAPON_LEVEL ? 2 : this.level >= 3 ? 1 : 0;
+    const mSize = 40 * (1 + 0.06 * (this.level - 1));
     for (const m of this.minions) {
       const fade = Math.min(1, m.life / 0.5);
-      if (m.sprite && drawSummonSprite(ctx, m.sprite, m.x, m.y, 40, m.facing ?? 0, fade)) continue;
+      if (tier > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = fade * (0.45 + 0.15 * Math.sin(world.time * 5));
+        ctx.strokeStyle = MINION_TIER_COLOR[tier];
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(m.x, m.y + mSize * 0.36, mSize * 0.42, mSize * 0.16, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (m.sprite && drawSummonSprite(ctx, m.sprite, m.x, m.y, mSize, m.facing ?? 0, fade)) continue;
       ctx.save();
       ctx.globalAlpha = fade;
       ctx.fillStyle = s.color;
       ctx.beginPath();
-      ctx.arc(m.x, m.y, 7, 0, Math.PI * 2);
+      ctx.arc(m.x, m.y, 7 * (mSize / 40), 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -930,6 +979,9 @@ function summonSpriteOf(name: string): string {
     ?? SUMMON_FLYER.find(([re]) => re.test(name))?.[1]
     ?? (SUMMON_BEAST_WORDS.test(name) ? 'hound' : 'golem');
 }
+
+/** v1.6.2 随从等级光环色：下标 1 = 3~4 级（冰蓝），2 = 5 级（金色） */
+const MINION_TIER_COLOR: readonly ['', string, string] = ['', '#5ec8ff', '#ffcf5e'];
 
 /** v1.2.0 召唤物索敌半径（原 300：走位时随从经常找不到目标而干跟着玩家） */
 const SUMMON_TARGET_RANGE = 400;

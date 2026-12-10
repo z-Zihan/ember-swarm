@@ -29,6 +29,8 @@ export interface ProjectileInit {
   weapon?: WeaponId;
   /** v1.0.8：子弹外观（形状/拖尾/拉伸/自转），缺省 null = 旧画法 */
   visual?: BulletVisual | null;
+  /** v1.6.2：外观缩放（武器等级越高子弹略大；碰撞半径不变） */
+  scale?: number;
 }
 
 /** 通用投射物（目前用于飞弹，后续新武器可复用） */
@@ -63,6 +65,8 @@ export class Projectile {
   age = 0;
   /** v1.0.8：子弹外观（由发射它的武器解析一次；null 时按旧画法画） */
   visual: BulletVisual | null;
+  /** v1.6.2：外观缩放，缺省 1 */
+  readonly scale: number;
 
   constructor(init: ProjectileInit) {
     this.x = init.x;
@@ -82,6 +86,7 @@ export class Projectile {
     this.onHit = init.onHit;
     this.weapon = init.weapon;
     this.visual = init.visual ?? null;
+    this.scale = init.scale ?? 1;
   }
 
   /** 返回这一帧是否真的改变了飞行方向。 */
