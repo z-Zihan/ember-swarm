@@ -126,6 +126,8 @@ export class GenericWeapon extends Weapon {
   private cooldown = 0;
   private queued = 0;
   private volleyTimer = 0;
+  /** 本轮连发总发数（排布用） */
+  private volleyTotal = 1;
   private angle = 0;
   private tickTimer = 0;
   private readonly scratch: Enemy[] = [];
@@ -463,7 +465,12 @@ export class GenericWeapon extends Weapon {
       if (this.volleyTimer <= 0) {
         this.volleyTimer = s.volleyGap ?? 0.08;
         this.queued--;
-        this.fireBolt(world, this.angle + randRange(-0.05, 0.05), dmg, range, knock);
+        const n = Math.max(1, this.volleyTotal);
+        const slot = n - 1 - this.queued; // 0..n-1
+        // v1.6.13：同一轮的多发不再前后挤在一条线上——左右错开并排飞出；
+        // 配了 spread 的武器按 spread 均匀扇开（以前这个字段对直线弹没生效）
+        const fan = n > 1 && s.spread ? ((slot - (n - 1) / 2) * s.spread) / (n - 1) : 0;
+        this.fireBolt(world, this.angle + fan + randRange(-0.02, 0.02), dmg, range, knock, slot, n);
       }
     }
     if (this.cooldown > 0) return;
@@ -477,6 +484,7 @@ export class GenericWeapon extends Weapon {
         }
         this.angle = Math.atan2(t.y - p.y, t.x - p.x);
         this.queued = cnt;
+        this.volleyTotal = cnt;
         this.volleyTimer = 0;
         this.cooldown = cd;
         break;
@@ -490,7 +498,7 @@ export class GenericWeapon extends Weapon {
         // 目标不足 cnt 时复用锁定已有目标（如单挑 Boss 时多发集火）
         for (let i = 0; i < cnt; i++) {
           const t = targets[i % targets.length];
-          if (t) this.fireMissile(world, t, dmg, knock);
+          if (t) this.fireMissile(world, t, dmg, knock, i, cnt);
         }
         this.cooldown = cd;
         break;
@@ -722,13 +730,21 @@ export class GenericWeapon extends Weapon {
     }
   }
 
-  private fireBolt(world: World, angle: number, dmg: number, range: number, knock: number): void {
+  /** 第 slot 发（共 n 发）在枪口左右错开的距离：相邻两发并排、不重叠；发数多时整体不超过约 48px */
+  private muzzleOffset(slot: number, n: number): number {
+    if (n <= 1) return 0;
+    const step = Math.min((this.spec.radius ?? 4) * 2.2 + 10, 48 / (n - 1));
+    return (slot - (n - 1) / 2) * step;
+  }
+
+  private fireBolt(world: World, angle: number, dmg: number, range: number, knock: number, slot = 0, n = 1): void {
     const p = world.player;
     const speed = this.spec.speed ?? 520;
+    const off = this.muzzleOffset(slot, n);
     world.projectiles.push(
       new Projectile({
-        x: p.x,
-        y: p.y,
+        x: p.x + Math.cos(angle + Math.PI / 2) * off,
+        y: p.y + Math.sin(angle + Math.PI / 2) * off,
         angle,
         speed,
         damage: dmg,
@@ -747,13 +763,15 @@ export class GenericWeapon extends Weapon {
     );
   }
 
-  private fireMissile(world: World, target: Enemy, dmg: number, knock: number): void {
+  private fireMissile(world: World, target: Enemy, dmg: number, knock: number, slot = 0, n = 1): void {
     const p = world.player;
-    const a = Math.atan2(target.y - p.y, target.x - p.x) + randRange(-0.08, 0.08);
+    const a = Math.atan2(target.y - p.y, target.x - p.x) + randRange(-0.04, 0.04);
+    // v1.6.13：多发导弹同样左右错开，不打成一股
+    const off = this.muzzleOffset(slot, n);
     world.projectiles.push(
       new Projectile({
-        x: p.x,
-        y: p.y,
+        x: p.x + Math.cos(a + Math.PI / 2) * off,
+        y: p.y + Math.sin(a + Math.PI / 2) * off,
         angle: a,
         speed: this.spec.speed ?? 380,
         damage: dmg,
