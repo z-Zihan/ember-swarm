@@ -83,6 +83,8 @@ const C_ITEM_SHARE = 0.5;
 const OFFER_GUARANTEE_UNTIL = 4;
 /** 道具断档保护：距上次出道具卡满这么多次升级后，强制补一张道具 */
 const ITEM_DROUGHT = 3;
+/** v1.6 道具升阶保底：手里有没满级的道具、且连续这么多手没出过它的升级卡时，强制补一张 */
+const HELD_ITEM_GAP = 2;
 /** 初始武器升阶保底的目标等级：未到该等级前，每 2 手至少发出 1 次初始武器升阶卡 */
 const START_UP_LEVEL = 3;
 /** 满足进化条件时，每次升级出现进化卡的概率（由 0.1 提高到 0.35，让 3 分钟关卡内可稳定触达进化） */
@@ -576,7 +578,7 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
         continue;
       }
       const item = takeWeighted(items.filter((e) => e.value.tag === '新道具' && freshEntry(e) && !keys.has(itemCardKey(e.value))));
-      const e = item ?? takeWeighted(weaponNew.filter(freshEntry));
+      const e = item ?? takeWeighted(weaponNew.filter(freshEntry), true);
       const hand = hands[bi];
       if (!hand) continue;
       hand[ci] = { ...(e?.value ?? healOption()), slot: o.slot };
@@ -686,7 +688,8 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   if (dir < 0.35) {
     // 能拼出联动的武器：只从 A/B 没拿走的剩余武器里选（修 CC P1-1：原来从未扣减的 pool 重抽，key 冲突时整桶落空）
     const linkable = [...weaponUps, ...weaponNew].filter(e => linked(e.value));
-    const e = takeWeighted(linkable, true) ?? takeWeighted(weaponNew) ?? takeWeighted(weaponUps);
+    // v1.6：惊喜位的新武器一律不带流派加权（只按稀有度），每手因此固定留一个「跨系」入口
+    const e = takeWeighted(linkable, true) ?? takeWeighted(weaponNew, true) ?? takeWeighted(weaponUps);
     if (e) {
       cPick = { ...e.value, slot: 'C' };
       cEntry = e;
@@ -798,8 +801,9 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   // 补的卡只取「新武器 / 新道具」；新道具都发完了（道具断档保护）才退到任意一张合法的道具卡
   const takeFresh = (asWeapon: boolean): UpgradeOption | null => {
     const e =
-      takeWeighted((asWeapon ? weaponNew : items).filter(freshEntry)) ??
-      takeWeighted((asWeapon ? items : weaponNew).filter(freshEntry)) ??
+      // v1.6：保底补的新武器不带流派加权（每手留一个跨系入口）
+      takeWeighted((asWeapon ? weaponNew : items).filter(freshEntry), asWeapon) ??
+      takeWeighted((asWeapon ? items : weaponNew).filter(freshEntry), !asWeapon) ??
       takeWeighted(items.filter((x) => !seen.has(x.value.key) && itemAllowed(x.value)));
     if (e) seen.add(e.value.key);
     return e ? { ...e.value } : null;
@@ -851,6 +855,29 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
     }
     if (buckets.some((bk) => bk.some(isStartUp))) world.startUpOfferHand = hand;
   }
+  // ⑤ 道具升阶保底（v1.6，试玩反馈「道具看得见、升不了」：750 局里道具卡只有 2.3% 是升级卡）：
+  //    手里有没满级的道具、且连续 HELD_ITEM_GAP 手没出过升级卡时，把 B / C 位一张「既不是新卡也不是道具」的卡换成升级卡。
+  //    只顶替被动升阶 / 补给 / 挑战这类卡；被钉的卡、手里唯一的新卡都不动。换不到位置就等下一手。
+  {
+    const held = all.filter((e) => isItemCard(e.value) && isHeldItemUpgrade(e.value) && !inactive.has(e.value.key) && !seen.has(e.value.key));
+    if (held.length && world.levelUpCount - world.heldItemOfferHand >= HELD_ITEM_GAP && !buckets.some((bk) => bk.some(isHeldItemUpgrade))) {
+      const e = takeWeighted(held);
+      // 优先顶替「既不是新卡也不是道具」的卡；没有时才顶替一张道具卡，前提是手里还留着别的新卡
+      const plain = (o: UpgradeOption | undefined): boolean => !!o && !isFreshCard(o) && !isItemCard(o) && !locked.has(o.key) && o.kind !== 'evolve';
+      const itemSpare = (o: UpgradeOption | undefined): boolean => !!o && isItemCard(o) && !isHeldItemUpgrade(o) && !locked.has(o.key)
+        && buckets.reduce((n, bk) => n + bk.filter(isFreshCard).length, 0) >= 2;
+      const slot = replaceable.find((bk) => bk.length && plain(bk[0])) ?? replaceable.find((bk) => bk.length && itemSpare(bk[0])) ?? null;
+      if (e && slot) {
+        const from = slot[0]!;
+        slot[0] = { ...e.value, slot: from.slot };
+        seen.add(e.value.key);
+        noteItem(e.value);
+        locked.add(e.value.key);
+        const pi = (a.length ? 1 : 0) + (slot === c && b.length ? 1 : 0);
+        if (picks[pi] !== undefined) picks[pi] = null;
+      }
+    }
+  }
   if (pinnedKey ?? pinnedDrawn) locked.add((pinnedKey ?? pinnedDrawn)!);
   const start = buckets.flat().find(o => o.icon === world.character.startWeapon && o.tag !== '新武器');
   if (start && world.levelUpCount < 4) locked.add(start.key);
@@ -885,6 +912,7 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   if (ticket) rs.guaranteeHighNext = (settled.find(o => o.slot === 'C')?.rarity ?? 1) < 4;
   if (rs.pinned && settled.some(o => o.key === rs.pinned?.key)) rs.pinned = null;
   if (settled.some(isFreshWeapon)) world.newWeaponOffers++;
+  if (settled.some(isHeldItemUpgrade)) world.heldItemOfferHand = world.levelUpCount;
   if (settled.some(isItemCard)) {
     world.itemOffers++;
     world.lastItemOfferAt = world.levelUpCount;

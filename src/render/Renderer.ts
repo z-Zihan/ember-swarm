@@ -21,6 +21,7 @@ import type { BulletShape, BulletVisual } from './bulletLook';
 import { polygonPath } from './shapes';
 import { buildLayer, getLayer, type LayerSprite } from './spriteCache';
 import { drawSummonSprite } from './summonSprites';
+import { drawPickupSprite, prewarmPickupSprites } from './pickupSprites';
 
 /** 被霜牙减速的敌人叠加的冷色调 */
 const CHILL_TINT = '#9fdcff';
@@ -323,6 +324,7 @@ export class Renderer {
     if (!container) throw new Error('找不到画布安全容器');
     this.container = container;
     this.ctx = ctx;
+    prewarmPickupSprites();
     this.resize();
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => this.resize()).observe(container);
     window.addEventListener('resize', () => this.resize());
@@ -1499,6 +1501,17 @@ export class Renderer {
     ctx.globalCompositeOperation = 'lighter';
     drawGlow(ctx, c.armory ? '#C9A6F1' : PALETTE.gold, c.x, y, c.radius * (c.armory ? 5 : 3.5), pulse);
     ctx.globalCompositeOperation = 'source-over';
+    // v1.6：实物图（焦黑橡木 + 黄铜包角，缝隙透余烬光）；贴图没就绪时回退到原来的线框
+    if (drawPickupSprite(ctx, 'chest', c.x, y, c.radius * 3.6)) {
+      if (c.armory) {
+        ctx.fillStyle = '#C9A6F1';
+        ctx.font = 'bold 10px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('军械柜', c.x, y - h / 2 - 12);
+      }
+      return;
+    }
     ctx.fillStyle = c.armory ? '#241a30' : '#2a1f12';
     ctx.strokeStyle = c.armory ? '#C9A6F1' : PALETTE.gold;
     ctx.lineWidth = 2;
@@ -1580,6 +1593,8 @@ export class Renderer {
 
   private drawCrateBox(x: number, y: number, pulse: number): void {
     const ctx = this.ctx;
+    // v1.6：实物图（军绿帆布 + 皮带捆扎的空投箱）；贴图没就绪时回退到线框
+    if (drawPickupSprite(ctx, 'crate', x, y, CRATE_RADIUS * 3.4)) return;
     const gold = PALETTE.gold;
     const w = CRATE_RADIUS * 1.8;
     const h = CRATE_RADIUS * 1.4;

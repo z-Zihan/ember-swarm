@@ -178,6 +178,8 @@ export class HUD {
   private drawCombo(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): void {
     const n = world.combo;
     if (n < 5) return;
+    // v1.6：关主降临 / 精英预警那两秒，同一位置要放大字，连杀先让位（原来两行叠在一起）
+    if (world.banner?.warn && world.banner.time < WARN_DURATION) return;
     const fade = Math.min(1, world.comboTimer / 0.6);
     const pop = 1 + world.comboPop * 0.18;
     const size = Math.round((22 + Math.min(14, n * 0.08)) * pop);

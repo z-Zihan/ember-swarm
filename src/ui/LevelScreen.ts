@@ -6,6 +6,7 @@
  * 解锁规则：通关上一关（任意难度）解锁下一关；通关 N 档解锁本关 N+1 档。
  */
 import { clamp } from '../game/math';
+import { startWeaponBonusLevels } from '../game/config';
 import type { Input } from '../systems/Input';
 import { ACT_NAMES, DIFFICULTIES, LEVELS, difficultyOf, type DifficultyTier } from '../systems/Levels';
 import { BUILD_PREF_BY_ID } from '../systems/BuildPrefs';
@@ -326,7 +327,10 @@ export class LevelScreen {
       );
 
       // 第 3 行（高足够时画规则行；极矮屏优先保底行清晰不压线）
-      const ruleText = open ? lv.rule : '通关上一关解锁';
+      const supply = startWeaponBonusLevels(idx);
+      const ruleText = open
+        ? lv.rule + (supply > 0 ? ` · 补给：初武 +${supply} 级` : idx >= 6 ? ' · 补给：贴身初武 +1 级' : '')
+        : '通关上一关解锁';
       const ruleStyle = fitTextStyle(ctx, ruleText, textRight - tx, { size: TYPE.note, align: 'left', color: open ? TOKENS.steel : TOKENS.muted, alpha: fade }, 10.5);
       const by = ry + r.h - 13;
       const ruleY = ry + 55;

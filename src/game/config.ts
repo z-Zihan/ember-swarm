@@ -194,7 +194,29 @@ export const CONFIG = {
   },
 } as const;
 
-/** 从 level 升到 level+1 所需经验 */
+/** v1.6：越级出征补给——关卡序号每满 6 关，初始武器开局多 1 级（最多 2 级；前 6 关不加） */
+export function startWeaponBonusLevels(levelIndex: number): number {
+  return Math.min(2, Math.floor(Math.max(0, levelIndex) / 6));
+}
+
+/**
+ * v1.6：近战 / 光环开局的额外补给。第 11~25 关试玩里，60 秒内死的局集中在环绕（骑士、吸血鬼）和新星（壁垒）开局，
+ * 受伤来源过半是远程小怪的弹——够不着。从第 7 关起，这类初始武器再多升 1 级，先把逼近的怪清掉。
+ */
+export function startWeaponMeleeBonus(levelIndex: number, startWeaponId: string): number {
+  return levelIndex >= 6 && isShortRangeStartWeapon(startWeaponId) ? 1 : 0;
+}
+
+/** 初始武器是否「贴身才打得到」：环绕、新星、光环三个原型（回旋镖能扔出去，不算） */
+export function isShortRangeStartWeapon(id: string): boolean {
+  return /^(g_)?(orbit|nova|aura)/.test(id);
+}
+
+/** v1.6：关卡经验系数——敌人血量按每关 +3.5% 变厚，经验也按同幅度补回，否则中后期升级越来越慢 */
+export function levelXpMul(levelIndex: number): number {
+  return 1 + 0.035 * Math.max(0, levelIndex);
+}
+
 export function xpToNextLevel(level: number): number {
   const n = level - 1;
   return Math.floor(5 + n * 6 + Math.pow(n, 1.6) * 1.5);

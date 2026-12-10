@@ -4,10 +4,11 @@
  * 点一下 = 选中并看详情；点「出战」= 确认（触屏两段式，和选卡一致，避免误触）。
  */
 import { clamp, easeOutCubic } from '../game/math';
+import { startWeaponBonusLevels, startWeaponMeleeBonus } from '../game/config';
 import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/heroSprites';
 import type { Input } from '../systems/Input';
 import { CHARACTERS, CHARACTER_BY_ID, DEFAULT_CHARACTER_ID, describeMods, shiftAdvice, shiftRoute, type CharacterSpec } from '../systems/Characters';
-import { ACT_INFO, levelAt, type LevelDef } from '../systems/Levels';
+import { ACT_INFO, LEVELS, levelAt, type LevelDef } from '../systems/Levels';
 import { BOSSES } from '../systems/Bosses';
 import {
   backRectFor,
@@ -365,7 +366,9 @@ export class CharacterScreen {
     wrapped(c.desc, dim, 2);
     y += 2;
     // 初始武器
-    tagRow('初始武器', TOKENS.bone, weaponDefOf(c.startWeapon).name, TOKENS.bone, 1);
+    // v1.6 越级出征补给：高关卡初始武器先升几级，在这里写明
+    const supply = startWeaponBonusLevels(Math.max(0, LEVELS.indexOf(lv))) + startWeaponMeleeBonus(Math.max(0, LEVELS.indexOf(lv)), c.startWeapon);
+    tagRow('初始武器', TOKENS.bone, weaponDefOf(c.startWeapon).name + (supply > 0 ? ` · 本班补给：开局 +${supply} 级` : ''), lv.color, 1);
     // 擅长流派
     const pref = BUILD_PREF_BY_ID.get(c.affinity);
     if (pref) {

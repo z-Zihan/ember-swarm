@@ -29,7 +29,7 @@ function shift(ids = ['missile'], index = 0): World {
   const passiveLevels = emptyPassiveLevels();
   return { character, weapons, getWeapon: (id: string) => weapons.find(w => w.id === id), ownsWeaponLine: (id: string) => ids.includes(id), ownedWeaponCount: ids.length,
     player: { character, passiveLevels, mods: computeModifiers(passiveLevels), items: {}, level: 4, passiveCount: 0, facing: {x:1,y:0}, moving: false },
-    level: {act: index % 5}, levelUpCount: 4, newWeaponOffers: 1, itemOffers: 1, lastItemOfferAt: 3, startUpOfferHand: -1, challengeBoostRemaining: 0,
+    level: {act: index % 5}, levelUpCount: 4, newWeaponOffers: 1, itemOffers: 1, lastItemOfferAt: 3, startUpOfferHand: -1, heldItemOfferHand: -99, challengeBoostRemaining: 0,
     rewards: new RewardState(), skill: { passive: { minions: [] } }, buildPref: character.affinity, enemies: [], banished: new Set(), chapters: new ChapterTracker(),
     base: () => 0, weaponKick: [], projectiles: [], links: new LinkSystem(),
   } as unknown as World;

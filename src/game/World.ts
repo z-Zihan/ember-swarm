@@ -50,7 +50,7 @@ import { Storm } from '../systems/Storm';
 import { activeSynergies } from '../systems/Synergies';
 import { baseWeaponOf, CATALOG_MAP, weaponDefOf, type EvolutionDef } from '../weapons/registry';
 import type { Weapon, WeaponId } from '../weapons/Weapon';
-import { CONFIG } from './config';
+import { CONFIG, levelXpMul, startWeaponBonusLevels, startWeaponMeleeBonus } from './config';
 import { distSq, randInt, randRange, removeWhere, TAU, type Vec2 } from './math';
 
 /** 公共静态谓词：避免每子步 removeWhere 重复创建匿名闭包 */
@@ -241,6 +241,8 @@ export class World {
   evolvedThisRun = false;
   /** v1.0.8 流派偏好（出发前选；'free' = 不干预升级候选） */
   buildPref: BuildPref = 'free';
+  /** v1.6 区域伤害上次响命中音的时刻（见 Combat.ts 的 ZONE_SFX_GAP） */
+  zoneSfxAt = -1;
   /** 中章胜利（烬神死亡）：锁定 180 信用点，继续远征也保留 */
   midChapterWon = false;
 
@@ -298,6 +300,8 @@ export class World {
   lastItemOfferAt = -99;
   /** v1.2.0 初始武器升阶保底（Codex 评审）：最近一次「发出初始武器升阶卡」的升级序号，按 2 手一个窗口检查 */
   startUpOfferHand = -1;
+  /** v1.6 道具升阶保底：最近一次「发出已持有道具升级卡」的升级序号，按 HELD_ITEM_GAP 手一个窗口检查 */
+  heldItemOfferHand = -99;
   chestCount = 0;
   firstEliteKilled = false;
   gateHealUsed = false;
@@ -534,6 +538,9 @@ export class World {
     this.player.base = base ? { ...base } : null;
     this.player.recalcStats();
     this.addWeapon(this.character.startWeapon);
+    // v1.6 越级出征补给：高关卡的敌人更厚，初始武器按关卡序号先升几级（环绕 / 光环开局不再 60 秒 0 击杀）
+    const supply = startWeaponBonusLevels(this.levelIndex) + startWeaponMeleeBonus(this.levelIndex, this.character.startWeapon);
+    for (let i = supply; i > 0; i--) this.getWeapon(this.character.startWeapon)?.levelUp();
     // 异变「远程潮/铁雨」：把远程权重增量交给 Spawner
     this.spawner.rangedAdd = this.difficulty.rangedEnemyChanceAdd ?? 0;
     // 关卡难度档：远程混编增量、精英预警冲锋
@@ -1724,7 +1731,7 @@ export class World {
         const bonus = onPickup(this, g.hot !== undefined);
         // 拾取时附近有异常状态的敌人 → 联动 pickupNearStatus
         if (this.links.active.length && this.enemiesNear(g.x, g.y, 130, this.scratch).some((e) => e.burning || e.chilled)) this.links.fire('pickupNearStatus', null, g.x, g.y);
-        player.addXp((g.value + bonus) * (this.difficulty.xpGainMul ?? 1));
+        player.addXp((g.value + bonus) * (this.difficulty.xpGainMul ?? 1) * levelXpMul(this.levelIndex));
         this.audio.play('pickup');
         this.particles.burst(g.x, g.y, g.color, 3, 90, { kind: 'dot', life: 0.3, size: 1.5 });
       }

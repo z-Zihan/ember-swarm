@@ -38,6 +38,11 @@ const BACKSTAB_SPARK = '#ff8a4a';
 const TEXT_HIT = 0;
 const TEXT_BLOCKED = 1;
 const TEXT_BURN = 2;
+/** v1.6 区域 / 光环的持续伤害：按节拍合并（同一敌人 0.45 秒内累加成一条），不再每凑满 1 点就跳一个数 */
+const TEXT_ZONE = 3;
+const ZONE_TEXT_WINDOW = 0.45;
+/** 区域伤害的命中音效最多这么久响一次（原来每个敌人凑满 1 点都响，圈里怪越多越吵） */
+const ZONE_SFX_GAP = 0.18;
 /** 命中飘字的重击高亮阈值（累计伤害达到即用高亮色） */
 const HOT_HIT = 30;
 
@@ -144,13 +149,21 @@ export function damageEnemy(
     const fy = enemy.y + Math.sin(enemy.angle) * enemy.radius * 1.1;
     world.texts.addDamage(enemy, TEXT_BLOCKED, enemy.x, enemy.y - enemy.radius - 4, dmg, PALETTE.steel, 10);
     world.particles.burst(fx, fy, BLOCK_SPARK, 5, 260, { life: 0.2, size: 1.4 });
+  } else if (opts?.fractional) {
+    // v1.6：区域 / 光环的持续伤害走节拍——飘字按敌人合并、不出白色命中火花
+    world.texts.addDamage(enemy, TEXT_ZONE, enemy.x, enemy.y - enemy.radius - 4, dmg, PALETTE.text, 12, HOT_HIT, PALETTE.emberHot, ZONE_TEXT_WINDOW);
   } else {
     world.texts.addDamage(enemy, TEXT_HIT, enemy.x, enemy.y - enemy.radius - 4, dmg, PALETTE.text, 13, HOT_HIT, PALETTE.emberHot);
     world.particles.burst(enemy.x, enemy.y, '#ffffff', 3, 220, { life: 0.18, size: 1.6 });
     // 护盾兵被绕背/侧击：额外一簇暖色火花，提示打中了弱点
     if (enemy.def.shield) world.particles.burst(enemy.x, enemy.y, BACKSTAB_SPARK, 5, 200, { life: 0.25, size: 1.6 });
   }
-  world.audio.play('hit');
+  if (opts?.fractional) {
+    if (world.time - world.zoneSfxAt >= ZONE_SFX_GAP) {
+      world.zoneSfxAt = world.time;
+      world.audio.play('hit');
+    }
+  } else world.audio.play('hit');
 
   if (enemy.hp <= 0) killEnemy(world, enemy);
   return dealt;

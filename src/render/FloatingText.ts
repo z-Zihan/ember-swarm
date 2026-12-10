@@ -111,10 +111,11 @@ export class FloatingTexts {
     size = 13,
     hotAt = Infinity,
     hotColor = color,
+    window = MERGE_WINDOW,
   ): void {
     const index = this.indexOf(channel);
     const prev = index.get(owner);
-    if (prev && prev.owner === owner && prev.channel === channel && prev.maxLife - prev.life < MERGE_WINDOW && prev.life > 0) {
+    if (prev && prev.owner === owner && prev.channel === channel && prev.maxLife - prev.life < window && prev.life > 0) {
       prev.total += amount;
       prev.text = numText(prev.total);
       if (prev.total >= prev.hotAt) prev.color = prev.hotColor;
