@@ -23,6 +23,7 @@ import type { Enemy } from '../../entities/Enemy';
 import { Projectile } from '../../entities/Projectile';
 import { bulletColorOf, resolveBulletLook, type BulletVisual } from '../../render/bulletLook';
 import { drawEffectGlow, drawEffectSolid } from '../../render/effectSprites';
+import type { Ally } from '../../game/Ally';
 import { drawGlow } from '../../render/glow';
 import { drawSummonSprite } from '../../render/summonSprites';
 import { MAX_WEAPON_LEVEL, Weapon, type StatLabel, type WeaponId } from '../Weapon';
@@ -116,6 +117,8 @@ export function levelValue(arr: readonly number[], lv: number): number {
 const isDoneQueue = (x: { t: number }): boolean => x.t <= -50;
 const isExpiredT = (x: { t: number }): boolean => x.t <= 0;
 const isExpiredLife = (x: { life: number }): boolean => x.life <= 0;
+/** v1.6.4：被摧毁的炮台从名单移除（等冷却重架）；阵亡的宠物保留等复活 */
+const isMinionGone = (m: Minion): boolean => m.life <= 0 || (m.kind === 'turret' && !m.alive);
 
 /** 通用武器实现 */
 export class GenericWeapon extends Weapon {
@@ -173,7 +176,8 @@ export class GenericWeapon extends Weapon {
       this.hit(world, e, 0, dx, dy, this.spec.knock ?? 60, baseDmg, false, dealt);
   }
 
-  override deactivate(): void {
+  override deactivate(world: World): void {
+    for (const m of this.minions) world?.unregisterAlly(m);
     this.minions.length = 0;
     this.zones.length = 0;
     this.pulses.length = 0;
@@ -284,9 +288,25 @@ export class GenericWeapon extends Weapon {
       for (const m of this.minions) {
         m.life -= dt;
         m.tick -= dt;
-        // v1.6.2：宠物撑到下一次召唤再续命（原来寿命正好在冷却到期前一帧用完，每次都等于重新生成一只）
-        if (m.speed > 0 && m.life <= 0 && m.life + dt > 0 && this.cooldown <= dt * 3 && s.archetype === 'summon') m.life = 0.05;
-        if (m.life <= 0) continue; // 被替换/到期的炮台不再开最后一枪（Codex）
+        m.hitCd = Math.max(0, m.hitCd - dt);
+        // v1.6.4：宠物阵亡后等冷却，在玩家脚边满血复活
+        if (!m.alive) {
+          if (m.kind === 'pet') {
+            m.reviveT = (m.reviveT ?? PET_REVIVE) - dt;
+            if (m.reviveT <= 0) {
+              const a = Math.random() * Math.PI * 2;
+              m.x = p.x + Math.cos(a) * 34;
+              m.y = p.y + Math.sin(a) * 34;
+              m.hp = m.maxHp;
+              m.alive = true;
+              m.tick = 0;
+              m.target = null;
+              world.particles.burst(m.x, m.y, s.color, 14, 200, { life: 0.4, size: 2 });
+            }
+          }
+          continue; // 被摧毁的炮台 / 阵亡的宠物不登记、不开火
+        }
+        world.registerAlly?.(m); // 登记给敌人索敌（部分离线检查脚本用的是假 world）
         if (m.speed === 0) {
           // 炮台：固定位置，周期性向射程内最近敌人发射
           if (m.tick <= 0) {
@@ -357,7 +377,17 @@ export class GenericWeapon extends Weapon {
           }
         }
       }
-      removeWhere(this.minions, isExpiredLife);
+      // 炮台被摧毁即移除，并重新走一遍完整的放置冷却（一次性阵地：碎了不能马上补）；阵亡的宠物留在名单里等复活
+      let turretLost = false;
+      for (const m of this.minions) if (m.kind === 'turret' && !m.alive) turretLost = true;
+      if (turretLost) this.cooldown = Math.max(this.cooldown, levelValue(s.stats.cooldown, this.level) * p.mods.cooldownMul);
+      for (let i = this.minions.length - 1; i >= 0; i--) {
+        const gone = this.minions[i];
+        if (gone && isMinionGone(gone)) {
+          world.unregisterAlly?.(gone);
+          this.minions.splice(i, 1);
+        }
+      }
     }
 
     // 光环：每 tick 结算（吃冷却加成）
@@ -546,59 +576,71 @@ export class GenericWeapon extends Weapon {
         break;
       }
       case 'summon': {
-        // v1.2.0：存活时间不短于冷却（duration 5s / 冷却 6s 时原来有 1s 空窗，随从全体消失）
-        const life = Math.max(s.summonLife ?? dur, cd);
         const n = cnt + Math.floor(p.mods.summonCountAdd + 1e-9); // v1.2 道具：召唤数量
         const spd = (s.summonSpeed ?? 180) * p.mods.summonSpeedMul; // v1.2 道具：召唤物移速
-        // v1.6.2（子涵：养的宠物会来回闪现，不合理）：原来每次冷却都把整群宠物删掉、在脚边重新生成一窝。
-        // 现在到冷却时给活着的宠物续命（数量不变），只补足缺少的那几只
-        const alive = this.minions.filter((m) => m.speed > 0 && m.life > 0);
-        for (const m of alive) m.life = life;
-        for (let i = alive.length; i < n; i++) {
+        // v1.6.2：到冷却时不再整群重新生成（会闪现）。v1.6.4：宠物一直在场，阵亡的等 PET_REVIVE 秒复活，
+        // 复活中的也算在数量里；这里只补足升级后多出来的那几只
+        const owned = this.minions.filter((m) => m.kind === 'pet');
+        // 升级后已有宠物的生命上限同步提高（补上差值）
+        const petMax = PET_HP_BASE + PET_HP_PER_LEVEL * (this.level - 1);
+        for (const m of owned) {
+          if (m.maxHp < petMax) {
+            const add = petMax - m.maxHp;
+            m.maxHp = petMax;
+            if (m.alive) m.hp += add;
+          }
+        }
+        for (let i = owned.length; i < n; i++) {
           const a = (i / n) * Math.PI * 2 + this.angle;
-          this.minions.push({ x: p.x + Math.cos(a) * 30, y: p.y + Math.sin(a) * 30, life, speed: spd, tick: 0, sprite: summonSpriteOf(s.name) });
+          this.minions.push(this.makeMinion('pet', p.x + Math.cos(a) * 30, p.y + Math.sin(a) * 30, spd, summonSpriteOf(s.name)));
         }
         this.cooldown = cd;
         break;
       }
       case 'turret': {
-        // v1.0.8 定点炮台：同时最多 cnt 座，每座占一个槽位（放新的腾出最旧槽位，Codex：避免站定时重叠）
+        // v1.0.8 定点炮台：同时最多 cnt 座，每座占一个槽位。
+        // v1.6.4（子涵：炮台不该收掉重新架设，固定的炮台是一种玩法）：架好以后一直钉在原地，直到被虫打碎；
+        // 碎了（或升阶后多出槽位）才在冷却结束后于玩家面前架一座新的
         if (cnt <= 0) break;
-        const mine = this.minions.filter((m) => m.speed === 0 && m.life > 0);
-        const base = Math.atan2(p.facing.y, p.facing.x);
-        let slot = mine.length;
-        let px: number;
-        let py: number;
-        let facing = base;
+        const mine = this.minions.filter((m) => m.kind === 'turret');
         if (mine.length >= cnt) {
-          // v1.6.2（子涵：炮台会来回移动，不合理）：炮台是钉在地上的，架好以后一直留到本关结束，
-          // 不再每隔几秒拆掉重建。只有最旧的那座离玩家太远、射程已经罩不住玩家周围时，才收掉它、在玩家附近重新架设
-          const old = mine.reduce((a, b) => (a.life <= b.life ? a : b));
-          slot = old.slot ?? 0;
-          const range = levelValue(s.stats.range, this.level);
-          const tooFar = Math.hypot(p.x - old.x, p.y - old.y) > range * 0.9;
-          if (!tooFar) {
-            this.cooldown = 0.5;
-            break;
-          }
-          old.life = 0;
-          const a = base + (slot - (cnt - 1) / 2) * 0.6;
-          const dist = 70 + slot * 14;
-          px = p.x + Math.cos(a) * dist;
-          py = p.y + Math.sin(a) * dist;
-        } else {
-          const a = base + (slot - (cnt - 1) / 2) * 0.6;
-          const dist = 70 + slot * 14;
-          px = p.x + Math.cos(a) * dist;
-          py = p.y + Math.sin(a) * dist;
+          this.cooldown = 0.5;
+          break;
         }
-        this.minions.push({ x: px, y: py, life: Number.POSITIVE_INFINITY, speed: 0, tick: 0.15 * slot, sprite: 'turret', facing, slot });
+        const used = new Set(mine.map((m) => m.slot ?? 0));
+        let slot = 0;
+        while (used.has(slot)) slot++;
+        const a = Math.atan2(p.facing.y, p.facing.x) + (slot - (cnt - 1) / 2) * 0.6;
+        const dist = 70 + slot * 14;
+        this.minions.push(this.makeMinion('turret', p.x + Math.cos(a) * dist, p.y + Math.sin(a) * dist, 0, 'turret', slot));
         this.cooldown = cd;
         break;
       }
       default:
         this.cooldown = cd;
     }
+  }
+
+  /** v1.6.4：生成一只召唤物（宠物 / 炮台），生命随武器等级成长 */
+  private makeMinion(kind: 'turret' | 'pet', x: number, y: number, speed: number, sprite: string, slot?: number): Minion {
+    const lv = this.level - 1;
+    const maxHp = kind === 'turret' ? TURRET_HP_BASE + TURRET_HP_PER_LEVEL * lv : PET_HP_BASE + PET_HP_PER_LEVEL * lv;
+    return {
+      kind,
+      x,
+      y,
+      life: Number.POSITIVE_INFINITY,
+      speed,
+      tick: 0.15 * (slot ?? 0),
+      sprite,
+      slot,
+      radius: kind === 'turret' ? TURRET_RADIUS : PET_RADIUS,
+      taunt: kind === 'turret' ? TURRET_TAUNT : PET_TAUNT,
+      hp: maxHp,
+      maxHp,
+      alive: true,
+      hitCd: 0,
+    };
   }
 
   /** v1.0.8：本武器子弹的固定外观（形状/尾迹/颜色），按武器 id + 修饰解析一次 */
@@ -863,11 +905,11 @@ export class GenericWeapon extends Weapon {
     const tier = this.level >= MAX_WEAPON_LEVEL ? 2 : this.level >= 3 ? 1 : 0;
     const mSize = 40 * (1 + 0.06 * (this.level - 1));
     for (const m of this.minions) {
-      const fade = Math.min(1, m.life / 0.5);
+      if (!m.alive) continue; // 阵亡的宠物等复活，不画
       if (tier > 0) {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = fade * (0.45 + 0.15 * Math.sin(world.time * 5));
+        ctx.globalAlpha = 0.45 + 0.15 * Math.sin(world.time * 5);
         ctx.strokeStyle = MINION_TIER_COLOR[tier];
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -875,9 +917,23 @@ export class GenericWeapon extends Weapon {
         ctx.stroke();
         ctx.restore();
       }
-      if (m.sprite && drawSummonSprite(ctx, m.sprite, m.x, m.y, mSize, m.facing ?? 0, fade)) continue;
+      if (m.sprite && drawSummonSprite(ctx, m.sprite, m.x, m.y, mSize, m.facing ?? 0, 1)) {
+        // v1.6.4：炮台 / 宠物会被虫打，掉血后头顶显示一条生命条
+        if (m.hp < m.maxHp) {
+          const bw = mSize * 0.8;
+          const by = m.y - mSize * 0.62;
+          ctx.save();
+          ctx.globalAlpha = 0.95;
+          ctx.fillStyle = 'rgba(0,0,0,0.7)';
+          ctx.fillRect(m.x - bw / 2 - 1, by - 1, bw + 2, 6);
+          ctx.fillStyle = m.hp / m.maxHp > 0.4 ? '#7fdc8a' : '#ff6b5e';
+          ctx.fillRect(m.x - bw / 2, by, bw * Math.max(0, m.hp / m.maxHp), 4);
+          ctx.restore();
+        }
+        continue;
+      }
       ctx.save();
-      ctx.globalAlpha = fade;
+      ctx.globalAlpha = 1;
       ctx.fillStyle = s.color;
       ctx.beginPath();
       ctx.arc(m.x, m.y, 7 * (mSize / 40), 0, Math.PI * 2);
@@ -989,9 +1045,23 @@ const SUMMON_TARGET_RANGE = 400;
 const SUMMON_SPLASH_RADIUS = 46;
 const SUMMON_SPLASH_MUL = 0.5;
 
-interface Minion {
-  x: number;
-  y: number;
+/**
+ * v1.6.4（子涵：固定的炮台是一种玩法，炮台 / 宠物都要能引怪、能被打）：
+ * 炮台钉在地上不再收起或搬家，会被虫打碎，碎了等冷却再架一座；单座输出约为单只宠物的 2 倍。
+ * 宠物一直在场，会被虫打死，PET_REVIVE 秒后在玩家脚边复活。
+ */
+const TURRET_HP_BASE = 120;
+const TURRET_HP_PER_LEVEL = 24;
+const TURRET_RADIUS = 15;
+/** 炮台嘲讽半径（约等于射程）：普通敌人进来就改打炮台 */
+const TURRET_TAUNT = 240;
+const PET_HP_BASE = 40;
+const PET_HP_PER_LEVEL = 8;
+const PET_RADIUS = 10;
+const PET_TAUNT = 150;
+const PET_REVIVE = 5;
+
+interface Minion extends Ally {
   life: number;
   speed: number;
   tick: number;
@@ -1004,6 +1074,10 @@ interface Minion {
   targetTtl?: number;
   /** 炮台槽位（0..cnt-1） */
   slot?: number;
+  /** 宠物：距复活的剩余时间 */
+  reviveT?: number;
+  /** 炮台 / 宠物的等级外观随武器（绘制用） */
+  tier?: number;
 }
 
 /**

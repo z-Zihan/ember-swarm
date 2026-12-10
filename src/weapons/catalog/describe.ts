@@ -124,8 +124,8 @@ function statLine(spec: DescribableSpec, lv: number, withDamage: boolean): strin
     case 'zone': s = `留 ${dur} 秒`; break;
     case 'lob': s = `炸开半径 ${area}`; break;
     case 'boomerang': s = `每 ${cd} 秒一轮`; break;
-    case 'summon': s = cnt > 1 ? `${cnt} 只，一直跟着你` : '一直跟着你'; break;
-    case 'turret': s = `同时 ${cnt} 座`; break;
+    case 'summon': s = cnt > 1 ? `${cnt} 只，会引怪，阵亡 5 秒后归队` : '会引怪，阵亡 5 秒后归队'; break;
+    case 'turret': s = `同时 ${cnt} 座，固定阵地`; break;
     case 'aura': s = `半径 ${area}`; break;
     case 'burst': s = `一圈 ${cnt} 发`; break;
     default: s = `每 ${cd} 秒 ${cnt} 个`;

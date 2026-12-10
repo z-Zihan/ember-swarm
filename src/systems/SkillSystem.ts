@@ -10,6 +10,7 @@ import { Projectile } from '../entities/Projectile';
 import type { World } from '../game/World';
 import type { CharacterSpec, PassiveKey } from './Characters';
 import { randRange, removeWhere } from '../game/math';
+import { allyBase, type Ally } from '../game/Ally';
 
 /** 技能运行时状态（每局一个） */
 export class SkillState {
@@ -61,9 +62,10 @@ export class PassiveState {
   /** 心静（范围减速）：剩余 */
   slowTimeLeft = 0;
   /** 炮塔 */
-  turrets: { x: number; y: number; life: number; tick: number; dmg: number; color: string }[] = [];
+  /** v1.6.4：技能炮台同样能引怪、会被打碎（见 Ally） */
+  turrets: (Ally & { life: number; tick: number; dmg: number; color: string })[] = [];
   /** 技能召唤物（与武器的 summon 分开） */
-  minions: { x: number; y: number; life: number; tick: number; dmg: number; speed: number; color: string; swings?: number; facing?: number }[] = [];
+  minions: (Ally & { life: number; tick: number; dmg: number; speed: number; color: string; swings?: number; facing?: number })[] = [];
   /** 待爆（bomb/meteor） */
   pending: { x: number; y: number; r: number; dmg: number; t: number; burn: boolean }[] = [];
   /** 圣盾：剩余无敌 */
@@ -120,6 +122,8 @@ export class SkillSystem {
     for (const t of p.turrets) {
       t.life -= dt;
       t.tick -= dt;
+      t.hitCd = Math.max(0, t.hitCd - dt);
+      world.registerAlly?.(t);
       if (t.tick <= 0) {
         const target = this.nearest(world, t.x, t.y, 320);
         if (target) {
@@ -129,7 +133,13 @@ export class SkillSystem {
         }
       }
     }
-    removeWhere(p.turrets, (t) => t.life <= 0);
+    for (let i = p.turrets.length - 1; i >= 0; i--) {
+      const t = p.turrets[i];
+      if (t && (t.life <= 0 || !t.alive)) {
+        world.unregisterAlly?.(t);
+        p.turrets.splice(i, 1);
+      }
+    }
 
     // 技能随从
     // T2 备用导轨：僚机移速 +8%×r
@@ -137,6 +147,8 @@ export class SkillSystem {
     for (const m of p.minions) {
       m.life -= dt;
       m.tick -= dt;
+      m.hitCd = Math.max(0, m.hitCd - dt);
+      world.registerAlly?.(m);
       const target = this.nearest(world, m.x, m.y, 280);
       const mSpeed = m.speed * minionSpeedMul;
       if (target) {
@@ -167,7 +179,13 @@ export class SkillSystem {
         }
       }
     }
-    removeWhere(p.minions, (m) => m.life <= 0);
+    for (let i = p.minions.length - 1; i >= 0; i--) {
+      const m = p.minions[i];
+      if (m && (m.life <= 0 || !m.alive)) {
+        world.unregisterAlly?.(m);
+        p.minions.splice(i, 1);
+      }
+    }
 
     // 待爆（bomb / meteor）
     for (const b of p.pending) {
@@ -209,6 +227,7 @@ export class SkillSystem {
 
   /** 玩家按下技能 */
   cast(world: World): boolean {
+    const allyHp = Math.round(world.player.maxHp * 0.6); // v1.6.4：技能炮台 / 狼群能引怪、能被打掉的生命
     const s = this.state;
     if (!s.ready) return false;
     // 静默条款：挑战期间禁主动技能
@@ -283,7 +302,7 @@ export class SkillSystem {
         const n = sk.power2 ?? 3;
         for (let i = 0; i < n; i++) {
           const a = (i / n) * Math.PI * 2;
-          ps.minions.push({ x: p.x + Math.cos(a) * 24, y: p.y + Math.sin(a) * 24, life: sk.duration ?? 10, tick: 0, dmg: dmgBase / 3, speed: 240, color });
+          ps.minions.push({ kind: 'pet', x: p.x + Math.cos(a) * 24, y: p.y + Math.sin(a) * 24, life: sk.duration ?? 10, tick: 0, dmg: dmgBase / 3, speed: 240, color, ...allyBase(allyHp) });
         }
         break;
       }
@@ -364,7 +383,7 @@ export class SkillSystem {
         break;
       }
       case 'turret': {
-        ps.turrets.push({ x: p.x + p.facing.x * 30, y: p.y + p.facing.y * 30, life: sk.power2 ?? 12, tick: 0, dmg: this.averageWeaponDps(world) * 0.5, color });
+        ps.turrets.push({ kind: 'turret', x: p.x + p.facing.x * 30, y: p.y + p.facing.y * 30, life: sk.power2 ?? 12, tick: 0, dmg: this.averageWeaponDps(world) * 0.5, color, ...allyBase(allyHp), taunt: 240, radius: 15 });
         break;
       }
       case 'vanish': {
@@ -538,7 +557,7 @@ export function onEnemyKilledBySkill(sys: SkillSystem, world: World, e: Enemy): 
 
 /** 生成一只用于「兽王」被动的临时随从（直接用 World 的 spawnEnemy 不合适，用 SkillSystem 的 minions） */
 export function spawnSkillMinion(sys: SkillSystem, x: number, y: number, life: number, dmg: number, color: string): void {
-  sys.passive.minions.push({ x, y, life, tick: 0, dmg, speed: 220, color });
+  sys.passive.minions.push({ kind: 'pet', x, y, life, tick: 0, dmg, speed: 220, color, ...allyBase(60) });
 }
 
 /** 处决指定敌人（技能用） */

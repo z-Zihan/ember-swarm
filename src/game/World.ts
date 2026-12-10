@@ -52,6 +52,7 @@ import { baseWeaponOf, CATALOG_MAP, weaponDefOf, type EvolutionDef } from '../we
 import type { Weapon, WeaponId } from '../weapons/Weapon';
 import { CONFIG, levelXpMul, startWeaponBonusLevels, startWeaponMeleeBonus } from './config';
 import { distSq, randInt, randRange, removeWhere, TAU, type Vec2 } from './math';
+import type { Ally } from './Ally';
 
 /** 公共静态谓词：避免每子步 removeWhere 重复创建匿名闭包 */
 const isDeadEntity = (x: { dead: boolean }): boolean => x.dead;
@@ -275,6 +276,8 @@ export class World {
   readonly bossKinds = new Set<string>();
   /** S7 纸壳替身 */
   decoy: { x: number; y: number; left: number } | null = null;
+  /** v1.6.4 我方可被攻击的召唤物（炮台 / 宠物）：生成时登记（registerAlly），消失时注销（unregisterAlly） */
+  readonly allies: Ally[] = [];
   decoyCd = 0;
   /** A2 冷灰步：灰印 */
   ashPatches: { x: number; y: number; r: number; life: number }[] = [];
@@ -1006,6 +1009,7 @@ export class World {
       if (!this.weaponsDeactivated) {
         this.weaponsDeactivated = true;
         for (const w of this.weapons) w.deactivate(this);
+        this.allies.length = 0;
         this.projectiles.length = 0;
         this.blasts.length = 0;
       }
@@ -1186,7 +1190,9 @@ export class World {
       // 匿踪（刺客技能）：敌人朝反方向追一个虚拟目标
       if (hidden) e.update(dt, player.x - (player.x - e.x) * 0.5, player.y - (player.y - e.y) * 0.5, knockDecay);
       else if (decoy && !e.def.isBoss) e.update(dt, decoy.x, decoy.y, knockDecay); // S7 纸壳替身
-      else e.update(dt, player.x, player.y, knockDecay);
+      else if (!player.dead && this.chaseAlly(e, dt, knockDecay)) {
+        // v1.6.4：附近有炮台 / 宠物时改追它，贴身把接触伤害打在它身上（见 chaseAlly）
+      } else e.update(dt, player.x, player.y, knockDecay);
 
       // 分离：把所有重叠的邻居推开，避免怪物挤成一个点
       if (skipSep) continue;
@@ -1247,6 +1253,68 @@ export class World {
     }
   }
 
+  /**
+   * v1.6.4 仇恨：普通敌人进入召唤物的嘲讽半径后改追召唤物；贴身后每 0.6s 打它一次（与玩家无敌帧同节奏），
+   * 这一帧不再对玩家结算接触伤害。返回 true = 本帧在追召唤物。Boss、匿踪、纸壳替身优先级更高。
+   */
+  private chaseAlly(e: Enemy, dt: number, knockDecay: number): boolean {
+    if (e.def.isBoss) return false;
+    let a = e.ally;
+    if (a && (!a.alive || distSq(e.x, e.y, a.x, a.y) > (a.taunt + 60) * (a.taunt + 60))) {
+      a = null;
+      e.ally = null;
+    }
+    if (!a) {
+      e.allyScan -= dt;
+      if (e.allyScan <= 0) {
+        e.allyScan = 0.25 + Math.random() * 0.1;
+        let best: Ally | null = null;
+        let bestD = Infinity;
+        for (const o of this.allies) {
+          if (!o.alive) continue;
+          const d = distSq(e.x, e.y, o.x, o.y);
+          if (d < o.taunt * o.taunt && d < bestD) {
+            bestD = d;
+            best = o;
+          }
+        }
+        e.ally = a = best;
+      }
+    }
+    if (!a) return false;
+    e.update(dt, a.x, a.y, knockDecay);
+    const r = e.radius + a.radius;
+    if (distSq(e.x, e.y, a.x, a.y) < r * r && this.hurtAlly(a, e.damage)) e.allyTouch = this.time;
+    return true;
+  }
+
+  /** v1.6.4：召唤物登记到仇恨名单（已登记过则不重复） */
+  registerAlly(a: Ally): void {
+    if (!this.allies.includes(a)) this.allies.push(a);
+  }
+
+  /** v1.6.4：召唤物被摧毁 / 到期 / 本局结束，从仇恨名单注销 */
+  unregisterAlly(a: Ally): void {
+    const i = this.allies.indexOf(a);
+    if (i >= 0) this.allies.splice(i, 1);
+  }
+
+  /** 召唤物受击（与玩家同节奏的 0.6s 受击间隔、吃难度敌人伤害倍率）；返回 false = 这一帧没打上（间隔中或已毁） */
+  hurtAlly(a: Ally, amount: number): boolean {
+    if (!a.alive || a.hitCd > 0) return false;
+    a.hitCd = 0.6;
+    a.hp -= Math.max(1, Math.round(amount * (this.difficulty.enemyDamageMul ?? 1)));
+    this.particles.burst(a.x, a.y, '#ff9a6a', 4, 140, { life: 0.25, size: 1.5 });
+    if (a.hp <= 0) {
+      a.hp = 0;
+      a.alive = false;
+      this.particles.burst(a.x, a.y, a.kind === 'turret' ? '#ffb060' : '#ff6b5e', 22, 300, { life: 0.55, size: 2.5 });
+      this.texts.add(a.x, a.y - 20, a.kind === 'turret' ? '炮台被摧毁' : '宠物阵亡', '#ff8a6a', 12);
+      if (a.kind === 'turret') this.camera.shake(0.15);
+    }
+    return true;
+  }
+
   /** 自爆蛹引信燃尽：对玩家结算范围伤害，自身不掉落 */
   private detonate(e: Enemy): void {
     const bomb = e.def.bomb;
@@ -1255,6 +1323,13 @@ export class World {
     const { player } = this;
     const r = bomb.blastRadius + player.radius;
     if (!player.dead && distSq(e.x, e.y, player.x, player.y) < r * r) this.hurtPlayer(bomb.blastDamage, 'blast');
+    // v1.6.4：爆炸同样波及范围内的炮台 / 宠物
+    for (const a of this.allies) {
+      if (a.alive && distSq(e.x, e.y, a.x, a.y) < (bomb.blastRadius + a.radius) ** 2) {
+        a.hitCd = 0;
+        this.hurtAlly(a, bomb.blastDamage);
+      }
+    }
     this.camera.shake(0.3);
     this.audio.play('boom');
     this.particles.burst(e.x, e.y, e.def.color, 28, 420, { life: 0.55, size: 2.5 });
@@ -1565,6 +1640,8 @@ export class World {
     if (player.invuln > 0) return;
     // 护甲减伤（contactDamageMul）统一在 hurtPlayer 中结算，这里不再预乘
     for (const e of this.enemiesNear(player.x, player.y, player.radius, this.scratch)) {
+      // v1.6.4：这一帧正在打炮台 / 宠物的敌人，不再同时伤害玩家
+      if (e.allyTouch === this.time) continue;
       if (this.hurtPlayer(e.damage, 'contact') && e.affix?.id === 'vampiric') {
         // 吸血词缀：命中玩家时回复自身 30% 最大生命
         const healed = Math.min(e.maxHp - e.hp, Math.round(e.maxHp * VAMPIRIC_HEAL_RATIO));

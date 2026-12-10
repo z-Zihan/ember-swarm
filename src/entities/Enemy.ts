@@ -1,4 +1,5 @@
 import { randRange } from '../game/math';
+import type { Ally } from '../game/Ally';
 
 export type EnemyKind =
   | 'swarmer'
@@ -931,6 +932,13 @@ export class Enemy {
   healTimer: number;
   /** 虚化型：周期时钟（随机初相，避免同屏幻影同步闪烁） */
   phaseClock: number;
+  /** v1.6.4 仇恨：正在追的我方召唤物（炮台 / 宠物）；null = 追玩家。Boss 不吃嘲讽 */
+  ally: Ally | null = null;
+  /** 距下一次寻找召唤物的剩余时间（0.25s 缓存，错开随机初相） */
+  allyScan = Math.random() * 0.3;
+  /** 这一帧正在贴着召唤物打（记 world.time，接触结算据此不打玩家） */
+  allyTouch = -1;
+
   /** 母巢：距下次技能的剩余时间、下一个技能（true=孵卵） */
   skillTimer: number;
   nextHatch = true;

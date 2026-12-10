@@ -227,7 +227,7 @@ const engineer = CHARACTERS.find(c=>c.skill.kind==='turret')!;
 const crew = shift(['boomerang'],CHARACTERS.indexOf(engineer));
 const skill = new SkillSystem(engineer);
 Object.assign(crew,{skill,nearestEnemies:w.nearestEnemies});
-const unit = {x:0,y:0,life:3,tick:0,dmg:1,color:'#fff'};
+const unit = {x:0,y:0,life:3,tick:0,dmg:1,color:'#fff',alive:true}; // v1.6.4：召唤物有存活状态
 skill.passive.turrets.push({...unit}); skill.update(0.05,crew);
 assert.equal(crew.projectiles.length,1);
 assert.deepEqual(effectTargets(crew,'projSizeMul'),[engineer.skill.name]);

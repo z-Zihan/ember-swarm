@@ -9,6 +9,7 @@ import type { World } from '../game/World';
 import { PALETTE } from '../render/color';
 import { damageEnemy, applyBurn } from './Combat';
 import { removeWhere } from '../game/math';
+import { allyBase } from '../game/Ally';
 import { updatePassives } from './PassiveHooks';
 
 export type Rarity = 1 | 2 | 3 | 4 | 5;
@@ -273,7 +274,7 @@ export function replaySupply(def: RewardDef, w: World): boolean {
     case 'magnetAll': for (const g of w.gems) g.magnet = true; return true;
     case 'timeStop': w.timeStopLeft = a[0] ?? 3; return true;
     case 'airdrop': w.airdropPending = { t: Math.max(0.5, 2 - 0.35 * w.base('E2')), hp: a[0] ?? 12, xp: a[1] ?? 20, shield: a[2] ?? 6 }; return true;
-    case 'tempSummon': w.skill.passive.minions.push({ x: p.x, y: p.y, life: a[0] ?? 12, tick: 0, dmg: 15, speed: 220, color: '#83C9BC' }); return true;
+    case 'tempSummon': w.skill.passive.minions.push({ kind: 'pet', x: p.x, y: p.y, life: a[0] ?? 12, tick: 0, dmg: 15, speed: 220, color: '#83C9BC', ...allyBase(60) }); return true;
     case 'echoShots': rs.echoShotsLeft = a[0] ?? 3; return true;
     case 'healOnLow': rs.healOnLowLeft = a[0] ?? 8; return true;
     case 'markSix': { const ts = w.nearestEnemies(p.x, p.y, 400, a[0] ?? 6, []); for (const t of ts) { t.marked = a[1] ?? 6; t.markBonus = a[2] ?? 0.5; } return true; }
