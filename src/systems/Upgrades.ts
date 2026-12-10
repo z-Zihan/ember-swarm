@@ -73,7 +73,7 @@ export function isItemCard(o: Pick<UpgradeOption, 'key'> | null | undefined): bo
 }
 /** B 位三类内容的比例：被动 40% / 道具 40% / 补给 20%（道具与奖励道具同量级；某类空了顺延） */
 /** 「被动」类别里内置被动（力量核心等 6 个，进化线的前提）占的份额，其余是奖励道具里的被动 */
-const B_BUILTIN_PASSIVE_SHARE = 0.3;
+const B_BUILTIN_PASSIVE_SHARE = 0.45;
 const B_PASSIVE_UNTIL = 0.4;
 const B_ITEM_UNTIL = 0.8;
 /** C 位「没见过的被动」分支里，一半概率改发道具 */
@@ -84,8 +84,8 @@ const OFFER_GUARANTEE_UNTIL = 4;
 const ITEM_DROUGHT = 3;
 /** 初始武器升阶保底的目标等级：未到该等级前，每 2 手至少发出 1 次初始武器升阶卡 */
 const START_UP_LEVEL = 3;
-/** 满足进化条件时，每次升级出现进化卡的概率 */
-const EVOLVE_CHANCE = 0.1;
+/** 满足进化条件时，每次升级出现进化卡的概率（由 0.1 提高到 0.35，让 3 分钟关卡内可稳定触达进化） */
+const EVOLVE_CHANCE = 0.35;
 
 const HEAL_RATIO = 0.4;
 
@@ -170,11 +170,14 @@ function buildPool(world: World): PoolEntry[] {
   // v1.3：① 只出本幕件与通用件；② 已持有道具的升级卡 ×3（每次升级最多 1 张，见 rollUpgrades）；
   //       ③ 场上没有受益对象的道具 ×0.25，卡面写「需要：X」；④ 本幕道具 ×2
   const prefNow = buildPrefOf(world);
+  // 前 2 次升级屏蔽带「需要」的无受益道具卡，避免新手开局首升抽到废卡
+  const skipNeeds = world.levelUpCount < 2 && player.level <= 3;
   for (const d of ITEM_DEFS) {
     if (d.homeAct >= 0 && d.homeAct !== act) continue;
     const lv = player.items[d.id] ?? 0;
     if (lv >= d.max) continue;
     const needs = itemNeeds(d, world);
+    if (skipNeeds && needs) continue;
     const w = WEIGHT_ITEM * (RARITY_WEIGHT[ITEM_RARITY_NAME[d.rarity - 1] ?? 'common'] / RARITY_WEIGHT.common) * (prefNow !== 'free' && d.pref === prefNow ? 2 : 1)
       * (lv > 0 ? HELD_ITEM_UPGRADE_MUL : 1) * (needs ? NO_BENEFICIARY_MUL : 1) * (d.homeAct >= 0 && d.homeAct === act ? HOME_ACT_MUL : 1);
     pool.push({ value: itemOption(d, lv, needs), weight: w, baseWeight: w });

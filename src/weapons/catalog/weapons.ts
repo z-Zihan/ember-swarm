@@ -324,7 +324,12 @@ export function buildCatalog(rows: readonly CatalogRow[], firstIndexByArch: Read
     const cd1 = row.cd[0] ?? 1;
     // 炮台的冷却决定「同时在场最多几座」（dur/cd），不随等级加速
     const cd = row.archetype === 'turret' ? [cd1, cd1, cd1, cd1, cd1] : [cd1, cd1, cd1 * 0.76, cd1 * 0.76, cd1 * 0.76];
-    const sz1 = row.size[0] ?? 100;
+    // 近身型（orbit/aura/nova）与喷火（beam）Lv1 基础范围适度放宽（orbit ≥118、aura ≥126），避免手机风筝时边缘完全打不到怪
+    let sz1 = row.size[0] ?? 100;
+    if (row.archetype === 'orbit') sz1 = Math.max(118, Math.round(sz1 * 1.35));
+    else if (row.archetype === 'aura') sz1 = Math.max(126, Math.round(sz1 * 1.35));
+    else if (row.archetype === 'nova') sz1 = Math.round(sz1 * 1.45);
+    else if (row.archetype === 'beam') sz1 = Math.round(sz1 * 1.18);
     const size = [sz1, sz1, sz1, sz1 * 1.4, sz1 * 1.4];
     const stats = statsFromBudget({
       archetype: row.archetype,
@@ -333,6 +338,7 @@ export function buildCatalog(rows: readonly CatalogRow[], firstIndexByArch: Read
       count: cnt,
       size,
       tick: row.tick,
+      speed: row.speed,
       duration: row.duration,
       modifiers: row.mods,
     });

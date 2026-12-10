@@ -11,7 +11,14 @@
  * v1.2.0 角色擅长流派（affinity）：每个角色按初始武器的原型/定位定一个 BuildPref（见 Characters.ts），影响两件事：
  *  ① 异变屏的流派标签默认选中它（玩家仍可改）；② 用本系武器时伤害 +10%（Combat.damageEnemy 里乘 AFFINITY_DAMAGE_MUL）。
  */
-import { CATALOG_BY_ID } from '../weapons/catalog/weapons';
+import { CATALOG_BY_ID, type CatalogWeapon } from '../weapons/catalog/weapons';
+import { V12_WEAPONS } from '../weapons/catalog/weapons-v12';
+
+/** 合并全部目录武器（v0.9 156 把 + v1.2 400 把），避免 v1.2 武器漏掉流派加伤 */
+const ALL_CATALOG_BY_ID: ReadonlyMap<string, CatalogWeapon> = new Map([
+  ...CATALOG_BY_ID,
+  ...V12_WEAPONS.map((w): [string, CatalogWeapon] => [w.id, w]),
+]);
 
 export type BuildTag = 'melee' | 'ranged' | 'summon' | 'element' | 'engineer';
 
@@ -79,9 +86,9 @@ const LEGACY_ARCH: Readonly<Record<string, readonly [string, readonly string[]]>
   thorns: ['aura', []], wolf: ['summon', []],
 };
 
-/** 武器 id → [原型, 修饰]（目录武器读目录表，手写武器查上表） */
+/** 武器 id → [原型, 修饰]（目录武器读合并后的完整目录表，手写武器查上表） */
 function weaponArchOf(id: string): readonly [string, readonly string[]] {
-  const c = CATALOG_BY_ID.get(id);
+  const c = ALL_CATALOG_BY_ID.get(id);
   return c ? [c.archetype, c.modifiers] : (LEGACY_ARCH[id] ?? ['', []]);
 }
 

@@ -52,6 +52,7 @@ export const NEEDS_BY_KEY: Readonly<Partial<Record<ItemEffectKey, string>>> = {
   meleeAreaMul: '近战武器',
   zoneAreaMul: '区域武器',
   burnMul: '灼烧武器', chillMul: '冰缓武器',
+  critDamageMul: '暴击率',
 };
 
 /** 通用效果键（每件带它的道具每幕都出，homeAct = -1） */
@@ -122,6 +123,8 @@ export function hasBeneficiary(world: World, key: ItemEffectKey): boolean {
       return hasWeaponWithMod(world, 'burn');
     case 'chillMul':
       return hasWeaponWithMod(world, 'chill');
+    case 'critDamageMul':
+      return ((world.player.character?.mods.crit ?? 0) + (world.player.mods.critAdd ?? 0)) > 0;
     default:
       return true;
   }

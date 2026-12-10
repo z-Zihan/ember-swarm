@@ -4,7 +4,7 @@ import { damp, distSq, levelValue, randRange, TAU } from '../game/math';
 import type { World } from '../game/World';
 import { rgba } from '../render/color';
 import { drawGlow } from '../render/glow';
-import { damageEnemy } from '../systems/Combat';
+import { applyBurn, damageEnemy } from '../systems/Combat';
 import { Weapon, type StatLabel, type StatTable } from './Weapon';
 
 type WolfStat = 'damage' | 'count' | 'hp' | 'bite';
@@ -172,7 +172,9 @@ export class SpiritWolf extends Weapon {
     const dy = t.y - w.y;
     const d = Math.hypot(dx, dy) || 1;
     w.heading = Math.atan2(dy, dx);
-    damageEnemy(world, t, levelValue(WOLF_STATS.damage, this.level) * world.player.mods.summonDamageMul, dx / d, dy / d, KNOCKBACK, { weapon: this.id }); // v1.2 道具：召唤物伤害
+    const dmg = levelValue(WOLF_STATS.damage, this.level) * world.player.mods.summonDamageMul;
+    damageEnemy(world, t, dmg, dx / d, dy / d, KNOCKBACK, { weapon: this.id }); // v1.2 道具：召唤物伤害
+    if (world.character.id === 'beast') applyBurn(t, dmg * 0.3, world);
     world.particles.burst(t.x - (dx / d) * t.radius, t.y - (dy / d) * t.radius, WOLF_COLOR, 5, 160, { life: 0.22, size: 1.5 });
   }
 

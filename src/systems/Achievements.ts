@@ -36,9 +36,9 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
   { id: 'kills100', name: '虫群清道夫', desc: '累计击杀 100 只', reward: 80, group: 'combat' },
   { id: 'kills1000', name: '烬海屠夫', desc: '累计击杀 1,000 只', reward: 200, group: 'combat' },
   { id: 'kills10000', name: '灭绝者', desc: '累计击杀 10,000 只', reward: 600, group: 'combat' },
-  { id: 'survive10', name: '守住夜色', desc: '一班守满 10 分钟', reward: 100, group: 'survival' },
-  { id: 'survive15', name: '守了长班', desc: '一班守满 15 分钟', reward: 150, group: 'survival' },
-  { id: 'survive20', name: '不肯离去', desc: '一班守满 20 分钟', reward: 250, group: 'survival' },
+  { id: 'survive10', name: '烬土通线', desc: '通关第 1 幕（第 5 关）', reward: 100, group: 'survival' },
+  { id: 'survive15', name: '霜渠通线', desc: '通关第 3 幕（第 15 关）', reward: 150, group: 'survival' },
+  { id: 'survive20', name: '环线全亮', desc: '通关第 5 幕（第 25 关）', reward: 250, group: 'survival' },
   { id: 'firstEvac', name: '活着回来', desc: '第一次撤离成功', reward: 200, group: 'survival' },
   { id: 'firstBoss', name: '巨兽倒下', desc: '击败第一个 Boss', reward: 80, group: 'boss' },
   { id: 'bosses5', name: '猎兽人', desc: '累计击败 5 个 Boss', reward: 150, group: 'boss' },
@@ -56,8 +56,8 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
   { id: 'baseFull', name: '堡垒', desc: '基地改装全部满级', reward: 800, group: 'base' },
   { id: 'credits5000', name: '小有积蓄', desc: '累计获得 5,000 信用点', reward: 100, group: 'base' },
   { id: 'credits20000', name: '富甲一方', desc: '累计获得 20,000 信用点', reward: 400, group: 'base' },
-  { id: 'loneWolf', name: '独狼', desc: '只用 1 把武器存活 10 分钟', reward: 200, group: 'special' },
-  { id: 'noDamage', name: '无伤', desc: '一班守满 5 分钟且未受伤', reward: 300, group: 'special' },
+  { id: 'loneWolf', name: '独狼', desc: '只用 1 把武器通关任意关', reward: 200, group: 'special' },
+  { id: 'noDamage', name: '无伤', desc: '无伤通关任意关', reward: 300, group: 'special' },
 ];
 
 export const ACHIEVEMENT_BY_ID: ReadonlyMap<string, AchievementDef> = new Map(ACHIEVEMENTS.map((a) => [a.id, a]));
@@ -93,6 +93,10 @@ export interface AchievementStats {
   readonly evacs: number;
   /** 历史上解锁过的进化武器数 */
   readonly evolutions: number;
+  /** 关卡进度（不改存档结构，直接读取 records.levelProgress） */
+  readonly levelProgress?: Readonly<Record<string, number>>;
+  /** 本局是否通关 */
+  readonly clearedThisRun?: boolean;
 }
 
 /** 检查所有成就，返回本次新达成的 id 列表（未解锁且条件满足） */
@@ -109,9 +113,11 @@ export function checkAchievements(stats: AchievementStats, unlocked: ReadonlySet
   ok('kills100', stats.totalKills >= 100);
   ok('kills1000', stats.totalKills >= 1000);
   ok('kills10000', stats.totalKills >= 10000);
-  ok('survive10', stats.time >= 600);
-  ok('survive15', stats.time >= 900);
-  ok('survive20', stats.time >= 1200);
+  // 适配 3 分钟关卡：保留原成就 id（兼容旧档），改为按第 1/3/5 幕通关判定
+  const lp = stats.levelProgress ?? {};
+  ok('survive10', (lp.l05 ?? 0) >= 1 || stats.time >= 600);
+  ok('survive15', (lp.l15 ?? 0) >= 1 || stats.time >= 900);
+  ok('survive20', (lp.l25 ?? 0) >= 1 || stats.time >= 1200);
   ok('firstEvac', stats.evacuated || stats.evacs >= 1);
   ok('firstBoss', stats.totalBosses >= 1);
   ok('bosses5', stats.totalBosses >= 5);
@@ -127,8 +133,9 @@ export function checkAchievements(stats: AchievementStats, unlocked: ReadonlySet
   ok('baseFull', stats.baseMaxed);
   ok('credits5000', stats.totalCreditsEarned >= 5000);
   ok('credits20000', stats.totalCreditsEarned >= 20000);
-  ok('loneWolf', stats.time >= 600 && stats.weaponCount === 1);
-  ok('noDamage', stats.time >= 300 && stats.damageTaken === 0);
+  const cleared = Boolean(stats.clearedThisRun || stats.evacuated);
+  ok('loneWolf', cleared && stats.weaponCount === 1);
+  ok('noDamage', cleared && stats.damageTaken === 0);
   return out;
 }
 

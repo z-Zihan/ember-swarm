@@ -21,7 +21,7 @@ export function tagsOf(id: WeaponId): LinkTag[] {
   const c = CATALOG_MAP.get(id);
   if (c) {
     for (const m of c.modifiers) if (VALID_TAGS.has(m)) out.push(m as LinkTag);
-    if (VALID_TAGS.has(c.archetype)) out.push(c as unknown as LinkTag);
+    if (VALID_TAGS.has(c.archetype)) out.push(c.archetype as LinkTag);
     // 光环 = 拾取类（虹吸/热浪等），让 pickup 标签的联动可达
     if (c.archetype === 'aura') out.push('pickup');
     return out;

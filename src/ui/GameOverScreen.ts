@@ -40,6 +40,10 @@ export interface RunSummary {
   characterId?: string;
   /** S8 临终礼炮清除的敌人数（每只 +4 信用点已计入本局） */
   lastStandKills?: number;
+  /** 本局难度档（0 普通 / 1 困难 / 2 噩梦） */
+  difficultyTier?: number;
+  /** 本局累计受到的伤害（无伤判定用） */
+  damageTaken?: number;
 }
 
 const PAD = 20;
@@ -47,13 +51,18 @@ const MENU_GAP = 10;
 /** 竖屏卡片宽度上限 */
 const CARD_W = 430;
 
-/** 按存活时间给出的评级（纯展示） */
-function ratingOf(time: number): { name: string; sub: string } {
-  // v1.3 世界圣经：「天亮」= 二十五站全亮，单局只是「一班」——这里按守了多久给说法，不写天亮
-  if (time >= 480) return { name: '守夜班', sub: '灯芯烧满才交班' };
-  if (time >= 300) return { name: '老兵', sub: '虫群记住了你' };
-  if (time >= 180) return { name: '坚守者', sub: '信号还在' };
-  if (time >= 60) return { name: '初燃', sub: '火种未灭' };
+/** 结算评级（适配 3 分钟关卡：结合通关 / 难度 / 无伤 / 存活时长） */
+function ratingOf(s: RunSummary): { name: string; sub: string } {
+  const won = Boolean(s.levelCleared || s.evacuated);
+  const tier = s.difficultyTier ?? 0;
+  const noHit = s.damageTaken !== undefined && s.damageTaken === 0;
+  if (won) {
+    if (tier >= 2 || noHit) return { name: '守夜班', sub: noHit ? '片尘未沾交了班' : '灯芯烧满才交班' };
+    if (tier === 1) return { name: '老兵', sub: '虫群记住了你' };
+    return { name: '坚守者', sub: '信号接通了' };
+  }
+  if (s.time >= 150) return { name: '坚守者', sub: '差一点就换班' };
+  if (s.time >= 90) return { name: '初燃', sub: '火种未灭' };
   return { name: '余烬', sub: '下一班再回来' };
 }
 
@@ -190,7 +199,7 @@ export class GameOverScreen {
       alpha: fade,
     });
     // 评级：大字，右侧，带副标题
-    const rating = ratingOf(s.time);
+    const rating = ratingOf(s);
     const ra = fade * clamp((t - 0.15) / 0.35, 0, 1);
     const pop = 1 + (1 - easeOutCubic(clamp((t - 0.15) / 0.4, 0, 1))) * 0.25;
     drawText(ctx, rating.name, ix + iw, y - 2, {

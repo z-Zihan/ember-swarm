@@ -43,7 +43,7 @@ interface Flame {
   readonly hit: Set<Enemy>;
 }
 
-/** 烬火喷射：朝移动方向锥形持续喷火，命中附加可叠加的灼烧 */
+/** 烬火喷射：朝最近的虫锥形持续喷火（无目标时朝移动方向），命中附加可叠加的灼烧 */
 export class Flamethrower extends Weapon {
   override readonly id = 'flamethrower' as const;
   private timer = 0;
@@ -61,7 +61,11 @@ export class Flamethrower extends Weapon {
     if (this.timer <= 0 && this.flames.length < MAX_FLAMES) {
       this.timer = levelValue(FLAME_STATS.interval, this.level) * player.mods.cooldownMul;
       const cone = levelValue(FLAME_STATS.cone, this.level);
-      const a = Math.atan2(player.facing.y, player.facing.x) + randRange(-cone, cone);
+      const target = world.nearestEnemies(player.x, player.y, 200, 1, this.scratch)[0];
+      const baseAngle = target
+        ? Math.atan2(target.y - player.y, target.x - player.x)
+        : Math.atan2(player.facing.y, player.facing.x);
+      const a = baseAngle + randRange(-cone, cone);
       const speed = SPEED * randRange(0.85, 1.1);
       this.flames.push({
         x: player.x + Math.cos(a) * player.radius,
