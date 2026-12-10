@@ -2,7 +2,6 @@ import { clamp, formatTime } from '../game/math';
 import type { Records } from '../game/save';
 import { ASSET, drawCover, loadImage } from '../render/assets';
 import { rgba, TOKENS } from '../render/color';
-import { drawGlow } from '../render/glow';
 import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/heroSprites';
 import { drawCreditIcon } from './icons';
 import type { Input } from '../systems/Input';
@@ -89,6 +88,28 @@ const MENU_W = 340;
  * 上下黑边 + 左侧/底部渐变压暗，文字压在左下角，右侧留给缓慢环绕的虫群剪影。
  */
 export class TitleScreen {
+  private heroHalo: HTMLCanvasElement | null = null;
+
+  private drawHeroHalo(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, alpha: number): void {
+    if (!this.heroHalo) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 256;
+      const g = c.getContext('2d');
+      if (!g) return;
+      const grad = g.createRadialGradient(128, 128, 10, 128, 128, 128);
+      grad.addColorStop(0, 'rgba(255,173,72,0.22)');
+      grad.addColorStop(1, 'rgba(255,173,72,0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 256, 256);
+      this.heroHalo = c;
+    }
+    const r = size * 0.62;
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.9;
+    ctx.drawImage(this.heroHalo, x - r, y - r, 2 * r, 2 * r);
+    ctx.restore();
+  }
+
   /** v1.0.6（Codex 第 8 节）：一个大入口 + 三个次入口 + 操作说明小链接；不再五个等权菜单项 */
   private readonly primary: Rect = { x: 0, y: 0, w: 0, h: 0 };
   private readonly subs: Rect[] = [
@@ -291,7 +312,7 @@ export class TitleScreen {
       const titleW = measureText(ctx, '余烬虫群', { size: L.titleSize, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone });
       const hx = Math.min(Math.max(x + mw + 56 + heroSize / 2, L.left + titleW + heroSize / 2 + 16), w - heroSize / 2 - 12);
       const hy = py + 28 - heroSize / 2;
-      drawGlow(ctx, '#ffad48', hx, hy, heroSize * 0.62, intro * 0.25);
+      this.drawHeroHalo(ctx, hx, hy, heroSize, intro);
       // 缓慢呼吸浮动
       drawHeroSprite(ctx, this.heroId, hx, hy + Math.sin(this.time * 1.6) * 4, heroSize, HERO_PORTRAIT_FRAME, 0);
       drawText(ctx, this.heroName, hx, hy + heroSize / 2 + 14, { size: 12, weight: 700, spacing: 0.16, align: 'center', color: TOKENS.bone, alpha: intro, shadow: true });

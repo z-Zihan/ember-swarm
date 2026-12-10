@@ -57,8 +57,6 @@ import { distSq, randInt, randRange, removeWhere, TAU, type Vec2 } from './math'
 const isDeadEntity = (x: { dead: boolean }): boolean => x.dead;
 const isLifeExpired = (x: { life: number }): boolean => x.life <= 0;
 const isTimeExpired = (x: { time: number }): boolean => x.time <= 0;
-/** 单怪分离循环最多推开的重叠邻居数（满潮时砍半内层 sqrt 耗时，手感无差异） */
-const MAX_SEPARATION_NEIGHBORS = 8;
 
 /** 无线电呼叫字幕（波次、Boss 等），HUD 以打字机效果逐字显示 */
 export interface Banner {
@@ -1183,9 +1181,8 @@ export class World {
       else if (decoy && !e.def.isBoss) e.update(dt, decoy.x, decoy.y, knockDecay); // S7 纸壳替身
       else e.update(dt, player.x, player.y, knockDecay);
 
-      // 分离：把重叠的邻居推开，避免怪物挤成一个点；单怪最多推开前 8 个重叠邻居，满潮砍半内层 sqrt
+      // 分离：把所有重叠的邻居推开，避免怪物挤成一个点
       if (skipSep) continue;
-      let pushed = 0;
       for (const o of this.enemyGrid.query(e.x, e.y, e.radius, this.scratch)) {
         if (o === e || o.dead) continue;
         const dx = e.x - o.x;
@@ -1199,7 +1196,6 @@ export class World {
         const push = (minD - d) * SEPARATION * weight * dt;
         e.x += (dx / d) * push;
         e.y += (dy / d) * push;
-        if (++pushed >= MAX_SEPARATION_NEIGHBORS) break;
       }
 
       if (e.def.summonInterval > 0 && !player.dead) {
@@ -1493,8 +1489,8 @@ export class World {
         p.hitSet.add(e);
         // pierceSecond 联动：穿透到第二个敌人
         if (p.pierce === 0) this.links.fire('pierceSecond', e, p.x, p.y);
-        damageEnemy(this, e, p.damage * (p.dmgMul ?? 1), p.vx / p.speed, p.vy / p.speed, p.knockback, { crit: p.crit, weapon: p.weapon });
-        if (p.onHit) p.onHit(this, e, p.damage, p.vx / p.speed, p.vy / p.speed);
+        const dealt = damageEnemy(this, e, p.damage * (p.dmgMul ?? 1), p.vx / p.speed, p.vy / p.speed, p.knockback, { crit: p.crit, weapon: p.weapon });
+        p.onHit?.(this, e, p.damage, dealt, p.vx / p.speed, p.vy / p.speed);
         p.pierce--;
         if (p.target === e) p.target = null;
         if (p.pierce <= 0) {

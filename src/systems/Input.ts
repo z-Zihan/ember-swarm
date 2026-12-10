@@ -154,6 +154,9 @@ export class Input {
     const invalidateRect = (): void => {
       this.rect = null;
     };
+    window.addEventListener('scroll', invalidateRect, true);
+    window.visualViewport?.addEventListener('scroll', invalidateRect);
+    window.visualViewport?.addEventListener('resize', invalidateRect);
     window.addEventListener('resize', invalidateRect);
     window.addEventListener('orientationchange', invalidateRect);
     window.addEventListener('keydown', (e) => {
@@ -208,6 +211,7 @@ export class Input {
     target.addEventListener(
       'pointerdown',
       (e) => {
+        this.rect = this.target.getBoundingClientRect();
         if (e.pointerType === 'mouse') return;
         // 实际收到触摸 / 手写笔事件：无论启动时系统怎么报告，都按触屏设备处理
         this.touchSeen = true;
@@ -369,6 +373,7 @@ export class Input {
 
   /** 每帧末尾调用，清空"本帧"类输入 */
   endFrame(): void {
+    this.rect = null;
     this.pressed.clear();
     this.click = null;
     this.mouseMoved = false;

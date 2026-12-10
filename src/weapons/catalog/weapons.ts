@@ -331,7 +331,9 @@ export function buildCatalog(rows: readonly CatalogRow[], firstIndexByArch: Read
     else if (row.archetype === 'nova') sz1 = Math.round(sz1 * 1.45);
     else if (row.archetype === 'beam') sz1 = Math.round(sz1 * 1.18);
     const size = [sz1, sz1, sz1, sz1 * 1.4, sz1 * 1.4];
+    const id = slugify(row.name, row.archetype, i);
     const stats = statsFromBudget({
+      id,
       archetype: row.archetype,
       rarity: row.rarity,
       cooldown: cd,
@@ -346,7 +348,7 @@ export function buildCatalog(rows: readonly CatalogRow[], firstIndexByArch: Read
     const color = hsl(hue, RARITY_SAT[row.rarity], RARITY_LIGHT[row.rarity]);
     // v1.3：简介由 describeWeapon 生成（出手句 + 修饰短句 + 一级实际数值）；出处先按名字关键词归幕，registry.ts 再统一补齐
     const base = {
-      id: slugify(row.name, row.archetype, i),
+      id,
       name: row.name,
       color,
       archetype: row.archetype,

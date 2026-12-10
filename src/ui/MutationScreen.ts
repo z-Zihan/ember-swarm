@@ -4,7 +4,8 @@ import { ASSET } from '../render/assets';
 import { rgba, TOKENS } from '../render/color';
 import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
 import type { Input } from '../systems/Input';
-import { CREDIT_BONUS_PER_MUTATION, creditMultiplier, type MutationId, mutationDefOf } from '../systems/Mutations';
+import { mutationCreditBonus } from '../systems/MutationCatalog';
+import { creditMultiplier, type MutationId, mutationDefOf } from '../systems/Mutations';
 import { drawMutationIcon } from './icons';
 import { BUILD_PREFS, BUILD_PREF_BY_ID, type BuildPref } from '../systems/BuildPrefs';
 import {
@@ -83,6 +84,7 @@ export class MutationScreen {
   buildPref: BuildPref = 'free';
   /** v1.1.0 标题旁的本关信息（「第 1 关 · 余烬荒原 · 困难」） */
   runLabel = '出发前 · 可选 0~3 项';
+  difficultyLabel = '';
   private prefRects: Rect[] = [];
   /** 流派标签的热区（比视觉矩形高，见 layoutPrefs） */
   private prefHit: Rect[] = [];
@@ -184,10 +186,11 @@ export class MutationScreen {
 
     drawPageHeader(ctx, w, {
       title: '选择这班的异变',
-      tag: { text: '异变协议', color: TOKENS.steel },
-      eyebrow: runLabel,
-      topRight: portrait || shortLandscape ? { text: mulText, color: mulColor, mono: true } : undefined,
-      titleRight: !portrait && !shortLandscape ? { text: mulText, color: mulColor, mono: true, size: 22 } : undefined,
+      truncateEyebrow: portrait,
+      tag: portrait ? undefined : { text: '异变协议', color: TOKENS.steel },
+      eyebrow: portrait ? runLabel : `${runLabel} · ${this.difficultyLabel}`,
+      topRight: portrait ? { text: this.difficultyLabel, color: TOKENS.boneDim } : shortLandscape ? { text: mulText, color: mulColor, mono: true } : undefined,
+      titleRight: portrait || !shortLandscape ? { text: mulText, color: mulColor, mono: true, size: portrait ? TYPE.body : 22 } : undefined,
       backRect: this.backRect,
       titleY: shortLandscape ? 66 : 74,
       left,
@@ -279,8 +282,8 @@ export class MutationScreen {
     ctx.globalAlpha = alpha;
     // ── 卡片底：深色 + 左侧异变色光柱渐隐（克制发光，契合值班台终端）──
     if (active || on) {
-      ctx.shadowColor = rgba(accent, on ? 0.42 : 0.3);
-      ctx.shadowBlur = on ? 14 : 10;
+      ctx.shadowColor = rgba(accent, on ? 0.6 : 0.45);
+      ctx.shadowBlur = on ? 26 : 18;
     }
     const grad = ctx.createLinearGradient(0, y, 0, y + ch);
     grad.addColorStop(0, rgba(TOKENS.ink2, 0.98));
@@ -429,7 +432,9 @@ export class MutationScreen {
       drawText(ctx, line, tx, ruleY + 20 + li * lh, { size: descSize, align: 'left', color: TOKENS.boneDim, alpha });
     });
     // 信用点奖励：统一走 drawTag 描边变体
-    const creditText = `信用点 +${Math.round(CREDIT_BONUS_PER_MUTATION * 100)}%`;
+    const bonus = mutationCreditBonus(id);
+    if (bonus <= 0) return;
+    const creditText = `信用点 +${Math.round(bonus * 100)}%`;
     const creditX = narrow ? x + cw - 14 : x + 18;
     const creditY = narrow ? y + ch - 18 : y + ch - 20;
     drawTag(ctx, creditText, creditX, creditY, {

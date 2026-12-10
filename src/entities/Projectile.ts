@@ -22,7 +22,7 @@ export interface ProjectileInit {
   knockback: number;
   target: Enemy | null;
   /** 命中回调（目录武器用它附加灼烧/冰缓/吸血/处决等修饰） */
-  onHit?: (world: import('../game/World').World, enemy: Enemy, dmg: number, dx: number, dy: number) => void;
+  onHit?: (world: import('../game/World').World, enemy: Enemy, baseDmg: number, dealt: number, dx: number, dy: number) => void;
   /** v1.2.0：发射它的武器 id（角色擅长流派加成要知道伤害来自哪把武器） */
   weapon?: WeaponId;
   /** v1.0.8：子弹外观（形状/拖尾/拉伸/自转），缺省 null = 旧画法 */
@@ -36,6 +36,7 @@ export class Projectile {
   vx: number;
   vy: number;
   readonly speed: number;
+  /** 发射时的基础伤害；穿透命中不同目标时各自回传实伤。 */
   readonly damage: number;
   readonly radius: number;
   life: number;
@@ -50,7 +51,7 @@ export class Projectile {
   readonly color: string;
   readonly knockback: number;
   target: Enemy | null;
-  readonly onHit?: (world: import('../game/World').World, enemy: Enemy, dmg: number, dx: number, dy: number) => void;
+  readonly onHit?: ProjectileInit['onHit'];
   /** v1.2.0 发射它的武器 id（缺省 = 手写武器/技能等不参与流派加成的来源） */
   readonly weapon?: WeaponId;
   /** 已命中过的敌人，防止同一发对同一目标重复结算 */

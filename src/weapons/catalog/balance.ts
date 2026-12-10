@@ -28,6 +28,7 @@ export const DPS_CURVE = [14, 22, 34, 47, 62] as const;
 
 /** 控制型修饰的 DPS 折扣 */
 const CONTROL_MUL = 0.82;
+const positive = (v: number): boolean => Number.isFinite(v) && v > 0;
 
 /**
  * 单体 DPS 的唯一口径：生成器反解它，审计调用它。
@@ -44,8 +45,8 @@ export function dpsOf(arch: string, perHit: number, cnt: number, cd: number, dur
       // 目标不足时复用锁定同一单体，按 cnt × 0.85 命中系数估算
       return (perHit * cnt * 0.85) / cd;
     case 'chain':
-      // 对单体只命中 1 次，群战可连跳，按 1.2 折算兼顾单体与清群
-      return (perHit * Math.min(cnt, 1.2)) / cd;
+      // 连跳只增加群体收益，不增加单体命中次数。
+      return perHit / cd;
     case 'boomerang':
       return (perHit * 2) / cd;
     case 'orbit': {
@@ -105,6 +106,7 @@ export function auditDps(spec: Parameters<typeof theoreticalDps>[0], rarity: Rar
  * 控制型修饰在这里就打 82% 折（之前只在审计里乘，生成器漏了）。
  */
 export function statsFromBudget(opts: {
+  id: string;
   archetype: string;
   rarity: Rarity;
   cooldown: readonly number[];
@@ -126,8 +128,13 @@ export function statsFromBudget(opts: {
     const tick = opts.tick ?? (opts.archetype === 'beam' ? 0.12 : 0.5);
     // 统一反解 dpsOf：perHit = target / (∂dps/∂perHit)，避免任何原型漏写 case
     const unitDps = dpsOf(opts.archetype, 1, cnt, cd, dur, tick, opts.speed);
-    const perHit = unitDps > 0 ? target / unitDps : target * cd;
-    dmg.push(Math.max(1, Math.round(perHit * 10) / 10));
+    const perHit = target / unitDps;
+    const damage = Math.max(1, Math.round(perHit * 10) / 10);
+    if (!positive(cd) || !positive(tick) || (opts.archetype === 'orbit' && !positive(opts.speed ?? 3)) ||
+        !positive(unitDps) || !positive(perHit) || !positive(damage)) {
+      throw new Error(`武器 ${opts.id} 等级 ${lv} 的伤害预算无效`);
+    }
+    dmg.push(damage);
   }
   return {
     damage: dmg,

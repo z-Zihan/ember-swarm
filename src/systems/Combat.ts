@@ -74,9 +74,9 @@ export function damageEnemy(
   dirY: number,
   knockback: number,
   opts?: { crit?: boolean; weapon?: WeaponId; fractional?: boolean },
-): void {
+): number {
   // 虚化中的幻影免疫一切伤害
-  if (enemy.dead || enemy.phased) return;
+  if (enemy.dead || enemy.phased) return 0;
   const blocked = shieldBlocks(world, enemy, dirX, dirY);
   const mul = (blocked && enemy.def.shield ? enemy.def.shield.mul : 1) * armorMul(enemy);
   // v1.2.0 角色擅长流派：造成伤害的武器属于角色 affinity 时 ×1.1（召唤物/炮台/光环/区域的伤害都带武器 id，同样生效）
@@ -109,7 +109,7 @@ export function damageEnemy(
     enemy.fracDmg = (enemy.fracDmg ?? 0) + dmg;
     const whole = Math.floor(enemy.fracDmg + 1e-9);
     enemy.fracDmg -= whole;
-    if (whole <= 0) return;
+    if (whole <= 0) return 0;
     dmg = whole;
   } else dmg = Math.max(1, Math.round(dmg));
   enemy.hp -= dmg;
@@ -145,6 +145,7 @@ export function damageEnemy(
   world.audio.play('hit');
 
   if (enemy.hp <= 0) killEnemy(world, enemy);
+  return dmg;
 }
 
 /**

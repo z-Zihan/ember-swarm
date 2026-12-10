@@ -133,6 +133,15 @@ function printDpsTable(lv: number): void {
 
 printDpsTable(1);
 printDpsTable(5);
+console.log('\n连锁类群体额外收益（五级，跳满且每跳命中不同目标，不计首击）：');
+for (const w of CATALOG_MAP.values()) {
+  if (w.archetype !== 'chain') continue;
+  const cnt = w.stats.count[4] ?? 1;
+  const single = measuredSingleTargetDps(w, 5, true);
+  let extra = 0;
+  for (let hop = 1; hop < cnt; hop++) extra += single * (w.chainFall ?? 0.85) ** hop;
+  console.log(`${w.id}：单体 ${single.toFixed(1)}，群体额外 +${extra.toFixed(1)} DPS`);
+}
 
 console.log('\n==================== 10 把手写武器 单体 DPS (Lv1 / Lv5) ====================');
 const legacyRows: [string, number, number][] = [

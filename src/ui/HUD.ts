@@ -247,13 +247,7 @@ export class HUD {
     ctx.beginPath();
     ctx.arc(cx, cy, rad, 0, Math.PI * 2);
     ctx.fill();
-    // 就绪外发光（用预渲染 drawGlow 贴图替代 shadowBlur=16）
-    if (ready) {
-      ctx.globalCompositeOperation = 'lighter';
-      drawGlow(ctx, world.character.color, cx, cy, rad * 1.55, 0.55);
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 0.85;
-    }
+    // 图标按透明轮廓离屏烘焙辉光，避免每帧模糊或在中心叠圆形光斑。
     ctx.strokeStyle = ready ? world.character.color : rgba(TOKENS.bone, 0.3);
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -270,7 +264,7 @@ export class HUD {
     }
     if (ready) {
       // 图标：有专属技能图（public/skills/<角色>.webp）就画图；没加载好时回落到主角色的小人
-      if (!drawSkillArt(ctx, world.character.id, cx, cy - 5, rad * 0.7)) {
+      if (!drawSkillArt(ctx, world.character.id, cx, cy - 5, rad * 0.7, world.character.color)) {
         ctx.fillStyle = world.character.color;
         ctx.beginPath();
         ctx.arc(cx, cy - 4, rad * 0.42, 0, Math.PI * 2);

@@ -16,11 +16,32 @@ export const SKILL_ART: Readonly<Record<string, string>> = Object.fromEntries(
 /**
  * 画某个角色的主动技能图标，中心在 (x, y)、半径 r。返回 false = 该角色没有图，或图片还没解码完成。
  */
-export function drawSkillArt(ctx: CanvasRenderingContext2D, characterId: string, x: number, y: number, r: number): boolean {
+const glowingArt = new Map<string, HTMLCanvasElement>();
+
+export function drawSkillArt(ctx: CanvasRenderingContext2D, characterId: string, x: number, y: number, r: number, glow?: string): boolean {
   const src = SKILL_ART[characterId];
   if (!src) return false;
   const img = loadImage(src);
   if (!img || !img.complete || img.naturalWidth === 0) return false;
+  if (glow) {
+    const key = `${characterId}|${glow}`;
+    let sprite = glowingArt.get(key);
+    if (!sprite) {
+      sprite = document.createElement('canvas');
+      sprite.width = sprite.height = 192;
+      const g = sprite.getContext('2d');
+      if (g) {
+        g.shadowColor = glow;
+        g.shadowBlur = 16;
+        g.drawImage(img, 32, 32, 128, 128);
+        glowingArt.set(key, sprite);
+      } else sprite = undefined;
+    }
+    if (sprite) {
+      ctx.drawImage(sprite, x - r * 1.5, y - r * 1.5, r * 3, r * 3);
+      return true;
+    }
+  }
   ctx.drawImage(img, x - r, y - r, r * 2, r * 2);
   return true;
 }

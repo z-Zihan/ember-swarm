@@ -67,23 +67,6 @@ export class ParticleSystem {
   /** 按当前性能档位动态调节粒子上限（0 正常 / 1 降为 600 / 2 降为 300） */
   setMax(limit: number): void {
     this.maxLimit = Math.max(50, Math.min(this.max, limit));
-    // 超出新上限时立即回收最旧的非 ring 粒子，让帧率快速恢复
-    const items = this.items;
-    if (items.length > this.maxLimit) {
-      let drop = items.length - this.maxLimit;
-      let w = 0;
-      for (let i = 0; i < items.length; i++) {
-        const p = items[i] as Particle;
-        if (drop > 0 && p.kind !== 'ring') {
-          this.pool.push(p);
-          drop--;
-          continue;
-        }
-        items[w++] = p;
-      }
-      items.length = w;
-      this.evictHint = 0;
-    }
   }
 
   get count(): number {
@@ -110,7 +93,8 @@ export class ParticleSystem {
     drag = 3,
   ): void {
     let p: Particle;
-    if (this.items.length >= this.maxLimit) {
+    if (this.items.length > this.maxLimit) return;
+    if (this.items.length === this.maxLimit) {
       if (kind !== 'ring') return;
       const victim = this.oldestNonRing();
       if (victim < 0) return;

@@ -301,7 +301,7 @@ export class BaseScreen {
     // 持有信用点：对齐在标题行右端（不与左上返回键冲突）
     const creditText = records.credits.toLocaleString('en-US');
     const creditSize = mobile ? 20 : 24;
-    const creditStyle = { size: creditSize, weight: 800, mono: true, align: 'right', color: TOKENS.signal, alpha: fade } as const;
+    const creditStyle = { size: creditSize, weight: 800, mono: true, align: 'right', color: TOKENS.signal, glow: rgba(TOKENS.signal, 0.4), glowBlur: 10, alpha: fade } as const;
     drawText(ctx, creditText, right, titleY + 1, creditStyle);
     const creditW = measureText(ctx, creditText, creditStyle);
     drawCreditIcon(ctx, right - creditW - (mobile ? 13 : 16), titleY, mobile ? 7 : 8, TOKENS.signal, fade);

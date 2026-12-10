@@ -188,8 +188,7 @@ function fontCss(s: TextStyle): string {
 /**
  * 设置字体与字距；返回字距像素值，供对齐补偿。
  * - font：缓存串直接赋值（浏览器对"与当前串相同"的赋值有快速路径；读回 ctx.font 做比较反而更贵，实测）
- * - letterSpacing：只有本模块会改字距，且每次都在 save/restore 内（drawText / measureText / wrapText），
- *   因此进入这里时 ctx 的字距恒为默认 0px——字距为 0 时无需赋值
+ * - 字距显式设置，避免调用方已有字距污染绘制或测宽。
  */
 function applyFont(ctx: CanvasRenderingContext2D, s: TextStyle): number {
   ctx.font = fontCss(s);
@@ -202,7 +201,7 @@ function applyFont(ctx: CanvasRenderingContext2D, s: TextStyle): number {
       spacingCache.set(px, css);
     }
     ctx.letterSpacing = css;
-  }
+  } else ctx.letterSpacing = '0px';
   return px;
 }
 
@@ -249,16 +248,7 @@ export function measureText(ctx: CanvasRenderingContext2D, text: string, s: Text
   const cached = measureCache.get(key);
   if (cached !== undefined) return cached;
   ctx.save();
-  ctx.font = font;
-  if (sp !== 0) {
-    let css = spacingCache.get(sp);
-    if (css === undefined) {
-      css = `${sp}px`;
-      if (spacingCache.size >= CSS_CACHE_LIMIT) spacingCache.clear();
-      spacingCache.set(sp, css);
-    }
-    ctx.letterSpacing = css;
-  }
+  applyFont(ctx, s);
   const w = ctx.measureText(text).width - sp;
   ctx.restore();
   if (measureCache.size >= MEASURE_CACHE_LIMIT) measureCache.clear();
@@ -289,9 +279,9 @@ export function wrapText(
   weight: 'normal' | 'bold' | number = 'normal',
 ): string[] {
   const scaled = Math.round(size * fontScale * 10) / 10;
-  const cacheKey = `${weight}|${scaled}|${Math.round(maxWidth)}|${text}`;
+  const cacheKey = `${weight}|${scaled}|${maxWidth}|${text}`;
   const cached = wrapCache.get(cacheKey);
-  if (cached) return cached;
+  if (cached) return cached.slice();
   ctx.save();
   ctx.font = `${weight} ${scaled}px ${UI_FONT}`;
   ctx.letterSpacing = '0px';
@@ -342,7 +332,7 @@ export function wrapText(
   if (line) lines.push(line);
   ctx.restore();
   if (wrapCache.size >= WRAP_CACHE_LIMIT) wrapCache.clear();
-  wrapCache.set(cacheKey, lines);
+  wrapCache.set(cacheKey, lines.slice());
   return lines;
 }
 
@@ -618,6 +608,8 @@ export interface PageHeaderOpts {
   tag?: { text: string; color?: string };
   /** 顶栏返回键/角标右侧的眉标文字（居中于 y=30，如「第七避难所 · 档案」） */
   eyebrow?: string;
+  /** 窄屏关卡名可在难度标签前省略 */
+  truncateEyebrow?: boolean;
   /** 顶栏右上角文字（居中于 y=30，如「异变 ×1.00」） */
   topRight?: { text: string; color?: string; mono?: boolean };
   /** 大标题右侧文字（居中于 titleY，如「已选：幸存者」） */
@@ -689,7 +681,13 @@ export function drawPageHeader(
       color: TOKENS.steel,
       alpha,
     };
-    drawText(ctx, opts.eyebrow, cursorX, topMidY, fitTextStyle(ctx, opts.eyebrow, maxW, ebStyle, 10.5));
+    const style = fitTextStyle(ctx, opts.eyebrow, maxW, ebStyle, 10.5);
+    let label = opts.eyebrow;
+    if (opts.truncateEyebrow && measureText(ctx, label, style) > maxW) {
+      while (label && measureText(ctx, `${label}…`, style) > maxW) label = label.slice(0, -1);
+      label += '…';
+    }
+    drawText(ctx, label, cursorX, topMidY, style);
   }
 
   drawText(ctx, opts.title, left - 1, titleY, {

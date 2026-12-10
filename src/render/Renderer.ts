@@ -259,15 +259,12 @@ export class Renderer {
   zoom = 1;
   /** 性能档：0 正常 / 1 降级（关余烬、跳过宝石与普通小怪辉光、粒子限 600）/ 2 低（降 DPR≤1.35、粒子限 300、跳过地面网格与子弹尾迹） */
   perfLevel = 0;
+  private resolutionDirty = true;
   setPerfLevel(level: number): void {
     const next = Math.max(0, Math.min(2, level));
-    const prev = this.perfLevel;
+    if ((this.perfLevel === 2) !== (next === 2)) this.resolutionDirty = true;
     this.perfLevel = next;
     this.background.density = [1, 0, 0][next] ?? 1;
-    // perfLevel 2 降 DPR 至 <=1.35（像素 -54%）；跨入或退出 2 档时同步重设画布分辨率
-    if ((prev >= 2) !== (next >= 2) && this.width > 0 && this.height > 0) {
-      this.applyCanvasResolution();
-    }
   }
 
   /** 当前性能档对应的 DPR 上限 */
@@ -277,8 +274,10 @@ export class Renderer {
 
   private applyCanvasResolution(): void {
     this.dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr());
-    this.canvas.width = Math.floor(this.width * this.dpr);
-    this.canvas.height = Math.floor(this.height * this.dpr);
+    const width = Math.floor(this.width * this.dpr);
+    const height = Math.floor(this.height * this.dpr);
+    if (this.canvas.width !== width) this.canvas.width = width;
+    if (this.canvas.height !== height) this.canvas.height = height;
   }
 
   /** 当前可见的世界尺寸（世界单位，已计入缩放） */
@@ -326,9 +325,9 @@ export class Renderer {
   }
 
   resize(): void {
+    this.resolutionDirty = true;
     this.width = window.innerWidth;
     this.height = window.innerHeight;
-    this.applyCanvasResolution();
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
     // 390 宽的手机 ≈ 0.55×（可见世界 ~709 宽，人物 14px），平板与桌面 1×
@@ -338,6 +337,10 @@ export class Renderer {
 
   /** 帧开始：重置变换并绘制背景底色与网格 */
   beginFrame(dt: number, camX: number, camY: number, zoom = 1): void {
+    if (this.resolutionDirty) {
+      this.applyCanvasResolution();
+      this.resolutionDirty = false;
+    }
     this.time += dt;
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);

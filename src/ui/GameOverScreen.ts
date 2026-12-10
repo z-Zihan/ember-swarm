@@ -196,6 +196,8 @@ export class GameOverScreen {
       spacing: 0.08,
       align: 'left',
       color: accent,
+      glow: rgba(accent, 0.48),
+      glowBlur: 16,
       alpha: fade,
     });
     // 评级：大字，右侧，带副标题

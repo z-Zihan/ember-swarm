@@ -167,8 +167,8 @@ export class GenericWeapon extends Weapon {
     this.modSlowzone = mods.includes('slowzone');
     this.modWeb = mods.includes('web');
     this.modPierce = mods.includes('pierce');
-    this.boundOnHit = (world, e, dealt, dx, dy) =>
-      this.hit(world, e, 0, dx, dy, this.spec.knock ?? 60, dealt, false, dealt);
+    this.boundOnHit = (world, e, baseDmg, dealt, dx, dy) =>
+      this.hit(world, e, 0, dx, dy, this.spec.knock ?? 60, baseDmg, false, dealt);
   }
 
   override deactivate(): void {
@@ -394,14 +394,20 @@ export class GenericWeapon extends Weapon {
 
     // 持续锥形（beam）：优先朝射程内最近敌人喷，无敌人时朝移动方向（移动端优先），tick 吃冷却加成
     if (s.archetype === 'beam') {
-      const target = this.nearest(world, p.x, p.y, range);
-      const fa = target ? Math.atan2(target.y - p.y, target.x - p.x) : Math.atan2(p.facing.y, p.facing.x);
-      this.angle = fa;
       this.tickTimer -= dt;
       if (this.tickTimer <= 0) {
         this.tickTimer = (s.tick ?? 0.12) * p.mods.cooldownMul;
         const half = (s.spread ?? 0.5) / 2;
         const hit = world.enemiesNear(p.x, p.y, range, this.scratch);
+        let target: Enemy | null = null;
+        let best = Infinity;
+        for (const e of hit) {
+          const dx = e.x - p.x, dy = e.y - p.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < best) { best = d2; target = e; }
+        }
+        const fa = target ? Math.atan2(target.y - p.y, target.x - p.x) : Math.atan2(p.facing.y, p.facing.x);
+        this.angle = fa;
         for (const e of hit) {
           const a = Math.atan2(e.y - p.y, e.x - p.x);
           let d = a - fa;

@@ -440,8 +440,8 @@ export class LevelUpScreen {
     ctx.save();
     ctx.globalAlpha = alpha;
     if (active || golden) {
-      ctx.shadowColor = rgba(q.color, golden ? 0.52 : 0.36);
-      ctx.shadowBlur = golden ? 20 : 12;
+      ctx.shadowColor = rgba(q.color, active ? 0.55 : 0.52);
+      ctx.shadowBlur = active ? 28 : 20;
     }
     const grad = ctx.createLinearGradient(0, y, 0, y + ch);
     grad.addColorStop(0, rgba(TOKENS.ink2, 0.97));

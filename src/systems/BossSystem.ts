@@ -21,7 +21,7 @@ interface Runtime {
   fired: Set<number>;
   cycleT: number;
   /** 待落的雨点 / 延迟重击（Renderer 画预警圈） */
-  readonly rain: { x: number; y: number; r: number; dmg: number; t: number; slow?: number }[];
+  readonly rain: { kind: 'slam' | 'rain'; x: number; y: number; r: number; dmg: number; t: number; slow?: number }[];
   /** 连发环（storm） */
   readonly stormQueue: { count: number; speed: number; dmg: number; t: number }[];
   /** 阶段切换的无敌演出 */
@@ -137,13 +137,14 @@ export class BossSystem {
         const dy = p.y - r.y;
         if (Math.hypot(dx, dy) < r.r + p.radius) {
           world.hurtPlayer(r.dmg, 'blast');
-          if (r.slow) {
+          if (r.slow !== undefined && r.slow < 1) {
             p.slamSlowTime = 1.5;
             p.slamSlowMul = r.slow;
           }
         }
-        world.particles.burst(r.x, r.y, spec.def.color, r.slow ? 40 : 14, r.slow ? 380 : 200, { life: r.slow ? 0.5 : 0.4 });
-        world.camera.shake(r.slow ? 0.6 : 0.15);
+        const slam = r.kind === 'slam';
+        world.particles.burst(r.x, r.y, spec.def.color, slam ? 40 : 14, slam ? 380 : 200, { life: slam ? 0.5 : 0.4 });
+        world.camera.shake(slam ? 0.6 : 0.15);
         r.t = 99;
       }
     }
@@ -220,7 +221,7 @@ export class BossSystem {
       }
       case 'slam': {
         // 0.75s 地面预警圈后结算重击（复用 rt.rain，让玩家有明确躲避窗口）
-        rt.rain.push({ x: boss.x, y: boss.y, r: move.radius, dmg: move.damage, t: 0.75, slow: move.slow ?? 1 });
+        rt.rain.push({ kind: 'slam', x: boss.x, y: boss.y, r: move.radius, dmg: move.damage, t: 0.75, slow: move.slow });
         break;
       }
       case 'heal':
@@ -248,7 +249,7 @@ export class BossSystem {
         for (let i = 0; i < move.count; i++) {
           const a = randRange(0, TAU);
           const d = randRange(0, move.radius);
-          rt.rain.push({ x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d, r: 34, dmg: move.damage, t: move.delay + i * 0.08 });
+          rt.rain.push({ kind: 'rain', x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d, r: 34, dmg: move.damage, t: move.delay + i * 0.08 });
         }
         break;
       }

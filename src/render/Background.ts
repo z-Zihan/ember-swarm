@@ -86,6 +86,7 @@ export class Background {
   density = 1;
 
   resize(w: number, h: number): void {
+    const aspectChanged = w * this.h !== this.w * h;
     const first = this.embers.length === 0;
     this.w = w;
     this.h = h;
@@ -101,8 +102,7 @@ export class Background {
         });
       }
     }
-    // 暗角固定 256×256 离屏画布，全局只建一次，resize 时不再重建大画布
-    if (!this.vignette) this.vignette = this.buildVignette();
+    if (!this.vignette || aspectChanged) this.vignette = this.buildVignette();
   }
 
   /** 切换章节背景（序号不变则无操作）；下一张提前预载 */
@@ -215,18 +215,18 @@ export class Background {
   }
 
   private buildVignette(): HTMLCanvasElement {
-    const S = 256;
+    const scale = 256 / Math.max(1, this.w, this.h);
     const c = document.createElement('canvas');
-    c.width = S;
-    c.height = S;
+    const w = c.width = Math.max(1, Math.round(this.w * scale));
+    const h = c.height = Math.max(1, Math.round(this.h * scale));
     const g = c.getContext('2d');
     if (!g) return c;
-    const r = Math.hypot(S, S) / 2;
-    const grad = g.createRadialGradient(S / 2, S / 2, r * 0.35, S / 2, S / 2, r);
+    const r = Math.hypot(w, h) / 2;
+    const grad = g.createRadialGradient(w / 2, h / 2, r * 0.35, w / 2, h / 2, r);
     grad.addColorStop(0, 'rgba(6,8,10,0)');
     grad.addColorStop(1, 'rgba(6,8,10,0.85)');
     g.fillStyle = grad;
-    g.fillRect(0, 0, S, S);
+    g.fillRect(0, 0, w, h);
     return c;
   }
 

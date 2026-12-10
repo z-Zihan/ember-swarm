@@ -126,6 +126,8 @@ export class Frost extends Weapon {
 
   override draw(ctx: CanvasRenderingContext2D): void {
     if (this.spikes.length === 0) return;
+    ctx.save();
+    const entryAlpha = ctx.globalAlpha;
     // 性能：拆为「辉光+冷雾（统一 lighter）」与「锥身（source-over）」两遍，避免逐根冰锥切换混合模式
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineWidth = HALF_WIDTH * 1.4;
@@ -134,7 +136,8 @@ export class Frost extends Weapon {
       const alpha = Math.min(1, s.life / 0.12);
       const bx = s.x - s.dirX * LENGTH;
       const by = s.y - s.dirY * LENGTH;
-      drawGlow(ctx, FROST_COLOR, s.x - s.dirX * LENGTH * 0.35, s.y - s.dirY * LENGTH * 0.35, LENGTH * 0.75, 0.55 * alpha);
+      drawGlow(ctx, FROST_COLOR, s.x - s.dirX * LENGTH * 0.35, s.y - s.dirY * LENGTH * 0.35, LENGTH * 0.75, entryAlpha * 0.55 * alpha);
+      ctx.globalAlpha = entryAlpha;
       // 冷雾拖尾
       ctx.strokeStyle = rgba(FROST_COLOR, 0.3 * alpha);
       ctx.beginPath();
@@ -143,13 +146,13 @@ export class Frost extends Weapon {
       ctx.stroke();
     }
     ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = entryAlpha;
 
     for (const s of this.spikes) {
       const alpha = Math.min(1, s.life / 0.12);
       // 锥身：尖端 → 两翼 → 尾部内凹，冰白高光沿中线
       ctx.save();
-      ctx.globalAlpha = alpha;
+      ctx.globalAlpha = entryAlpha * alpha;
       ctx.translate(s.x, s.y);
       ctx.rotate(Math.atan2(s.dirY, s.dirX));
       ctx.fillStyle = rgba('#d8f1ff', 0.9);
@@ -172,6 +175,7 @@ export class Frost extends Weapon {
       ctx.stroke();
       ctx.restore();
     }
+    ctx.restore();
   }
 }
 

@@ -463,7 +463,7 @@ export class SkillSystem {
   }
 
   /** 伤害修正（专属被动：对灼烧/冰缓/远处/精英等） */
-  damageMulAgainst(enemy: Enemy, world?: World): number {
+  damageMulAgainst(enemy: Enemy, world: World): number {
     let mul = 1;
     switch (this.spec.id) {
       case 'pyro':
@@ -473,7 +473,7 @@ export class SkillSystem {
         if (enemy.chilled) mul *= 1.15;
         break;
       case 'gunslinger':
-        if (world && Math.hypot(enemy.x - world.player.x, enemy.y - world.player.y) > 200) mul *= 1.2;
+        if (Math.hypot(enemy.x - world.player.x, enemy.y - world.player.y) > 200) mul *= 1.2;
         break;
       default:
         break;

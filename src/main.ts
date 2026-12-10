@@ -80,11 +80,10 @@ class Game {
   private fps = 0;
   /** 本局（playing 状态）观测到的最低帧率，开新局时重置 */
   private minFps = 999;
-  /** 自适应画质：连续低帧率计数（每 0.5s 一次采样），超过阈值升一档；升档次数记给暂停屏 */
+  /** 每半秒采样；连续低帧降质、持续高帧恢复。 */
   private lowFpsStreak = 0;
   perfDrops = 0;
-  /** 手机（触屏）开局即降一档：余烬减半，GPU 压力直接砍一半 */
-  private perfSeeded = false;
+  private highFpsStreak = 0;
   private fpsFrames = 0;
   private fpsTimer = 0;
   /** F3 性能打点：当帧子步数、模拟/渲染耗时的滑动平均（ms） */
@@ -138,7 +137,8 @@ class Game {
 
   private readonly frame = (now: number): void => {
     // 限制单帧时长，防止切后台回来后时间"爆炸"
-    const dt = Math.min((now - this.lastTime) / 1000, CONFIG.maxFrameTime);
+    const elapsed = (now - this.lastTime) / 1000;
+    const dt = Math.min(elapsed, CONFIG.maxFrameTime);
     this.lastTime = now;
     // 键帽提示总开关：触屏设备（且本局没用过键盘）→ 所有界面的键帽都不画
     setKeyHintsVisible(this.input.showKeyHints);
@@ -151,7 +151,7 @@ class Game {
     if (playing && !this.input.joystickEnabled) this.input.resumeJoystickIfHeld();
     this.input.joystickEnabled = playing;
     this.fsm.tick(dt);
-    this.updateFps(dt);
+    this.updateFps(elapsed);
 
     this.handleGlobalKeys();
     this.lastSteps = 0;
@@ -427,7 +427,9 @@ class Game {
     // v1.2.0：异变屏流派标签默认选中该角色的擅长流派
     this.mutation.open(rollMutationOffer(), this.runContract, CHARACTER_BY_ID.get(this.runCharacter)?.affinity ?? 'free');
     const lv = levelAt(this.runLevel);
-    this.mutation.runLabel = `第 ${this.runLevel + 1} 关 · ${lv.name} · ${difficultyOf(this.runTier).name}`;
+    const difficulty = difficultyOf(this.runTier);
+    this.mutation.runLabel = `第 ${this.runLevel + 1} 关 · ${lv.name}`;
+    this.mutation.difficultyLabel = `${difficulty.name} / 难度 ×${difficulty.creditMul.toFixed(2)}`;
     // 提前异步预载本关敌人池 + 本关 Boss + 主角贴图，既省内存又消除开局首见闪烁
     preloadLevelSprites(
       ['swarmer', ...lv.enemies.map((e) => e.kind)],
@@ -454,8 +456,10 @@ class Game {
     world.camera.snap(world.player.x, world.player.y);
     this.syncView(world);
     this.world = world;
-    this.syncPerfToWorld();
     this.minFps = 999;
+    this.lowFpsStreak = this.highFpsStreak = 0;
+    this.fpsTimer = this.fpsFrames = 0;
+    this.applyPerfLevel(0);
     this.hud.reset();
     // 新开一局：章节背景从第 1 章直接显示，不要从上一局的章节交叉淡入
     this.renderer.background.reset();
@@ -600,25 +604,23 @@ class Game {
     this.fpsFrames++;
     this.fpsTimer += dt;
     if (this.fpsTimer >= 0.5) {
-      this.fps = Math.round(this.fpsFrames / this.fpsTimer);
+      const sampledFps = this.fpsFrames / this.fpsTimer;
+      this.fps = Math.round(sampledFps);
       // 只统计 playing 状态的帧率（升级/暂停/结算界面本来就不跑模拟，不算卡顿）
       if (this.fsm.state === 'playing') {
         this.minFps = Math.min(this.minFps, this.fps);
-        // 自适应：触屏开局先降一档；之后连续 4 次（2s）低于 45 再降，直到 perfLevel 2
-        if (!this.perfSeeded && this.input.isTouch) {
-          this.perfSeeded = true;
-          this.applyPerfLevel(1);
-        }
-        if (this.fps < 45 && this.renderer.perfLevel < 2) {
-          this.lowFpsStreak++;
-          if (this.lowFpsStreak >= 4) {
-            this.lowFpsStreak = 0;
-            this.applyPerfLevel(this.renderer.perfLevel + 1);
-            this.perfDrops++;
-          }
-        } else if (this.fps > 55) {
+        this.lowFpsStreak = sampledFps < 45 && this.renderer.perfLevel < 2 ? this.lowFpsStreak + 1 : 0;
+        this.highFpsStreak = sampledFps >= 57 && this.renderer.perfLevel > 0 ? this.highFpsStreak + 1 : 0;
+        if (this.lowFpsStreak >= 4) {
           this.lowFpsStreak = 0;
+          this.applyPerfLevel(this.renderer.perfLevel + 1);
+          this.perfDrops++;
+        } else if (this.highFpsStreak >= 20) {
+          this.highFpsStreak = 0;
+          this.applyPerfLevel(this.renderer.perfLevel - 1);
         }
+      } else {
+        this.lowFpsStreak = this.highFpsStreak = 0;
       }
       this.fpsFrames = 0;
       this.fpsTimer = 0;
