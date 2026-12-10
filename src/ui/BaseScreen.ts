@@ -4,6 +4,7 @@ import { ASSET } from '../render/assets';
 import { rgba, TOKENS } from '../render/color';
 import { BASE_BRANCHES, BASE_NODE_DEFS, baseNodeMaxLevel, baseNodePrice, baseNodesOfBranch, basePrereqMissing, type BaseBranch, type BaseNodeId } from '../systems/BaseTree';
 import type { Input } from '../systems/Input';
+import { baseNodeArtOf, drawNodeIcon } from './baseNodeArt';
 import { drawCreditIcon } from './icons';
 import {
   backRectFor,
@@ -384,9 +385,14 @@ export class BaseScreen {
     ctx.fillRect(x, y, 3, r.h);
     ctx.restore();
 
-    const lx = x + (compact ? 12 : 16);
+    // 物件图（public/base/<id>.webp）：图片没就绪时什么都不画，卡片保持原样
+    const artKey = baseNodeArtOf(def.id);
+    if (artKey) drawNodeIcon(ctx, artKey, x, y, r.h, compact, locked, alpha);
+
+    const artPad = baseNodeArtOf(def.id) ? (compact ? 56 : 52) : 0;
+    const lx = x + (compact ? 12 : 16) + artPad;
     const rx = x + r.w - (compact ? 10 : 14);
-    const row1 = y + (this.short ? 16 : compact ? 18 : 19);
+    const row1 = y + (this.short ? 16 : compact ? 20 : 20);
 
     // 先画右侧状态并记录宽度，确保左侧标题与刻度绝不撞右列
     let rightW = 0;
@@ -450,7 +456,7 @@ export class BaseScreen {
     else text = `${def.effect(lv)} → ${def.effect(lv + 1)}`;
     const lines = wrapText(ctx, text, availW, es.size).slice(0, compact ? 2 : 1);
     if (fb && !fb.ok && fbK > 0) lines.pop();
-    const effectY = y + (this.short ? 35 : compact ? 37 : 40);
+    const effectY = y + (this.short ? 35 : compact ? 40 : 42);
     lines.forEach((ln, i) => drawText(ctx, ln, lx, effectY + i * 15, es));
 
     // 失败原因
@@ -479,7 +485,7 @@ export class BaseScreen {
       const listY = tabY + tabH + 10;
       const listH = Math.max(120, h - listY - 26);
       this.listRect = { x: pad, y: listY, w: w - pad * 2, h: listH };
-      const rowH = 66;
+      const rowH = 72;
       const gap = 6;
       this.rects = nodes.map((_, i) => ({ x: pad, y: listY + i * (rowH + gap), w: w - pad * 2, h: rowH }));
       this.panelRect = { cx: pad, cy: 0, cw: w - pad * 2, ch: h };
@@ -508,7 +514,7 @@ export class BaseScreen {
     const listH = Math.max(120, ch - pad * 2 - (this.touch ? 0 : 22));
     const listW = cx + cw - pad - listX;
     this.listRect = { x: listX, y: listY, w: listW, h: listH };
-    const rowH = short ? 52 : 56;
+    const rowH = short ? 52 : 64;
     const gap = short ? 4 : 6;
     this.rects = nodes.map((_, i) => ({ x: listX, y: listY + i * (rowH + gap), w: listW, h: rowH }));
   }
