@@ -387,7 +387,7 @@ export async function exportSave(): Promise<ExportFile> {
 }
 
 export type ImportResult =
-  | { ok: true; records: Records; before: number; after: number; same: boolean }
+  | { ok: true; records: Records; before: number; after: number; same: boolean; diff: { levels: [number, number]; achievements: [number, number]; credits: [number, number]; runs: [number, number] } }
   | { ok: false; reason: 'too_large' | 'bad_json' | 'bad_format' | 'bad_digest' | 'bad_values' };
 
 /** 导入：限 5MB、校验格式/摘要/数值；返回本机与来档余额供 UI 确认（确认后再调 applyImport） */
@@ -424,7 +424,16 @@ export async function importSave(text: string): Promise<ImportResult> {
   const before = current.credits;
   // 「是否同一份进度」比较整份记录，不能只看余额（两台设备都是 0 信用点但关卡进度不同的情况很常见）
   const same = JSON.stringify(rec) === JSON.stringify(current);
-  return { ok: true, records: rec, before, after: rec.credits, same };
+  // 恢复前给玩家看的差异：本机 vs 来档（关卡进度 / 成就数 / 信用点 / 局数）
+  const clearedOf = (r: Records): number => Object.values(r.levelProgress ?? {}).filter((v) => (v ?? 0) >= 1).length;
+  const achOf = (r: Records): number => Object.keys(r.achievements ?? {}).length;
+  const diff = {
+    levels: [clearedOf(current), clearedOf(rec)] as [number, number],
+    achievements: [achOf(current), achOf(rec)] as [number, number],
+    credits: [current.credits, rec.credits] as [number, number],
+    runs: [current.runs, rec.runs] as [number, number],
+  };
+  return { ok: true, records: rec, before, after: rec.credits, same, diff };
 }
 
 /** 应用导入：自动备份当前档到 .pre-import，再写入 */

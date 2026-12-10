@@ -37,6 +37,8 @@ export type LevelAction = 'back' | { kind: 'start'; level: number; tier: Difficu
 const INPUT_DELAY = 0.25;
 const ROW_H = 96;
 /** 极矮屏（如 360×700）放不下 5 张标准行高时，行高按剩余空间收缩，保底 70 */
+/** 未解锁关卡压成的短行高度 */
+const LOCKED_ROW_H = 40;
 const MIN_ROW_H = 70;
 const PAD = PAGE_SIDE;
 const PER_ACT = 5;
@@ -65,6 +67,15 @@ export class LevelScreen {
   }
 
   /** 第 i 关是否解锁（第 1 关永远解锁；之后要通关上一关） */
+  /** 锁定关右侧的解锁条件：上一关通关（普通 / 困难 / 噩梦三档星数） */
+  private lockCondition(idx: number): string {
+    const prev = LEVELS[idx - 1];
+    if (!prev) return '通关上一关后解锁';
+    const got = this.progress[prev.id] ?? 0;
+    const names = ['普通', '困难', '噩梦'];
+    return got >= 1 ? `上一关已通关 · 还需通关${names[Math.min(2, got)] ?? ''}` : `通关「${prev.name}」后解锁`;
+  }
+
   private unlocked(i: number): boolean {
     if (i === 0) return true;
     const prev = LEVELS[i - 1];
@@ -161,18 +172,27 @@ export class LevelScreen {
     this.footY = fy;
     const footTop = fy - 22;
     const rowGap = portrait && footTop - this.listTop < 420 ? 6 : 8;
+    const prevScroll = this.scroll;
     const rowH = portrait
       ? clamp(Math.floor((footTop - this.listTop) / PER_ACT), MIN_ROW_H, ROW_H)
       : clamp(Math.floor((h - this.listTop - 20) / PER_ACT), MIN_ROW_H, ROW_H);
-    this.listBottom = portrait ? footTop : h - 20;
-    this.maxScroll = Math.max(0, PER_ACT * rowH - rowGap - (this.listBottom - this.listTop));
+    this.listBottom = portrait ? footTop - (this.act === 0 ? 0 : 0) : h - 20;
+    // 未解锁的关压成短行，其余保持原高度；按顺序累加 y
+    let rowY = this.listTop - this.scroll;
+    this.rows = LEVELS.slice(this.act * PER_ACT, this.act * PER_ACT + PER_ACT).map((_lv, i) => {
+      const open = this.unlocked(this.act * PER_ACT + i);
+      const hgt = open ? rowH : LOCKED_ROW_H;
+      const row = { x: side, y: rowY, w: w - side * 2, h: hgt };
+      rowY += hgt + rowGap;
+      return row;
+    });
+    this.maxScroll = Math.max(0, rowY - rowGap - this.listBottom);
     this.scroll = clamp(this.scroll, 0, this.maxScroll);
-    this.rows = LEVELS.slice(this.act * PER_ACT, this.act * PER_ACT + PER_ACT).map((_, i) => ({
-      x: side,
-      y: this.listTop + i * rowH - this.scroll,
-      w: lw,
-      h: rowH - rowGap,
-    }));
+    if (this.scroll !== prevScroll) {
+      // 滚动量变了就按新值重排一次（y 里已减 this.scroll，直接重算）
+      rowY = this.listTop - this.scroll;
+      for (const row of this.rows) { row.y = rowY; rowY += row.h + rowGap; }
+    }
 
     const tn = DIFFICULTIES.length;
     const tw = (w - side * 2 - 8 * (tn - 1)) / tn;
@@ -244,6 +264,28 @@ export class LevelScreen {
       const ry = r.y + (pressed ? 1 : 0);
       const compactCard = r.h < 76;
 
+      ctx.save();
+      ctx.globalAlpha = fade;
+      if (!open) {
+        // 未解锁：压成短行「关名 · 解锁条件」，不占一整张卡（列表里其它关因此更宽松）
+        const lockedRowH = LOCKED_ROW_H;
+        roundPath(ctx, r.x, ry, r.w, lockedRowH, 10);
+        ctx.fillStyle = rgba('#ffffff', 0.03);
+        ctx.fill();
+        ctx.strokeStyle = rgba('#ffffff', 0.06);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+        ctx.save();
+        ctx.globalAlpha = fade;
+        const lockX = r.x + 14;
+        drawText(ctx, `${idx + 1}. ${lv.name}`, lockX, ry + lockedRowH / 2 + 1, { size: 13, weight: 700, spacing: 0.06, align: 'left', color: TOKENS.boneDim, alpha: fade });
+        const cond = this.lockCondition(idx);
+        const condStyle = fitTextStyle(ctx, cond, r.x + r.w - 14 - lockX - measureText(ctx, `${idx + 1}. ${lv.name}`, { size: 13, weight: 700, spacing: 0.06 }) - 16, { size: TYPE.note, align: 'right', color: TOKENS.steel }, 10.5);
+        drawText(ctx, cond, r.x + r.w - 14, ry + lockedRowH / 2 + 1, condStyle);
+        ctx.restore();
+        return;
+      }
       ctx.save();
       ctx.globalAlpha = fade;
       // 圆角卡片；当前关卡为关卡色描边，未解锁整体压暗
@@ -362,7 +404,11 @@ export class LevelScreen {
         fitTextStyle(ctx, dur, Math.max(40, textRight - bx), { size: TYPE.note, align: 'left', color: open ? TOKENS.steel : TOKENS.muted, alpha: fade }, 10.5),
       );
 
-      // 进度：三颗星
+      // 进度：文字「已通关 0 / 3」（原来是三颗看不懂的圆点）
+      {
+        const prog = `通关 ${cleared} / 3`;
+        drawText(ctx, prog, r.x + r.w - 14, row1Y, { size: TYPE.note, weight: 700, mono: true, align: 'right', color: cleared > 0 ? difficultyOf(Math.min(2, cleared - 1) as DifficultyTier).color : TOKENS.steel, alpha: fade });
+      }
       let sx = r.x + r.w - 16;
       for (let k = 2; k >= 0; k--) {
         const got = cleared > k;

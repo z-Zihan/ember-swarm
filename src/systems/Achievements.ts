@@ -139,6 +139,28 @@ export function checkAchievements(stats: AchievementStats, unlocked: ReadonlySet
   return out;
 }
 
+/**
+ * 累计型成就的进度（供成就页「下一个」显示）：返回 {cur, max} 或 null（非累计型 / 已算不出）。
+ * 只用存档里的量，不依赖单局数据。
+ */
+export function achievementProgressOf(id: string, records: { totalKills?: number; totalBosses?: number; totalCredits?: number; runs?: number; evacs?: number; charRuns?: Record<string, number>; base?: Record<string, number>; evolutions?: unknown[]; levelProgress?: Record<string, number> }): { cur: number; max: number } | null {
+  const r = records;
+  switch (id) {
+    case 'kills100': return { cur: r.totalKills ?? 0, max: 100 };
+    case 'kills1000': return { cur: r.totalKills ?? 0, max: 1000 };
+    case 'kills10000': return { cur: r.totalKills ?? 0, max: 10000 };
+    case 'runs10': return { cur: r.runs ?? 0, max: 10 };
+    case 'runs50': return { cur: r.runs ?? 0, max: 50 };
+    case 'runs100': return { cur: r.runs ?? 0, max: 100 };
+    case 'bosses5': return { cur: r.totalBosses ?? 0, max: 5 };
+    case 'bosses10': return { cur: r.totalBosses ?? 0, max: 10 };
+    case 'credits5000': return { cur: r.totalCredits ?? 0, max: 5000 };
+    case 'credits20000': return { cur: r.totalCredits ?? 0, max: 20000 };
+    case 'baseHalf': return { cur: Object.values(r.base ?? {}).reduce((a, b) => a + b, 0), max: 27 };
+    default: return null;
+  }
+}
+
 export function achievementReward(ids: readonly AchievementId[]): number {
   let sum = 0;
   for (const id of ids) sum += ACHIEVEMENT_BY_ID.get(id)?.reward ?? 0;

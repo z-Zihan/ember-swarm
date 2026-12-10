@@ -15,10 +15,10 @@ import {
   contains,
   drawActionButton,
   drawPageHeader,
-  drawRule,
   drawScreenBackdrop,
   drawTag,
   drawText,
+  fitTextStyle,
   measureText,
   PAGE_SIDE,
   TAG_H,
@@ -83,6 +83,10 @@ export class CharacterScreen {
     const click = input.consumeClick();
     if (click) {
       if (this.backRect && contains(this.backRect, click)) return 'back';
+      if (this.storyRect && contains(this.storyRect, click)) {
+        this.storyOpen = !this.storyOpen;
+        return null;
+      }
       if (this.startRect && contains(this.startRect, click)) {
         // Codex：点头像只预览，点具名按钮直接出战（不再"再点一次"）
         return { kind: 'pick', id: this.selected };
@@ -121,7 +125,8 @@ export class CharacterScreen {
 
   private layout(w: number, h: number): void {
     const portrait = w < 640;
-    const cols = portrait ? 4 : w < 1100 ? 6 : 10;
+    // 桌面减少列数（头像更大），手机保持 4 列
+    const cols = portrait ? 4 : w < 1100 ? 5 : 7;
     const side = portrait ? SIDE : 28;
     const top = 100;
     this.gridTop = top;
@@ -163,6 +168,10 @@ export class CharacterScreen {
   }
 
   private detailRect: Rect = { x: 0, y: 0, w: 0, h: 0 };
+  /** 「出身」折叠区（点击展开/收起），选中别的角色时收起 */
+  private storyRect: Rect | null = null;
+  private storyOpen = false;
+  private storyOpenFor = '';
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
     this.layout(w, h);
@@ -357,16 +366,12 @@ export class CharacterScreen {
     const nw = measureText(ctx, c.name, { size: TYPE.cardTitle, weight: 900, spacing: 0.1 });
     drawText(ctx, c.title, x + nw + 12, y + 1, { size: TYPE.note, weight: 500, spacing: 0.16, align: 'left', color: c.color, alpha: fade });
     y += lh + 7;
-    // 出身 + 简语
     const lv = this.level;
     const home = ACT_INFO[c.homeAct];
-    wrapped(shiftRoute(c, lv), { ...dim, color: lv.color, weight: 700 }, 2);
     const boss = BOSSES[lv.bosses.at(-1) ?? 0];
+    // 首屏只放对出战有用的：路线、建议、开局武器、擅长、技能、被动、属性；出身故事收进底部折叠区
+    wrapped(shiftRoute(c, lv), { ...dim, color: lv.color, weight: 700 }, 2);
     tagRow('本班建议', lv.color, shiftAdvice(c, lv, boss?.name ?? '关主'), TOKENS.bone, 3);
-    tagRow(`出身 · ${home?.name ?? ''}`, home?.color ?? TOKENS.steel, c.homeLine, TOKENS.bone, 2);
-    // 简介（最多 2 行）
-    wrapped(c.desc, dim, 2);
-    y += 2;
     // 初始武器
     // v1.6 越级出征补给：高关卡初始武器先升几级，在这里写明
     const supply = startWeaponBonusLevels(Math.max(0, LEVELS.indexOf(lv))) + startWeaponMeleeBonus(Math.max(0, LEVELS.indexOf(lv)), c.startWeapon);
@@ -377,19 +382,29 @@ export class CharacterScreen {
       const extra = c.affinity !== 'free' ? ` · 本系武器伤害 +${Math.round((AFFINITY_DAMAGE_MUL - 1) * 100)}%` : '';
       tagRow('擅长', pref.color, `${pref.name}${extra}`, pref.color, 2);
     }
-    if (y + 14 > bottom) return;
-    drawRule(ctx, x, y, availWAt(y), rgba(TOKENS.bone, 0.2), fade);
-    y += 16;
+    // 被动
+    tagRow('被动', TOKENS.steel, c.passive, TOKENS.bone, 2);
+    // 技能
+    tagRow('技能', c.color, `${c.skill.name} · 冷却 ${c.skill.cooldown}s`, c.color, 1, c.id);
+    wrapped(c.skill.desc, dim, 2);
     // 属性
     if (line('属性', x, { size: TYPE.note, weight: 600, spacing: 0.24, align: 'left', color: TOKENS.steel, alpha: fade })) {
       y += lh;
       wrapped(describeMods(c), { ...dim, color: TOKENS.bone }, 2);
     }
     y += 4;
-    // 被动
-    tagRow('被动', TOKENS.steel, c.passive, TOKENS.bone, 2);
-    // 技能
-    tagRow('技能', c.color, `${c.skill.name} · 冷却 ${c.skill.cooldown}s`, c.color, 1, c.id);
-    wrapped(c.skill.desc, dim, 2);
+    // 出身故事：折叠（首屏不占地方；点一下展开）
+    if (this.storyOpenFor !== c.id) { this.storyOpen = false; this.storyOpenFor = c.id; }
+    const rowY = y;
+    const tw = drawTag(ctx, this.storyOpen ? '出身 ▴' : '出身 ▾', x, rowY, { size: TYPE.note, bg: home?.color ?? TOKENS.steel, variant: 'outline', h: TAG_H, alpha: fade });
+    const brief = this.storyOpen ? '' : c.homeLine;
+    drawText(ctx, brief, x + tw + 8, rowY, fitTextStyle(ctx, brief, Math.max(40, x + availWAt(rowY) - x - tw - 8), { size: 12, weight: 500, spacing: 0.04, align: 'left', color: TOKENS.boneDim, alpha: fade }, 10.5));
+    this.storyRect = { x, y: rowY - 12, w: availWAt(rowY), h: TAG_H + 16 };
+    y += TAG_H + 6;
+    if (this.storyOpen) {
+      tagRow(`出身 · ${home?.name ?? ''}`, home?.color ?? TOKENS.steel, c.homeLine, TOKENS.bone, 3);
+      wrapped(c.desc, dim, 4);
+      this.storyRect.h = y - this.storyRect.y + 6;
+    }
   }
 }
