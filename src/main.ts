@@ -225,8 +225,8 @@ class Game {
           this.runLevel = action.level;
           this.runTier = action.tier;
           this.audio.play('levelup');
-          if (levelAt(action.level).id === 'l03') this.openCharacter();
-          else this.openMutation();
+          // 每一关都先选人：让「谁去这一班」和本班建议在出征前被看见
+          this.openCharacter();
         }
         break;
       }

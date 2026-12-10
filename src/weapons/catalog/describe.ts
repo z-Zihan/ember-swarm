@@ -117,7 +117,8 @@ function statLine(spec: DescribableSpec, lv: number, withDamage: boolean): strin
   switch (spec.archetype) {
     case 'bolt': s = `每 ${cd} 秒打 ${cnt} 枚`; break;
     case 'missile': s = `一轮 ${cnt} 枚`; break;
-    case 'orbit': s = `半径 ${area}`; break;
+    // 环刃升级常常是「片数变多、单片伤害略降」，只写伤害会看成越升越弱
+    case 'orbit': s = `每圈 ${cnt} 片 · 半径 ${area}`; break;
     case 'nova': s = `每 ${cd} 秒震一次，波及半径 ${area}`; break;
     case 'chain': s = `连跳 ${cnt} 次`; break;
     case 'beam': s = `照到 ${range} 远`; break;

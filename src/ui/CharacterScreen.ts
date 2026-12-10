@@ -130,9 +130,10 @@ export class CharacterScreen {
     const full = this.contentH;
     const bh = 50;
     const btnY = portrait ? h - bh - 14 : 0;
-    // 竖屏给详情卡和本班建议留足空间，其余归网格滚动
+    // 竖屏给详情卡和本班建议留足空间，其余归网格滚动；窄屏上「本班建议 / 出身」会折成两行，要留更高
+    const detailMin = w < 380 ? 340 : 275;
     this.gridH = portrait
-      ? Math.min(full, Math.max(cell + 10, Math.min(Math.round(h * 0.54) - top, btnY - top - 12 - 270 - 10)))
+      ? Math.min(full, Math.max(cell + 10, Math.min(Math.round(h * 0.54) - top, btnY - top - 12 - detailMin - 10)))
       : Math.max(160, h - top - 90);
     this.scroll = clamp(this.scroll, 0, Math.max(0, this.contentH - this.gridH));
     const x0 = portrait ? side : 28;
