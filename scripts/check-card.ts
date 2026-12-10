@@ -145,6 +145,13 @@ try {
   const split = settleHand([{...power,slot:'A'},named,epic], [epic,weapon('orbit'),reward].map(entry), empty, new Set([named.key]), 3,
     new Map([[2,o=>o.tag==='新武器']]), {index:2,rule:o=>(o.rarity ?? 1)>=4});
   assert.deepEqual(split.map(o=>[o.slot,o.key]), [['A','weapon:orbit'],['B',named.key],['C',reward.key]]);
+  // 随机数为零，池首的高稀有联动升级会与 A 唯一可补的新武器撞族。
+  const linkedOrbit = {...weapon('g_orbit_02'), tag:'Lv 1 → 2', rarity:4 as const};
+  const splitLinked = settleHand([{...power,slot:'A'},named,epic], [linkedOrbit,reward,weapon('orbit')].map(entry), empty, new Set([named.key]), 3,
+    new Map([[2,o=>o.tag==='新武器']]), {index:2,rule:o=>(o.rarity ?? 1)>=4}, o=>o.key===linkedOrbit.key);
+  assert.deepEqual(splitLinked.map(o=>[o.slot,o.key]), [['A','weapon:orbit'],['B',named.key],['C',reward.key]]);
+  assert.equal(splitLinked[0]?.tag, '新武器');
+  assert.equal(splitLinked[2]?.rarity, 4);
   const pool = [power,guaranteed,weapon('orbit')].map(entry);
   assert.deepEqual(settleHand([named,guaranteed],pool,empty,new Set([named.key]),2,new Map([[1,o=>o.tag==='新武器']])).map(o=>[o.slot,o.key]),[['B',named.key],['C','weapon:orbit']]);
   assert.deepEqual(settleHand([a,b],[power,d].map(entry),empty,new Set([a.key]),2,new Map([[1,o=>o.tag==='新道具']])).map(o=>o.key),[a.key,d.key]);

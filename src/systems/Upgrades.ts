@@ -303,9 +303,24 @@ export function settleHand(hand: UpgradeOption[], pool: PoolEntry[], inactive: R
     }
   };
   if (high && high.index < limit && !out[high.index]) {
-    const other = rules.get(high.index);
-    reserve(high.index, o => high.rule(o) && (!other || other(o)));
-    if (!out[high.index]) reserve(high.index, high.rule);
+    const highIndex = high.index;
+    const other = rules.get(highIndex);
+    // 拆槽时先留出另一槽的保底候选，避免联动武器占掉唯一可用的效果族。
+    const leavesRoom = (first: UpgradeOption) => [...rules].every(([i, rule]) => {
+      if (i >= limit || out[i] || (i === highIndex && (rule(first) || out.some(o => o && rule(o))))) return true;
+      return out.some((card, j) => {
+        if (card || j === highIndex || (i === highIndex ? rules.has(j) : j !== i)) return false;
+        const fits = (o: UpgradeOption) => rule(o) && legal(o) && o.key !== first.key && effectFamily(o) !== effectFamily(first)
+          && !(isHeldItemUpgrade(first) && isHeldItemUpgrade(o)) && (o.kind !== 'pact' || (hand[j]?.slot === 'C' && first.kind !== 'pact'));
+        const original = hand[j];
+        return (original && !inactive.has(original.key) && fits(original)) || pool.some(e => fits(e.value));
+      });
+    });
+    const combined = (o: UpgradeOption) => high.rule(o) && (!other || other(o));
+    reserve(highIndex, o => combined(o) && leavesRoom(o));
+    if (!out[highIndex] && other) reserve(highIndex, o => high.rule(o) && leavesRoom(o));
+    if (!out[highIndex]) reserve(highIndex, combined);
+    if (!out[highIndex] && other) reserve(highIndex, high.rule);
   }
   for (const [i,rule] of rules) {
     if (!hand[i] || i >= limit) continue;
@@ -854,7 +869,8 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
     const free = (o: UpgradeOption, i: number) => !locked.has(o.key) && !rules.has(i) && i !== high?.index && o.kind !== 'evolve';
     protect(existing ?? result.find((o,i) => o.slot !== 'A' && free(o,i)) ?? result.find(free), rule);
   };
-  const high = highSlot && c[0] ? {index: result.indexOf(c[0]), rule: (o: UpgradeOption) => (o.rarity ?? 1) >= highSlot} : undefined;
+  const highIndex = highSlot && c[0] ? result.indexOf(c[0]) : -1;
+  const high = highIndex >= 0 ? {index: highIndex, rule: (o: UpgradeOption) => (o.rarity ?? 1) >= highSlot} : undefined;
   if (lastChance && world.newWeaponOffers === 0) requireSlot(isFreshWeapon);
   if ((lastChance && world.itemOffers === 0) || (world.itemOffers > 0 && world.levelUpCount - world.lastItemOfferAt >= ITEM_DROUGHT)) {
     const target = result.find(isItemCard);
