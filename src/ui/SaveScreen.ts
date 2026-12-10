@@ -53,6 +53,10 @@ export class SaveScreen {
   private scroll = 0;
   private rows: Rect[] = [];
   private listTop = 0;
+  /** 成就列表的排版项：分组标题行与成就行交替（rows[i] 仍是第 i 个成就的矩形） */
+  private achItems: { y: number; h: number; label?: string; ach?: number }[] = [];
+  private static readonly GROUP_ORDER = ['combat', 'survival', 'boss', 'arsenal', 'base', 'special'] as const;
+  private static readonly GROUP_NAME: Readonly<Record<string, string>> = { combat: '战斗', survival: '生存', boss: 'Boss', arsenal: '武库', base: '基地', special: '特殊' };
   private listH = 0;
   private contentH = 0;
 
@@ -175,9 +179,29 @@ export class SaveScreen {
     this.listTop = p.y + 92;
     this.listH = Math.max(100, Math.min(p.h, h - p.y) - 92 - 16);
     const rowH = 66;
-    this.contentH = ACHIEVEMENTS.length * rowH;
+    // 按分组排序后逐行排版：每组前面一行组名（28px）。第一遍只算总高度，钳好滚动量后第二遍算实际位置
+    const order = SaveScreen.GROUP_ORDER;
+    const sorted = ACHIEVEMENTS.map((a, i) => ({ a, i })).sort((x, y) => order.indexOf(x.a.group) - order.indexOf(y.a.group));
+    const place = (scroll: number): number => {
+      this.rows = new Array(ACHIEVEMENTS.length);
+      this.achItems = [];
+      let cy = this.listTop;
+      let lastGroup = '';
+      for (const { a, i } of sorted) {
+        if (a.group !== lastGroup) {
+          lastGroup = a.group;
+          this.achItems.push({ y: cy - scroll, h: 28, label: SaveScreen.GROUP_NAME[a.group] ?? a.group });
+          cy += 28;
+        }
+        this.rows[i] = { x: p.x + PAD - 6, y: cy - scroll, w: pw - PAD * 2 + 12, h: rowH - 6 };
+        this.achItems.push({ y: cy - scroll, h: rowH, ach: i });
+        cy += rowH;
+      }
+      return cy - this.listTop;
+    };
+    this.contentH = place(this.scroll);
     this.scroll = clamp(this.scroll, 0, Math.max(0, this.contentH - this.listH));
-    this.rows = ACHIEVEMENTS.map((_, i) => ({ x: p.x + PAD - 6, y: this.listTop + i * rowH - this.scroll, w: pw - PAD * 2 + 12, h: rowH - 6 }));
+    place(this.scroll);
   }
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
@@ -301,12 +325,18 @@ export class SaveScreen {
     ctx.beginPath();
     ctx.rect(p.x + 4, this.listTop + 8, p.w - 8, this.listH - 8);
     ctx.clip();
-    ACHIEVEMENTS.forEach((a, i) => {
-      const r = this.rows[i];
-      if (!r || r.y + r.h < this.listTop || r.y > this.listTop + this.listH) return;
+    for (const it of this.achItems) {
+      if (it.y + it.h < this.listTop || it.y > this.listTop + this.listH) continue;
+      if (it.label !== undefined) {
+        drawText(ctx, it.label, p.x + PAD, it.y + 18, { size: 13, weight: 700, spacing: 0.12, align: 'left', color: TOKENS.signal, alpha: fade });
+        continue;
+      }
+      const a = ACHIEVEMENTS[it.ach ?? -1];
+      const r = this.rows[it.ach ?? -1];
+      if (!a || !r) continue;
       const unlocked = rec.achievements[a.id] !== undefined;
       this.drawAchievementRow(ctx, a, r, unlocked, fade);
-    });
+    }
     ctx.restore();
     // 滚动条
     if (this.contentH > this.listH) {

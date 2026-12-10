@@ -278,7 +278,8 @@ export class TitleScreen {
   /** 由下往上排版：注脚 → 菜单 → 前提 → 英文副标 → 大标题 → 角标行 */
   private layout(w: number, h: number): TitleLayout {
     const narrow = w < 640;
-    const bars = clamp(h * 0.055, 14, 52);
+    // 竖屏手机不画电影黑边（上下各 46px 占了 11% 屏高），原画铺满；桌面保留
+    const bars = h > w ? 0 : clamp(h * 0.055, 14, 52);
     // 竖屏左右严格对称 PAGE_SIDE(14)；桌面保留电影标题卡左留白
     const left = narrow ? PAGE_SIDE : Math.max(24, w * 0.055);
     const titleSize = Math.round(clamp(Math.min(w * 0.11, h * 0.17), 44, 148));

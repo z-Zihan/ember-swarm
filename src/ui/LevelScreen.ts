@@ -310,7 +310,7 @@ export class LevelScreen {
         ctx,
         name,
         nameMaxW,
-        { size: compactCard ? 15 : 16, weight: 800, align: 'left', color: open ? TOKENS.bone : TOKENS.muted, alpha: fade },
+        { size: compactCard ? 15 : 16, weight: 800, align: 'left', color: open ? TOKENS.bone : TOKENS.boneDim, alpha: fade },
         12,
       );
       drawText(ctx, name, tx, row1Y, nameStyle);
@@ -327,7 +327,7 @@ export class LevelScreen {
         storyText,
         tx,
         row2Y,
-        fitTextStyle(ctx, storyText, textRight - tx, { size: 12, align: 'left', color: open ? TOKENS.boneDim : TOKENS.muted, alpha: fade }, 11),
+        fitTextStyle(ctx, storyText, textRight - tx, { size: 12, align: 'left', color: open ? TOKENS.boneDim : TOKENS.steel, alpha: fade }, 11),
       );
 
       // 第 3 行（高足够时画规则行；极矮屏优先保底行清晰不压线）

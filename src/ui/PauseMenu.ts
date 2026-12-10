@@ -259,6 +259,14 @@ export class PauseMenu {
     }
     y += 10;
 
+    // 当前被动 + 本班异变：两者都没有时合成一行，不让暂停页一半是「暂无 / 无」
+    if (stats.length === 0 && world.mutations.length === 0) {
+      y = this.section(ctx, '本局构筑', ix, y, iw);
+      drawText(ctx, '还没有被动和异变——升级时优先拿道具或武器，局外可在异变页加成', ix, y + rowH / 2, { size: narrow ? 12 : 13, align: 'left', color: TOKENS.boneDim });
+      y += rowH;
+      drawRule(ctx, ix, y, iw);
+      y += 10;
+    } else {
     // 当前被动
     y = this.section(ctx, `当前被动 ${stats.length}/${world.player.mods.passiveSlots}`, ix, y, iw);
     if (stats.length === 0) {
@@ -295,6 +303,7 @@ export class PauseMenu {
     y += rowH;
     drawRule(ctx, ix, y, iw);
     y += 10;
+    }
 
     // 本班合约：修复 rowH/2 对齐，并按右侧状态宽度限宽防撞
     y = this.section(ctx, '本班合约', ix, y, iw);

@@ -40,8 +40,6 @@ export type BaseAction = { kind: 'buy'; id: BaseNodeId } | { kind: 'back' };
 const INPUT_DELAY = 0.25;
 /** 购买成功 / 失败反馈的持续时间 */
 const FEEDBACK_TIME = 0.6;
-/** 等级刻度方格尺寸 */
-const PIP = 9;
 
 const KEY_HINTS: readonly (readonly [readonly string[], string])[] = [
   [['↑', '↓'], '选择'],
@@ -439,9 +437,9 @@ export class BaseScreen {
     }
 
     const leftMaxX = rx - rightW - 10;
-    const lvText = `${lv}/${max}`;
+    const lvText = `等级 ${lv}/${max}`;
     const lvW = measureText(ctx, lvText, { size: TYPE.note, mono: true });
-    const pipsW = max * (PIP + 3);
+    const pipsW = 0;
     const baseNameSize = compact ? 14 : 15;
     const maxNameW = Math.max(56, leftMaxX - lx - pipsW - 10 - lvW - 6);
     const nameStyle = fitTextStyle(
@@ -455,15 +453,8 @@ export class BaseScreen {
 
     // 等级刻度（防撞：仅在不超过右侧界限时绘制刻度与数字）
     let px = lx + measureText(ctx, def.name, nameStyle) + 10;
-    if (px + pipsW <= leftMaxX) {
-      for (let l = 0; l < max; l++) {
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        ctx.fillStyle = l < lv ? def.color : rgba(TOKENS.bone, 0.16);
-        ctx.fillRect(px + l * (PIP + 3), row1 - PIP / 2, PIP, PIP);
-        ctx.restore();
-      }
-      px += pipsW + 4;
+    // 等级用文字「等级 0/5」表示（原来是一排小方块，看不清是几格）
+    {
       if (px + lvW <= leftMaxX) {
         drawText(ctx, lvText, px, row1, { size: TYPE.note, mono: true, align: 'left', color: locked ? TOKENS.muted : TOKENS.boneDim, alpha });
       }

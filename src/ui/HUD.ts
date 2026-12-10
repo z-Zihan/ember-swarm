@@ -460,11 +460,8 @@ export class HUD {
     if (w < 640 && world.level) {
       const d = world.difficultyTier;
       const label = `第 ${world.levelIndex + 1} 关 · ${world.level.name}${d > 0 ? ` · ${['', '困难', '噩梦'][d]}` : ''}`;
-      // 开局 6 秒后淡出：局内不变的信息不一直占着顶部（桌面同样处理）
-      if (world.time < 6) {
-        const k = world.time < 5 ? 1 : 1 - (world.time - 5);
-        drawText(ctx, label, w / 2, 72, { size: 11, weight: 700, spacing: 0.1, align: 'center', color: world.level.color, shadow: true, alpha: k });
-      }
+      // 手机竖屏：关卡名开局有横幅播报、暂停页也写着，这里不再常驻，把位置让给合约
+      void label;
       return;
     }
     // 窄屏：章节名会压到血量数字，改为不常驻（章节切换仍有横幅播报）
@@ -717,21 +714,26 @@ export class HUD {
     const def = c.def;
     const progress = def.progress(world);
     const value = c.done ? `${def.name} · 达成` : c.failed ? `${def.name} · 失败` : progress ? `${def.name} ${progress}` : def.name;
-    drawText(ctx, `合约 ${value}`, N_PAD, y3, { ...LABEL, size: 10, spacing: 0.1, align: 'left', color: c.done ? PALETTE.gold : c.failed ? TOKENS.steel : TOKENS.bone });
-    // 协同标签：合约右侧接着排，放不下就换行
-    let sx = N_PAD + measureText(ctx, `合约 ${value}`, { ...LABEL, size: 10, spacing: 0.1, align: 'left' }) + 10;
-    const sy0 = y3;
-    for (const s of p.synergies) {
-      const t = `协同 · ${s.name}`;
-      const tw2 = measureText(ctx, t, { size: 10, weight: 800, spacing: 0.06 }) + 10;
-      if (sx + tw2 > rightLimit) {
-        sx = N_PAD;
-        y3 += 16;
+    const contractStyle = { ...LABEL, size: 10, spacing: 0.1, align: 'left' as const, color: c.done ? PALETTE.gold : c.failed ? TOKENS.steel : TOKENS.bone };
+    if (p.synergies.length === 0) {
+      // 没有协同：合约居中放在第 2 行正下方，顶部只剩两行
+      drawText(ctx, `合约 ${value}`, w / 2, N_WEAPON_ROW_Y + 26, { ...contractStyle, align: 'center' });
+    } else {
+      drawText(ctx, `合约 ${value}`, N_PAD, y3, contractStyle);
+      // 协同标签：合约右侧接着排，放不下就换行
+      let sx = N_PAD + measureText(ctx, `合约 ${value}`, contractStyle) + 10;
+      for (const s of p.synergies) {
+        const t = `协同 · ${s.name}`;
+        const tw2 = measureText(ctx, t, { size: 10, weight: 800, spacing: 0.06 }) + 10;
+        if (sx + tw2 > rightLimit) {
+          sx = N_PAD;
+          y3 += 16;
+        }
+        drawTag(ctx, t, sx, y3, { size: 10, bg: s.color, alpha: 0.92 });
+        sx += tw2 + 6;
       }
-      drawTag(ctx, t, sx, y3, { size: 10, bg: s.color, alpha: 0.92 });
-      sx += tw2 + 6;
+      y3 += 16;
     }
-    if (y3 === sy0) y3 += 16;
 
     // ── 事件状态行（血月潮 / 军械挑战 / 金卡计数）与横幅 ──
     const banner = world.events.banner ?? world.chapters.banner;
