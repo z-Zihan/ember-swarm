@@ -11,6 +11,7 @@ import { ACT_INFO } from '../systems/Levels';
 import { backRectFor, drawBackButton, drawEmberButton, drawRule, drawTag, drawText, measureText, TAG_H, TYPE, wrapText, type Rect, type TextStyle } from './widgets';
 import { AFFINITY_DAMAGE_MUL, BUILD_PREF_BY_ID } from '../systems/BuildPrefs';
 import { weaponDefOf } from '../weapons/registry';
+import { drawSkillArt } from './skillArt';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 
 export type CharacterAction = 'back' | { kind: 'pick'; id: string };
@@ -296,10 +297,18 @@ export class CharacterScreen {
       }
     };
     /** 「标签 + 内容」一行：标签描边、内容与标签同一条中线；内容可折到 maxLines 行 */
-    const tagRow = (label: string, color: string, text: string, textColor: string, maxLines: number): void => {
+    const tagRow = (label: string, color: string, text: string, textColor: string, maxLines: number, iconId?: string): void => {
       if (y + 10 > bottom) return;
       const tw = drawTag(ctx, label, x, y, { size: TYPE.note, bg: color, variant: 'outline', h: TAG_H, alpha: fade });
-      const tx = x + tw + 8;
+      // 带技能图的一行：标签后先留一个图标位（图片没加载好时留空，文字位置不跳）
+      const icon = iconId !== undefined;
+      if (icon) {
+        ctx.save();
+        ctx.globalAlpha = fade;
+        drawSkillArt(ctx, iconId, x + tw + 8 + TAG_H / 2, y, TAG_H / 2);
+        ctx.restore();
+      }
+      const tx = x + tw + 8 + (icon ? TAG_H + 6 : 0);
       const lines = wrapText(ctx, text, x + iw - tx, TYPE.body).slice(0, maxLines);
       lines.forEach((l, i) => {
         if (y + i * lh + 8 <= bottom) drawText(ctx, l, tx, y + i * lh, { ...dim, color: textColor, weight: 700 });
@@ -338,7 +347,7 @@ export class CharacterScreen {
     // 被动
     tagRow('被动', TOKENS.steel, c.passive, TOKENS.bone, 2);
     // 技能
-    tagRow('技能', c.color, `${c.skill.name} · 冷却 ${c.skill.cooldown}s`, c.color, 1);
+    tagRow('技能', c.color, `${c.skill.name} · 冷却 ${c.skill.cooldown}s`, c.color, 1, c.id);
     wrapped(c.skill.desc, iw, dim, 2);
   }
 }
