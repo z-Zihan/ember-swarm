@@ -9,6 +9,7 @@ import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
 import { type MutationId, mutationDefOf } from '../systems/Mutations';
 import { CHARACTER_BY_ID } from '../systems/Characters';
 import { drawCreditIcon } from './icons';
+import { loadImage } from '../render/assets';
 import { dimScreen, drawRule, drawTag, drawText, ellipsize, fitTextStyle, measureText, MenuList, shortScale, TAG_H, TYPE, type TextStyle } from './widgets';
 
 export type GameOverAction = 'retry' | 'menu' | 'base';
@@ -365,7 +366,21 @@ export class GameOverScreen {
       if (sub.newAchievements.length > 0) {
         const names = sub.newAchievements.slice(0, 3).map((id) => ACHIEVEMENT_BY_ID.get(id)?.name ?? id);
         const more = sub.newAchievements.length > 3 ? ` 等 ${sub.newAchievements.length} 项` : '';
-        const tw = drawTag(ctx, '成就', ix, y + 10, { size: TYPE.note, bg: TOKENS.signal, variant: 'outline', h: TAG_H, alpha: a });
+        // v1.6.12：新解锁的成就直接亮出徽章（最多 3 枚）；徽章图没就绪时退回「成就」文字标签
+        const badgeIds = sub.newAchievements.slice(0, 3);
+        const badges = badgeIds.map((id) => loadImage(`ach/${id}.webp`));
+        let tw: number;
+        if (badges.every((b) => !!b)) {
+          tw = badges.length * 24;
+          badges.forEach((b, i) => {
+            ctx.save();
+            ctx.globalAlpha = a;
+            ctx.drawImage(b!, ix + i * 24, y + 10 - 11, 22, 22);
+            ctx.restore();
+          });
+        } else {
+          tw = drawTag(ctx, '成就', ix, y + 10, { size: TYPE.note, bg: TOKENS.signal, variant: 'outline', h: TAG_H, alpha: a });
+        }
         const achStr = `${names.join(' · ')}${more}`;
         drawText(ctx, achStr, ix + tw + 8, y + 10, fitTextStyle(ctx, achStr, iw - tw - 8, { size: 12, weight: 700, spacing: 0.06, align: 'left', color: TOKENS.signal, alpha: a }, 10.5));
         y += 26;

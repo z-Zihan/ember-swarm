@@ -10,8 +10,8 @@ import { loadImage } from './assets';
  * 黑底灰度图用「乘法着色 + 叠加」画：黑底在叠加模式下不添色，亮处变成武器色；第三张沿用武器母模的着色法。
  * 贴图没加载好时各函数返回 false，调用方回退到原来的纯色画法。
  */
-export type GlowKey = 'aura' | 'zone' | 'ebullet' | 'shock' | 'spark' | 'web' | 'print';
-export type SolidKey = 'orb' | 'chest' | 'crate' | 'evac' | 'decoy';
+export type GlowKey = 'aura' | 'zone' | 'ebullet' | 'shock' | 'spark' | 'web' | 'print' | 'cone';
+export type SolidKey = 'orb' | 'chest' | 'crate' | 'evac' | 'decoy' | 'shard';
 
 const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
 
@@ -35,6 +35,9 @@ export function prewarmEffectSprites(): void {
   img('web');
   img('print');
   img('decoy');
+  // v1.6.12：锥形光束的底色 / 敌人碎裂的甲壳碎片
+  img('cone');
+  img('shard');
 }
 
 const tintCache = new Map<string, HTMLCanvasElement>();
@@ -83,8 +86,24 @@ function tinted(key: string, color: string, glow: boolean): HTMLCanvasElement | 
   return c;
 }
 
+/**
+ * v1.6.12：画一道按颜色着色的锥形光束底色（叠加混合由调用方负责）。
+ * 贴图 fx/cone.webp 尖端在左边缘、轴在竖直正中；这里把它拉伸成「长 len、张角 2×half」的锥形。返回 false = 贴图没就绪。
+ */
+export function drawEffectCone(ctx: CanvasRenderingContext2D, color: string, x: number, y: number, angle: number, len: number, half: number): boolean {
+  const c = tinted('cone', color, true);
+  if (!c) return false;
+  const w = 2 * len * Math.tan(half) * 1.25 + len * 0.06;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.drawImage(c, 0, -w / 2, len, w);
+  ctx.restore();
+  return true;
+}
+
 /** 光环半径 / 区域半径在贴图里占整张图的比例（出图时定好的） */
-const GLOW_RADIUS: Readonly<Record<GlowKey, number>> = { aura: 0.45, zone: 0.47, ebullet: 0.4, shock: 0.66, spark: 0.16, web: 0.88, print: 0.6 };
+const GLOW_RADIUS: Readonly<Record<Exclude<GlowKey, 'cone'>, number>> = { aura: 0.45, zone: 0.47, ebullet: 0.4, shock: 0.66, spark: 0.16, web: 0.88, print: 0.6 };
 
 /**
  * 画一张按颜色着色的发光贴图（叠加混合）。radius 是世界单位下的圆半径；返回 false = 贴图没就绪。
@@ -93,7 +112,7 @@ const GLOW_RADIUS: Readonly<Record<GlowKey, number>> = { aura: 0.45, zone: 0.47,
 export function drawEffectGlow(ctx: CanvasRenderingContext2D, key: GlowKey, color: string, x: number, y: number, radius: number, rot = 0): boolean {
   const c = tinted(key, color, true);
   if (!c) return false;
-  const size = radius / GLOW_RADIUS[key];
+  const size = radius / GLOW_RADIUS[key as Exclude<GlowKey, 'cone'>];
   ctx.save();
   if (rot) {
     ctx.translate(x, y);

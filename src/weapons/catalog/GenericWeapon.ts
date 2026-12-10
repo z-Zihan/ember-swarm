@@ -22,7 +22,7 @@ import { damageEnemy, applyBurn } from '../../systems/Combat';
 import type { Enemy } from '../../entities/Enemy';
 import { Projectile } from '../../entities/Projectile';
 import { bulletColorOf, resolveBulletLook, type BulletVisual } from '../../render/bulletLook';
-import { drawEffectGlow, drawEffectSolid } from '../../render/effectSprites';
+import { drawEffectCone, drawEffectGlow, drawEffectSolid } from '../../render/effectSprites';
 import type { Ally } from '../../game/Ally';
 import { drawGlow } from '../../render/glow';
 import { drawSummonSprite } from '../../render/summonSprites';
@@ -945,14 +945,20 @@ export class GenericWeapon extends Weapon {
       const fa = this.angle;
       const half = (s.spread ?? 0.5) / 2;
       const r = levelValue(s.stats.range, this.level);
+      // v1.6.12：锥形底色换成光锥贴图（按武器色着色，叠加混合）；贴图没就绪时退回纯色扇形
       ctx.save();
-      ctx.globalAlpha = 0.14;
-      ctx.fillStyle = s.color;
-      ctx.beginPath();
-      ctx.moveTo(p.x, p.y);
-      ctx.arc(p.x, p.y, r, fa - half, fa + half);
-      ctx.closePath();
-      ctx.fill();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.5;
+      if (!drawEffectCone(ctx, s.color, p.x, p.y, fa, r, half)) {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 0.14;
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.arc(p.x, p.y, r, fa - half, fa + half);
+        ctx.closePath();
+        ctx.fill();
+      }
       ctx.restore();
       // v1.6.1：锥形不再是一块纯色——中间叠一层更亮的内芯，再加几条随时间流动的光丝
       ctx.save();

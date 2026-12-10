@@ -1,6 +1,6 @@
 import { easeOutCubic, randRange, TAU } from '../game/math';
 import { drawGlow } from './glow';
-import { drawEffectGlow } from './effectSprites';
+import { drawEffectGlow, drawEffectSolid } from './effectSprites';
 
 /**
  * 粒子类型：
@@ -200,6 +200,8 @@ export class ParticleSystem {
         const c = Math.cos(a) * s;
         const n = Math.sin(a) * s;
         ctx.globalAlpha = Math.min(1, t * 2);
+        // v1.6.12：碎片换成甲壳碎片图（按体色着色）；图没就绪时退回三角色块
+        if (drawEffectSolid(ctx, 'shard', p.color, p.x, p.y, s * 3.6, a)) continue;
         ctx.fillStyle = p.color;
         ctx.beginPath();
         ctx.moveTo(p.x + c, p.y + n);
