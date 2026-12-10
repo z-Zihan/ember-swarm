@@ -1492,7 +1492,7 @@ export class World {
       if (p.turnRate > 0 && (!p.target || p.target.dead || p.target.phased)) {
         p.target = this.nearestIn(this.retargetPool(), p.x, p.y, RETARGET_RANGE, p.hitSet, true);
       }
-      if (p.update(dt) && this.player.passiveLevels.homing > 0) this.links.homingTurn(p.weapon);
+      if (p.update(dt) && p.homingAssisted) this.links.homingTurn(p.weapon);
       if (p.dead) continue;
 
       if (this.eggs.length && this.level.id === 'l03') {

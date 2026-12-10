@@ -139,6 +139,15 @@ interface CardText {
 }
 const CARD_TEXT = new WeakMap<UpgradeOption, CardText>();
 
+export function benefitLayout(ctx: CanvasRenderingContext2D, text: string, width: number) {
+  const style: TextStyle = fitTextStyle(ctx, text, width, { size: 13, weight: 700, align: 'left', color: TOKENS.signal }, 10.5);
+  if (measureText(ctx, text, style) <= width) return { style, lines: [text] };
+  const main = text.split('；')[0]!;
+  if (measureText(ctx, main, style) <= width) return { style, lines: [main] };
+  const lines = main.split('｜').flatMap(part => wrapText(ctx, part, width, style.size, 700));
+  return { style, lines };
+}
+
 function cardTextOf(opt: UpgradeOption, world: World | null): CardText {
   const hit = CARD_TEXT.get(opt);
   if (hit) return hit;
@@ -515,7 +524,8 @@ export class LevelUpScreen {
     // 横版卡片（手机竖排）时图标放左侧、文字放右侧；竖版卡片时图标在上方居中
     const verticalCard = r.w > r.h * 1.25;
     const iy = verticalCard ? y + ch / 2 : y + (narrow ? 104 : 122);
-    const pr = verticalCard ? (ch < 190 ? 36 : 44) : narrow ? 40 : 50;
+    const {style, lines: benefitLines} = benefitLayout(ctx, text.benefit, cw - 28);
+    const pr = verticalCard ? (ch < 135 && benefitLines.length > 1 ? 24 : ch < 190 ? 36 : 44) : narrow ? 40 : 50;
     const cx = verticalCard ? x + 18 + pr : x + cw / 2;
     const tx = verticalCard ? x + 18 + pr * 2 + 14 : x + 18; // 文字区左边界
     const tw = verticalCard ? x + cw - 18 - tx : cw - 36; // 文字区宽度
@@ -601,7 +611,8 @@ export class LevelUpScreen {
     const lh = compact ? 18 : 20;
     const maxLines = compact ? (wideTag ? 2 : 3) : 5;
     const flavor = active && (!compact || ch >= 145) ? text.flavor : undefined;
-    const bottomLimitY = y + ch - (synergy || links ? 49 : 29);
+    const benefitTop = y + ch - 13 - (benefitLines.length - 1) * 14;
+    const bottomLimitY = benefitTop - (synergy || links ? 36 : 16);
     const flavorY = flavor ? bottomLimitY - 5 : Number.POSITIVE_INFINITY;
     const firstLineY = ruleY + (compact ? 18 : 22);
     lines.slice(0, maxLines).forEach((line, li) => {
@@ -613,16 +624,9 @@ export class LevelUpScreen {
       drawText(ctx, flavor, tx, flavorY, fitTextStyle(ctx, flavor, tw, { size: 12, weight: 600, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha }));
     }
     // 协同 / 联动提示：卡片底部各一枚描边标签（用矢量闪电替代 Emoji ⚡）
-    const left = x + 14;
-    const available = cw - 28;
-    const style: TextStyle = fitTextStyle(ctx, text.benefit, available, { size: 13, weight: 700, align: 'left', color: TOKENS.signal, alpha }, 10);
-    ctx.save();
-    ctx.translate(left, y + ch - 13);
-    ctx.scale(Math.min(1, available / Math.max(1, measureText(ctx, text.benefit, style))), 1);
-    drawText(ctx, text.benefit, 0, 0, style);
-    ctx.restore();
+    benefitLines.forEach((line, k) => drawText(ctx, line, x + 14, benefitTop + k * 14, { ...style, alpha }));
     const hint = [synergy && `协同 → ${synergy}`, links && `联动 → ${links}`].filter(Boolean).join(' · ');
-    if (hint && bottomLimitY > ruleY) drawText(ctx, ellipsize(ctx, hint, tw, style), tx, y + ch - 34, { ...style, color: TOKENS.steel });
+    if (hint && bottomLimitY > ruleY) drawText(ctx, ellipsize(ctx, hint, tw, style), tx, benefitTop - 21, { ...style, alpha, color: TOKENS.steel });
   }
 
   /**

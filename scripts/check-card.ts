@@ -2,15 +2,25 @@ import assert from 'node:assert/strict';
 import { effectFamily, itemOption, passiveOption, rollUpgrades, settleHand, type UpgradeOption } from '../src/systems/Upgrades';
 import { cardBenefit } from '../src/systems/CardBenefit';
 import { ITEM_BY_ID, ITEM_DEFS } from '../src/systems/Items';
-import { weaponDefOf } from '../src/weapons/registry';
+import { ALL_WEAPON_IDS, weaponDefOf } from '../src/weapons/registry';
+import { createServer } from 'vite';
 import { CHARACTERS } from '../src/systems/Characters';
 import { ChapterTracker } from '../src/systems/Chapters';
 import { LinkSystem } from '../src/systems/Links';
-import { RewardState } from '../src/systems/Rewards';
+import { ALL_REWARDS, RewardState } from '../src/systems/Rewards';
 import { computeModifiers, emptyPassiveLevels } from '../src/systems/Passives';
 import { onVolley } from '../src/systems/PassiveHooks';
 import { Projectile } from '../src/entities/Projectile';
+import { emitsProjectile, effectTargets, itemNeeds } from '../src/systems/ItemBenefit';
+import { SkillSystem } from '../src/systems/SkillSystem';
 import type { World } from '../src/game/World';
+
+// 用项目自身的模块加载器解析界面资源路径，不启动网页服务。
+const loader = await createServer({configFile:false,server:{middlewareMode:true,hmr:false,watch:null},optimizeDeps:{noDiscovery:true}});
+const [ui,hud,game] = await Promise.all(['/src/ui/LevelUpScreen.ts','/src/ui/HUD.ts','/src/game/World.ts'].map(path=>loader.ssrLoadModule(path))).finally(()=>loader.close());
+const {benefitLayout,LevelUpScreen} = ui! as typeof import('../src/ui/LevelUpScreen');
+const {noticeBlocked} = hud! as typeof import('../src/ui/HUD');
+const GameWorld = game!.World as typeof World;
 
 // 无画布的出勤快照，用真实武器实例、道具表和抽卡入口。
 function shift(ids = ['missile'], index = 0): World {
@@ -40,6 +50,12 @@ const power = passiveOption('power',0);
 assert.deepEqual(settleHand([d,a,b], [a,b,d,power].map(entry), unavailable, empty, 2).map(o=>o.key), [power.key,a.key]);
 assert.equal(settleHand([d,a], [d,a,power].map(entry), unavailable, new Set([d.key]), 2)[0]?.key, d.key);
 assert.equal(settleHand([a,b,d], [a,b,d].map(entry), unavailable, empty, 3).length, 2);
+assert.deepEqual(settleHand([d,a], [d,a].map(entry), unavailable, empty, 2).map(o=>o.key), [a.key,d.key]);
+assert.notEqual(effectFamily(d),effectFamily(item('i109')));
+assert.equal(effectFamily(item('i388')),effectFamily(item('i394')));
+const installed = shift(['g_turret_01']);
+assert.equal(cardBenefit(item('i109'),installed).line, `当前受益：${weaponDefOf('g_turret_01').name}、幸存者｜炮塔射击间隔 ×1 → ×0.94`);
+assert.equal(cardBenefit(item('i109'),w).line, '当前受益：幸存者｜护甲 +0 → +0.03');
 assert.equal(cardBenefit(d,w).line, '尚无炮塔｜本班暂不生效');
 assert.match(cardBenefit(item('i109'),w).line, /幸存者.*护甲.*0 → \+0.03/);
 assert.match(cardBenefit(d,shift(['g_turret_01','g_turret_02'])).line, /等 2 件.*×1 → ×0.95/);
@@ -71,19 +87,147 @@ try {
       hands++;
     }
   }
+  const restrict = (run: World, keep: string[]) => {
+    for (const key of [...ALL_WEAPON_IDS.map(id=>`weapon:${id}`), ...ITEM_DEFS.map(d=>`item:${d.id}`), ...Object.keys(run.player.passiveLevels).map(id=>`passive:${id}`), ...ALL_REWARDS.map(r=>`reward:${r.id}`)]) {
+      if (!keep.includes(key)) run.banished.add(key);
+    }
+    run.buildPref = 'free';
+  };
+  Math.random = () => 0;
+  const collision = shift(['g_missile_01']);
+  collision.levelUpCount = 3; collision.newWeaponOffers = 0;
+  collision.rewards.pinned = {...weapon('g_missile_01'),tag:'Lv 1 → 2'};
+  restrict(collision,['weapon:g_missile_01','weapon:g_missile_02','weapon:g_orbit_01','reward:U01']);
+  const final = rollUpgrades(collision);
+  assert.deepEqual(final.map(o=>[o.slot,o.key]), [['A','weapon:g_orbit_01'],['B','weapon:g_missile_01'],['C','reward:U01']]);
+  assert.equal(collision.newWeaponOffers,1); assert.equal(collision.itemOffers,1);
+  Object.assign(collision,{addWeapon(id: string){collision.weapons.push(weaponDefOf(id).create());},ownsWeaponLine:(id:string)=>!!collision.getWeapon(id)});
+  final[0]!.apply(collision);
+  collision.levelUpCount++; collision.banished.add('weapon:g_missile_02');
+  const follow = rollUpgrades(collision).find(o=>o.key==='weapon:g_orbit_01')!;
+  assert.notEqual(follow.tag,'新武器'); follow.apply(collision);
+  assert.equal(collision.getWeapon('g_orbit_01')?.level,2); assert.equal(collision.newWeaponOffers,1);
+
+  const ticket = shift(); ticket.rewards.guaranteeHighNext = true;
+  ticket.rewards.pinned = item('i109');
+  restrict(ticket,['weapon:missile','weapon:orbit','reward:U15','reward:U01']);
+  const ticketHand = rollUpgrades(ticket);
+  assert.deepEqual(ticketHand.map(o=>[o.slot,o.key]),[['A','weapon:orbit'],['B','item:i109'],['C','reward:U15']]);
+  assert.equal(ticket.rewards.guaranteeHighNext,false); assert.equal(ticket.rewards.pinned,null);
+  assert.equal(ticket.itemOffers,2); assert.equal(ticket.newWeaponOffers,2); assert.equal(ticket.lastItemOfferAt,4);
+  ticket.rewards.guaranteeHighNext = true; ticket.banished.add('reward:U15');
+  assert.ok(rollUpgrades(ticket).every(o=>(o.rarity ?? 1)<4)); assert.equal(ticket.rewards.guaranteeHighNext,true);
+
+  const sparse = shift();
+  restrict(sparse,['reward:U01','reward:U15','reward:U02']);
+  assert.deepEqual(rollUpgrades(sparse).map(o=>o.slot), ['A','B','C']);
+  const tight = shift(); tight.rewards.guaranteeHighNext=true; tight.rewards.pinned=passiveOption('armor',0);
+  restrict(tight,['weapon:orbit','item:i215','reward:U15']);
+  const rare = rollUpgrades(tight);
+  assert.deepEqual(rare.map(o=>[o.slot,o.key]),[['A','weapon:orbit'],['B','passive:armor'],['C','reward:U15']]);
+  assert.equal(tight.rewards.guaranteeHighNext,false);
+  const evo = shift(); while (!evo.weapons[0]!.isMaxed) evo.weapons[0]!.levelUp();
+  evo.player.passiveLevels.power = 3; evo.rewards.extraOption = 1; evo.challengeBoostRemaining = 1;
+  restrict(evo,['weapon:orbit','weapon:nova','weapon:arc','passive:magnet','reward:U01']);
+  const four = rollUpgrades(evo);
+  assert.deepEqual(four.map(o=>o.slot),['A','B','C','C']);
+  assert.deepEqual(four.map(o=>o.kind),['evolve','boost','weapon','weapon']);
+  assert.equal(four[0]?.key,'evolve:missile_prime'); assert.equal(four[1]?.key,'passive:magnet');
+  assert.equal(evo.rewards.extraOption,0); assert.equal(evo.challengeBoostRemaining,0);
+
+  const named = {...weapon('g_missile_01'),tag:'Lv 1 → 2',slot:'B' as const};
+  const guaranteed = {...weapon('g_missile_02'),slot:'C' as const};
+  const pool = [power,guaranteed,weapon('orbit')].map(entry);
+  assert.deepEqual(settleHand([named,guaranteed],pool,empty,new Set([named.key]),2,new Map([[1,o=>o.tag==='新武器']])).map(o=>[o.slot,o.key]),[['B',named.key],['C','weapon:orbit']]);
+  assert.deepEqual(settleHand([a,b],[power,d].map(entry),empty,new Set([a.key]),2,new Map([[1,o=>o.tag==='新道具']])).map(o=>o.key),[a.key,d.key]);
+  for (const slot of ['A','B'] as const) {
+    const same = {...b,slot};
+    const refill = settleHand([a,same],[weapon('orbit'),power].map(entry),empty,empty,2);
+    assert.equal(refill[1]?.key,slot==='A'?'weapon:orbit':power.key); assert.equal(refill[1]?.slot,slot);
+  }
 } finally { Math.random = random; }
 
-const shot = (angle: number, turnRate = 0) => new Projectile({x:0,y:0,angle,speed:50,turnRate,damage:2,radius:1,life:2,pierce:0,color:'#fff',knockback:1,target:null,weapon:'missile'});
-const p = shot(0,1);
-assert.equal(p.update(0.01),false);
-p.target = {x:0,y:20,dead:false} as typeof p.target;
-assert.ok(p.update(0.01) && p.vy > 0);
-w.links.homingTurn(p.weapon); w.links.homingTurn(p.weapon);
+const layoutWorld = shift(['g_turret_01','g_turret_02','g_missile_01','g_summon_01','g_orbit_01']);
+Object.assign(layoutWorld.player.items, Object.fromEntries(ITEM_DEFS.map(d => [d.id,1])));
+const measure = (s: string, size: number) => [...s].reduce((n,c)=>n + size * (c.charCodeAt(0) < 128 ? 0.65 : 1),0);
+const ctx = {font:'',save(){},restore(){},measureText(s: string){return {width:measure(s,Number(this.font.match(/([\d.]+)px/)![1]))};}} as unknown as CanvasRenderingContext2D;
+const longCard = ITEM_DEFS.filter(d=>Object.keys(d.effects).length>1).map(d=>item(d.id,1)).sort((a,b)=>measure(cardBenefit(b,layoutWorld).line,13)-measure(cardBenefit(a,layoutWorld).line,13))[0]!;
+const partial = itemOption(ITEM_BY_ID.get('i109')!,0,itemNeeds(ITEM_BY_ID.get('i109')!,w));
+const partialLine = cardBenefit(partial,w).line;
+assert.match(partialLine,/部分需要/);
+assert.equal(benefitLayout(ctx,partialLine,160).lines.join(''),partialLine.split('；')[0]!.replace('｜',''));
+const longest = cardBenefit(longCard,layoutWorld).line;
+const screen = new LevelUpScreen(); screen.open([a,b,d,longCard],layoutWorld); screen['layout'](360,700);
+assert.equal(screen['rects'].length,4);
+for (const rect of screen['rects']) {
+  const width = rect.w-28;
+  const {style,lines} = benefitLayout(ctx,longest,width);
+  assert.ok(style.size >= 10.5 && lines.length >= 2);
+  assert.equal(lines.join(''),longest.replace('｜',''));
+  assert.ok(lines.every(line=>measure(line,style.size)<=width));
+  assert.ok(rect.h-13-14*(lines.length-1)>76 && rect.y+rect.h <= 636);
+}
+
+// 记录第四张卡的实际绘制调用，避免只测量了文案、绘制时却又压扁文字。
+const drawn: string[] = [];
+const rect = screen['rects'][3]!;
+const expected = benefitLayout(ctx,longest,rect.w-28).lines;
+const canvas = new Proxy(ctx,{get(obj,key){
+  if (key === 'scale') return (sx:number,sy:number)=>assert.equal(sx,sy);
+  if (key === 'fillText') return (s:string,x:number,y:number,maxWidth?:number)=>{
+    if (!expected.includes(s)) return;
+    const size=Number(obj.font.match(/([\d.]+)px/)![1]);
+    assert.ok(size>=10.5 && x>=rect.x && x+measure(s,size)<=rect.x+rect.w);
+    assert.ok(y-size/2>=rect.y && y+size/2<=rect.y+rect.h); assert.equal(maxWidth,undefined); drawn.push(s);
+  };
+  if (key==='createRadialGradient' || key==='createLinearGradient') return ()=>({addColorStop(){}});
+  return Reflect.get(obj,key) ?? (()=>{});
+}});
+screen['touch']=true; screen['time']=1; screen['drawCard'](canvas,longCard,rect,3);
+assert.deepEqual(drawn,expected);
+
+const target = {x:-100,y:0,dead:false};
+Object.assign(w,{eggs:[],enemiesNear:()=>[], nearestEnemies:(_x:number,_y:number,_r:number,_n:number,out:unknown[])=>{out.splice(0,out.length,target);return out;},particles:{burst(){}},audio:{play(){}},storm:{warn:0},boss:{dead:false},spawner:{nextBoss:{time:30}},time:1});
+Object.assign(w.player,{x:0,y:0});
+// 同样叫炮塔或回程镖，是否进入武器齐射取决于弹体在哪里生成。
+for (const [id,expected] of [['g_turret_01',true],['g_boomerang_01',true],['boomerang',false]] as const) {
+  const source = shift([id]);
+  Object.assign(source,{nearestEnemies:w.nearestEnemies,findNearestEnemy:()=>target,enemiesNear:()=>[],particles:w.particles,audio:w.audio});
+  Object.assign(source.player,{x:0,y:0});
+  const gun = source.weapons[0]!;
+  gun.update(1,source); gun.update(0.05,source);
+  assert.equal(source.projectiles.length>0,expected,id);
+  assert.equal(emitsProjectile(gun),expected,id);
+}
+const engineer = CHARACTERS.find(c=>c.skill.kind==='turret')!;
+const crew = shift(['boomerang'],CHARACTERS.indexOf(engineer));
+const skill = new SkillSystem(engineer);
+Object.assign(crew,{skill,nearestEnemies:w.nearestEnemies});
+const unit = {x:0,y:0,life:3,tick:0,dmg:1,color:'#fff'};
+skill.passive.turrets.push({...unit}); skill.update(0.05,crew);
+assert.equal(crew.projectiles.length,1);
+assert.deepEqual(effectTargets(crew,'projSizeMul'),[engineer.skill.name]);
+assert.ok(cardBenefit({...power,key:'reward:P16'},crew).inactive);
+skill.passive.turrets.length=0; skill.passive.minions.push({...unit,speed:20});
+skill.update(0.05,crew);
+assert.ok(skill.passive.minions[0]!.x<0); assert.equal(crew.projectiles.length,1);
+assert.equal(noticeBlocked(w,false),false); assert.equal(noticeBlocked(w,true),true);
+w.storm.warn=1; assert.equal(noticeBlocked(w,false),true); w.storm.warn=0;
+Object.assign(w,{banner:{}}); assert.equal(noticeBlocked(w,false),true); Object.assign(w,{banner:null,boss:null}); assert.equal(noticeBlocked(w,false),false);
+const fire = () => { const n = w.projectiles.length; w.weapons[0]!.update(2,w); assert.equal(w.projectiles.length,n+1); return w.projectiles[n]!; };
+const tick = () => GameWorld.prototype['updateProjectiles'].call(w,0.01);
+const oldShot = fire(); assert.equal(oldShot.homingAssisted,false);
+const intrinsic = new Projectile({x:0,y:0,angle:0,speed:50,turnRate:1,damage:2,radius:1,life:2,pierce:0,color:'#fff',knockback:1,target,weapon:'missile'});
+w.projectiles.push(intrinsic);
+w.player.passiveLevels.homing=1; w.player.mods = computeModifiers(w.player.passiveLevels);
+target.y=80; tick();
+assert.notEqual(intrinsic.vy,0); assert.equal(w.links.notice(0,false),undefined);
+target.y=0; const q = fire(); const start = w.projectiles.indexOf(q);
+assert.ok(q.homingAssisted); target.y=80; const vy=q.vy; tick(); assert.notEqual(q.vy,vy); tick();
 w.rewards.owned.add('P16'); w.rewards.owned.add('P17');
-const q = shot(Math.PI); w.projectiles.push(q);
-onVolley(w,w.weapons[0]!,0); assert.equal(q.dmgMul,undefined); assert.equal(q.life,2);
+const life=q.life; onVolley(w,w.weapons[0]!,start); assert.equal(q.dmgMul,undefined); assert.equal(q.life,life);
 w.rewards.steadyReady = true; w.player.moving = true;
-onVolley(w,w.weapons[0]!,0); assert.equal(q.dmgMul,1.3); assert.equal(q.life,2.7);
+onVolley(w,w.weapons[0]!,start); assert.equal(q.dmgMul,1.3); assert.equal(q.life,life*1.35);
 assert.equal(w.links.notice(10,true),undefined);
 for (const part of ['追踪仪','三脚底座','风向袖标']) assert.ok(w.links.notice(2.5,false)?.includes(part));
 onVolley(w,w.weapons[0]!,0); assert.equal(w.links.notice(1,false),undefined);

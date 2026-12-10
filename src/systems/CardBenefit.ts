@@ -18,17 +18,25 @@ export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
   if (o.key.startsWith('item:') && item) {
     const primary = itemPrimaryKey(item);
     const keys = [primary, ...(Object.keys(item.effects) as ItemEffectKey[]).filter(k => k !== primary)];
-    for (const key of keys) {
-      const targets = effectTargets(w, key);
-      if (!targets.length) continue;
-      const before = itemBonuses(w.player.items)[key];
-      const add = ITEM_ADD_KEYS.has(key);
-      const v = item.effects[key]!;
-      const fmt = (n: number) => `${add ? '+' : '×'}${+n.toFixed(4)}`;
-      const partial = o.needs?.includes('部分需要：') ? `；${o.needs}` : '';
-      return yes(targets, `${ITEM_EFFECT_NAME[key]}道具加成 ${fmt(before)} → ${fmt(add ? before + v : before * v)}${partial}`);
+    const active = keys.map(key => ({key, targets: effectTargets(w, key)})).filter(group => group.targets.length);
+    const first = active[0];
+    if (!first) return no(NEEDS_BY_KEY[primary] ?? '可用武器');
+    const named = new Set<string>();
+    const groups: string[] = [];
+    for (const {targets} of active) {
+      const added = targets.filter(id => !named.has(id));
+      added.forEach(id => named.add(id));
+      const weapons = added.filter(id => w.weapons.some(x => x.id === id));
+      if (weapons.length) groups.push(weaponName(weapons[0]!) + (weapons.length > 1 ? ` 等 ${weapons.length} 件` : ''));
+      groups.push(...added.filter(id => !weapons.includes(id)));
     }
-    return no(NEEDS_BY_KEY[primary] ?? '可用武器');
+    const key = first.key;
+    const before = itemBonuses(w.player.items)[key];
+    const add = ITEM_ADD_KEYS.has(key);
+    const v = item.effects[key]!;
+    const fmt = (n: number) => `${add ? '+' : '×'}${+n.toFixed(4)}`;
+    const condition = o.needs?.includes('部分需要') ? `；${o.needs}` : '';
+    return yes([groups.join('、')], `${ITEM_EFFECT_NAME[key]} ${fmt(before)} → ${fmt(add ? before + v : before * v)}${condition}`);
   }
   if (o.key.startsWith('weapon:') || o.kind === 'evolve') {
     const from = w.getWeapon(o.icon)?.level ?? 0;

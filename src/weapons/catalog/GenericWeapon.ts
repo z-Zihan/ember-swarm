@@ -685,6 +685,7 @@ export class GenericWeapon extends Weapon {
         life: 2.2,
         pierce: this.modPierce ? 2 : 0,
         // v1.2.0：追踪弹默认直线飞行，只有装了被动「追踪仪」才恢复转弯率（homingMul，0 = 不转向）
+        homingAssisted: (this.spec.turnRate ?? 6) * p.mods.homingMul > 0,
         turnRate: (this.spec.turnRate ?? 6) * p.mods.homingMul,
         color: this.spec.color,
         knockback: knock,

@@ -16,6 +16,8 @@ export interface ProjectileInit {
   life: number;
   /** 可命中的敌人数量 */
   pierce: number;
+  /** 发射时是否用到了追踪仪的转向加成 */
+  homingAssisted?: boolean;
   /** 追踪转向速度（弧度/秒），0 为直线飞行 */
   turnRate: number;
   color: string;
@@ -47,6 +49,7 @@ export class Projectile {
   echo?: boolean;
   /** 三脚底座 P16：本轮伤害倍率 */
   dmgMul?: number;
+  readonly homingAssisted: boolean;
   readonly turnRate: number;
   readonly color: string;
   readonly knockback: number;
@@ -71,6 +74,7 @@ export class Projectile {
     this.radius = init.radius * PROJ_MOD.size;
     this.life = init.life;
     this.pierce = init.pierce;
+    this.homingAssisted = init.homingAssisted === true;
     this.turnRate = init.turnRate;
     this.color = init.color;
     this.knockback = init.knockback;

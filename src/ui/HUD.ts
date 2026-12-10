@@ -70,7 +70,11 @@ const EVAC_BAR_Y = 0.38;
 /** 字距标签（参考 .h-k）：小号、拉开字距、骨白 72% */
 const LABEL: TextStyle = { size: 11, weight: 600, spacing: 0.26, align: 'left', color: rgba(TOKENS.bone, 0.72), shadow: true };
 
-/** 游戏内 HUD：经验条 / HP / 等级 / 计时 / 击杀 / 武器栏 / 被动栏 / 事件横幅 / Boss 血条 / 无线电字幕 */
+/** 广播、烬环警报或菜单占位时，留住还没读完的提示。 */
+export function noticeBlocked(world: World, overlay: boolean): boolean {
+  return overlay || !!world.banner || world.storm.warn > 0;
+}
+
 export class HUD {
   /** 平滑显示的 HP 比例（掉血时有"延迟扣除"的白条效果） */
   private displayHp = 1;
@@ -148,9 +152,7 @@ export class HUD {
       this.drawEvacProgress(ctx, world, world.evac, w, h);
     }
     if (world.boss && !world.boss.dead) this.drawBossBar(ctx, world, w, h);
-    const nextBoss = world.spawner.nextBoss;
-    const arriving = nextBoss && nextBoss.time > world.time && nextBoss.time - world.time <= 30;
-    const notice = world.links.notice(dt, !!(overlay || world.banner || arriving || (world.boss && !world.boss.dead) || world.storm.warn > 0));
+    const notice = world.links.notice(dt, noticeBlocked(world, overlay));
     if (notice) drawText(ctx, notice, w / 2, h - 112, { size: 14, color: TOKENS.signal, weight: 700, shadow: true });
     if (world.banner && !overlay) this.drawRadio(ctx, world.banner, w, h);
     if (!overlay) this.drawStormWarning(ctx, world, w, h);

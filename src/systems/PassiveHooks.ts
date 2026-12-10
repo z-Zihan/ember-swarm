@@ -32,7 +32,7 @@ function cloneVolley(world: World, start: number, mul: number, offset: number): 
     const a = Math.atan2(p.vy, p.vx);
     const ox = -Math.sin(a) * offset;
     const oy = Math.cos(a) * offset;
-    const c = new Projectile({ x: p.x + ox, y: p.y + oy, angle: a, speed: p.speed, damage: p.damage * mul, radius: p.radius, life: p.life, pierce: p.pierce, turnRate: p.turnRate, color: p.color, visual: p.visual, knockback: p.knockback, target: p.target ?? null });
+    const c = new Projectile({ x: p.x + ox, y: p.y + oy, angle: a, speed: p.speed, damage: p.damage * mul, radius: p.radius, life: p.life, pierce: p.pierce, turnRate: p.turnRate, homingAssisted: p.homingAssisted, color: p.color, visual: p.visual, knockback: p.knockback, target: p.target ?? null });
     c.echo = true;
     world.projectiles.push(c);
     n++;
@@ -104,7 +104,7 @@ export function onVolley(world: World, weapon: Weapon, start: number): void {
       const src = volley[0];
       if (src) {
         const a = Math.atan2(src.vy, src.vx) + 0.18;
-        const c = new Projectile({ x: src.x, y: src.y, angle: a, speed: src.speed, damage: src.damage * 0.35, radius: src.radius, life: src.life, pierce: src.pierce, turnRate: src.turnRate, color: '#ffd878', visual: src.visual, knockback: src.knockback, target: src.target ?? null });
+        const c = new Projectile({ x: src.x, y: src.y, angle: a, speed: src.speed, damage: src.damage * 0.35, radius: src.radius, life: src.life, pierce: src.pierce, turnRate: src.turnRate, homingAssisted: src.homingAssisted, color: '#ffd878', visual: src.visual, knockback: src.knockback, target: src.target ?? null });
         c.echo = true;
         world.projectiles.push(c);
       }
