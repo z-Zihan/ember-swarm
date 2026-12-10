@@ -51,6 +51,8 @@ export interface LevelDef {
   readonly bossTimes: readonly number[];
   /** 关卡规则一句话（关卡屏展示） */
   readonly rule: string;
+  /** 开局避难所呼叫里的一句针对本关机制的建议（空 = 用通用句） */
+  readonly tip: string;
   /**
    * 这一关的三句话（v1.3，世界圣经见 plan-final 第 0 节；每句 ≤18 字）：
    * brief = 这条街坏在哪；bossLine = 关主是谁、为什么在这；clearLine = 通了什么。
@@ -160,7 +162,7 @@ const STORY: Readonly<Record<string, LevelStory>> = {
 export const STORY_MAX_LEN = 18;
 
 /** 关卡的数值行（三句话按 id 另写在 STORY 里） */
-const LEVEL_ROWS: readonly Omit<LevelDef, 'story'>[] = [
+const LEVEL_ROWS: readonly Omit<LevelDef, 'story' | 'tip'>[] = [
   // ── 第 1 幕 · 烬土 ──
   { id: 'l01', act: 0, name: '哨站外围', sub: '虫群的起点', biome: 1, color: '#ffb454', pref: 'free',
     rule: '焰魄会追人，别直线跑', enemies: [{ kind: 'wisp', from: 30, weight: 0.5 }], bosses: [6], bossTimes: [105], mods: {}, rangedMixAdd: 0,
@@ -243,8 +245,39 @@ const LEVEL_ROWS: readonly Omit<LevelDef, 'story'>[] = [
     weapons: ['missile', 'grenade', 'wolf'], passives: ['power', 'armor'] },
 ];
 
-/** 关卡表（按 id 挂上三句话） */
-export const LEVELS: readonly LevelDef[] = LEVEL_ROWS.map((l) => ({ ...l, story: STORY[l.id] ?? { brief: l.rule, bossLine: l.sub, clearLine: '' } }));
+/**
+ * 每关开局一句教学（避难所呼叫）：只写这一关「怎么做」，内容都来自该关的 sub / rule，不新增机制描述。
+ */
+const OPENING_TIPS: Readonly<Record<string, string>> = {
+  l01: '焰魄会追人——别直线跑，绕着圈甩开它们',
+  l02: '焰魄密、还有远程虫——别站在开阔地，找掩体',
+  l03: '裂角兽冲之前会蓄力——看到它低头就侧移',
+  l04: '自爆蛹贴脸就炸——远程点掉，别让它们靠近',
+  l05: '一分雷冠、两分烬王；熔壳兽甲厚——伤害优先',
+  l06: '先拔哨戒晶，压制就弱了——别在原地和炮台对射',
+  l07: '织网者的网会拖慢你——先打织网者，别在网里打架',
+  l08: '护盾兵挡在前面——绕到侧面打，后面的妨愈虫先杀',
+  l09: '高速虫从侧面突袭——别停太久，边走边打',
+  l10: '一分骸甲、两分百叶圣甲；敌人更硬——伤害优先',
+  l11: '冰蛞蝓会把你冻慢——先打蛞蝓，别被围在冰里',
+  l12: '再生蛹会复活——先打掉蛹，再打别的虫',
+  l13: '幻影能穿墙——别贴着掩体站，留出退路',
+  l14: '虫海量——范围伤害优先，别被围死',
+  l15: '一分封瓷祭主、两分烬神；信用点 +20%——撑住就是赚',
+  l16: '自爆蛹开路——保持距离，别让爆炸连成一片',
+  l17: '管道上爆点多，虫也打得更疼——看地面红圈，先躲再打',
+  l18: '阴影里有伏兵，精英更多——别追进暗处',
+  l19: '虫群不散——先打治疗者，不然它们会互相奶回来',
+  l20: '一分百叶圣甲、两分秤腹仲裁者；敌人更硬——护甲和续航优先',
+  l21: '层层远程阵——贴着掩体推进，逐个拔掉哨戒',
+  l22: '高速虫会包抄——留意身后，别只顾往前',
+  l23: '全是远程——保持移动，别在一条线上站太久',
+  l24: '刷怪很密——别恋战，往人少的地方走',
+  l25: '一分秤腹仲裁者、两分铰冠帝蠊；信用点 +50%——这是最后一班',
+};
+
+/** 关卡表（按 id 挂上三句话和开局教学） */
+export const LEVELS: readonly LevelDef[] = LEVEL_ROWS.map((l) => ({ ...l, tip: OPENING_TIPS[l.id] ?? '', story: STORY[l.id] ?? { brief: l.rule, bossLine: l.sub, clearLine: '' } }));
 
 /** 关卡序号成长：每往上一关，敌人血量 +3.5%、伤害 +2.5%、Boss 血量 +2.5%（第 25 关 1.84× 普通血 / 1.60× 伤害 / 1.60× Boss 血） */
 export function levelScaling(index: number): Readonly<Record<string, number>> {
