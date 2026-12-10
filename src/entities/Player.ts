@@ -2,7 +2,7 @@ import type { CharacterSpec } from '../systems/Characters';
 import { CONFIG, xpToNextLevel } from '../game/config';
 import type { Vec2 } from '../game/math';
 import type { BaseLevels } from '../systems/BaseTree';
-import { emptyItems, ITEM_BY_ID, ITEM_MAX_LEVEL, itemBonuses, type ItemLevels } from '../systems/Items';
+import { emptyItems, ITEM_BY_ID, itemBonuses, type ItemLevels } from '../systems/Items';
 import type { MutationModifiers } from '../systems/Mutations';
 import type { SynergyDef } from '../systems/Synergies';
 import { PROJ_MOD } from './Projectile';
@@ -182,8 +182,8 @@ export class Player {
 
   /** v1.2 道具 +1 级（未登记或已满级时忽略），返回是否生效；世界侧乘区由调用方（World.addItem）刷新 */
   upgradeItem(id: string): boolean {
-    const max = ITEM_MAX_LEVEL;
-    if (!ITEM_BY_ID.has(id) || (this.items[id] ?? 0) >= max) return false;
+    const def = ITEM_BY_ID.get(id);
+    if (!def || (this.items[id] ?? 0) >= def.max) return false;
     this.items[id] = (this.items[id] ?? 0) + 1;
     this.recalcStats();
     return true;

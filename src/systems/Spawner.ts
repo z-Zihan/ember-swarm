@@ -114,17 +114,17 @@ function computeWaveParams(wave: number): WaveParams {
 /** 精英最早出现时间（秒） */
 const ELITE_START = 35;
 
-/** 词缀精英概率表：mid = 5 分钟后，late = 10 分钟后 */
+/** 词缀精英概率表：mid = 45 秒后，late = 105 秒后（适配 3 分钟关卡） */
 export interface AffixChanceTable {
   readonly mid: number;
   readonly late: number;
 }
 
-/** 零散刷怪升级为词缀精英的默认概率：5 分钟后 6%，10 分钟后 12%（异变「精英猎场」可整表替换） */
-export const DEFAULT_AFFIX_CHANCE: AffixChanceTable = { mid: 0.06, late: 0.12 };
+/** 零散刷怪升级为词缀精英的默认概率：45s 后 6%，105s 后 14% */
+export const DEFAULT_AFFIX_CHANCE: AffixChanceTable = { mid: 0.06, late: 0.14 };
 
 function affixChance(time: number, table: AffixChanceTable): number {
-  return time >= 600 ? table.late : time >= 300 ? table.mid : 0;
+  return time >= 105 ? table.late : time >= 45 ? table.mid : 0;
 }
 
 import { BOSSES } from './Bosses';

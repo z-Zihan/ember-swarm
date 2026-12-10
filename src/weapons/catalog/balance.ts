@@ -33,17 +33,26 @@ const CONTROL_MUL = 0.82;
  * 单体 DPS 的唯一口径：生成器反解它，审计调用它。
  * 每个原型一个 (perHit → dps) 的函数；statsFromBudget 对每个原型写了对应的反解。
  */
-export function dpsOf(arch: string, perHit: number, cnt: number, cd: number, dur: number, tick: number): number {
+export function dpsOf(arch: string, perHit: number, cnt: number, cd: number, dur: number, tick: number, speed?: number): number {
   switch (arch) {
+    case 'bolt':
+      // 每轮向目标连发 cnt 枚，计入 0.85 命中系数
+      return (perHit * cnt * 0.85) / cd;
     case 'burst':
       return perHit / cd; // 单体吃 1 发
     case 'missile':
+      // 目标不足时复用锁定同一单体，按 cnt × 0.85 命中系数估算
+      return (perHit * cnt * 0.85) / cd;
     case 'chain':
-      return (perHit * Math.min(cnt, 2)) / cd;
+      // 对单体只命中 1 次，群战可连跳，按 1.2 折算兼顾单体与清群
+      return (perHit * Math.min(cnt, 1.2)) / cd;
     case 'boomerang':
       return (perHit * 2) / cd;
-    case 'orbit':
-      return (perHit * cnt * 0.75) / 0.35;
+    case 'orbit': {
+      // 按实际旋转周期（2π / speed，受 0.35s 单球命中冷却下限约束）反解
+      const period = Math.max(0.35, (Math.PI * 2) / (speed ?? 3));
+      return (perHit * cnt * 0.85) / period;
+    }
     case 'nova':
     case 'lob':
       return perHit / cd;
@@ -66,13 +75,13 @@ export function dpsOf(arch: string, perHit: number, cnt: number, cd: number, dur
 }
 
 /** 理论单体 DPS（审计用）：与 statsFromBudget 完全同口径 */
-export function theoreticalDps(spec: { archetype: string; stats: { damage: readonly number[]; cooldown: readonly number[]; count: readonly number[]; duration: readonly number[] }; tick?: number }, lv: number): number {
+export function theoreticalDps(spec: { archetype: string; stats: { damage: readonly number[]; cooldown: readonly number[]; count: readonly number[]; duration: readonly number[] }; tick?: number; speed?: number }, lv: number): number {
   const st = spec.stats;
   const perHit = st.damage[Math.min(lv, st.damage.length) - 1] ?? 0;
   const cd = st.cooldown[Math.min(lv, st.cooldown.length) - 1] ?? 1;
   const cnt = Math.max(1, Math.round(st.count[Math.min(lv, st.count.length) - 1] ?? 1));
   const dur = st.duration[Math.min(lv, st.duration.length) - 1] ?? 1;
-  return dpsOf(spec.archetype, perHit, cnt, cd, dur, spec.tick ?? (spec.archetype === 'beam' ? 0.12 : 0.5));
+  return dpsOf(spec.archetype, perHit, cnt, cd, dur, spec.tick ?? (spec.archetype === 'beam' ? 0.12 : 0.5), spec.speed);
 }
 
 /** 校验一把武器 5 级 DPS 是否落在预算带宽内（±25%），返回越界的等级与偏差 */
@@ -102,6 +111,7 @@ export function statsFromBudget(opts: {
   count: readonly number[];
   size: readonly number[];
   tick?: number;
+  speed?: number;
   duration?: readonly number[];
   modifiers?: readonly string[];
 }): { damage: readonly number[]; cooldown: readonly number[]; count: readonly number[]; range: readonly number[]; area: readonly number[]; duration: readonly number[] } {
@@ -113,31 +123,10 @@ export function statsFromBudget(opts: {
     const cd = opts.cooldown[lv - 1] ?? 1;
     const cnt = Math.max(1, Math.round(opts.count[lv - 1] ?? 1));
     const dur = opts.duration?.[lv - 1] ?? 1;
-    let perHit: number;
     const tick = opts.tick ?? (opts.archetype === 'beam' ? 0.12 : 0.5);
-    // 反解 dpsOf：perHit = target / (∂dps/∂perHit)
-    switch (opts.archetype) {
-      case 'burst':
-      case 'nova':
-      case 'lob':
-      case 'beam':
-      case 'aura':
-        perHit = target / dpsOf(opts.archetype, 1, cnt, cd, dur, tick);
-        break;
-      case 'missile':
-      case 'chain':
-        perHit = target / dpsOf(opts.archetype, 1, cnt, cd, dur, tick);
-        break;
-      case 'boomerang':
-      case 'orbit':
-      case 'zone':
-      case 'summon':
-      case 'turret':
-        perHit = target / dpsOf(opts.archetype, 1, cnt, cd, dur, tick);
-        break;
-      default:
-        perHit = target * cd;
-    }
+    // 统一反解 dpsOf：perHit = target / (∂dps/∂perHit)，避免任何原型漏写 case
+    const unitDps = dpsOf(opts.archetype, 1, cnt, cd, dur, tick, opts.speed);
+    const perHit = unitDps > 0 ? target / unitDps : target * cd;
     dmg.push(Math.max(1, Math.round(perHit * 10) / 10));
   }
   return {

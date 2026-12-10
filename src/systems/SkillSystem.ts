@@ -106,10 +106,10 @@ export class SkillSystem {
     p.shieldLeft = Math.max(0, p.shieldLeft - dt);
     p.fortifyLeft = Math.max(0, p.fortifyLeft - dt);
 
-    // 巫医：击杀叠加回血（每 20 杀 +0.2/s，按 dt）
+    // 巫医：击杀叠加回血（每 20 杀 +0.2/s，封顶 2.5/s，遵守受伤停）
     if (this.spec.passiveKey === 'regenKill') {
-      const regen = Math.floor(p.totalKills / 20) * 0.2;
-      if (regen > 0 && player.hp < player.maxHp) player.hp = Math.min(player.maxHp, player.hp + regen * dt);
+      const regen = Math.min(2.5, Math.floor(p.totalKills / 20) * 0.2);
+      if (regen > 0 && !player.regenHeld && player.hp < player.maxHp) player.hp = Math.min(player.maxHp, player.hp + regen * dt);
     }
     // 行者：静止计时
     if (this.spec.passiveKey === 'steady') {
@@ -193,9 +193,9 @@ export class SkillSystem {
         e.snareMul = Math.min(e.snareMul, this.spec.skill.power);
       }
     }
-    // 圣盾回血
+    // 圣盾回血（持续期内共回复 35% 最大生命）
     if (p.shieldLeft > 0 && this.spec.skill.kind === 'shield') {
-      player.hp = Math.min(player.maxHp, player.hp + (player.maxHp / this.spec.skill.duration!) * dt);
+      player.hp = Math.min(player.maxHp, player.hp + ((player.maxHp * 0.35) / (this.spec.skill.duration || 4)) * dt);
     }
     // 技能自身持续时间结束
     if (s.active && s.activeLeft <= 0) {
@@ -243,12 +243,15 @@ export class SkillSystem {
         p.x += fx * d;
         p.y += fy * d;
         if (sk.kind === 'dash') {
+          // dash 的 sk.power 是位移距离（200），伤害倍率在 sk.power2（默认 1.2）
+          const dashDmg = this.averageWeaponDps(world) * (sk.power2 ?? 1.2);
           const hit = world.enemiesNear(x0 + (fx * d) / 2, y0 + (fy * d) / 2, d / 2 + 20, this.scratch);
-          for (const e of hit) damageEnemy(world, e, dmgBase, fx, fy, 200);
+          for (const e of hit) damageEnemy(world, e, dashDmg, fx, fy, 200);
         } else if (this.spec.passiveKey === 'burnTouch') {
-          // 斥候：闪现路径上的敌人附加灼烧
+          // 斥候：blink 的 sk.power 是闪现距离（180），灼烧改按武器 DPS × 0.6
+          const blinkBurn = this.averageWeaponDps(world) * 0.6;
           const hit = world.enemiesNear(x0 + (fx * d) / 2, y0 + (fy * d) / 2, d / 2 + 16, this.scratch);
-          for (const e of hit) applyBurn(e, dmgBase * 0.4, world);
+          for (const e of hit) applyBurn(e, blinkBurn, world);
         }
         world.particles.burst(x0, y0, color, 20, 200, { life: 0.3 });
         break;
@@ -402,7 +405,8 @@ export class SkillSystem {
     ps.totalKills++;
     switch (this.spec.passiveKey) {
       case 'killHeal':
-        p.hp = Math.min(p.maxHp, p.hp + 1);
+        // 每 4 次击杀回复 1 点生命（原每次击杀 +1 在后期高达 8~10 HP/s）
+        if (ps.totalKills % 4 === 0) p.hp = Math.min(p.maxHp, p.hp + 1);
         break;
       case 'killSpeed':
         ps.speedBoost = 2;
@@ -458,8 +462,8 @@ export class SkillSystem {
     return amount;
   }
 
-  /** 伤害修正（专属被动：对灼烧/冰缓/精英等） */
-  damageMulAgainst(enemy: Enemy): number {
+  /** 伤害修正（专属被动：对灼烧/冰缓/远处/精英等） */
+  damageMulAgainst(enemy: Enemy, world?: World): number {
     let mul = 1;
     switch (this.spec.id) {
       case 'pyro':
@@ -467,6 +471,9 @@ export class SkillSystem {
         break;
       case 'frostwitch':
         if (enemy.chilled) mul *= 1.15;
+        break;
+      case 'gunslinger':
+        if (world && Math.hypot(enemy.x - world.player.x, enemy.y - world.player.y) > 200) mul *= 1.2;
         break;
       default:
         break;

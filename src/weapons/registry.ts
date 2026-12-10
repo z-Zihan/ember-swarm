@@ -69,7 +69,7 @@ export const WEAPON_DEFS: Readonly<Record<WeaponId, WeaponDef>> = {
     id: 'flamethrower',
     name: '烬火喷射',
     color: FLAME_COLOR,
-    summary: '朝移动方向持续锥形喷火，命中附加可叠加的灼烧',
+    summary: '朝最近的虫持续锥形喷火，命中附加可叠加的灼烧',
     describe: (lv, from) => describeLevelUp(FLAME_STATS, FLAME_LABELS, lv, from),
     create: () => new Flamethrower(),
   },

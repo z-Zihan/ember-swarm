@@ -25,10 +25,23 @@ export interface ContractDef {
 
 const C = CONFIG.contract;
 
-/** 达到门槛等级的被动个数 */
-function passivesAtLevel(world: World): number {
+/** 守圈人：关卡模式 2:00 前或通关前从未踏出烬环 */
+const RING_KEEPER_SECONDS = 120;
+/** 满编出发：持有道具件数门槛 / 内置被动总等级门槛（满足其一即可） */
+const FULL_KIT_ITEMS = 5;
+const FULL_KIT_PASSIVE_LEVELS = 8;
+
+/** 当前持有道具件数（等级 > 0） */
+function ownedItemCount(world: World): number {
   let n = 0;
-  for (const id of PASSIVE_IDS) if (world.player.passiveLevels[id] >= C.passiveLevel) n++;
+  for (const lv of Object.values(world.player.items)) if (lv > 0) n++;
+  return n;
+}
+
+/** 当前内置被动总等级 */
+function totalPassiveLevels(world: World): number {
+  let n = 0;
+  for (const id of PASSIVE_IDS) n += world.player.passiveLevels[id];
   return n;
 }
 
@@ -50,10 +63,10 @@ export const CONTRACT_DEFS: Readonly<Record<ContractId, ContractDef>> = {
   ringKeeper: {
     id: 'ringKeeper',
     name: '守圈人',
-    // 「全程」以烬环收缩完毕（Storm.nextShrinkIn 为 null 且不在过渡中）为终点：此前从未出圈即达成；出圈一次即失败
-    description: '烬环收缩完毕前从未踏出烬环',
-    done: (w) => w.storm.nextShrinkIn === null && !w.storm.shrinking,
-    progress: () => '',
+    // 适配 3 分钟关卡：2:00 前（或通关前 / 烬环收缩完毕前）从未踏出烬环即达成；出圈一次即失败
+    description: '2:00 前或通关前从未踏出烬环',
+    done: (w) => w.time >= RING_KEEPER_SECONDS || w.evacuated || w.bossesKilled >= w.level.bosses.length || (w.storm.nextShrinkIn === null && !w.storm.shrinking),
+    progress: (w) => `${Math.min(RING_KEEPER_SECONDS, Math.floor(w.time))}s/${RING_KEEPER_SECONDS}s`,
   },
   armsMaster: {
     id: 'armsMaster',
@@ -65,10 +78,16 @@ export const CONTRACT_DEFS: Readonly<Record<ContractId, ContractDef>> = {
   fullKit: {
     id: 'fullKit',
     name: '满编出发',
-    // 采用放宽判定：4 个被动各达 3 级以上（金卡 +2 级一次跨级也自然计入），比「4 个满级」实现与体验都更简单
-    description: `${C.passiveCount} 个被动各达 ${C.passiveLevel} 级以上`,
-    done: (w) => passivesAtLevel(w) >= C.passiveCount,
-    progress: (w) => `${Math.min(passivesAtLevel(w), C.passiveCount)}/${C.passiveCount}`,
+    // 适配 3 分钟关卡：持有 ≥5 件道具，或内置被动总等级 ≥8（二选一达成）
+    description: `持有 ≥${FULL_KIT_ITEMS} 件道具，或被动总等级 ≥${FULL_KIT_PASSIVE_LEVELS}`,
+    done: (w) => ownedItemCount(w) >= FULL_KIT_ITEMS || totalPassiveLevels(w) >= FULL_KIT_PASSIVE_LEVELS,
+    progress: (w) => {
+      const ic = ownedItemCount(w);
+      const pl = totalPassiveLevels(w);
+      return ic / FULL_KIT_ITEMS >= pl / FULL_KIT_PASSIVE_LEVELS
+        ? `${Math.min(ic, FULL_KIT_ITEMS)}/${FULL_KIT_ITEMS} 道具`
+        : `${Math.min(pl, FULL_KIT_PASSIVE_LEVELS)}/${FULL_KIT_PASSIVE_LEVELS} 被动`;
+    },
   },
 };
 

@@ -468,11 +468,18 @@ class Game {
   private endRun(world: World): void {
     // v1.0.8：成就统计（武器数不含 F7 试用武器；满级数同样排除）
     const owned = world.weapons.filter((wpn) => !(world.trialWeapon && world.weapons.length > 1 && wpn.id === world.trialWeapon.id));
+    const levelCleared = world.bossesKilled >= world.level.bosses.length;
+    const levelClear = levelCleared ? { levelId: world.level.id, tier: world.difficultyTier } : undefined;
+    const prevProgress = this.records.levelProgress ?? {};
+    const nextProgress = levelClear
+      ? { ...prevProgress, [levelClear.levelId]: Math.max(prevProgress[levelClear.levelId] ?? 0, levelClear.tier + 1) }
+      : prevProgress;
     const submit = submitRun(
       world.time, world.kills, world.weapons.map((wpn) => wpn.id), world.runCredits, world.evacuated, world.bossesKilled,
       { weaponCount: owned.length, maxedWeapons: owned.filter((wpn) => wpn.isMaxed).length, evolvedThisRun: world.evolvedThisRun, damageTaken: world.damageTaken, characterId: this.runCharacter,
-        // v1.1.0 通关：打掉本关 3 个 Boss（含第 15 分钟的通关 Boss）
-        levelClear: world.bossesKilled >= world.level.bosses.length ? { levelId: world.level.id, tier: world.difficultyTier } : undefined },
+        clearedThisRun: levelCleared || world.evacuated, levelProgress: nextProgress,
+        // v1.1.0 通关：打掉本关全部 Boss
+        levelClear },
     );
     this.records = submit.records;
     this.gameOver.open({
@@ -493,6 +500,8 @@ class Game {
       mutationMul: creditMultiplier(world.mutations),
       characterId: this.runCharacter,
       lastStandKills: world.lastStandKills,
+      difficultyTier: world.difficultyTier,
+      damageTaken: world.damageTaken,
     });
     this.fsm.go('gameover');
   }

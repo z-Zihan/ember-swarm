@@ -53,6 +53,12 @@ export function creditBonusOf(tier: MutationTier): number {
   return TIER_CREDIT[tier];
 }
 
+/** 按异变 id 返回该异变的真实信用点加成（如 0.15 / 0.25 / 0.40）；供界面卡面接线使用 */
+export function mutationCreditBonus(id: string): number {
+  const spec = MUTATION_CATALOG_BY_ID.get(id);
+  return creditBonusOf(spec?.tier ?? 'normal');
+}
+
 // 色板：按效果类别偏色
 const C_ENEMY = '#c98a5a';
 const C_SPEED = '#8fb8d8';
@@ -112,13 +118,13 @@ export const MUTATION_CATALOG: readonly MutationSpec[] = [
   // ───────── 玩家：增强（用来对冲，算"温和"档） ─────────
   { id: 'adrenaline', name: '肾上腺素', desc: '移速 +15%，但敌人移速 +10%', color: C_PLAYER, tier: 'mild', effects: { playerSpeedMul: 1.15, enemySpeedMul: 1.1 } },
   { id: 'quickdraw', name: '快枪手', desc: '冷却 -15%，但伤害 -10%', color: C_PLAYER, tier: 'mild', effects: { playerCooldownMul: 0.85, playerDamageMul: 0.9 } },
-  { id: 'keenEye', name: '鹰眼', desc: '暴击率 +10%', color: C_PLAYER, tier: 'mild', effects: { playerCritAdd: 0.1 } },
+  { id: 'keenEye', name: '鹰眼', desc: '暴击率 +12%，但最大生命 -15%', color: C_PLAYER, tier: 'mild', effects: { playerCritAdd: 0.12, playerHpMul: 0.85 } },
   { id: 'vampiric', name: '嗜血', desc: '获得 3% 吸血，但最大生命 -15%', color: C_BLOOD, tier: 'normal', effects: { playerLifestealAdd: 0.03, playerHpMul: 0.85 } },
-  { id: 'thickSkin', name: '厚皮', desc: '受伤 -15%（护甲）', color: C_PLAYER, tier: 'mild', effects: { playerArmorAdd: 0.15 } },
+  { id: 'thickSkin', name: '厚皮', desc: '受伤 -15%（护甲），但移速 -10%', color: C_PLAYER, tier: 'mild', effects: { playerArmorAdd: 0.15, playerSpeedMul: 0.9 } },
   { id: 'fastLearner', name: '速学', desc: '经验 +30%，但敌人生命 +15%', color: C_ECON, tier: 'mild', effects: { xpGainMul: 1.3, enemyHpMul: 1.15 } },
-  { id: 'regenerator', name: '再生者', desc: '每秒回复 0.5 生命', color: C_GREEN, tier: 'mild', effects: { playerRegenAdd: 0.5 } },
+  { id: 'regenerator', name: '再生者', desc: '每秒回复 0.6 生命，但敌人生命 +15%', color: C_GREEN, tier: 'mild', effects: { playerRegenAdd: 0.6, enemyHpMul: 1.15 } },
   { id: 'secondWind', name: '回光返照', desc: '额外 1 次复活，但敌人伤害 +25%', color: C_DARK, tier: 'hard', effects: { reviveCount: 1, enemyDamageMul: 1.25 } },
-  { id: 'lucky', name: '幸运', desc: '宝箱掉率 +50%', color: C_ECON, tier: 'mild', effects: { chestChanceMul: 1.5 } },
+  { id: 'lucky', name: '幸运', desc: '宝箱掉率 +50%，但刷怪数量 +15%', color: C_ECON, tier: 'mild', effects: { chestChanceMul: 1.5, enemySpawnMul: 1.15 } },
   { id: 'hoarder', name: '囤积', desc: '信用点 +30%，但刷怪 +20%', color: C_ECON, tier: 'normal', effects: { creditMul: 1.3, enemySpawnMul: 1.2 } },
 
   // ───────── 组合型（高难度） ─────────

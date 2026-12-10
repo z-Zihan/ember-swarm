@@ -325,13 +325,18 @@ export class GenericWeapon extends Weapon {
             m.y += (dy / len) * m.speed * dt;
           }
           if (len < 30 && m.tick <= 0) {
-            m.tick = 0.5;
+            m.tick = 0.5 * p.mods.cooldownMul;
             const sd = dmg * p.mods.summonDamageMul; // v1.2 道具：召唤物伤害（CC 试玩：合并时丢失，21 件道具无效）
+            const beastBurn = world.character.id === 'beast';
             this.hit(world, target, sd, dx, dy, knock, sd);
+            if (beastBurn) applyBurn(target, sd * 0.3, world);
             // 溅射：复用 splashScratch 数组，避免每击 .slice() 分配
             const near = world.enemiesNear(target.x, target.y, SUMMON_SPLASH_RADIUS, this.splashScratch);
             for (const e of near) {
-              if (e !== target) this.hit(world, e, sd * SUMMON_SPLASH_MUL, e.x - target.x, e.y - target.y, knock * 0.5, sd * SUMMON_SPLASH_MUL);
+              if (e !== target) {
+                this.hit(world, e, sd * SUMMON_SPLASH_MUL, e.x - target.x, e.y - target.y, knock * 0.5, sd * SUMMON_SPLASH_MUL);
+                if (beastBurn) applyBurn(e, sd * SUMMON_SPLASH_MUL * 0.3, world);
+              }
             }
           }
         } else {
@@ -349,21 +354,23 @@ export class GenericWeapon extends Weapon {
       removeWhere(this.minions, isExpiredLife);
     }
 
-    // 光环：每 tick 结算
+    // 光环：每 tick 结算（吃冷却加成）
     if (s.archetype === 'aura') {
       this.tickTimer -= dt;
       if (this.tickTimer <= 0) {
-        this.tickTimer = s.tick ?? 0.5;
+        this.tickTimer = (s.tick ?? 0.5) * p.mods.cooldownMul;
         const hit = world.enemiesNear(p.x, p.y, area, this.scratch);
         for (const e of hit) this.hit(world, e, dmg, e.x - p.x, e.y - p.y, knock, dmg);
       }
       return;
     }
 
-    // 环绕物：常驻，按角度每帧结算
+    // 环绕物：常驻，按角度每帧结算（转速与单球命中冷却吃冷却加成）
     if (s.archetype === 'orbit') {
       this.orbs = cnt;
-      this.angle += dt * (s.speed ?? 3);
+      const cdMul = Math.max(0.25, p.mods.cooldownMul);
+      this.angle += dt * ((s.speed ?? 3) / cdMul);
+      const hitCd = 0.35 * cdMul;
       const r = area;
       for (let i = 0; i < cnt; i++) {
         const a = this.angle + (i / cnt) * Math.PI * 2;
@@ -377,7 +384,7 @@ export class GenericWeapon extends Weapon {
             this.orbHit.set(e, m);
           }
           const last = m.get(i) ?? -99;
-          if (world.time - last < 0.35) continue;
+          if (world.time - last < hitCd) continue;
           m.set(i, world.time);
           this.hit(world, e, dmg, Math.cos(a), Math.sin(a), knock, dmg);
         }
@@ -385,13 +392,14 @@ export class GenericWeapon extends Weapon {
       return;
     }
 
-    // 持续锥形（beam）：按 tick 对锥形内敌人结算
+    // 持续锥形（beam）：优先朝射程内最近敌人喷，无敌人时朝移动方向（移动端优先），tick 吃冷却加成
     if (s.archetype === 'beam') {
+      const target = this.nearest(world, p.x, p.y, range);
+      const fa = target ? Math.atan2(target.y - p.y, target.x - p.x) : Math.atan2(p.facing.y, p.facing.x);
+      this.angle = fa;
       this.tickTimer -= dt;
       if (this.tickTimer <= 0) {
-        this.tickTimer = s.tick ?? 0.12;
-        const facing = p.facing;
-        const fa = Math.atan2(facing.y, facing.x);
+        this.tickTimer = (s.tick ?? 0.12) * p.mods.cooldownMul;
         const half = (s.spread ?? 0.5) / 2;
         const hit = world.enemiesNear(p.x, p.y, range, this.scratch);
         for (const e of hit) {
@@ -437,13 +445,19 @@ export class GenericWeapon extends Weapon {
           this.cooldown = 0.1;
           return;
         }
-        for (const t of targets) this.fireMissile(world, t, dmg, knock);
+        // 目标不足 cnt 时复用锁定已有目标（如单挑 Boss 时多发集火）
+        for (let i = 0; i < cnt; i++) {
+          const t = targets[i % targets.length];
+          if (t) this.fireMissile(world, t, dmg, knock);
+        }
         this.cooldown = cd;
         break;
       }
       case 'burst': {
-        // 环形弹幕：等角分布
-        for (let i = 0; i < cnt; i++) this.fireBolt(world, (i / cnt) * Math.PI * 2 + this.angle, dmg, range, knock);
+        // 环形弹幕：若有敌人在射程附近，第一发对准最近敌人、其余等角分布（避免低发数散射全打空）
+        const t = this.nearest(world, p.x, p.y, range + 80);
+        const base = t ? Math.atan2(t.y - p.y, t.x - p.x) : this.angle;
+        for (let i = 0; i < cnt; i++) this.fireBolt(world, (i / cnt) * Math.PI * 2 + base, dmg, range, knock);
         this.angle += 0.3;
         this.cooldown = cd;
         break;
@@ -482,7 +496,8 @@ export class GenericWeapon extends Weapon {
         break;
       }
       case 'zone': {
-        const t = this.nearest(world, p.x, p.y, range);
+        const castRange = Math.max(range, 240);
+        const t = this.nearest(world, p.x, p.y, castRange);
         const bx = t ? t.x : p.x + p.facing.x * 120;
         const by = t ? t.y : p.y + p.facing.y * 120;
         // count > 1：围绕落点环形偏移放多个圈
@@ -495,7 +510,9 @@ export class GenericWeapon extends Weapon {
         break;
       }
       case 'lob': {
-        const targets = world.nearestEnemies(p.x, p.y, range, cnt, this.scratch);
+        // lob 的 stats.range 等于爆炸半径（约 70~90px），实际投掷索敌射程应至少 260px
+        const castRange = Math.max(range, 260);
+        const targets = world.nearestEnemies(p.x, p.y, castRange, cnt, this.scratch);
         if (targets.length === 0) {
           this.cooldown = 0.1;
           return;
@@ -763,7 +780,7 @@ export class GenericWeapon extends Weapon {
     }
     // 环绕物
     if (s.archetype === 'orbit' && this.orbs > 0) {
-      const r = levelValue(s.stats.area, this.level);
+      const r = levelValue(s.stats.area, this.level) * p.mods.meleeAreaMul;
       for (let i = 0; i < this.orbs; i++) {
         const a = this.angle + (i / this.orbs) * Math.PI * 2;
         const ox = p.x + Math.cos(a) * r;
@@ -788,9 +805,9 @@ export class GenericWeapon extends Weapon {
       ctx.fill();
       ctx.restore();
     }
-    // 锥形
+    // 锥形（与 update 自动锁敌方向同步）
     if (s.archetype === 'beam') {
-      const fa = Math.atan2(p.facing.y, p.facing.x);
+      const fa = this.angle;
       const half = (s.spread ?? 0.5) / 2;
       const r = levelValue(s.stats.range, this.level);
       ctx.save();
@@ -805,7 +822,7 @@ export class GenericWeapon extends Weapon {
     }
     // 光环
     if (s.archetype === 'aura') {
-      const r = levelValue(s.stats.area, this.level);
+      const r = levelValue(s.stats.area, this.level) * p.mods.meleeAreaMul;
       ctx.save();
       ctx.globalAlpha = 0.08;
       ctx.fillStyle = s.color;

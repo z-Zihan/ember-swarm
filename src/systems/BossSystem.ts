@@ -20,8 +20,8 @@ interface Runtime {
   /** 时间轴内已触发的 at 集合（本周期） */
   fired: Set<number>;
   cycleT: number;
-  /** 待落的雨点 */
-  readonly rain: { x: number; y: number; r: number; dmg: number; t: number }[];
+  /** 待落的雨点 / 延迟重击（Renderer 画预警圈） */
+  readonly rain: { x: number; y: number; r: number; dmg: number; t: number; slow?: number }[];
   /** 连发环（storm） */
   readonly stormQueue: { count: number; speed: number; dmg: number; t: number }[];
   /** 阶段切换的无敌演出 */
@@ -129,15 +129,21 @@ export class BossSystem {
       }
     }
 
-    // 雨点（rain）
+    // 雨点 / 预警重击（rain / slam）
     for (const r of rt.rain) {
       r.t -= dt;
       if (r.t <= 0) {
         const dx = p.x - r.x;
         const dy = p.y - r.y;
-        if (Math.hypot(dx, dy) < r.r + p.radius) world.hurtPlayer(r.dmg);
-        world.particles.burst(r.x, r.y, spec.def.color, 14, 200, { life: 0.4 });
-        world.camera.shake(0.15);
+        if (Math.hypot(dx, dy) < r.r + p.radius) {
+          world.hurtPlayer(r.dmg, 'blast');
+          if (r.slow) {
+            p.slamSlowTime = 1.5;
+            p.slamSlowMul = r.slow;
+          }
+        }
+        world.particles.burst(r.x, r.y, spec.def.color, r.slow ? 40 : 14, r.slow ? 380 : 200, { life: r.slow ? 0.5 : 0.4 });
+        world.camera.shake(r.slow ? 0.6 : 0.15);
         r.t = 99;
       }
     }
@@ -213,18 +219,8 @@ export class BossSystem {
         break;
       }
       case 'slam': {
-        const r = move.radius;
-        const dx = p.x - boss.x;
-        const dy = p.y - boss.y;
-        if (Math.hypot(dx, dy) < r + p.radius) {
-          world.hurtPlayer(move.damage);
-          if (move.slow) {
-            p.slamSlowTime = 1.5;
-            p.slamSlowMul = move.slow;
-          }
-        }
-        world.particles.burst(boss.x, boss.y, spec.def.color, 40, 380, { life: 0.5 });
-        world.camera.shake(0.6);
+        // 0.75s 地面预警圈后结算重击（复用 rt.rain，让玩家有明确躲避窗口）
+        rt.rain.push({ x: boss.x, y: boss.y, r: move.radius, dmg: move.damage, t: 0.75, slow: move.slow ?? 1 });
         break;
       }
       case 'heal':

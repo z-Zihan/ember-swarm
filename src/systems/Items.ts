@@ -114,7 +114,7 @@ const CODEX_ROWS: readonly ItemRow[] = [
   I('i022', 1, 'summon', 3, { summonSpeedMul: 1.05 }),
   I('i023', 1, 'summon', 3, { summonDamageMul: 1.09 }),
   I('i024', 1, 'summon', 3, { summonSpeedMul: 1.06 }),
-  I('i025', 1, 'summon', 3, { summonCountAdd: 0.34 }),
+  I('i025', 3, 'summon', 2, { summonCountAdd: 1 }),
   I('i026', 1, 'summon', 3, { summonDamageMul: 1.1 }),
   I('i027', 1, 'summon', 3, { summonSpeedMul: 1.07 }),
   I('i028', 1, 'summon', 3, { summonDamageMul: 1.11 }),
@@ -169,13 +169,13 @@ const CODEX_ROWS: readonly ItemRow[] = [
   I('i079', 2, 'ranged', 3, { projSpeedMul: 1.11, dodgeAdd: 0.02 }),
   I('i080', 2, 'ranged', 3, { projSizeMul: 1.08, critDamageMul: 1.11 }),
   I('i081', 2, 'summon', 3, { summonSpeedMul: 1.06, summonDamageMul: 1.09 }),
-  I('i082', 2, 'summon', 3, { summonCountAdd: 0.34, healMul: 1.1 }),
+  I('i082', 3, 'summon', 2, { summonCountAdd: 1, healMul: 1.1 }),
   I('i083', 2, 'summon', 3, { summonDamageMul: 1.12 }),
   I('i084', 2, 'summon', 3, { summonSpeedMul: 1.09 }),
   I('i085', 2, 'summon', 3, { summonDamageMul: 1.1, creditMul: 1.08 }),
   I('i086', 2, 'summon', 3, { summonSpeedMul: 1.07, playerSpeedMul: 1.04 }),
   I('i087', 2, 'summon', 3, { turretDamageMul: 1.12, summonDamageMul: 1.08 }),
-  I('i088', 2, 'summon', 3, { summonCountAdd: 0.34, playerPickupMul: 1.16 }),
+  I('i088', 3, 'summon', 2, { summonCountAdd: 1, playerPickupMul: 1.16 }),
   I('i089', 2, 'summon', 3, { summonDamageMul: 1.11, xpGainMul: 1.06 }),
   I('i090', 2, 'summon', 3, { summonSpeedMul: 1.06, hordeIntervalMul: 1.07 }),
   I('i091', 2, 'element', 3, { burnMul: 1.13, zoneAreaMul: 1.08 }),
@@ -225,13 +225,13 @@ const CODEX_ROWS: readonly ItemRow[] = [
   I('i135', 3, 'ranged', 3, { projSpeedMul: 1.13, playerSpeedMul: 1.06 }),
   I('i136', 3, 'ranged', 3, { projSizeMul: 1.1, critDamageMul: 1.15 }),
   I('i137', 3, 'summon', 3, { summonDamageMul: 1.13, summonSpeedMul: 1.08 }),
-  I('i138', 3, 'summon', 3, { summonCountAdd: 0.34, xpGainMul: 1.1 }),
+  I('i138', 3, 'summon', 2, { summonCountAdd: 1, xpGainMul: 1.1 }),
   I('i139', 3, 'summon', 3, { summonSpeedMul: 1.09, chillMul: 1.16 }),
   I('i140', 3, 'summon', 3, { summonDamageMul: 1.13, healMul: 1.18 }),
   I('i141', 3, 'summon', 3, { summonSpeedMul: 1.09, playerPickupMul: 1.24 }),
-  I('i142', 3, 'summon', 3, { turretDamageMul: 1.16, summonCountAdd: 0.34 }),
+  I('i142', 4, 'summon', 2, { turretDamageMul: 1.16, summonCountAdd: 1 }),
   I('i143', 3, 'summon', 3, { summonDamageMul: 1.13, eliteChanceMul: 0.85 }),
-  I('i144', 3, 'summon', 3, { summonCountAdd: 0.34, playerArmorAdd: 0.05 }),
+  I('i144', 4, 'summon', 2, { summonCountAdd: 1, playerArmorAdd: 0.05 }),
   I('i145', 3, 'element', 3, { burnMul: 1.17, playerLifestealAdd: 0.01 }),
   I('i146', 3, 'element', 3, { chillMul: 1.17, hordeIntervalMul: 1.1 }),
   I('i147', 3, 'element', 3, { zoneAreaMul: 1.12, enemySpeedMul: 0.96 }),
@@ -260,7 +260,7 @@ const CODEX_ROWS: readonly ItemRow[] = [
   I('i171', 4, 'ranged', 3, { projSizeMul: 1.11, playerDamageMul: 1.09 }),
   I('i172', 4, 'ranged', 3, { critDamageMul: 1.19, playerCritAdd: 0.04 }),
   I('i173', 4, 'ranged', 3, { projSpeedMul: 1.14, playerCooldownMul: 0.93 }),
-  I('i174', 4, 'summon', 3, { summonCountAdd: 0.34, summonSpeedMul: 1.09 }),
+  I('i174', 4, 'summon', 2, { summonCountAdd: 1, summonSpeedMul: 1.09 }),
   I('i175', 4, 'summon', 3, { summonDamageMul: 1.14, turretDamageMul: 1.18 }),
   I('i176', 4, 'summon', 3, { summonSpeedMul: 1.1, enemySpeedMul: 0.95 }),
   I('i177', 4, 'summon', 3, { summonDamageMul: 1.14, playerLifestealAdd: 0.02 }),
@@ -281,7 +281,7 @@ const CODEX_ROWS: readonly ItemRow[] = [
   I('i192', 5, 'melee', 3, { thornsMul: 1.2, playerArmorAdd: 0.06 }),
   I('i193', 5, 'ranged', 3, { critDamageMul: 1.2, playerCritAdd: 0.05 }),
   I('i194', 5, 'ranged', 3, { projSpeedMul: 1.15, projSizeMul: 1.12 }),
-  I('i195', 5, 'summon', 3, { summonDamageMul: 1.15, summonCountAdd: 0.34 }),
+  I('i195', 5, 'summon', 2, { summonDamageMul: 1.15, summonCountAdd: 1 }),
   I('i196', 5, 'element', 3, { burnMul: 1.2, chillMul: 1.2 }),
   I('i197', 5, 'engineer', 3, { turretDamageMul: 1.2, turretFireRateMul: 0.9 }),
   I('i198', 5, 'engineer', 3, { playerCooldownMul: 0.92, hordeIntervalMul: 1.15 }),
@@ -328,23 +328,23 @@ const CC_ROWS: readonly ItemRow[] = [
   I('i244', 1, 'ranged', 3, { playerCritAdd: 0.015 }),
   I('i245', 2, 'ranged', 3, { playerDamageMul: 1.046 }),
   I('i246', 4, 'ranged', 3, { projSpeedMul: 1.048, critDamageMul: 1.063 }),
-  I('i253', 2, 'summon', 3, { summonCountAdd: 0.34, turretFireRateMul: 0.968 }),
+  I('i253', 3, 'summon', 2, { summonCountAdd: 1, turretFireRateMul: 0.968 }),
   I('i254', 3, 'summon', 3, { turretDamageMul: 1.062, zoneAreaMul: 1.046 }),
   I('i255', 1, 'summon', 3, { turretFireRateMul: 0.96 }),
   I('i256', 2, 'summon', 3, { zoneAreaMul: 1.046, summonSpeedMul: 1.024 }),
-  I('i257', 3, 'summon', 3, { summonDamageMul: 1.052, summonCountAdd: 0.34 }),
+  I('i257', 4, 'summon', 2, { summonDamageMul: 1.08, summonCountAdd: 1 }),
   I('i258', 1, 'summon', 3, { summonSpeedMul: 1.03 }),
-  I('i259', 2, 'summon', 3, { summonCountAdd: 0.39 }),
+  I('i259', 4, 'summon', 2, { summonCountAdd: 1, summonSpeedMul: 1.06 }),
   I('i263', 4, 'summon', 3, { summonDamageMul: 1.075 }),
   I('i266', 4, 'summon', 3, { turretDamageMul: 1.072, zoneAreaMul: 1.052 }),
-  I('i269', 4, 'summon', 3, { summonDamageMul: 1.06, summonCountAdd: 0.36 }),
-  I('i271', 3, 'summon', 3, { summonCountAdd: 0.44 }),
+  I('i269', 4, 'summon', 2, { summonDamageMul: 1.1, summonCountAdd: 1 }),
+  I('i271', 4, 'summon', 2, { summonCountAdd: 1, playerHpMul: 1.06 }),
   I('i272', 5, 'summon', 3, { turretDamageMul: 1.084, zoneAreaMul: 1.061 }),
   I('i273', 2, 'summon', 3, { turretFireRateMul: 0.963, summonDamageMul: 1.04 }),
   I('i274', 3, 'summon', 3, { zoneAreaMul: 1.052, summonSpeedMul: 1.027 }),
   I('i275', 1, 'summon', 3, { summonDamageMul: 1.05 }),
   I('i276', 2, 'summon', 3, { summonSpeedMul: 1.028, turretDamageMul: 1.048 }),
-  I('i277', 3, 'summon', 3, { summonCountAdd: 0.35, turretFireRateMul: 0.964 }),
+  I('i277', 4, 'summon', 2, { summonCountAdd: 1, turretFireRateMul: 0.94 }),
   I('i278', 1, 'summon', 3, { turretDamageMul: 1.06 }),
   I('i279', 2, 'element', 3, { playerCooldownMul: 0.972, chillMul: 1.048 }),
   I('i280', 4, 'element', 3, { burnMul: 1.072, zoneAreaMul: 1.052 }),
@@ -627,7 +627,7 @@ export function itemLevelDesc(def: ItemDef, toLevel: number): string {
     if (v === undefined) continue;
     const key = k as ItemEffectKey;
     if (key === 'summonCountAdd') {
-      parts.push(summonSlotsText(v));
+      parts.push(summonSlotsText(v, total[key]));
       continue;
     }
     parts.push(`${ITEM_EFFECT_NAME[key]} ${effectText(key, v)}／级，升后累计 ${effectText(key, total[key])}`);
@@ -646,8 +646,13 @@ function effectsDesc(effects: ItemEffects): string {
   return parts.join(' · ');
 }
 
-/** 召唤名额：按全部道具的召唤名额合计、每满 1 个多一只（见 GenericWeapon 的 Math.floor），所以只写每级加多少，不按单件报「再升 N 级多 1 只」 */
-function summonSlotsText(add: number): string {
+/** 召唤名额：每级整数 +N 只（若存在小数则保留旧格式兜底） */
+function summonSlotsText(add: number, total?: number): string {
+  if (Number.isInteger(add)) {
+    return total !== undefined
+      ? `召唤名额 +${add} 只／级，升后累计 +${Math.round(total)} 只`
+      : `召唤名额 +${add} 只／级`;
+  }
   return `每级 +${+add.toFixed(3)} 召唤名额，合计每满 1 多 1 只`;
 }
 

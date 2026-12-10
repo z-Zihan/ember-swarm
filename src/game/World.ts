@@ -700,8 +700,10 @@ export class World {
   spawnEnemy(def: EnemyDef, x: number, y: number, hpMul: number, speedMul: number, affix?: EliteAffix): Enemy {
     // 异变的敌人生命/移速乘区在此统一乘入（零散/成群/精英/Boss/分裂/召唤都经过这里）
     const d = this.difficulty;
-    const bossMul = def.isBoss ? d.bossHpMul : 1;
-    const e = new Enemy(def, x, y, hpMul * d.enemyHpMul * bossMul, speedMul * d.enemySpeedMul, affix);
+    // Boss 只吃 bossHpMul，不再重复叠乘 enemyHpMul；双 Boss 幕终关单只 ×0.75 避免 3 分钟内总血量过高
+    const dualBossMul = def.isBoss && this.level.bosses.length >= 2 ? 0.75 : 1;
+    const hpScale = def.isBoss ? hpMul * d.bossHpMul * dualBossMul : hpMul * d.enemyHpMul;
+    const e = new Enemy(def, x, y, hpScale, speedMul * d.enemySpeedMul, affix);
     if (d.enemyKnockResistAdd !== 0) e.knockResistAdd = d.enemyKnockResistAdd; // v1.2：道具可以降低敌人的击退抗性（负值）
     // T6 校验灯：精英一出现就被标记
     const t6 = this.base('T6');
@@ -1538,10 +1540,9 @@ export class World {
   private updateContactDamage(): void {
     const { player } = this;
     if (player.invuln > 0) return;
-    // 甲壳只减免接触伤害（子弹/爆炸不受影响），无敌帧判定照旧在 takeDamage 内
-    const mul = player.mods.contactDamageMul;
+    // 护甲减伤（contactDamageMul）统一在 hurtPlayer 中结算，这里不再预乘
     for (const e of this.enemiesNear(player.x, player.y, player.radius, this.scratch)) {
-      if (this.hurtPlayer(Math.max(1, Math.round(e.damage * mul))) && e.affix?.id === 'vampiric') {
+      if (this.hurtPlayer(e.damage, 'contact') && e.affix?.id === 'vampiric') {
         // 吸血词缀：命中玩家时回复自身 30% 最大生命
         const healed = Math.min(e.maxHp - e.hp, Math.round(e.maxHp * VAMPIRIC_HEAL_RATIO));
         e.hp += healed;
@@ -1552,7 +1553,7 @@ export class World {
     }
   }
 
-  /** 玩家受伤的统一入口（接触/子弹/爆炸），无敌帧内返回 false；source='bullet' 为普通敌弹（黑玻雨伞只挡这种） */
+  /** 玩家受伤的统一入口（接触/子弹/爆炸/区域），无敌帧内返回 false；source='bullet' 为普通敌弹（黑玻雨伞只挡这种） */
   hurtPlayer(amount: number, source: 'contact' | 'bullet' | 'blast' | 'zone' = 'contact'): boolean {
     const { player } = this;
     if (this.ashLeft > 0) return false; // A8 灰身：不受伤
@@ -1562,6 +1563,8 @@ export class World {
     // 撤离成功后的演出期间玩家已登机，不再受伤
     if (this.evacuated) return false;
     amount *= pactHurtMul(this);
+    // 护甲统一减免接触 / 弹幕 / 爆炸 / 区域伤害（仅 burnPlayer 烬环灼烧走真实伤害）
+    if (amount > 0) amount = Math.max(1, Math.round(amount * player.mods.contactDamageMul));
     // v1.2 道具闪避：按概率完全避开这一击（不进入无敌帧、不打断连拾 / 镇定）
     if (player.mods.dodgeAdd > 0 && Math.random() < Math.min(0.6, player.mods.dodgeAdd)) {
       this.texts.add(player.x, player.y - 22, '闪避', PALETTE.xp, 13);
