@@ -2,6 +2,7 @@ import type { Enemy } from '../entities/Enemy';
 import { levelValue, TAU, type Vec2 } from '../game/math';
 import type { World } from '../game/World';
 import { rgba } from '../render/color';
+import { drawEffectSolid } from '../render/effectSprites';
 import { drawGlow } from '../render/glow';
 import { damageEnemy } from '../systems/Combat';
 import { MAX_WEAPON_LEVEL, Weapon, type StatLabel, type StatTable, type WeaponId } from './Weapon';
@@ -155,6 +156,7 @@ export class OrbitBlades extends Weapon {
     for (let i = 0; i < this.blades.length; i++) {
       const b = this.blades[i] as Vec2;
       const a = this.angle + (i / this.blades.length) * TAU;
+      ctx.globalCompositeOperation = 'lighter';
       drawGlow(ctx, color, b.x, b.y, R * 2.6, 0.55);
 
       // 拖尾：沿轨道往回画一段弧
@@ -164,6 +166,10 @@ export class OrbitBlades extends Weapon {
       ctx.beginPath();
       ctx.arc(player.x, player.y, radius, a - 0.5, a);
       ctx.stroke();
+
+      // v1.6.1：刃身换成三刃环绕物实物图（自转）；贴图没就绪时回退到原来的细长菱形
+      ctx.globalCompositeOperation = 'source-over';
+      if (drawEffectSolid(ctx, 'orb', this.prime ? ORBIT_PRIME_COLOR : color, b.x, b.y, R * 3.4, world.time * (this.prime ? 9 : 6))) continue;
 
       // 刃身：沿切线方向的细长菱形
       ctx.save();

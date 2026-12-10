@@ -2,6 +2,7 @@ import type { Enemy } from '../entities/Enemy';
 import { levelValue, TAU } from '../game/math';
 import type { World } from '../game/World';
 import { rgba } from '../render/color';
+import { drawEffectGlow } from '../render/effectSprites';
 import { damageEnemy } from '../systems/Combat';
 import { Weapon, type StatLabel, type StatTable, type WeaponLayer } from './Weapon';
 
@@ -82,6 +83,12 @@ export class Thorns extends Weapon {
     if (player.dead) return;
     const radius = levelValue(THORNS_STATS.radius, this.level) * player.mods.areaMul;
     const { x, y } = player;
+    // v1.6.1：焦裂地面贴图（暗红）垫在原来的渐变之下；贴图没就绪时不画
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.5;
+    drawEffectGlow(ctx, 'zone', THORNS_COLOR, x, y, radius * 1.12);
+    ctx.restore();
 
     // 底色：中心透明、边缘暗红的地面晕染（缓存渐变 + scale(radius)，强度走 globalAlpha）
     if (!groundGrad || groundGradCtx !== ctx) {

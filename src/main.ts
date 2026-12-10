@@ -14,6 +14,7 @@ import { clearBossWhiteCache } from './render/bossSprites';
 import { clearEnemyWhiteCache } from './render/enemySprites';
 import { clearHeroWhiteCache, preloadHeroSprite } from './render/heroSprites';
 import { clearWeaponTintCache } from './render/weaponSprites';
+import { clearEffectTintCache } from './render/effectSprites';
 import { preloadLevelSprites } from './render/creatures';
 import { BOSSES } from './systems/Bosses';
 import { SoundFx } from './systems/Audio';
@@ -466,6 +467,7 @@ class Game {
     clearEnemyWhiteCache();
     clearHeroWhiteCache();
     clearWeaponTintCache();
+    clearEffectTintCache();
     const world = new World(this.audio, this.runMutations, this.records.base, this.runContract, this.runCharacter, { levelIndex: this.runLevel, difficultyTier: this.runTier });
     // v1.0.8：出发前选的流派偏好（只加权新武器候选）
     world.buildPref = this.mutation.buildPref;
@@ -556,6 +558,7 @@ class Game {
     clearEnemyWhiteCache();
     clearHeroWhiteCache();
     clearWeaponTintCache();
+    clearEffectTintCache();
     if (next === 'base') this.openBase();
     else this.fsm.go('menu');
   }

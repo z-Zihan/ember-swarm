@@ -21,7 +21,9 @@ import { randRange, removeWhere } from '../../game/math';
 import { damageEnemy, applyBurn } from '../../systems/Combat';
 import type { Enemy } from '../../entities/Enemy';
 import { Projectile } from '../../entities/Projectile';
-import { resolveBulletLook, type BulletVisual } from '../../render/bulletLook';
+import { bulletColorOf, resolveBulletLook, type BulletVisual } from '../../render/bulletLook';
+import { drawEffectGlow, drawEffectSolid } from '../../render/effectSprites';
+import { drawGlow } from '../../render/glow';
 import { drawSummonSprite } from '../../render/summonSprites';
 import { Weapon, type StatLabel, type WeaponId } from '../Weapon';
 import { describeWeaponUpgrade, type WeaponOrigin } from './describe';
@@ -733,6 +735,8 @@ export class GenericWeapon extends Weapon {
   override draw(ctx: CanvasRenderingContext2D, world: World): void {
     const s = this.spec;
     const p = world.player;
+    // v1.6.1：局内特效贴图的颜色，与这把武器的子弹同色（灼烧偏橙、冰缓偏冰蓝）
+    const fx = bulletColorOf(s.color, s.modifiers, s.archetype, this.id);
     // 待爆
     for (const b of this.pendingBlast) {
       ctx.save();
@@ -746,16 +750,23 @@ export class GenericWeapon extends Weapon {
     }
     // 区域
     for (const z of this.zones) {
+      const zk = Math.min(1, z.life / 0.3);
       ctx.save();
-      ctx.globalAlpha = 0.18 * Math.min(1, z.life / 0.3);
+      ctx.globalAlpha = 0.09 * zk;
       ctx.fillStyle = s.color;
       ctx.beginPath();
       ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2);
       ctx.fill();
-      ctx.globalAlpha = 0.5;
+      ctx.globalAlpha = 0.3 * zk;
       ctx.strokeStyle = s.color;
       ctx.lineWidth = 1;
       ctx.stroke();
+      ctx.restore();
+      // v1.6.1：焦裂地面贴图（按武器色发光）盖在底色上；边界线保留，方便看清范围
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.72 * zk;
+      drawEffectGlow(ctx, 'zone', fx, z.x, z.y, z.r, (z.x + z.y) * 0.01);
       ctx.restore();
     }
     // 脉冲
@@ -768,6 +779,12 @@ export class GenericWeapon extends Weapon {
       ctx.beginPath();
       ctx.arc(pu.x, pu.y, pu.max * k, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.restore();
+      // v1.6.1：扩散的符文光环
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = (1 - k) * 0.7;
+      drawEffectGlow(ctx, 'aura', fx, pu.x, pu.y, pu.max * k);
       ctx.restore();
     }
     // 链式电弧
@@ -792,6 +809,12 @@ export class GenericWeapon extends Weapon {
         const a = this.angle + (i / this.orbs) * Math.PI * 2;
         const ox = p.x + Math.cos(a) * r;
         const oy = p.y + Math.sin(a) * r;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        drawGlow(ctx, s.color, ox, oy, (s.radius ?? 9) * 3.2, 0.5);
+        ctx.restore();
+        // v1.6.1：三刃环绕物实物图（按武器色着色）；贴图没就绪时回退到色块
+        if (drawEffectSolid(ctx, 'orb', fx, ox, oy, (s.radius ?? 9) * 3.8, a + Math.PI / 2 + world.time * 6)) continue;
         ctx.save();
         ctx.fillStyle = s.color;
         ctx.beginPath();
@@ -826,6 +849,30 @@ export class GenericWeapon extends Weapon {
       ctx.closePath();
       ctx.fill();
       ctx.restore();
+      // v1.6.1：锥形不再是一块纯色——中间叠一层更亮的内芯，再加几条随时间流动的光丝
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = fx;
+      ctx.globalAlpha = 0.16;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.arc(p.x, p.y, r * 0.92, fa - half * 0.45, fa + half * 0.45);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 0.34;
+      ctx.strokeStyle = fx;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 4; i++) {
+        const ph = world.time * 9 + i * 1.7 + this.angle * 3;
+        const len = r * (0.45 + 0.5 * ((Math.sin(ph) + 1) / 2));
+        const off = (i / 3 - 0.5) * half * 1.5;
+        ctx.lineWidth = 1 + (i % 2);
+        ctx.beginPath();
+        ctx.moveTo(p.x + Math.cos(fa + off) * 14, p.y + Math.sin(fa + off) * 14);
+        ctx.lineTo(p.x + Math.cos(fa + off) * len, p.y + Math.sin(fa + off) * len);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
     // 光环
     if (s.archetype === 'aura') {
@@ -840,6 +887,12 @@ export class GenericWeapon extends Weapon {
       ctx.strokeStyle = s.color;
       ctx.lineWidth = 1;
       ctx.stroke();
+      ctx.restore();
+      // v1.6.1：缓慢转动的符文光环（按武器色发光），替代单一的描边圆
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.9;
+      drawEffectGlow(ctx, 'aura', fx, p.x, p.y, r, world.time * 0.35);
       ctx.restore();
     }
     // 分裂弹
