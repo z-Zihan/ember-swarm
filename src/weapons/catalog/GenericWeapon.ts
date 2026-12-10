@@ -612,7 +612,7 @@ export class GenericWeapon extends Weapon {
         while (used.has(slot)) slot++;
         const a = Math.atan2(p.facing.y, p.facing.x) + (slot - (cnt - 1) / 2) * 0.6;
         const dist = 70 + slot * 14;
-        this.minions.push(this.makeMinion('turret', p.x + Math.cos(a) * dist, p.y + Math.sin(a) * dist, 0, 'turret', slot));
+        this.minions.push(this.makeMinion('turret', p.x + Math.cos(a) * dist, p.y + Math.sin(a) * dist, 0, turretSpriteOf(s.name), slot));
         this.cooldown = cd;
         break;
       }
@@ -1031,9 +1031,40 @@ const SUMMON_BEAST_WORDS = /犬|狼|豺|狐|蜥|鹿|犀|蟾|象|貂|鼬/;
  * 按名字关键词归到现有精灵（蜂 / 蛾 / 鸦 / 隼 / 蝠 → 对应飞行精灵，其余四足野兽 → 猎犬，剩下的 → 傀儡）。
  */
 function summonSpriteOf(name: string): string {
-  return SUMMON_SPRITE[name]
+  return SUMMON_SPRITE[name] ?? SUMMON_PET_ART[name]
     ?? SUMMON_FLYER.find(([re]) => re.test(name))?.[1]
     ?? (SUMMON_BEAST_WORDS.test(name) ? 'hound' : 'golem');
+}
+
+/**
+ * v1.6.7 专属外观：39 把召唤武器按动物种类各有一个 3D 低模（public/summons/pet-<种类>.webp），
+ * 没有专属图的（鸦 / 犬 / 蜂 / 隼 / 傀儡）沿用原有精灵，仍走下面的关键词归类。
+ */
+const SUMMON_PET_ART: Readonly<Record<string, string>> = {
+  '灰蹄虫哨': 'pet-bug', '盐背甲虫笼': 'pet-saltbeetle', '锡皮甲虫': 'pet-saltbeetle', '瓷脚跳蚤盒': 'pet-flea', '炭头蛾灯': 'pet-moth',
+  '霜翅双蛾盏': 'pet-moth', '骨尾鼠铃': 'pet-rat', '霜须蛐笼': 'pet-cricket', '锈足驮虫牌': 'pet-packbug', '焦糖缚足蛛匣': 'pet-spider',
+  '琥珀织冠蛛卵': 'pet-spider', '云母雷蛛': 'pet-spider', '烬鬃冲锋豕角': 'pet-boar', '白瓷幼犀印': 'pet-rhino', '血珀髓蛭盅': 'pet-leech',
+  '水银蛭': 'pet-leech', '税印裁首螳笼': 'pet-mantis', '霜壳螳螂': 'pet-mantis', '灰鲸撞钟槌': 'pet-whale', '红窑逐火蜥笛': 'pet-salamander',
+  '硫磺蜥': 'pet-salamander', '霜陵挽车鹿铃': 'pet-deer', '烬海赤鳐旗': 'pet-ray', '白骨开城象印': 'pet-elephant',
+  '万蜕虫后出巡辇': 'pet-queenbug', '冰釉狐': 'pet-fox', '蜡壳蟾蜍': 'pet-toad', '革甲蟑卫': 'pet-roach', '皮甲蜈蚣': 'pet-centipede',
+  '铅壳盾蟹': 'pet-crab', '环城巡鸦笛': 'crow', '油纸鸦': 'crow', '盐关猎犬哨': 'hound', '黄铜哨犬': 'hound', '骨针蜂巢盒': 'swarm',
+  '赤铜工蜂': 'swarm', '蜡翅夜枭': 'falcon', '万翎陨雀': 'falcon', '沥青傀儡': 'golem',
+};
+
+/** v1.6.7 炮台外观：武器名 → turret-<序号>（与 weapons-v12.ts 里 32 把炮台的先后顺序一致） */
+const TURRET_ART: Readonly<Record<string, string>> = {
+  '锈棚守门弩台': 'turret-1', '盐瓮喷珠台': 'turret-2', '灰巷短哨塔': 'turret-3', '骨轴弹片座': 'turret-4', '炭炉火籽台': 'turret-5',
+  '霜檐滴针塔': 'turret-6', '糖丝绊虫机座': 'turret-7', '黑瓷双眼弩塔': 'turret-8', '钟舌逐客炮座': 'turret-9', '烬瓦巡火楼': 'turret-10',
+  '朱印核税哨台': 'turret-11', '琥珀黏网转塔': 'turret-12', '盐脊透甲长台': 'turret-13', '冻钟报点塔': 'turret-14', '环城四闸联弩楼': 'turret-15',
+  '灰海焚帆灯塔': 'turret-16', '终税裁决钟楼': 'turret-17', '铜管哨枪': 'turret-18', '汽阀速射台': 'turret-19', '松脂火哨': 'turret-20',
+  '沥青胶炮': 'turret-21', '冰釉针塔': 'turret-22', '锡壳双管台': 'turret-23', '铆钉重机枪': 'turret-24', '蛛丝缚枪台': 'turret-25',
+  '水银毒液台': 'turret-26', '蛾群引导塔': 'turret-27', '朱漆连珠楼': 'turret-28', '铬钢雷矛台': 'turret-29', '霜火轮转塔': 'turret-30',
+  '蜡壳工蜂巢': 'turret-31', '陨铁要塞': 'turret-32',
+};
+
+/** 没有专属图的炮台（旧版哨戒铆钉枪等、技能哨戒炮、道具临时炮台）仍用通用炮台图 */
+function turretSpriteOf(name: string): string {
+  return TURRET_ART[name] ?? 'turret';
 }
 
 /** v1.6.2 随从等级光环色：下标 1 = 3~4 级（冰蓝），2 = 5 级（金色） */
