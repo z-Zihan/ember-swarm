@@ -64,7 +64,7 @@ export class Input {
     this.dragOwner = null;
     this.tapDown = null;
     this.mouseDownPt = null;
-    this.click = null;
+    this.clearClicks();
   }
 
   /**
@@ -87,7 +87,6 @@ export class Input {
     // 这个触点不再作为点击
     this.dragOwner = null;
     this.tapDown = null;
-    this.click = null;
     try {
       this.target.setPointerCapture(tap.id);
     } catch {
@@ -120,7 +119,7 @@ export class Input {
 
   private readonly down = new Set<string>();
   private readonly pressed = new Set<string>();
-  private click: Vec2 | null = null;
+  private readonly clicks: Vec2[] = [];
   readonly mouse: Vec2 = { x: -1, y: -1 };
   /** 本帧鼠标是否移动过（用于菜单在键盘/鼠标之间切换焦点） */
   mouseMoved = false;
@@ -192,7 +191,7 @@ export class Input {
       if (e.button !== 0) return;
       this.updateMouse(e);
       this.mouseDownPt = { x: this.mouse.x, y: this.mouse.y };
-      this.click = { x: this.mouse.x, y: this.mouse.y };
+      this.clicks.push({ x: this.mouse.x, y: this.mouse.y });
       this.fireGesture();
     });
     window.addEventListener('mouseup', (e) => {
@@ -317,7 +316,7 @@ export class Input {
         const r = this.getRect();
         const inside = this.mouse.x >= 0 && this.mouse.x <= r.width && this.mouse.y >= 0 && this.mouse.y <= r.height;
         if (inside && moved <= this.TAP_SLOP && performance.now() - tap.t <= this.TAP_MAX_MS) {
-          this.click = { x: tap.x, y: tap.y };
+          this.clicks.push({ x: tap.x, y: tap.y });
         }
       }
     };
@@ -348,11 +347,13 @@ export class Input {
     return false;
   }
 
-  /** 读取本帧点击；读取后清空，避免多个界面重复响应 */
+  /** 每次取出最早一次尚未处理的点击。 */
   consumeClick(): Vec2 | null {
-    const c = this.click;
-    this.click = null;
-    return c;
+    return this.clicks.shift() ?? null;
+  }
+
+  clearClicks(): void {
+    this.clicks.length = 0;
   }
 
   /** 当前按住的屏幕坐标（触屏点按或鼠标左键按住；列表拖动超容差或抬起时自动清零），供按钮按下态使用 */
@@ -394,7 +395,6 @@ export class Input {
   endFrame(): void {
     this.rect = null;
     this.pressed.clear();
-    this.click = null;
     this.mouseMoved = false;
     this.wheelY = 0;
     this.dragDY = 0;

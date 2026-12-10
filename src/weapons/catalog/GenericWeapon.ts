@@ -603,9 +603,9 @@ export class GenericWeapon extends Weapon {
   }
 
   /** 统一命中结算：伤害 + 修饰（直接读预计算标志，零闭包） */
-  private hit(world: World, e: Enemy, dmg: number, dx: number, dy: number, knock: number, baseDmg: number, fractional = false, dealt = dmg): void {
+  private hit(world: World, e: Enemy, dmg: number, dx: number, dy: number, knock: number, baseDmg: number, fractional = false, dealt = 0): void {
     const len = Math.hypot(dx, dy) || 1;
-    if (dmg > 0) damageEnemy(world, e, dmg, dx / len, dy / len, knock, { weapon: this.id, fractional });
+    if (dmg > 0) dealt = damageEnemy(world, e, dmg, dx / len, dy / len, knock, { weapon: this.id, fractional });
     const wasChill = e.chillTime > 0;
     if (this.modBurn) applyBurn(e, baseDmg * (this.spec.burnMul ?? 0.3), world);
     if (this.spec.archetype === 'beam') world.links.fire('beamFocus', e, e.x, e.y);

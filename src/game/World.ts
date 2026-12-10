@@ -1489,8 +1489,9 @@ export class World {
         p.hitSet.add(e);
         // pierceSecond 联动：穿透到第二个敌人
         if (p.pierce === 0) this.links.fire('pierceSecond', e, p.x, p.y);
-        const dealt = damageEnemy(this, e, p.damage * (p.dmgMul ?? 1), p.vx / p.speed, p.vy / p.speed, p.knockback, { crit: p.crit, weapon: p.weapon });
-        p.onHit?.(this, e, p.damage, dealt, p.vx / p.speed, p.vy / p.speed);
+        const dx = p.vx / p.speed, dy = p.vy / p.speed;
+        const dealt = damageEnemy(this, e, p.damage * (p.dmgMul ?? 1), dx, dy, p.knockback, { crit: p.crit, weapon: p.weapon });
+        p.onHit?.(this, e, p.damage, dealt, dx, dy);
         p.pierce--;
         if (p.target === e) p.target = null;
         if (p.pierce <= 0) {

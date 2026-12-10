@@ -227,7 +227,8 @@ export class LevelScreen {
     // 卡片只能在页签和底栏之间绘制和命中。
     ctx.save();
     ctx.beginPath();
-    ctx.rect(PAD, this.listTop, this.rows[0]?.w ?? 0, this.listBottom - this.listTop);
+    const firstRow = this.rows[0];
+    ctx.rect(firstRow?.x ?? 0, this.listTop, firstRow?.w ?? 0, this.listBottom - this.listTop);
     ctx.clip();
     LEVELS.slice(this.act * PER_ACT, this.act * PER_ACT + PER_ACT).forEach((lv, i) => {
       const r = this.rows[i];

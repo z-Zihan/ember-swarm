@@ -142,7 +142,10 @@ export class TitleScreen {
     this.touch = !input.showKeyHints;
     this.helpK = clamp(this.helpK + (this.showHelp ? dt : -dt) * 5, 0, 1);
     if (this.showHelp) {
-      if (input.pressedAny('Escape', 'Enter', 'Space', 'Backspace') || input.consumeClick()) this.showHelp = false;
+      if (input.pressedAny('Escape', 'Enter', 'Space', 'Backspace') || input.consumeClick()) {
+        input.clearClicks();
+        this.showHelp = false;
+      }
       return null;
     }
     this.layout(w, h);
@@ -151,6 +154,7 @@ export class TitleScreen {
     if (input.pressedAny('KeyC')) return 'character';
     if (input.pressedAny('KeyS')) return 'save';
     if (input.pressedAny('KeyH', 'Slash')) {
+      input.clearClicks();
       this.showHelp = true;
       return null;
     }
@@ -174,7 +178,10 @@ export class TitleScreen {
       if (si === 0) return 'level';
       if (si === 1) return 'character';
       if (si === 2) return 'save';
-      if (contains(this.helpRect, click)) this.showHelp = true;
+      if (contains(this.helpRect, click)) {
+        input.clearClicks();
+        this.showHelp = true;
+      }
     }
     return null;
   }

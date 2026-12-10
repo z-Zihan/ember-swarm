@@ -94,12 +94,19 @@ class Game {
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new Renderer(canvas);
     this.input = new Input(canvas);
+    this.fsm.onChange(() => this.input.clearClicks());
     this.input.onFirstGesture(() => this.audio.unlock());
     canvas.focus();
     // 开发环境暴露实例，便于在浏览器控制台 / 自动化里复现问题（生产构建不含）
     if (import.meta.env.DEV) (window as unknown as { __ember?: Game }).__ember = this;
     // 线上更新自动刷新：页面从后台回到前台时比对 index.html 引用的脚本名，变了就 reload（避免手机浏览器一直用旧包）
     if (!import.meta.env.DEV) this.watchForUpdates();
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      this.lastTime = 0;
+      this.resetFpsSampling();
+    });
 
     // 窗口失焦时自动暂停，避免切出去回来已经被围死
     window.addEventListener('blur', () => {
@@ -137,7 +144,7 @@ class Game {
 
   private readonly frame = (now: number): void => {
     // 限制单帧时长，防止切后台回来后时间"爆炸"
-    const elapsed = (now - this.lastTime) / 1000;
+    const elapsed = this.lastTime ? (now - this.lastTime) / 1000 : 0;
     const dt = Math.min(elapsed, CONFIG.maxFrameTime);
     this.lastTime = now;
     // 键帽提示总开关：触屏设备（且本局没用过键盘）→ 所有界面的键帽都不画
@@ -151,7 +158,7 @@ class Game {
     if (playing && !this.input.joystickEnabled) this.input.resumeJoystickIfHeld();
     this.input.joystickEnabled = playing;
     this.fsm.tick(dt);
-    this.updateFps(elapsed);
+    if (elapsed > 0) this.updateFps(elapsed);
 
     this.handleGlobalKeys();
     this.lastSteps = 0;
@@ -288,8 +295,8 @@ class Game {
           if (world.skill.cast(world)) this.audio.play('select');
         }
         // 触屏：右上角暂停按钮（其余触点在左侧形成摇杆，不作为点击）
+        const c = input.consumeClick();
         if (input.isTouch && !world.ended) {
-          const c = input.consumeClick();
           if (c) {
             const r = pauseButtonRect(w, h);
             if (c.x >= r.x && c.x <= r.x + r.w && c.y >= r.y && c.y <= r.y + r.h) {
@@ -338,8 +345,10 @@ class Game {
         }
         this.audio.play('select');
         // 一次拾取连升多级时，继续抽下一轮
-        if (world.player.pendingLevelUps > 0) this.levelUp.open(rollUpgrades(world), world);
-        else this.fsm.go('playing');
+        if (world.player.pendingLevelUps > 0) {
+          input.clearClicks();
+          this.levelUp.open(rollUpgrades(world), world);
+        } else this.fsm.go('playing');
         break;
       }
 
@@ -456,9 +465,7 @@ class Game {
     world.camera.snap(world.player.x, world.player.y);
     this.syncView(world);
     this.world = world;
-    this.minFps = 999;
-    this.lowFpsStreak = this.highFpsStreak = 0;
-    this.fpsTimer = this.fpsFrames = 0;
+    this.resetFpsSampling();
     this.applyPerfLevel(0);
     this.hud.reset();
     // 新开一局：章节背景从第 1 章直接显示，不要从上一局的章节交叉淡入
@@ -598,6 +605,13 @@ class Game {
   private applyPerfLevel(level: number): void {
     this.renderer.setPerfLevel(level);
     this.syncPerfToWorld();
+  }
+
+  private resetFpsSampling(): void {
+    this.fps = 0;
+    this.minFps = 999;
+    this.lowFpsStreak = this.highFpsStreak = 0;
+    this.fpsTimer = this.fpsFrames = 0;
   }
 
   private updateFps(dt: number): void {

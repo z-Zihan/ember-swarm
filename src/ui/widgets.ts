@@ -630,8 +630,6 @@ export interface PageHeaderOpts {
   tag?: { text: string; color?: string };
   /** 顶栏返回键/角标右侧的眉标文字（居中于 y=30，如「第七避难所 · 档案」） */
   eyebrow?: string;
-  /** 窄屏关卡名可在难度标签前省略 */
-  truncateEyebrow?: boolean;
   /** 顶栏右上角文字（居中于 y=30，如「异变 ×1.00」） */
   topRight?: { text: string; color?: string; mono?: boolean };
   /** 大标题右侧文字（居中于 titleY，如「已选：幸存者」） */

@@ -186,7 +186,6 @@ export class MutationScreen {
 
     drawPageHeader(ctx, w, {
       title: '选择这班的异变',
-      truncateEyebrow: portrait,
       tag: portrait ? undefined : { text: '异变协议', color: TOKENS.steel },
       eyebrow: portrait ? runLabel : `${runLabel} · ${this.difficultyLabel}`,
       topRight: portrait ? { text: this.difficultyLabel, color: TOKENS.boneDim } : shortLandscape ? { text: mulText, color: mulColor, mono: true } : undefined,

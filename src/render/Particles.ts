@@ -93,8 +93,7 @@ export class ParticleSystem {
     drag = 3,
   ): void {
     let p: Particle;
-    if (this.items.length > this.maxLimit) return;
-    if (this.items.length === this.maxLimit) {
+    if (this.items.length >= this.maxLimit) {
       if (kind !== 'ring') return;
       const victim = this.oldestNonRing();
       if (victim < 0) return;

@@ -319,21 +319,21 @@ export class Renderer {
   constructor(readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) throw new Error('浏览器不支持 Canvas 2D');
+    const container = canvas.parentElement;
+    if (!container) throw new Error('找不到画布安全容器');
+    this.container = container;
     this.ctx = ctx;
     this.resize();
-    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => {
-      if (this.height !== document.body.clientHeight) this.resize();
-    }).observe(document.body);
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => this.resize()).observe(container);
     window.addEventListener('resize', () => this.resize());
   }
 
+  private readonly container: HTMLElement;
+
   resize(): void {
     this.resolutionDirty = true;
-    this.width = window.innerWidth;
-    // 容器已通过 CSS 扣除底部手势区，逻辑尺寸与显示尺寸共用这一高度。
-    this.height = document.body.clientHeight;
-    this.canvas.style.width = `${this.width}px`;
-    this.canvas.style.height = `${this.height}px`;
+    this.width = this.container.clientWidth;
+    this.height = this.container.clientHeight;
     // 390 宽的手机 ≈ 0.55×（可见世界 ~709 宽，人物 14px），平板与桌面 1×
     this.zoom = clamp(Math.min(this.width, this.height) / 720, 0.55, 1);
     this.background.resize(this.width, this.height);

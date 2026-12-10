@@ -65,7 +65,17 @@ function shieldBlocks(world: World, enemy: Enemy, dirX: number, dirY: number): b
   return (ax * Math.cos(enemy.angle) + ay * Math.sin(enemy.angle)) / len > Math.cos(shield.halfArc);
 }
 
-/** 对敌人造成伤害。dirX/dirY 为击退方向（单位向量） */
+/** 命中和灼烧共用扣血入口：只按实际扣掉的生命值吸血。 */
+function deductHealth(world: World, enemy: Enemy, dmg: number): number {
+  const hpBefore = enemy.hp;
+  enemy.hp = Math.max(0, hpBefore - dmg);
+  const dealt = hpBefore - enemy.hp;
+  const steal = (world.player.character?.id === 'vampire' ? 0.04 : 0) + (world.player.mods.lifestealAdd ?? 0);
+  if (steal > 0) world.player.hp = Math.min(world.player.maxHp, world.player.hp + dealt * steal);
+  return dealt;
+}
+
+/** 对敌人造成伤害。dirX/dirY 为击退方向（单位向量），返回实扣生命。 */
 export function damageEnemy(
   world: World,
   enemy: Enemy,
@@ -112,9 +122,7 @@ export function damageEnemy(
     if (whole <= 0) return 0;
     dmg = whole;
   } else dmg = Math.max(1, Math.round(dmg));
-  enemy.hp -= dmg;
-  const steal = (world.player.character?.id === 'vampire' ? 0.04 : 0) + (world.player.mods.lifestealAdd ?? 0);
-  if (steal > 0) world.player.hp = Math.min(world.player.maxHp, world.player.hp + dmg * steal);
+  const dealt = deductHealth(world, enemy, dmg);
   // 自愈型：受伤后进入压制期，期间不回血
   if (enemy.def.regen) enemy.regenHold = enemy.def.regen.delay;
   enemy.flash = 0.1;
@@ -145,7 +153,7 @@ export function damageEnemy(
   world.audio.play('hit');
 
   if (enemy.hp <= 0) killEnemy(world, enemy);
-  return dmg;
+  return dealt;
 }
 
 /**
@@ -179,9 +187,7 @@ export function tickBurn(world: World, enemy: Enemy, dt: number): void {
     const dmg = Math.floor(enemy.burnCarry);
     if (dmg >= 1) {
       enemy.burnCarry -= dmg;
-      enemy.hp -= dmg;
-  const steal = (world.player.character?.id === 'vampire' ? 0.04 : 0) + (world.player.mods.lifestealAdd ?? 0);
-  if (steal > 0) world.player.hp = Math.min(world.player.maxHp, world.player.hp + dmg * steal);
+      deductHealth(world, enemy, dmg);
       world.texts.addDamage(enemy, TEXT_BURN, enemy.x, enemy.y - enemy.radius - 4, dmg, PALETTE.burn, 11);
       if (enemy.hp <= 0) {
         killEnemy(world, enemy);
