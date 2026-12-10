@@ -4,6 +4,7 @@ import type { UpgradeIcon } from '../systems/Upgrades';
 import { baseWeaponOf } from '../weapons/registry';
 import { EVOLVED_WEAPON_IDS, type WeaponId } from '../weapons/Weapon';
 import { loadImage } from '../render/assets';
+import type { MutationId } from '../systems/Mutations';
 
 /**
  * AI 生成的图标（v0.7.3）：public/icons/ 下按 id 命名的 192px 圆形 WebP。
@@ -40,7 +41,21 @@ const PASSIVE_ART: Readonly<Partial<Record<PassiveId, string>>> = {
   homing: 'passive-homing',
 };
 
+/**
+ * v1.6.5（子涵：异变卡片的图标也换成生图）：51 种异变都有生成的圆盘徽章图
+ * `public/icons/mutation-<id>.webp`（192px，与被动 / 道具图标同一套画法）；没有对应文件时回退到线框图标。
+ */
+const MUTATION_ART_IDS: ReadonlySet<string> = new Set([
+  'swiftHorde', 'sprinters', 'crawlers', 'denseHorde', 'endlessTide', 'trickle', 'swarmMind', 'regenerating', 'frenzy', 'rangedHorde',
+  'armoredHorde', 'ironHide', 'glassCannon', 'savage', 'brutal', 'titan', 'eliteHunt', 'eliteParade', 'bossRush', 'twinBoss',
+  'stormRampage', 'stormFury', 'burningEdge', 'calmStorm', 'dullRounds', 'rustyBlades', 'greedPenalty', 'shortArms', 'heavyBoots',
+  'slowHands', 'frailBody', 'noHealing', 'scarceLoot', 'darkNight', 'adrenaline', 'quickdraw', 'keenEye', 'vampiric', 'thickSkin',
+  'fastLearner', 'regenerator', 'secondWind', 'lucky', 'hoarder', 'apocalypse', 'ironRain', 'bloodMoon', 'famine', 'hunters',
+  'glassFortress', 'overcharge',
+]);
+
 function srcFor(id: string): string | null {
+  if (MUTATION_ART_IDS.has(id)) return `${base}icons/mutation-${id}.webp`;
   if (id in UPGRADE_ART) return `${base}icons/${UPGRADE_ART[id as 'heal' | 'supply']}.webp`;
   if (id in PASSIVE_ART) return `${base}icons/${PASSIVE_ART[id as PassiveId]}.webp`;
   if (EVOLVED_WEAPON_IDS.has(id as WeaponId)) id = baseWeaponOf(id as WeaponId);
@@ -74,6 +89,24 @@ export function drawIconArt(ctx: CanvasRenderingContext2D, id: UpgradeIcon, cx: 
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.clip();
   ctx.drawImage(img, cx - r, cy - r, size, size);
+  ctx.restore();
+  return true;
+}
+
+/**
+ * v1.6.5：异变的生成图标（圆形裁切到 radius）。返回 false = 没有图或还没解码完成，调用方回退到线框图标。
+ */
+export function drawMutationArt(ctx: CanvasRenderingContext2D, id: MutationId, cx: number, cy: number, radius: number, alpha = 1): boolean {
+  const src = `${base}icons/mutation-${id}.webp`;
+  if (!MUTATION_ART_IDS.has(id)) return false;
+  const img = loadImage(src);
+  if (!img) return false;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.drawImage(img, cx - radius, cy - radius, radius * 2, radius * 2);
   ctx.restore();
   return true;
 }

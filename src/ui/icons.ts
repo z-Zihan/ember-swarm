@@ -562,6 +562,11 @@ export function drawMutationIcon(
   if (DEBUFF_IDS.has(id)) drawStrike(ctx, x, y, size);
 }
 
+/** v1.6.5：异变用了生成图之后，「削弱玩家」类仍要在图标上压一道警报色斜杠，一眼分得出利弊 */
+export function drawMutationDebuffMark(ctx: CanvasRenderingContext2D, id: MutationId, x: number, y: number, s: number): void {
+  if (DEBUFF_IDS.has(id)) drawStrike(ctx, x, y, s);
+}
+
 /** 削弱标记：左上到右下的警报红斜杠 */
 function drawStrike(ctx: CanvasRenderingContext2D, x: number, y: number, s: number): void {
   ctx.save();

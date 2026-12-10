@@ -6,7 +6,8 @@ import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
 import type { Input } from '../systems/Input';
 import { mutationCreditBonus } from '../systems/MutationCatalog';
 import { creditMultiplier, type MutationId, mutationDefOf } from '../systems/Mutations';
-import { drawMutationIcon } from './icons';
+import { drawMutationDebuffMark, drawMutationIcon } from './icons';
+import { drawMutationArt } from './iconArt';
 import { BUILD_PREFS, BUILD_PREF_BY_ID, type BuildPref } from '../systems/BuildPrefs';
 import {
   backRectFor,
@@ -407,8 +408,16 @@ export class MutationScreen {
       ctx.arc(cx, iy, pr + 11, 0, Math.PI * 2);
       ctx.stroke();
     }
-    // 图标：每个异变一套专属轮廓（icons.ts drawMutationIcon），全部异变同一画法，不再混用生成图
-    drawMutationIcon(ctx, id, cx, iy, narrow ? 24 : 28, def.color);
+    // 图标：v1.6.5（子涵：异变卡片的图标也换成生图）每种异变一张生成的圆盘徽章图，铺满圆盘；
+    // 未选中的卡片图标压暗，图片没加载好时回退到线框轮廓。「削弱玩家」类照旧压一道警报红斜杠
+    const lit = active || on;
+    if (drawMutationArt(ctx, id, cx, iy, pr, alpha * (lit ? 1 : 0.6))) {
+      ctx.globalAlpha = alpha;
+      drawMutationDebuffMark(ctx, id, cx, iy, pr * 0.62);
+    } else {
+      ctx.globalAlpha = alpha;
+      drawMutationIcon(ctx, id, cx, iy, narrow ? 24 : 28, def.color);
+    }
     ctx.restore();
 
     const titleY = narrow ? y + 50 : y + 192;
