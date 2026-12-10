@@ -946,7 +946,13 @@ const REWARD_PASSIVE_ART: Readonly<Partial<Record<RewardDef['op'], string>>> = {
   novaSingleRefund: 'damage', staticApron: 'burn', lowHpOrbitTighten: 'melee', surviveLethal: 'hp', primeEcho: 'damage',
 };
 
+/** v1.6.6：51 张奖励卡每张一张专属图 public/items/reward-<id>.webp；不在表里的新卡走下面的旧规则 */
+const REWARD_ART_IDS: ReadonlySet<string> = new Set([
+  ...ALL_REWARDS.map((r) => r.id),
+]);
+
 export function rewardArtOf(r: RewardDef): string {
+  if (REWARD_ART_IDS.has(r.id)) return `reward-${r.id}`;
   if (r.kind === 'pact') return `challenge-${1 + (itemHash(r.id) % 8)}`;
   if (r.kind === 'supply') return REWARD_ART_OVERRIDE[r.id] ?? `consumable-${1 + (itemHash(r.id) % 8)}`;
   return REWARD_PASSIVE_ART[r.op] ?? 'damage';

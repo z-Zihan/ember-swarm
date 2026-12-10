@@ -693,6 +693,102 @@ export function itemHash(id: string): number {
 }
 
 /**
+ * 道具「物件」专属图（v1.6.6）：名字去掉地名前缀后是 69 种物件，每种一张 public/items/obj-NNN.webp。
+ * 没收录的物件（以后新加的）自动回退到类别图。
+ */
+const ITEM_OBJECT_ART: Readonly<Record<string, string>> = {
+  '护心片': 'obj-001',
+  '披领': 'obj-002',
+  '厚手套': 'obj-003',
+  '火镰': 'obj-004',
+  '火折': 'obj-005',
+  '火炭': 'obj-006',
+  '钥匙': 'obj-007',
+  '钥匙胚': 'obj-008',
+  '冰盘': 'obj-009',
+  '冰盐包': 'obj-010',
+  '沙漏': 'obj-011',
+  '驱虫铃': 'obj-012',
+  '蓄冰罐': 'obj-013',
+  '快轮': 'obj-014',
+  '打卡钟': 'obj-015',
+  '钱夹': 'obj-016',
+  '零钱袋': 'obj-017',
+  '准星镜': 'obj-018',
+  '击锤': 'obj-019',
+  '测距珠': 'obj-020',
+  '复眼镜': 'obj-021',
+  '瞄具': 'obj-022',
+  '悬赏单': 'obj-023',
+  '撑圈': 'obj-024',
+  '手炉': 'obj-025',
+  '绷带': 'obj-026',
+  '换血囊': 'obj-027',
+  '铁丝网': 'obj-028',
+  '惊鸟铃': 'obj-029',
+  '口粮': 'obj-030',
+  '药贴': 'obj-031',
+  '撞木': 'obj-032',
+  '门槌': 'obj-033',
+  '摆球': 'obj-034',
+  '拒马钩': 'obj-035',
+  '撞角': 'obj-036',
+  '倒刺': 'obj-037',
+  '吮血环': 'obj-038',
+  '长柄': 'obj-039',
+  '伸缩节': 'obj-040',
+  '撑杆': 'obj-041',
+  '捞钩': 'obj-042',
+  '导流片': 'obj-043',
+  '扩口圈': 'obj-044',
+  '顺风扣': 'obj-045',
+  '宽模': 'obj-046',
+  '风管': 'obj-047',
+  '草鞋': 'obj-048',
+  '滑底袜': 'obj-049',
+  '软垫': 'obj-050',
+  '饲块': 'obj-051',
+  '饵饼': 'obj-052',
+  '磨牙石': 'obj-053',
+  '引路铃': 'obj-054',
+  '育蛹匣': 'obj-055',
+  '脚环': 'obj-056',
+  '点卵册': 'obj-057',
+  '赶群哨': 'obj-058',
+  '挡肩': 'obj-059',
+  '护肘': 'obj-060',
+  '齿座': 'obj-061',
+  '短簧': 'obj-062',
+  '配重梁': 'obj-063',
+  '塔楔': 'obj-064',
+  '残页': 'obj-065',
+  '筛盘': 'obj-066',
+  '扬斗': 'obj-067',
+  '铺料铲': 'obj-068',
+  '漏灰筛': 'obj-069',
+};
+/** 地名前缀（按长度降序，先匹长的：「中继灯」「压力房」是 3 个字） */
+const PLACE_PREFIXES: readonly string[] = [...new Set([...ACT_OBJECTS.flat(), ...COMMON_OBJECTS])].sort((a, b) => b.length - a.length);
+
+/** 道具名去掉地名 / 「旧」「厚」前缀后的物件词（「哨站火镰」→「火镰」） */
+export function itemObjectName(def: ItemDef): string {
+  let n = def.name;
+  for (let i = 0; i < 2; i++) {
+    const place = PLACE_PREFIXES.find((p) => n.startsWith(p));
+    const variant = NAME_VARIANTS.find((v) => n.startsWith(v));
+    if (place) n = n.slice(place.length);
+    else if (variant && !ITEM_OBJECT_ART[n]) n = n.slice(variant.length);
+    else break;
+  }
+  return n;
+}
+
+/** 道具图标实际用的图 key：物件专属图优先，没有就类别图 */
+export function itemArtKey(def: ItemDef): string {
+  return ITEM_OBJECT_ART[itemObjectName(def)] ?? itemCategory(def);
+}
+
+/**
  * 道具类别图（v1.2.0，子涵：「有个道具就是一个绿色的光圈 / 方框，很 low」）。
  * 道具不可能每件出一张图：按 effects 的首键归到 23 类，每类一张物件图 public/items/<key>.webp
  * （暗色圆底、物件本身不带稀有度色）。同类道具靠「类别图 + 稀有度角标 + 名字」区分。
@@ -807,7 +903,7 @@ export function itemIcon(ctx: CanvasRenderingContext2D, id: string, size: number
   const def = ITEM_BY_ID.get(id);
   const color = def?.color ?? ITEM_RARITY_COLOR[1];
   const rarity = def?.rarity ?? 1;
-  if (def && drawItemArt(ctx, itemCategory(def), 0, 0, size, color, rarity)) return;
+  if (def && drawItemArt(ctx, itemArtKey(def), 0, 0, size, color, rarity)) return;
   const h = itemHash(id);
   const s = size * 0.5;
   ctx.save();
