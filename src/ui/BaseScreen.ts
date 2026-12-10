@@ -63,6 +63,8 @@ export class BaseScreen {
   /** 横屏手机（高 <520） */
   private short = false;
   private backRect: Rect | null = null;
+  private tabScroll = 0;
+  private tabViewport: Rect | null = null;
   private tabRects: Rect[] = [];
   private listRect: Rect | null = null;
   private rects: Rect[] = [];
@@ -77,6 +79,7 @@ export class BaseScreen {
     this.time = 0;
     this.focus = 0;
     this.scroll = 0;
+    this.tabScroll = 0;
     if (branch) this.branch = branch;
     this.feedback = {};
   }
@@ -112,6 +115,11 @@ export class BaseScreen {
     const n = nodes.length;
     const bi = BASE_BRANCHES.findIndex((b) => b.id === this.branch);
 
+    const overTabs = this.tabViewport && contains(this.tabViewport, input.mouse);
+    if (overTabs && (input.wheelY || input.dragDY)) {
+      this.tabScroll += input.wheelY * 0.6 - input.dragDY;
+      this.layout(w, h);
+    }
     // 滚轮 / 触屏拖动
     if (input.wheelY && this.listRect && contains(this.listRect, input.mouse)) this.scroll += input.wheelY * 0.6;
     // 分支切换
@@ -137,7 +145,7 @@ export class BaseScreen {
     if (cur && input.pressedAny('Enter', 'Space', 'NumpadEnter')) return this.tryBuy(cur.id);
     // 触屏拖动列表
     // dragDY 是本帧位移（每帧清零），逐帧累加
-    if (input.dragDY !== 0) {
+    if (input.dragDY !== 0 && !overTabs) {
       if (!this.dragging) {
         this.dragging = true;
       }
@@ -147,12 +155,13 @@ export class BaseScreen {
     if (click) {
       this.dragging = false;
       if (this.backRect && contains(this.backRect, click)) return { kind: 'back' };
-      const ti = this.tabRects.findIndex((r) => contains(r, click));
+      const ti = !this.tabViewport || contains(this.tabViewport, click) ? this.tabRects.findIndex((r) => contains(r, click)) : -1;
       if (ti >= 0) {
         this.setBranch(BASE_BRANCHES[ti]!.id);
         return null;
       }
       // 点击的是列表里的哪一行（按内容坐标）
+      if (!this.listRect || !contains(this.listRect, click)) return null;
       const i = this.visibleRects().findIndex((r) => contains(r, click));
       if (i < 0) return null;
       const row = this.rowIndexOf(i);
@@ -230,6 +239,13 @@ export class BaseScreen {
     this.drawHeader(ctx, w, fade, records, this.narrow);
 
     // 统一分段页签（6 分支）
+    ctx.save();
+    if (this.tabViewport) {
+      const v = this.tabViewport;
+      ctx.beginPath();
+      ctx.rect(v.x, v.y, v.w, v.h);
+      ctx.clip();
+    }
     drawSegmentedTabs(
       ctx,
       this.tabRects,
@@ -243,6 +259,7 @@ export class BaseScreen {
       fade,
       { textSize: this.narrow ? 12 : this.short ? 12 : 14, subSize: TYPE.note },
     );
+    ctx.restore();
 
     // 节点列表（裁剪到列表区域）
     const list = this.listRect;
@@ -432,12 +449,14 @@ export class BaseScreen {
     else if (lv === 0) text = def.effect(1);
     else text = `${def.effect(lv)} → ${def.effect(lv + 1)}`;
     const lines = wrapText(ctx, text, availW, es.size).slice(0, compact ? 2 : 1);
-    lines.forEach((ln, i) => drawText(ctx, ln, lx, y + (this.short ? 35 : compact ? 37 : 40) + i * 15, es));
+    if (fb && !fb.ok && fbK > 0) lines.pop();
+    const effectY = y + (this.short ? 35 : compact ? 37 : 40);
+    lines.forEach((ln, i) => drawText(ctx, ln, lx, effectY + i * 15, es));
 
     // 失败原因
     if (fb && !fb.ok && fbK > 0) {
       const why = fb.reason ?? (price === null ? '已满级' : '信用点不足');
-      drawText(ctx, why, rx, y + r.h - (compact ? 10 : 12), { size: TYPE.note, weight: 700, spacing: 0.08, align: 'right', color: TOKENS.alarm, alpha: alpha * fbK });
+      drawText(ctx, why, rx, effectY + lines.length * 15, { size: TYPE.note, weight: 700, spacing: 0.08, align: 'right', color: TOKENS.alarm, alpha: alpha * fbK });
     }
   }
 
@@ -450,6 +469,7 @@ export class BaseScreen {
     // 全端统一左上角 76×44 返回键
     this.backRect = backRectFor(w);
 
+    this.tabViewport = null;
     if (this.narrow) {
       const pad = PAGE_SIDE;
       const tabY = 112;
@@ -476,9 +496,13 @@ export class BaseScreen {
     const tabW = short ? 118 : 150;
     const tabH = short ? MIN_TOUCH : 58;
     const tabX = cx + pad;
-    const tabY = cy + pad;
-    const gapT = short ? 5 : 8;
-    this.tabRects = BASE_BRANCHES.map((_, i) => ({ x: tabX, y: tabY + i * (tabH + gapT), w: tabW, h: tabH }));
+    const tabY = short ? clamp(h - BASE_BRANCHES.length * tabH - 12, cy, cy + pad) : cy + pad;
+    const gapT = short ? clamp(Math.floor((h - tabY - BASE_BRANCHES.length * tabH - 4) / (BASE_BRANCHES.length - 1)), 0, 5) : 8;
+    const tabAreaH = h - tabY - 4;
+    const tabContentH = BASE_BRANCHES.length * (tabH + gapT) - gapT;
+    this.tabScroll = clamp(this.tabScroll, 0, Math.max(0, tabContentH - tabAreaH));
+    if (tabContentH > tabAreaH) this.tabViewport = { x: tabX, y: tabY, w: tabW, h: tabAreaH };
+    this.tabRects = BASE_BRANCHES.map((_, i) => ({ x: tabX, y: tabY + i * (tabH + gapT) - this.tabScroll, w: tabW, h: tabH }));
     const listX = tabX + tabW + (short ? 10 : 18);
     const listY = tabY;
     const listH = Math.max(120, ch - pad * 2 - (this.touch ? 0 : 22));

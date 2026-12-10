@@ -23,6 +23,7 @@ import {
   measureText,
   MIN_TOUCH,
   PAGE_SIDE,
+  textDescent,
   TYPE,
   type Rect,
 } from './widgets';
@@ -52,6 +53,7 @@ export class LevelScreen {
   private progress: Record<string, number> = {};
 
   open(current: number, progress: Record<string, number>): void {
+    this.scroll = 0;
     this.selected = clamp(current, 0, LEVELS.length - 1);
     this.progress = progress;
     this.act = Math.floor(this.selected / PER_ACT);
@@ -90,6 +92,7 @@ export class LevelScreen {
       return null;
     }
     if (input.pressedAny('Escape', 'Backspace')) return 'back';
+    const prior = this.selected;
     const within = this.selected % PER_ACT;
     if (input.pressedAny('ArrowDown', 'KeyS') && within < PER_ACT - 1) this.selected += 1;
     if (input.pressedAny('ArrowUp', 'KeyW') && within > 0) this.selected -= 1;
@@ -99,6 +102,12 @@ export class LevelScreen {
     if (input.pressedAny('PageUp')) this.setAct(this.act - 1);
     if (input.pressedAny('Enter', 'Space', 'NumpadEnter')) return { kind: 'start', level: this.selected, tier: this.tier };
 
+    if (this.maxScroll > 0) {
+      if (input.mouse.y >= this.listTop && input.mouse.y <= this.listBottom) this.scroll += input.wheelY - input.dragDY;
+      const row = this.rows[this.selected % PER_ACT];
+      if (prior !== this.selected && row) this.scroll += Math.min(0, row.y - this.listTop) + Math.max(0, row.y + row.h - this.listBottom);
+      this.layout(w, h);
+    }
     const click = input.consumeClick();
     if (!click) return null;
     if (this.backRect && contains(this.backRect, click)) return 'back';
@@ -112,6 +121,7 @@ export class LevelScreen {
       const r = this.actRects[i];
       if (r && contains(r, click) && this.unlocked(i * PER_ACT)) this.setAct(i);
     }
+    if (click.y < this.listTop || click.y > this.listBottom) return null;
     for (let i = 0; i < this.rows.length; i++) {
       const r = this.rows[i];
       if (!r || !contains(r, click)) continue;
@@ -124,6 +134,9 @@ export class LevelScreen {
     return null;
   }
 
+  private scroll = 0;
+  private maxScroll = 0;
+  private listBottom = 0;
   private listTop = 0;
   /** 底部难度区顶边（竖屏），「xx · 难度」标题画在它上方 */
   private footY = 0;
@@ -148,9 +161,12 @@ export class LevelScreen {
     const rowH = portrait
       ? clamp(Math.floor((footTop - this.listTop) / PER_ACT), MIN_ROW_H, ROW_H)
       : clamp(Math.floor((h - this.listTop - 20) / PER_ACT), MIN_ROW_H, ROW_H);
+    this.listBottom = portrait ? footTop : h - 20;
+    this.maxScroll = Math.max(0, PER_ACT * rowH - rowGap - (this.listBottom - this.listTop));
+    this.scroll = clamp(this.scroll, 0, this.maxScroll);
     this.rows = LEVELS.slice(this.act * PER_ACT, this.act * PER_ACT + PER_ACT).map((_, i) => ({
       x: side,
-      y: this.listTop + i * rowH,
+      y: this.listTop + i * rowH - this.scroll,
       w: lw,
       h: rowH - rowGap,
     }));
@@ -208,7 +224,11 @@ export class LevelScreen {
       { textSize: 12 },
     );
 
-    // 关卡卡
+    // 卡片只能在页签和底栏之间绘制和命中。
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(PAD, this.listTop, this.rows[0]?.w ?? 0, this.listBottom - this.listTop);
+    ctx.clip();
     LEVELS.slice(this.act * PER_ACT, this.act * PER_ACT + PER_ACT).forEach((lv, i) => {
       const r = this.rows[i];
       if (!r) return;
@@ -305,19 +325,15 @@ export class LevelScreen {
       );
 
       // 第 3 行（高足够时画规则行；极矮屏优先保底行清晰不压线）
-      if (!compactCard) {
-        const ruleText = open ? lv.rule : '通关上一关解锁';
-        drawText(
-          ctx,
-          ruleText,
-          tx,
-          ry + 55,
-          fitTextStyle(ctx, ruleText, textRight - tx, { size: TYPE.note, align: 'left', color: open ? TOKENS.steel : TOKENS.muted, alpha: fade }, 10.5),
-        );
+      const ruleText = open ? lv.rule : '通关上一关解锁';
+      const ruleStyle = fitTextStyle(ctx, ruleText, textRight - tx, { size: TYPE.note, align: 'left', color: open ? TOKENS.steel : TOKENS.muted, alpha: fade }, 10.5);
+      const by = ry + r.h - 13;
+      const ruleY = ry + 55;
+      if (ruleY + textDescent(ctx, ruleText, ruleStyle) + 3 <= by - 9) {
+        drawText(ctx, ruleText, tx, ruleY, ruleStyle);
       }
 
-      // 底行：推荐流派描边标 + 时长/Boss 数（绝不碰规则行）
-      const by = ry + r.h - 13;
+      // 底行：推荐流派描边标 + 时长/Boss 数
       let bx = tx;
       if (pref) {
         bx += drawTag(ctx, `推荐 · ${pref.name}`, tx, by, {
@@ -351,6 +367,7 @@ export class LevelScreen {
         sx -= 13;
       }
     });
+    ctx.restore();
 
     // 难度三选一标题 + 统一分段控件
     const lv = LEVELS[this.selected];

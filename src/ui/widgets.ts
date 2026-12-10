@@ -239,6 +239,16 @@ export function drawText(ctx: CanvasRenderingContext2D, text: string, x: number,
   ctx.restore();
 }
 
+/** 相对绘制基线的实测字形下沿。 */
+export function textDescent(ctx: CanvasRenderingContext2D, text: string, style: TextStyle): number {
+  ctx.save();
+  applyFont(ctx, style);
+  ctx.textBaseline = style.baseline ?? 'middle';
+  const descent = ctx.measureText(text).actualBoundingBoxDescent;
+  ctx.restore();
+  return descent ?? style.size / 2;
+}
+
 /** 测量文字宽度（不含末尾字距） */
 export function measureText(ctx: CanvasRenderingContext2D, text: string, s: TextStyle): number {
   if (!text) return 0;
@@ -264,6 +274,15 @@ export function fitTextStyle(ctx: CanvasRenderingContext2D, text: string, maxW: 
   let size = s.size;
   while (size > minSize && measureText(ctx, text, { ...s, size }) > maxW) size -= 0.5;
   return size === s.size ? s : { ...s, size };
+}
+
+/** 单行在最小字号仍放不下时省略，不拆开代理对。 */
+export function ellipsize(ctx: CanvasRenderingContext2D, text: string, width: number, style: TextStyle): string {
+  if (measureText(ctx, text, style) <= width) return text;
+  if (measureText(ctx, '…', style) > width) return '';
+  const chars = Array.from(text);
+  while (chars.length && measureText(ctx, chars.join('') + '…', style) > width) chars.pop();
+  return chars.join('') + '…';
 }
 
 /**
@@ -522,15 +541,17 @@ export function drawActionButton(
   drawEmberButton(ctx, r, variant, alpha, { ...opts, pressed });
 
   const dy = pressed ? 1 : 0;
-  const cx = r.x + r.w / 2;
+  const labelCenter = r.x + r.w / 2;
   const cy = r.y + r.h / 2 + 1 + dy;
   const color = buttonTextColor(variant);
   const showArrow = opts.arrow === true && !disabled;
   const baseSize = opts.size ?? (variant === 'primary' ? 15 : 14);
   const spacing = opts.spacing ?? 0.14;
-  const hintSpace = opts.hint && opts.showHint ? 54 : 0;
+  const hintSpace = opts.hint && opts.showHint && keyHintsVisible && !deviceIsTouch
+    ? Math.max(18, measureText(ctx, opts.hint, { size: 10 * fontScale, mono: true, weight: 500 }) + 9) + 8 : 0;
+  const cx = labelCenter - hintSpace / 2;
   const arrowSpace = showArrow ? 16 : 0;
-  const maxTextW = Math.max(40, r.w - 28 - arrowSpace - hintSpace);
+  const maxTextW = Math.max(0, r.w - 28 - arrowSpace - hintSpace);
   const style = fitTextStyle(
     ctx,
     label,
@@ -538,6 +559,7 @@ export function drawActionButton(
     { size: baseSize, weight: variant === 'primary' ? 800 : 700, spacing, align: 'center', color, alpha },
     11,
   );
+  label = ellipsize(ctx, label, maxTextW, style);
   const tw = measureText(ctx, label, style);
 
   if (showArrow) {
@@ -656,8 +678,10 @@ export function drawPageHeader(
       color: opts.topRight.color ?? TOKENS.boneDim,
       alpha,
     };
-    drawText(ctx, opts.topRight.text, right, topMidY, trStyle);
-    topRightW = measureText(ctx, opts.topRight.text, trStyle) + 12;
+    const tagSpace = opts.tag ? tagSize(ctx, opts.tag.text, { size: TYPE.note }).w + 10 : 0;
+    const text = ellipsize(ctx, opts.topRight.text, right - cursorX - tagSpace, trStyle);
+    drawText(ctx, text, right, topMidY, trStyle);
+    topRightW = measureText(ctx, text, trStyle) + 12;
   }
 
   if (opts.tag) {
@@ -672,7 +696,7 @@ export function drawPageHeader(
   }
 
   if (opts.eyebrow) {
-    const maxW = Math.max(60, right - topRightW - cursorX);
+    const maxW = right - topRightW - cursorX;
     const ebStyle: TextStyle = {
       size: TYPE.note,
       weight: 600,
@@ -682,26 +706,12 @@ export function drawPageHeader(
       alpha,
     };
     const style = fitTextStyle(ctx, opts.eyebrow, maxW, ebStyle, 10.5);
-    let label = opts.eyebrow;
-    if (opts.truncateEyebrow && measureText(ctx, label, style) > maxW) {
-      while (label && measureText(ctx, `${label}…`, style) > maxW) label = label.slice(0, -1);
-      label += '…';
-    }
-    drawText(ctx, label, cursorX, topMidY, style);
+    drawText(ctx, ellipsize(ctx, opts.eyebrow, maxW, style), cursorX, topMidY, style);
   }
 
-  drawText(ctx, opts.title, left - 1, titleY, {
-    size: TYPE.title,
-    weight: 900,
-    spacing: 0.08,
-    align: 'left',
-    color: TOKENS.bone,
-    alpha,
-    shadow: true,
-  });
-
+  let titleWidth = right - left;
   if (opts.titleRight) {
-    drawText(ctx, opts.titleRight.text, right, titleY + 1, {
+    const style: TextStyle = {
       size: opts.titleRight.size ?? TYPE.note,
       weight: 700,
       mono: opts.titleRight.mono ?? false,
@@ -709,8 +719,13 @@ export function drawPageHeader(
       align: 'right',
       color: opts.titleRight.color ?? TOKENS.signal,
       alpha,
-    });
+    };
+    const text = ellipsize(ctx, opts.titleRight.text, titleWidth - 44, style);
+    drawText(ctx, text, right, titleY + 1, style);
+    titleWidth -= measureText(ctx, text, style) + 10;
   }
+  const titleStyle = fitTextStyle(ctx, opts.title, titleWidth, { size: TYPE.title, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha, shadow: true }, TYPE.cardTitle);
+  drawText(ctx, ellipsize(ctx, opts.title, titleWidth, titleStyle), left - 1, titleY, titleStyle);
 
   let bottomY = titleY + 20;
   if (opts.rule) {
@@ -812,14 +827,15 @@ export function drawSegmentedTabs(
       10.5,
     );
 
+    const label = ellipsize(ctx, item.label, w - 10 - lockGap, style);
     if (item.locked) {
-      const tw = measureText(ctx, item.label, style);
+      const tw = measureText(ctx, label, style);
       const total = tw + 5 + lockSize * 2;
       const sx = x + w / 2 - total / 2;
-      drawText(ctx, item.label, sx + tw / 2, labelY, style);
+      drawText(ctx, label, sx + tw / 2, labelY, style);
       drawLockIcon(ctx, sx + tw + 5 + lockSize, labelY - 1, lockSize, TOKENS.muted, alpha);
     } else {
-      drawText(ctx, item.label, x + w / 2, labelY, style);
+      drawText(ctx, label, x + w / 2, labelY, style);
     }
 
     if (hasSub && item.sub) {
@@ -830,7 +846,7 @@ export function drawSegmentedTabs(
         { size: subSize, weight: 500, mono: true, spacing: 0.04, align: 'center', color: item.active ? TOKENS.bone : TOKENS.steel, alpha },
         10.5,
       );
-      drawText(ctx, item.sub, x + w / 2, y + h / 2 + 10, subStyle);
+      drawText(ctx, ellipsize(ctx, item.sub, w - 10, subStyle), x + w / 2, y + h / 2 + 10, subStyle);
     }
   });
 }
@@ -1053,25 +1069,37 @@ export class MenuList<A extends string> {
     return this.updateScaled(input, 1);
   }
 
+  private allowed(i: number): boolean {
+    const item = this.items[i];
+    return !!item && item.variant !== 'disabled';
+  }
+
+  private step(direction: number): void {
+    const n = this.items.length;
+    for (let d = 1; d <= n; d++) {
+      const i = (this.selected + direction * d + n) % n;
+      if (this.allowed(i)) { this.selected = i; return; }
+    }
+  }
+
   /** 整体缩放绘制时（横屏矮屏 k<1）：触点除以 k 再命中 */
   updateScaled(input: Input, k: number): A | null {
-    const n = this.items.length;
     const pt = (p: Vec2): Vec2 => (k === 1 ? p : { x: p.x / k, y: p.y / k });
     if (input.mouseMoved) {
       const m = pt(input.mouse);
       const i = this.rects.findIndex((r) => contains(r, m));
-      if (i >= 0) this.selected = i;
+      if (this.allowed(i)) this.selected = i;
     }
-    if (input.pressedAny('ArrowUp', 'KeyW')) this.selected = (this.selected - 1 + n) % n;
-    if (input.pressedAny('ArrowDown', 'KeyS')) this.selected = (this.selected + 1) % n;
-    if (input.pressedAny('Enter', 'Space', 'NumpadEnter')) return this.items[this.selected]?.action ?? null;
+    if (input.pressedAny('ArrowUp', 'KeyW')) this.step(-1);
+    if (input.pressedAny('ArrowDown', 'KeyS')) this.step(1);
+    if (this.allowed(this.selected) && input.pressedAny('Enter', 'Space', 'NumpadEnter')) return this.items[this.selected]!.action;
     const click = input.consumeClick();
     if (click) {
       const c = pt(click);
       const i = this.rects.findIndex((r) => contains(r, c));
-      if (i >= 0) {
+      if (this.allowed(i)) {
         this.selected = i;
-        return this.items[i]?.action ?? null;
+        return this.items[i]!.action;
       }
     }
     return null;
@@ -1081,8 +1109,9 @@ export class MenuList<A extends string> {
     this.items.forEach((item, i) => {
       const r = this.rects[i];
       if (!r) return;
-      const variant: ButtonVariant = item.variant ?? (i === 0 ? 'primary' : 'secondary');
-      const focused = i === this.selected;
+      const enabled = this.allowed(i);
+      const variant: ButtonVariant = enabled ? item.variant ?? (i === 0 ? 'primary' : 'secondary') : 'disabled';
+      const focused = enabled && i === this.selected;
       drawActionButton(ctx, r, item.label, variant, alpha, {
         cut: variant === 'primary' ? 12 : 10,
         hovered: focused && this.showHints,

@@ -321,13 +321,17 @@ export class Renderer {
     if (!ctx) throw new Error('浏览器不支持 Canvas 2D');
     this.ctx = ctx;
     this.resize();
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => {
+      if (this.height !== document.body.clientHeight) this.resize();
+    }).observe(document.body);
     window.addEventListener('resize', () => this.resize());
   }
 
   resize(): void {
     this.resolutionDirty = true;
     this.width = window.innerWidth;
-    this.height = window.innerHeight;
+    // 容器已通过 CSS 扣除底部手势区，逻辑尺寸与显示尺寸共用这一高度。
+    this.height = document.body.clientHeight;
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
     // 390 宽的手机 ≈ 0.55×（可见世界 ~709 宽，人物 14px），平板与桌面 1×

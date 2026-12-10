@@ -56,7 +56,12 @@ export class PauseMenu {
   /** 标题行右端 44×44 静音按钮（虚拟坐标系下） */
   private muteRect: Rect = { x: 0, y: 0, w: MIN_TOUCH, h: MIN_TOUCH };
 
+  private scroll = 0;
+  private maxScroll = 0;
+  private buildRect: Rect = { x: 0, y: 0, w: 0, h: 0 };
+
   open(): void {
+    this.scroll = 0;
     this.menu.selected = 0;
     this.time = 0;
     this.quitConfirmTimer = 0;
@@ -89,15 +94,17 @@ export class PauseMenu {
     const statRows = Math.max(1, Math.ceil(stats.length / statCols));
     const cw = Math.min(CARD_W, w - 28);
     const headH = narrow ? (this.perf ? 126 : 110) : 120;
-    const ch =
+    const preferredH =
       pad + headH + 34 + world.weapons.length * rowH + 10 + 24 + statRows * rowH + 10 + 24 + rowH + 10 + 24 + rowH + (narrow ? 16 : 24) + menuH * 2 + MENU_GAP + pad;
+    const ch = Math.min(h - 20, preferredH);
     const cx = Math.round((w - cw) / 2);
     const cy = Math.round(Math.max(10, (h - ch) / 2));
     const ix = cx + pad;
     const iw = cw - pad * 2;
     const menuY = cy + ch - pad - (menuH * 2 + MENU_GAP);
     // 静音按钮放卡片右上角标题行右端（44×44，绝不压大标题与信息行）
-    this.muteRect = { x: ix + iw - MIN_TOUCH, y: cy + pad + 4, w: MIN_TOUCH, h: MIN_TOUCH };
+    const muteSize = Math.ceil(MIN_TOUCH / this.k);
+    this.muteRect = { x: ix + iw - muteSize, y: cy + pad + 4, w: muteSize, h: muteSize };
     this.menu.layout(ix + iw / 2, menuY, iw, menuH, MENU_GAP);
     return { narrow, pad, rowH, menuH, statCols, statRows, stats, cw, ch, cx, cy, ix, iw, menuY };
   }
@@ -111,8 +118,11 @@ export class PauseMenu {
       if (this.quitConfirmTimer === 0) this.menu.setLabel('quit', '返回标题');
     }
     if (input.pressedAny('Escape')) return 'resume';
-    this.k = this.scaleFor(world, w, h);
+    this.k = this.scaleFor(w, h);
     this.layoutCard(world, w / this.k, h / this.k);
+    if (contains(this.buildRect, { x: input.mouse.x / this.k, y: input.mouse.y / this.k })) {
+      this.scroll = Math.max(0, Math.min(this.maxScroll, this.scroll + (input.wheelY - input.dragDY) / this.k));
+    }
 
     // 先检查静音开关点击（不影响菜单其它点击）
     const peekClick = input.consumeClick();
@@ -141,31 +151,17 @@ export class PauseMenu {
       return 'quit';
     }
     this.quitConfirmTimer = QUIT_CONFIRM_SEC;
-    this.menu.setLabel('quit', '再次点击确认弃局');
+    this.menu.setLabel('quit', '再次点击放弃本局');
     return null;
   }
 
-  /** 横屏矮屏的整卡缩放系数（放得下为 1）；update 与 draw 共用，保证命中区与绘制一致 */
-  private scaleFor(world: World, w: number, h: number): number {
-    if (h >= SHORT_H) return 1;
-    return shortScale(w, h, this.computeCardH(world, w, 600));
+  /** 列表按内容自然高度排版，只缩放横屏且不缩小实际按钮触区。 */
+  private scaleFor(w: number, h: number): number {
+    return Math.max(MIN_TOUCH / MENU_H, shortScale(w, h, SHORT_H));
   }
 
   /** 当前缩放（横屏矮屏 <1） */
   k = 1;
-
-  /** 整卡高度（窄屏用紧凑参数）；与 layoutCard 同算 */
-  private computeCardH(world: World, w: number, h: number): number {
-    const narrow = w < 640 || h < 520;
-    const pad = narrow ? N_PAD : PAD;
-    const rowH = narrow ? N_ROW_H : ROW_H;
-    const menuH = narrow ? N_MENU_H : MENU_H;
-    const stats = PASSIVE_IDS.filter((id) => world.player.passiveLevels[id] > 0);
-    const statCols = narrow ? 1 : 2;
-    const statRows = Math.max(1, Math.ceil(stats.length / statCols));
-    const headH = narrow ? (this.perf ? 126 : 110) : 120;
-    return pad + headH + 34 + world.weapons.length * rowH + 10 + 24 + statRows * rowH + 10 + 24 + rowH + 10 + 24 + rowH + (narrow ? 16 : 24) + menuH * 2 + MENU_GAP + pad;
-  }
 
   /** 性能信息（由 main 传入）：当前帧率 / 本局最低帧率 */
   perf: { fps: number; minFps: number; perfLevel?: number } | null = null;
@@ -173,7 +169,7 @@ export class PauseMenu {
 
   draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): void {
     dimScreen(ctx, w, h, 0.66);
-    const k = this.scaleFor(world, w, h);
+    const k = this.scaleFor(w, h);
     this.k = k;
     if (k < 1) {
       ctx.save();
@@ -241,6 +237,15 @@ export class PauseMenu {
     }
     y += 28;
 
+    this.buildRect = { x: ix, y, w: iw, h: Math.max(0, L.menuY - 8 - y) };
+    const contentH = 4 * 24 + (world.weapons.length + statRows + 2) * rowH + 3 * 10;
+    this.maxScroll = Math.max(0, contentH - this.buildRect.h + 1);
+    this.scroll = Math.min(this.scroll, this.maxScroll);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ix, y, iw, this.buildRect.h);
+    ctx.clip();
+    ctx.translate(0, -this.scroll);
     // 武器
     y = this.section(ctx, '武器', ix, y, iw);
     for (const wpn of world.weapons) {
@@ -321,6 +326,7 @@ export class PauseMenu {
     y += rowH;
     drawRule(ctx, ix, y, iw);
 
+    ctx.restore();
     // 按钮（已在 layoutCard 中同步位置）
     this.menu.draw(ctx, this.time, 1, this.k);
   }

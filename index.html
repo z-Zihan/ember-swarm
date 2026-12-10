@@ -29,7 +29,7 @@
       }
       body {
         /* 使用动态视口高度：手机浏览器地址栏收起/展开时画布跟随变化 */
-        height: 100dvh;
+        height: calc(100dvh - env(safe-area-inset-bottom, 0px));
       }
       canvas {
         display: block;
