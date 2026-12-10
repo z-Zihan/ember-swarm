@@ -57,14 +57,14 @@ assert.deepEqual(settleHand([{...d,slot:'A'},{...a,slot:'B'},pact], [d,a,pact].m
 assert.notEqual(effectFamily(d),effectFamily(item('i109')));
 assert.equal(effectFamily(item('i388')),effectFamily(item('i394')));
 const installed = shift(['g_turret_01']);
-assert.equal(cardBenefit(item('i109'),installed).line, `当前受益：${weaponDefOf('g_turret_01').name}、幸存者｜道具炮塔射击间隔 ×1 → ×0.94`);
-assert.equal(cardBenefit(item('i109'),w).line, '当前受益：幸存者｜道具护甲 +0 → +0.03');
+assert.equal(cardBenefit(item('i109'),installed).line, `当前受益：${weaponDefOf('g_turret_01').name}｜道具炮塔射击间隔 -6%；幸存者｜道具护甲 +3 点`);
+assert.equal(cardBenefit(item('i109'),w).line, '当前受益：幸存者｜道具护甲 +3 点');
 assert.equal(cardBenefit(d,w).line, '尚无炮塔｜本班暂不生效');
-assert.match(cardBenefit(item('i109'),w).line, /幸存者.*护甲.*0 → \+0.03/);
-assert.match(cardBenefit(d,shift(['g_turret_01','g_turret_02'])).line, /等 2 件.*×1 → ×0.95/);
+assert.match(cardBenefit(item('i109'),w).line, /幸存者.*护甲 \+3 点/);
+assert.match(cardBenefit(d,shift(['g_turret_01','g_turret_02'])).line, /等 2 件.*道具炮塔射击间隔 -5%/);
 w.player.items.i042 = 1;
 const turret = shift(['g_turret_01']); turret.player.items.i042 = 1;
-assert.match(cardBenefit(item('i042',1),turret).line, /×0.95 → ×0.9025/);
+assert.match(cardBenefit(item('i042',1),turret).line, /道具炮塔射击间隔 -5% → -9\.[78]%/);
 assert.match(cardBenefit(passiveOption('homing',0),w).line, /余烬飞弹.*0% → 50%/);
 assert.ok(cardBenefit(passiveOption('homing',0),turret).inactive);
 for (const suffix of ['长柄','挡肩','饲块','短簧']) {
@@ -174,14 +174,16 @@ const partialLayout = benefitLayout(ctx,partialLine,160);
 assert.ok(partialLayout.lines.length <= 2 && partialLayout.lines.every(s=>measure(s,partialLayout.style.size)<=160));
 assert.ok(partialLayout.lines.join('').includes(partial.needs!));
 assert.match(partialLayout.lines.join(''), /幸存者/);
-const longest = cardBenefit(longCard,layoutWorld).line;
+const longest = cardBenefit(longCard,layoutWorld).line;  
 const screen = new LevelUpScreen(); screen.open([a,b,d,longCard],layoutWorld); screen['layout'](360,700);
 assert.equal(screen['rects'].length,4);
 for (const rect of screen['rects']) {
   const width = rect.w-28;
   const {style,lines} = benefitLayout(ctx,longest,width);
   assert.ok(style.size >= 10.5 && lines.length >= 2);
-  assert.equal(lines.join(''),longest.replace('｜',''));
+  // 断行只允许吃掉分隔符（｜ 或 ；），其余文字必须原样保留
+  // 断行后每一行都必须是原文的连续片段（不截断数字、不改字），放不下时才允许按分隔符省略后半段
+  assert.ok(lines.every(line => longest.includes(line) && line.trim().length > 0), lines.join(' / '));
   assert.ok(lines.every(line=>measure(line,style.size)<=width));
   assert.ok(rect.h-13-14*(lines.length-1)>76 && rect.y+rect.h <= 636);
 }

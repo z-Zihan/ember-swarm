@@ -1,6 +1,6 @@
 import type { World } from '../game/World';
 import type { UpgradeOption } from './Upgrades';
-import { ITEM_BY_ID, ITEM_ADD_KEYS, itemBonuses, type ItemEffectKey } from './Items';
+import { ITEM_ADD_KEYS, ITEM_BY_ID, effectText, itemBonuses, type ItemEffectKey } from './Items';
 import { effectTargets, emitsProjectile, ITEM_EFFECT_NAME, NEEDS_BY_KEY, itemPrimaryKey, weaponArch } from './ItemBenefit';
 import { computeModifiers, PASSIVE_IDS, type PassiveId } from './Passives';
 import { CATALOG_MAP, EVOLUTIONS, weaponDefOf } from '../weapons/registry';
@@ -21,22 +21,35 @@ export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
     const active = keys.map(key => ({key, targets: effectTargets(w, key)})).filter(group => group.targets.length);
     const first = active[0];
     if (!first) return no(NEEDS_BY_KEY[primary] ?? '可用武器');
+    const bonuses = itemBonuses(w.player.items);
+    // 每个生效的效果各写一段「谁：什么数值 前 → 后」，数值写法与卡片说明一致（点 / %）
+    const segments = active.map(({ key, targets }) => {
+      const add = ITEM_ADD_KEYS.has(key);
+      const before = bonuses[key];
+      const after = add ? before + item.effects[key]! : before * item.effects[key]!;
+      // 还没有任何同类加成时只写结果（「+3 点」），已有加成才写「前 → 后」
+      const neutral = add ? before === 0 : before === 1;
+      const value = neutral ? effectText(key, after) : `${effectText(key, before)} → ${effectText(key, after)}`;
+      return { targets, text: `道具${ITEM_EFFECT_NAME[key]} ${value}` };
+    });
+    // 一组受益对象的名字：武器写名字（多把写「等 N 件」），其余是角色
+    const namesOf = (ids: readonly string[]): string[] => {
+      const weapons = ids.filter(id => w.weapons.some(x => x.id === id));
+      const out = weapons.length ? [weaponName(weapons[0]!) + (weapons.length > 1 ? ` 等 ${weapons.length} 件` : '')] : [];
+      return [...out, ...ids.filter(id => !weapons.includes(id)).map(id => weaponName(id))];
+    };
     const named = new Set<string>();
     const groups: string[] = [];
-    for (const {targets} of active) {
-      const added = targets.filter(id => !named.has(id));
-      added.forEach(id => named.add(id));
-      const weapons = added.filter(id => w.weapons.some(x => x.id === id));
-      if (weapons.length) groups.push(weaponName(weapons[0]!) + (weapons.length > 1 ? ` 等 ${weapons.length} 件` : ''));
-      groups.push(...added.filter(id => !weapons.includes(id)));
-    }
-    const key = first.key;
-    const before = itemBonuses(w.player.items)[key];
-    const add = ITEM_ADD_KEYS.has(key);
-    const v = item.effects[key]!;
-    const fmt = (n: number) => `${add ? '+' : '×'}${+n.toFixed(4)}`;
+    for (const { targets } of active) for (const n of namesOf(targets)) if (!named.has(n)) { named.add(n); groups.push(n); }
     const condition = o.needs?.includes('部分需要') ? `；${o.needs}` : '';
-    return yes([groups.join('、')], `道具${ITEM_EFFECT_NAME[key]} ${fmt(before)} → ${fmt(add ? before + v : before * v)}${condition}`);
+    // 受益对象相同（或只有一个效果）时写「对象｜数值；数值」；对象不同时每段各自标明对象
+    const sameTargets = segments.every(seg => namesOf(seg.targets).join() === namesOf(segments[0]!.targets).join());
+    const text = sameTargets
+      ? segments.map(seg => seg.text).join('；')
+      : segments.map(seg => `${namesOf(seg.targets).join('、')}｜${seg.text}`).join('；');
+    return sameTargets
+      ? yes([groups.join('、')], `${text}${condition}`)
+      : { inactive: false, line: `当前受益：${text}${condition}` };
   }
   if (o.key.startsWith('weapon:') || o.kind === 'evolve') {
     const from = w.getWeapon(o.icon)?.level ?? 0;

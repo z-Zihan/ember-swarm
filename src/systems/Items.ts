@@ -435,7 +435,7 @@ const POINT_KEYS: ReadonlySet<string> = new Set<ItemEffectKey>([
 ]);
 
 /** 一个效果键的数值文案：倍率 → ±x%（一位小数，5.5% 就写 5.5%）；增量 → ±x 点；生命再生 → ±x／秒 */
-function effectText(k: ItemEffectKey, v: number): string {
+export function effectText(k: ItemEffectKey, v: number): string {
   if (k === 'summonCountAdd') return `+${+v.toFixed(3)}`;
   if (k === 'playerRegenAdd') return `${v >= 0 ? '+' : ''}${+v.toFixed(3)}／秒`;
   if (POINT_KEYS.has(k)) return `${v >= 0 ? '+' : ''}${+(v * 100).toFixed(2)} 点`;
