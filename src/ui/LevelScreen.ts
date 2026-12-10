@@ -398,7 +398,7 @@ export class LevelScreen {
     );
 
     if (this.startRect) {
-      const label = `出征 · ${this.selected + 1}. ${lv?.name ?? ''} · ${d.name}`;
+      const label = lv?.id === 'l03' ? `选人上坡 · ${lv.name} · ${d.name}` : `出征 · ${this.selected + 1}. ${lv?.name ?? ''} · ${d.name}`;
       drawActionButton(ctx, this.startRect, label, 'primary', fade, { cut: 12, arrow: true, size: 15, spacing: 0.12 });
     }
     if (this.baseRect) {

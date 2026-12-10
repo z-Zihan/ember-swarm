@@ -1,5 +1,6 @@
 import {
   AFFIX_DEFS,
+  CINDER_SHELL_KINDS,
   BROOD_SHOT_COLOR,
   Enemy,
   ENEMY_DEFS,
@@ -348,6 +349,19 @@ function bodyLayer(e: Enemy, layer: string, half: number, paint: BodyPainter, wi
   const horns = withHorns && v !== undefined && v.horns;
   return buildLayer(key, half + (horns ? 0.45 * r : 0), (g) => {
     paint(g, color, r);
+    // 只在烘焙时给已有像素罩色；透明处不着色，身体外的预警与闪白走原画法。
+    if (CINDER_SHELL_KINDS.has(e.def.kind)) {
+      g.save();
+      g.globalCompositeOperation = 'source-atop';
+      const shell = g.createRadialGradient(-0.24 * r, -0.18 * r, 0, 0, 0, 1.05 * r);
+      shell.addColorStop(0, 'rgba(246,153,75,0.76)');
+      shell.addColorStop(0.19, 'rgba(129,111,94,0.48)');
+      shell.addColorStop(0.7, 'rgba(107,92,80,0.5)');
+      shell.addColorStop(1, 'rgba(34,29,27,0.78)');
+      g.fillStyle = shell;
+      g.fillRect(-half, -half, 2 * half, 2 * half);
+      g.restore();
+    }
     if (horns) paintHorns(g, color, r, HEAD_X[e.def.kind]);
   });
 }

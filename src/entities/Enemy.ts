@@ -40,6 +40,11 @@ export type EnemyKind =
   | 'jawemperor'
   | 'leaper'
   | 'regen';
+/** 以静态甲壳层表现共通材质的敌种，不改变各自的预警色。 */
+export const CINDER_SHELL_KINDS: ReadonlySet<EnemyKind> = new Set([
+  'elite', 'sentry', 'healer', 'shieldbearer', 'screamer', 'broodmother', 'emberbrood',
+]);
+
 export type EnemyShape = 'triangle' | 'hexagon' | 'diamond' | 'star' | 'blade' | 'pod';
 
 /** 冲刺参数：不同敌人可以有不同的蓄力/冲刺节奏 */

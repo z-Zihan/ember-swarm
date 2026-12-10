@@ -226,7 +226,10 @@ export class Spawner {
       const angle = this.groupAngle;
       this.groupAngle = randRange(0, TAU);
       const spread = 40 + p.groupSize * 2;
-      for (let i = 0; i < p.groupSize; i++) this.spawnAtEdge(world, 'swarmer', angle, spread, p);
+      // 下批冲锋赶不上关主时，用这批的头两个名额给玩家认招。
+      const left = (this.level?.bossTimes[0] ?? 0) - world.time;
+      const guard = this.level?.id === 'l03' && left > 0 && left <= this.groupTimer;
+      for (let i = 0; i < p.groupSize; i++) this.spawnAtEdge(world, guard && i < 2 ? 'charger' : 'swarmer', angle, spread, p);
     }
 
     if (world.time >= ELITE_START) {

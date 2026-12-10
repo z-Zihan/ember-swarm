@@ -9,16 +9,24 @@ export type GameState = 'menu' | 'level' | 'base' | 'character' | 'save' | 'muta
 /** 游戏顶层状态迁移表：标题 → 异变选择 → 游戏；标题 ⇄ 基地改装；结算「再来一局」沿用本局异变直接开局 */
 export const GAME_TRANSITIONS: Readonly<Record<GameState, readonly GameState[]>> = {
   menu: ['mutation', 'level', 'base', 'character', 'save'],
-  level: ['menu', 'base', 'mutation'],
+  level: ['menu', 'base', 'character', 'mutation'],
   base: ['menu', 'level'],
-  character: ['menu'],
+  character: ['menu', 'level', 'mutation'],
   save: ['menu'],
   mutation: ['menu', 'playing'],
   playing: ['paused', 'levelup', 'gameover'],
   paused: ['playing', 'menu'],
   levelup: ['playing'],
-  gameover: ['playing', 'menu'],
+  gameover: ['playing', 'menu', 'base'],
 };
+
+const CLEAR_EXIT = { label: '回基地交班', action: 'base' } as const;
+const OTHER_EXIT = { label: '返回标题', action: 'menu' } as const;
+
+/** 结算次按钮的文案与目的地同取一份，避免提示交班却回了标题。 */
+export function resultExit(cleared?: boolean) {
+  return cleared ? CLEAR_EXIT : OTHER_EXIT;
+}
 
 type Listener<S> = (from: S, to: S) => void;
 

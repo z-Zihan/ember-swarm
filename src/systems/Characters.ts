@@ -9,6 +9,7 @@
  *   8s 轻技能 / 15s 中技能 / 25s 重技能 / 40s 终极技能。
  */
 import type { BuildPref } from './BuildPrefs';
+import type { LevelDef } from './Levels';
 import type { WeaponId } from '../weapons/Weapon';
 
 export type SkillKind =
@@ -129,6 +130,19 @@ const C = {
   sun: '#ffe08a',
   void: '#6c5ce7',
 } as const;
+
+export function shiftRoute(c: CharacterSpec, level: LevelDef): string {
+  return c.homeAct === level.act ? `${level.name} · 回老家值班` : `${level.name} · 去外地支援`;
+}
+
+export function shiftAdvice(c: CharacterSpec, level: LevelDef, bossName: string): string {
+  if (level.id === 'l03') {
+    if (c.id === 'scout') return '横着闪过裂角兽，回头踩卵。';
+    if (c.id === 'survivor') return '用余烬爆发推开虫群，再去踩卵。';
+    return '躲开冲锋，趁卵没孵出来踩碎它。';
+  }
+  return `留点空地，等${bossName}出招再躲。`;
+}
 
 export const CHARACTERS: readonly CharacterSpec[] = [
   {

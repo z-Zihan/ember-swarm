@@ -225,7 +225,8 @@ class Game {
           this.runLevel = action.level;
           this.runTier = action.tier;
           this.audio.play('levelup');
-          this.openMutation();
+          if (levelAt(action.level).id === 'l03') this.openCharacter();
+          else this.openMutation();
         }
         break;
       }
@@ -236,12 +237,14 @@ class Game {
         const action = this.characterScreen.update(dt, input, w, h);
         if (action === 'back') {
           this.audio.play('select');
-          this.fsm.go('menu');
+          this.fsm.go(this.choosingForLevel ? 'level' : 'menu');
         } else if (action && action.kind === 'pick') {
           this.runCharacter = action.id;
-          this.audio.play('levelup');
-          // 确认出战：回标题（标题上会显示当前主角）
-          this.fsm.go('menu');
+          if (this.choosingForLevel) this.openMutation();
+          else {
+            this.audio.play('levelup');
+            this.fsm.go('menu');
+          }
         }
         break;
       }
@@ -362,7 +365,7 @@ class Game {
           this.fsm.go('playing');
         } else if (action === 'quit') {
           this.audio.play('select');
-          this.toMenu();
+          this.leaveRun('menu');
         } else if (action === 'mute') {
           this.audio.toggleMute();
           this.pause.muted = this.audio.muted;
@@ -378,7 +381,8 @@ class Game {
           this.runContract = rollContract();
           this.startRun();
         }
-        else if (action === 'menu') this.toMenu();
+        else if (action === 'base') this.leaveRun('base');
+        else if (action === 'menu') this.leaveRun('menu');
         break;
       }
     }
@@ -425,8 +429,11 @@ class Game {
     this.fsm.go('level');
   }
 
+  private choosingForLevel = false;
+
   private openCharacter(): void {
-    this.characterScreen.open(this.runCharacter);
+    this.choosingForLevel = this.fsm.state === 'level';
+    this.characterScreen.open(this.runCharacter, levelAt(this.runLevel));
     this.audio.play('select');
     this.fsm.go('character');
   }
@@ -538,7 +545,7 @@ class Game {
     this.fsm.go('levelup');
   }
 
-  private toMenu(): void {
+  private leaveRun(next: 'menu' | 'base'): void {
     // 标题背景从当前镜头位置继续漂移，避免网格跳变
     if (this.world) {
       this.menuCamX = this.world.camera.x;
@@ -549,7 +556,8 @@ class Game {
     clearEnemyWhiteCache();
     clearHeroWhiteCache();
     clearWeaponTintCache();
-    this.fsm.go('menu');
+    if (next === 'base') this.openBase();
+    else this.fsm.go('menu');
   }
 
   // ───────────────────────── 绘制 ─────────────────────────

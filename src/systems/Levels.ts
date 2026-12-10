@@ -17,6 +17,13 @@ import type { WeaponId } from '../weapons/Weapon';
 import type { PassiveId } from './Passives';
 import type { BuildPref } from './BuildPrefs';
 
+import { distSq } from '../game/math';
+
+/** 裂角坡上，卵壳被持灯人踩到或被流弹打中就会碎。 */
+export function hitsSlopeEgg(level: LevelDef, body: { x: number; y: number; radius: number; dead: boolean }, egg: { x: number; y: number }): boolean {
+  return level.id === 'l03' && !body.dead && distSq(body.x, body.y, egg.x, egg.y) <= (body.radius + 8) ** 2;
+}
+
 export type DifficultyTier = 0 | 1 | 2;
 export type LevelId = string;
 
@@ -120,7 +127,7 @@ const STORY: Readonly<Record<string, LevelStory>> = {
   // ── 一 烬土：烬王占巢，雷冠看门；换班哨哑了 ──
   l01: { brief: '换班哨哑了，哨外全是虫窝。', bossLine: '焰蛹把哨站当巢，在这里下卵。', clearLine: '哨站回讯了，接班的人听见了。' },
   l02: { brief: '小径上的信标灭了，焰魄成群。', bossLine: '雷冠带电守门，替烬王看着巢。', clearLine: '小径的信标重新亮了。' },
-  l03: { brief: '裂角兽在坡上冲人，路断了。', bossLine: '烬之母在坡后下卵，虫越打越多。', clearLine: '坡道通了，下一班能走这条线。' },
+  l03: { brief: '裂角兽在坡上冲人，路断了。', bossLine: '冲锋是掩护！烬之母在下卵，先打卵！', clearLine: '坡道通了，下一班能走这条线。' },
   l04: { brief: '谷里全是自爆蛹，落脚就炸。', bossLine: '骸甲从盐场挪窝，堵在谷口收路。', clearLine: '谷里的虫窝拔了，路又通了。' },
   l05: { brief: '巢口的中继灯灭了，把它撑到回讯。', bossLine: '雷冠先到，烬王在巢里等着。', clearLine: '烬王倒了，烬环第一段亮了。' },
   // ── 二 盐与铁：骸甲堵路，百叶圣甲守车场；车过不来 ──
@@ -144,7 +151,7 @@ const STORY: Readonly<Record<string, LevelStory>> = {
   // ── 五 环城：铰冠帝蠊坐在总闸上；合上总闸，整条环线一起亮 ──
   l21: { brief: '税关层层设卡，回执送不进内城。', bossLine: '女爵守税关，要你交了票才放行。', clearLine: '税关放行了，回执往总闸送去。' },
   l22: { brief: '吊桥的线被虫牵住，桥放不下来。', bossLine: '寡妇在桥上牵线，吊桥只听她的。', clearLine: '吊桥放下了，队伍进了外环。' },
-  l23: { brief: '外环的齿缺了口，远程虫占满缺口。', bossLine: '烬王没死在巢穴，它退到了外环。', clearLine: '缺齿补上了，外环这一站通了。' },
+  l23: { brief: '外环的齿缺了口，远程虫占满缺口。', bossLine: '巢穴没守住，烬王退到外环了。又见面了！', clearLine: '缺齿补上了，外环这一站通了。' },
   l24: { brief: '内廷暗处全是眼，虫从暗处往外扑。', bossLine: '祭主退进内廷，把门一扇扇封上。', clearLine: '内廷的门开了，总闸就在前面。' },
   l25: { brief: '总闸开着缝，帝蠊坐在闸柄上。', bossLine: '秤腹仲裁者拦路，铰冠帝蠊咬着闸。', clearLine: '总闸合上了，烬环二十五站全亮。' },
 };
