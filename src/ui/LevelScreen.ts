@@ -7,19 +7,35 @@
  */
 import { clamp } from '../game/math';
 import type { Input } from '../systems/Input';
-import { ACT_INFO, ACT_NAMES, DIFFICULTIES, LEVELS, difficultyOf, type DifficultyTier } from '../systems/Levels';
+import { ACT_NAMES, DIFFICULTIES, LEVELS, difficultyOf, type DifficultyTier } from '../systems/Levels';
 import { BUILD_PREF_BY_ID } from '../systems/BuildPrefs';
-import { contains, dimScreen, drawBackButton, drawEmberButton, backRectFor, drawTag, drawText, fitTextStyle, MIN_TOUCH, TAG_H, TYPE, type Rect } from './widgets';
-import { PALETTE, rgba, TOKENS } from '../render/color';
-import { ASSET, drawCover, loadImage } from '../render/assets';
+import {
+  backRectFor,
+  contains,
+  drawActionButton,
+  drawPageHeader,
+  drawScreenBackdrop,
+  drawSegmentedTabs,
+  drawTag,
+  drawText,
+  fitTextStyle,
+  isPressed,
+  measureText,
+  MIN_TOUCH,
+  PAGE_SIDE,
+  TYPE,
+  type Rect,
+} from './widgets';
+import { rgba, TOKENS } from '../render/color';
+import { ASSET, loadImage } from '../render/assets';
 
 export type LevelAction = 'back' | { kind: 'start'; level: number; tier: DifficultyTier } | { kind: 'base' };
 
 const INPUT_DELAY = 0.25;
-const ROW_H = 92;
-/** 矮屏（如 360×780）放不下 5 张标准行高时，行高最多收缩到这个值（再矮卡片里的三行字会挤） */
-const MIN_ROW_H = 80;
-const PAD = 14;
+const ROW_H = 96;
+/** 极矮屏（如 360×700）放不下 5 张标准行高时，行高按剩余空间收缩，保底 70 */
+const MIN_ROW_H = 70;
+const PAD = PAGE_SIDE;
 const PER_ACT = 5;
 
 export class LevelScreen {
@@ -116,32 +132,43 @@ export class LevelScreen {
     const portrait = w < 640;
     const side = PAD;
     this.backRect = backRectFor(w);
-    const footH = portrait ? 206 : 0;
-    const actY = portrait ? 106 : 92;
+    const actY = 98;
     const n = ACT_NAMES.length;
     const aw = (w - side * 2 - 6 * (n - 1)) / n;
-    // 幕标签：视觉高 30，热区上下各扩 7 到 44（同一行里相邻标签只左右相邻，不互相抢触点）
-    this.actRects = ACT_NAMES.map((_, i) => ({ x: side + i * (aw + 6), y: actY - 7, w: aw, h: MIN_TOUCH }));
-    this.listTop = actY + 40;
-    const lw = portrait ? w - side * 2 : Math.min(w * 0.56, 520);
-    // 行高随屏幕高度收缩：5 张卡片必须整体落在底部「xx · 难度」标题上方（标题占 fy 上方 22px）
-    const footTop = h - footH + 10 - 22;
-    const rowH = portrait ? clamp(Math.floor((footTop - this.listTop) / PER_ACT), MIN_ROW_H, ROW_H) : ROW_H;
-    this.rows = LEVELS.slice(this.act * PER_ACT, this.act * PER_ACT + PER_ACT).map((_, i) => ({ x: side, y: this.listTop + i * rowH, w: lw, h: rowH - 8 }));
-    const fy = h - footH + 10;
+    // 幕分段页签：视觉与热区一致，高度 MIN_TOUCH(44)
+    this.actRects = ACT_NAMES.map((_, i) => ({ x: side + i * (aw + 6), y: actY, w: aw, h: MIN_TOUCH }));
+    this.listTop = actY + MIN_TOUCH + 8;
+
+    const lw = portrait ? w - side * 2 : Math.min(w * 0.56, 540);
+    // 竖屏底部区（由底边反算）：难度 44 + 间距 8 + 出征 50 + 间距 8 + 改装基地 46 + 底边距 12 = 168
+    const fy = h - 168;
     this.footY = fy;
+    const footTop = fy - 22;
+    const rowGap = portrait && footTop - this.listTop < 420 ? 6 : 8;
+    const rowH = portrait
+      ? clamp(Math.floor((footTop - this.listTop) / PER_ACT), MIN_ROW_H, ROW_H)
+      : clamp(Math.floor((h - this.listTop - 20) / PER_ACT), MIN_ROW_H, ROW_H);
+    this.rows = LEVELS.slice(this.act * PER_ACT, this.act * PER_ACT + PER_ACT).map((_, i) => ({
+      x: side,
+      y: this.listTop + i * rowH,
+      w: lw,
+      h: rowH - rowGap,
+    }));
+
     const tn = DIFFICULTIES.length;
     const tw = (w - side * 2 - 8 * (tn - 1)) / tn;
-    // 难度三选一：视觉高 40，热区 44
-    this.tierRects = DIFFICULTIES.map((_, i) => ({ x: side + i * (tw + 8), y: fy - 2, w: tw, h: MIN_TOUCH }));
-    this.startRect = { x: side, y: fy + 48, w: w - side * 2, h: 50 };
-    this.baseRect = { x: side, y: fy + 108, w: w - side * 2, h: MIN_TOUCH };
+    this.tierRects = DIFFICULTIES.map((_, i) => ({ x: side + i * (tw + 8), y: fy, w: tw, h: MIN_TOUCH }));
+    this.startRect = { x: side, y: fy + MIN_TOUCH + 8, w: w - side * 2, h: 50 };
+    this.baseRect = { x: side, y: fy + MIN_TOUCH + 8 + 50 + 8, w: w - side * 2, h: 46 };
+
     if (!portrait) {
-      const dx = side + lw + 16;
+      const dx = side + lw + 18;
       const dw = w - dx - side;
-      this.tierRects = DIFFICULTIES.map((_, i) => ({ x: dx + i * (dw / tn + 4), y: 218, w: dw / tn - 8, h: MIN_TOUCH }));
-      this.startRect = { x: dx, y: 270, w: dw, h: 50 };
-      this.baseRect = { x: dx, y: 330, w: dw, h: MIN_TOUCH };
+      const dtw = (dw - 8 * (tn - 1)) / tn;
+      const tierY = this.listTop + 26;
+      this.tierRects = DIFFICULTIES.map((_, i) => ({ x: dx + i * (dtw + 8), y: tierY, w: dtw, h: MIN_TOUCH }));
+      this.startRect = { x: dx, y: tierY + MIN_TOUCH + 12, w: dw, h: 50 };
+      this.baseRect = { x: dx, y: tierY + MIN_TOUCH + 12 + 50 + 10, w: dw, h: 46 };
     }
   }
 
@@ -149,50 +176,37 @@ export class LevelScreen {
     this.layout(w, h);
     const fade = clamp(this.time / 0.3, 0, 1);
     const portrait = w < 640;
-    const img = loadImage(ASSET.title);
-    if (img) {
-      ctx.save();
-      ctx.globalAlpha = fade * 0.7;
-      drawCover(ctx, img, w, h, 1.04);
-      ctx.restore();
-    }
-    dimScreen(ctx, w, h, fade * 0.7);
 
-    // 标题。竖屏纵向节奏：左上角返回 + 角标行 26 → 标题 66 → 副标题 93 → 幕标签 106~136 → 卡片 144 起，
-    // 相邻两行的字之间留 8~10px，不再只有几像素
-    if (this.backRect) {
-      drawBackButton(ctx, this.backRect, fade);
-      drawTag(ctx, '战役', this.backRect.x + this.backRect.w + 10, portrait ? 26 : 30, { size: 11, bg: PALETTE.gold, variant: 'outline', h: TAG_H, alpha: fade });
-    }
-    const titleY = portrait ? 66 : 72;
-    drawText(ctx, '选择关卡', PAD, titleY, { size: TYPE.title, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: fade });
+    drawScreenBackdrop(ctx, w, h, fade, ASSET.title);
+
     const done = LEVELS.filter((lv) => (this.progress[lv.id] ?? 0) >= 1).length;
-    if (portrait) {
-      // 副标题单行：放不下（小屏）时自动缩小字号，不换行、不出右边界
-      const sub = `25 关 · 每关 3 分钟 · 已通关 ${done}/25 · 通关解锁下一关与更高难度`;
-      drawText(ctx, sub, PAD, titleY + 27, fitTextStyle(ctx, sub, w - PAD * 2, { size: TYPE.note, align: 'left', color: TOKENS.boneDim, alpha: fade }));
-    }
-
-    // 幕标签
-    ACT_NAMES.forEach((name, i) => {
-      const hit = this.actRects[i];
-      if (!hit) return;
-      const r: Rect = { x: hit.x, y: hit.y + 7, w: hit.w, h: 30 };
-      const on = i === this.act;
-      const open = this.unlocked(i * PER_ACT);
-      const first = LEVELS[i * PER_ACT];
-      ctx.save();
-      ctx.globalAlpha = fade * (open ? 1 : 0.45);
-      ctx.fillStyle = on ? rgba(first?.color ?? PALETTE.gold, 0.22) : rgba(TOKENS.ink, 0.6);
-      ctx.fillRect(r.x, r.y, r.w, r.h);
-      ctx.strokeStyle = on ? (first?.color ?? PALETTE.gold) : rgba(TOKENS.bone, 0.22);
-      ctx.lineWidth = on ? 1.5 : 1;
-      ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
-      ctx.restore();
-      // 5 个幕标签在 360 宽下每个只有 61px：文字按标签宽度自适应（两侧各留 6px），不溢出到相邻标签
-      const label = open ? `${i + 1} ${name}` : `${i + 1} 🔒`;
-      drawText(ctx, label, r.x + r.w / 2, r.y + r.h / 2 + 1, fitTextStyle(ctx, label, r.w - 12, { size: 12, weight: on ? 800 : 600, align: 'center', color: on ? (first?.color ?? TOKENS.bone) : open ? TOKENS.bone : TOKENS.steel, alpha: fade }, 9));
+    drawPageHeader(ctx, w, {
+      title: '选择关卡',
+      tag: { text: '战役', color: TOKENS.signal },
+      eyebrow: `25 关 · 每关 3 分钟 · 已通关 ${done}/25`,
+      backRect: this.backRect ?? backRectFor(w),
+      left: PAD,
+      right: w - PAD,
+      alpha: fade,
     });
+
+    // 5 幕分段页签（统一 drawSegmentedTabs + 矢量锁，去 Emoji）
+    drawSegmentedTabs(
+      ctx,
+      this.actRects,
+      ACT_NAMES.map((name, i) => {
+        const open = this.unlocked(i * PER_ACT);
+        const first = LEVELS[i * PER_ACT];
+        return {
+          label: open ? `${i + 1} ${name}` : `${i + 1}`,
+          active: i === this.act,
+          accent: first?.color ?? TOKENS.signal,
+          locked: !open,
+        };
+      }),
+      fade,
+      { textSize: 12 },
+    );
 
     // 关卡卡
     LEVELS.slice(this.act * PER_ACT, this.act * PER_ACT + PER_ACT).forEach((lv, i) => {
@@ -202,61 +216,127 @@ export class LevelScreen {
       const on = idx === this.selected;
       const open = this.unlocked(idx);
       const cleared = this.progress[lv.id] ?? 0;
-      ctx.save();
-      ctx.globalAlpha = fade * (open ? 1 : 0.45);
-      ctx.fillStyle = on ? rgba(lv.color, 0.16) : rgba(TOKENS.ink, 0.55);
-      ctx.fillRect(r.x, r.y, r.w, r.h);
-      ctx.strokeStyle = on ? lv.color : rgba(TOKENS.bone, 0.18);
-      ctx.lineWidth = on ? 1.5 : 1;
-      ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
-      ctx.fillStyle = lv.color;
-      ctx.fillRect(r.x, r.y + 3, 3, r.h - 3);
-      ctx.restore();
-      // 缩略图：最矮的卡片（行高收缩到 80）里也上下各留 8px。每幕一张（v1.3），没加载到时回退旧的关卡底图
-      const th = Math.min(56, r.h - 16);
-      const base = import.meta.env.BASE_URL;
-      const thumb = loadImage(`${base}biomes/act-${lv.act}.webp`) ?? loadImage(`${base}biomes/b${lv.biome}.webp`);
-      const tx0 = r.x + 8;
-      const ty0 = r.y + (r.h - th) / 2;
-      if (thumb && thumb.complete && thumb.naturalWidth > 0) {
-        ctx.save();
-        ctx.globalAlpha = fade * (open ? 0.9 : 0.6);
-        ctx.drawImage(thumb, tx0, ty0, th, th);
-        ctx.strokeStyle = rgba(TOKENS.bone, 0.25);
-        ctx.strokeRect(tx0 + 0.5, ty0 + 0.5, th - 1, th - 1);
-        ctx.restore();
-      }
-      // 角上标幕名（缩略图底边一条深色条）
+      const pressed = open && isPressed(r);
+      const ry = r.y + (pressed ? 1 : 0);
+      const compactCard = r.h < 76;
+
       ctx.save();
       ctx.globalAlpha = fade;
-      ctx.fillStyle = rgba(TOKENS.ink, 0.78);
-      ctx.fillRect(tx0 + 1, ty0 + th - 15, th - 2, 14);
+      ctx.fillStyle = pressed
+        ? rgba(TOKENS.ink, 0.96)
+        : on
+          ? rgba(lv.color, 0.16)
+          : open
+            ? rgba(TOKENS.ink2, 0.8)
+            : rgba(TOKENS.ink, 0.68);
+      ctx.fillRect(r.x, ry, r.w, r.h);
+      ctx.strokeStyle = on ? lv.color : open ? rgba(TOKENS.bone, 0.2) : rgba(TOKENS.bone, 0.12);
+      ctx.lineWidth = on ? 1.5 : 1;
+      ctx.strokeRect(Math.round(r.x) + 0.5, Math.round(ry) + 0.5, Math.round(r.w) - 1, Math.round(r.h) - 1);
+      ctx.fillStyle = open ? lv.color : TOKENS.muted;
+      ctx.fillRect(r.x, ry, 3, r.h);
       ctx.restore();
-      drawText(ctx, ACT_NAMES[lv.act] ?? '', tx0 + th / 2, ty0 + th - 8, { size: 9, weight: 700, spacing: 0.08, align: 'center', color: TOKENS.bone, alpha: fade });
-      const tx = r.x + 18 + th;
+
+      // 缩略图：去重印 5 次的 9px 幕名条，改清晰编号 01~05
+      const th = Math.min(56, Math.max(44, r.h - 14));
+      const base = import.meta.env.BASE_URL;
+      const thumb = typeof Image !== 'undefined' ? (loadImage(`${base}biomes/act-${lv.act}.webp`) ?? loadImage(`${base}biomes/b${lv.biome}.webp`)) : null;
+      const tx0 = r.x + 8;
+      const ty0 = ry + (r.h - th) / 2;
+      ctx.save();
+      ctx.globalAlpha = fade * (open ? 0.92 : 0.45);
+      if (thumb && thumb.complete && thumb.naturalWidth > 0) {
+        ctx.drawImage(thumb, tx0, ty0, th, th);
+      } else {
+        ctx.fillStyle = rgba(TOKENS.ink, 0.85);
+        ctx.fillRect(tx0, ty0, th, th);
+      }
+      ctx.strokeStyle = rgba(TOKENS.bone, 0.22);
+      ctx.strokeRect(Math.round(tx0) + 0.5, Math.round(ty0) + 0.5, Math.round(th) - 1, Math.round(th) - 1);
+      ctx.restore();
+      // 左下角关卡编号（11px 等宽）
+      ctx.save();
+      ctx.globalAlpha = fade;
+      ctx.fillStyle = rgba(TOKENS.ink, 0.82);
+      ctx.fillRect(tx0 + 1, ty0 + th - 16, 24, 15);
+      ctx.restore();
+      drawText(ctx, String(idx + 1).padStart(2, '0'), tx0 + 13, ty0 + th - 8, {
+        size: TYPE.note,
+        weight: 800,
+        mono: true,
+        align: 'center',
+        color: open ? TOKENS.bone : TOKENS.muted,
+        alpha: fade,
+      });
+
+      const tx = r.x + 16 + th;
       const pref = BUILD_PREF_BY_ID.get(lv.pref);
-      // 右侧留出三颗星（最左一颗的左缘再留 10px）
-      const textMaxW = r.x + r.w - 49 - 10 - tx;
-      const name = `${idx + 1}. ${lv.name}`;
-      drawText(ctx, name, tx, r.y + 22, fitTextStyle(ctx, name, textMaxW, { size: TYPE.cardTitle, weight: 800, align: 'left', color: open ? TOKENS.bone : TOKENS.boneDim, alpha: fade }));
-      // v1.3 关名下三行：这条街坏在哪（story.brief）→ 规则（缩小一号，保留）→ 底部标签行。
-      // 可用宽度 = 卡片右内边线（右留 12px）− 文字起点；放不下时自动缩小字号，绝不溢出
+      const isBossStage = i === PER_ACT - 1;
       const textRight = r.x + r.w - 12;
-      // 未解锁的关也照常显示「这条街坏在哪」（后面几幕的故事要能提前读到），只把规则行换成解锁提示
+      const starsLeft = r.x + r.w - 56;
+
+      // 第 1 行：关名（幕终关在关名右侧贴紧凑「幕终」描边标，不挤底行）
+      const row1Y = ry + (compactCard ? 15 : 19);
+      const bossTagW = isBossStage ? 42 : 0;
+      const nameMaxW = Math.max(80, starsLeft - tx - bossTagW - 6);
+      const name = lv.name;
+      const nameStyle = fitTextStyle(
+        ctx,
+        name,
+        nameMaxW,
+        { size: compactCard ? 15 : 16, weight: 800, align: 'left', color: open ? TOKENS.bone : TOKENS.muted, alpha: fade },
+        12,
+      );
+      drawText(ctx, name, tx, row1Y, nameStyle);
+      if (isBossStage) {
+        const nw = measureText(ctx, name, nameStyle);
+        drawTag(ctx, '幕终', tx + nw + 8, row1Y, { size: TYPE.note, bg: open ? lv.color : TOKENS.muted, variant: 'outline', h: 18, alpha: fade });
+      }
+
+      // 第 2 行：这条街坏在哪（正文 ≥12pt）
+      const row2Y = ry + (compactCard ? 33 : 39);
       const storyText = lv.story.brief;
-      drawText(ctx, storyText, tx, r.y + 40, fitTextStyle(ctx, storyText, textRight - tx, { size: TYPE.body, align: 'left', color: open ? TOKENS.boneDim : TOKENS.steel, alpha: fade }, 9.5));
-      const ruleText = open ? lv.rule : '通关上一关解锁';
-      drawText(ctx, ruleText, tx, r.y + 56, fitTextStyle(ctx, ruleText, textRight - tx, { size: 11, align: 'left', color: TOKENS.steel, alpha: fade }, 8.5));
-      // 卡片底部一行：推荐标签与「3:00 · 1 Boss」在同一条中线上，标签右侧留 10px 再排时长
-      const by = r.y + r.h - 13;
+      drawText(
+        ctx,
+        storyText,
+        tx,
+        row2Y,
+        fitTextStyle(ctx, storyText, textRight - tx, { size: 12, align: 'left', color: open ? TOKENS.boneDim : TOKENS.muted, alpha: fade }, 11),
+      );
+
+      // 第 3 行（高足够时画规则行；极矮屏优先保底行清晰不压线）
+      if (!compactCard) {
+        const ruleText = open ? lv.rule : '通关上一关解锁';
+        drawText(
+          ctx,
+          ruleText,
+          tx,
+          ry + 55,
+          fitTextStyle(ctx, ruleText, textRight - tx, { size: TYPE.note, align: 'left', color: open ? TOKENS.steel : TOKENS.muted, alpha: fade }, 10.5),
+        );
+      }
+
+      // 底行：推荐流派描边标 + 时长/Boss 数（绝不碰规则行）
+      const by = ry + r.h - 13;
       let bx = tx;
-      if (pref) bx += drawTag(ctx, `推荐 · ${pref.name}`, tx, by, { size: TYPE.note, bg: pref.color, variant: 'outline', h: TAG_H, alpha: fade }) + 10;
-      // v1.3 幕终关（每幕第 5 关）：再标一句这一幕「谁统治」（ACT_INFO.who），接在推荐标签右侧
-      const who = i === PER_ACT - 1 ? ACT_INFO[lv.act]?.who ?? '' : '';
-      if (who) bx += drawTag(ctx, `幕终 · ${who}`, bx, by, { size: TYPE.note, bg: lv.color, variant: 'outline', h: TAG_H, alpha: fade }) + 10;
-      // 时长写在幕终标签右侧；幕终行要放下「谁统治」，时长只留 Boss 数（每关 3 分钟写在副标题里）
-      const dur = who ? `${lv.bosses.length} Boss` : `3:00 · ${lv.bosses.length} Boss`;
-      drawText(ctx, dur, bx, by + 0.5, fitTextStyle(ctx, dur, textRight - bx, { size: TYPE.note, align: 'left', color: TOKENS.steel, alpha: fade }, 8.5));
+      if (pref) {
+        bx += drawTag(ctx, `推荐 · ${pref.name}`, tx, by, {
+          size: TYPE.note,
+          bg: open ? pref.color : TOKENS.muted,
+          variant: 'outline',
+          h: 18,
+          alpha: fade,
+        }) + 8;
+      }
+      const dur = open ? `3:00 · ${lv.bosses.length} Boss` : '未解锁';
+      drawText(
+        ctx,
+        dur,
+        bx,
+        by + 0.5,
+        fitTextStyle(ctx, dur, Math.max(40, textRight - bx), { size: TYPE.note, align: 'left', color: open ? TOKENS.steel : TOKENS.muted, alpha: fade }, 10.5),
+      );
+
       // 进度：三颗星
       let sx = r.x + r.w - 16;
       for (let k = 2; k >= 0; k--) {
@@ -265,51 +345,46 @@ export class LevelScreen {
         ctx.globalAlpha = fade * (got ? 1 : 0.25);
         ctx.fillStyle = got ? difficultyOf(k as DifficultyTier).color : TOKENS.bone;
         ctx.beginPath();
-        ctx.arc(sx, r.y + 22, 5, 0, Math.PI * 2);
+        ctx.arc(sx, row1Y, 4.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
-        sx -= 14;
+        sx -= 13;
       }
     });
 
-    // 难度三选一
+    // 难度三选一标题 + 统一分段控件
     const lv = LEVELS[this.selected];
     const d = difficultyOf(this.tier);
-    if (lv && portrait) {
-      // 「xx · 难度」标题：字底与下方难度按钮之间留 8px
-      const y0 = this.footY - 13;
-      drawText(ctx, `${this.selected + 1}. ${lv.name} · 难度`, PAD, y0, { size: 11, weight: 700, spacing: 0.1, align: 'left', color: d.color, alpha: fade });
-      drawText(ctx, `难度 ×${d.creditMul.toFixed(2)}`, w - PAD, y0, { size: TYPE.note, weight: 700, mono: true, align: 'right', color: TOKENS.boneDim, alpha: fade });
+    if (lv) {
+      const titleX = portrait ? PAD : (this.tierRects[0]?.x ?? PAD);
+      const titleRight = portrait ? w - PAD : w - PAD;
+      const y0 = (this.tierRects[0]?.y ?? this.footY) - 12;
+      drawText(ctx, `${this.selected + 1}. ${lv.name} · 难度`, titleX, y0, { size: TYPE.note, weight: 700, spacing: 0.1, align: 'left', color: d.color, alpha: fade });
+      drawText(ctx, `难度 ×${d.creditMul.toFixed(2)}`, titleRight, y0, { size: TYPE.note, weight: 700, mono: true, align: 'right', color: TOKENS.boneDim, alpha: fade });
     }
-    this.tierRects.forEach((hit, i) => {
-      if (!hit) return;
-      // 视觉高 40，热区 44
-      const r: Rect = { x: hit.x, y: hit.y + 2, w: hit.w, h: hit.h - 4 };
-      const dd = difficultyOf(i as DifficultyTier);
-      const on = i === this.tier;
-      const open = this.tierUnlocked(this.selected, i as DifficultyTier);
-      ctx.save();
-      ctx.globalAlpha = fade * (open ? 1 : 0.4);
-      if (on) {
-        ctx.fillStyle = rgba(dd.color, 0.2);
-        ctx.fillRect(r.x, r.y, r.w, r.h);
-      }
-      ctx.strokeStyle = on ? dd.color : rgba(TOKENS.bone, Math.min(1, 0.3));
-      ctx.lineWidth = on ? 1.5 : 1;
-      ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
-      ctx.restore();
-      drawText(ctx, open ? dd.name : `${dd.name} 🔒`, r.x + r.w / 2, r.y + r.h / 2 + 1, { size: TYPE.body, weight: 700, align: 'center', color: open ? (on ? dd.color : TOKENS.bone) : TOKENS.steel, alpha: fade });
-    });
+    drawSegmentedTabs(
+      ctx,
+      this.tierRects,
+      DIFFICULTIES.map((_, i) => {
+        const dd = difficultyOf(i as DifficultyTier);
+        const open = this.tierUnlocked(this.selected, i as DifficultyTier);
+        return {
+          label: dd.name,
+          active: i === this.tier,
+          accent: dd.color,
+          locked: !open,
+        };
+      }),
+      fade,
+      { textSize: TYPE.body },
+    );
+
     if (this.startRect) {
-      drawEmberButton(ctx, this.startRect, true, fade, { cut: 12 });
       const label = `出征 · ${this.selected + 1}. ${lv?.name ?? ''} · ${d.name}`;
-      drawText(ctx, label, this.startRect.x + this.startRect.w / 2, this.startRect.y + this.startRect.h / 2 + 1, { size: 15, weight: 800, spacing: 0.14, align: 'center', color: TOKENS.ink, alpha: fade });
+      drawActionButton(ctx, this.startRect, label, 'primary', fade, { cut: 12, arrow: true, size: 15, spacing: 0.12 });
     }
-    // 次按钮：描边（斜切深底），不是琥珀实底
     if (this.baseRect) {
-      const b = this.baseRect;
-      drawEmberButton(ctx, b, false, fade, { cut: 10 });
-      drawText(ctx, '改装基地（花信用点）', b.x + b.w / 2, b.y + b.h / 2 + 1, { size: TYPE.body, weight: 700, spacing: 0.08, align: 'center', color: TOKENS.bone, alpha: fade });
+      drawActionButton(ctx, this.baseRect, '改装基地（花信用点）', 'secondary', fade, { cut: 10, size: 14, spacing: 0.1 });
     }
   }
 }

@@ -592,3 +592,109 @@ export function drawCreditIcon(ctx: CanvasRenderingContext2D, x: number, y: numb
   ctx.fill();
   ctx.restore();
 }
+
+/** 单色矢量挂锁图标（替代系统 Emoji 🔒），以 (x, y) 为中心、size 为半径 */
+export function drawLockIcon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  color: string = TOKENS.muted,
+  alpha = 1,
+): void {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = Math.max(1.3, size * 0.22);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const bw = size * 1.35;
+  const bh = size * 1.05;
+  const bx = x - bw / 2;
+  const by = y - size * 0.1;
+  // 锁梁（上半圆拱）
+  ctx.beginPath();
+  ctx.arc(x, by, size * 0.44, Math.PI, 0);
+  ctx.stroke();
+  // 锁身
+  ctx.strokeRect(Math.round(bx) + 0.5, Math.round(by) + 0.5, Math.round(bw) - 1, Math.round(bh) - 1);
+  // 锁孔小点
+  ctx.beginPath();
+  ctx.arc(x, by + bh * 0.52, Math.max(1, size * 0.16), 0, TAU);
+  ctx.fill();
+  ctx.restore();
+}
+
+/** 单色矢量闪电图标（替代系统 Emoji ⚡），以 (x, y) 为中心、size 为半径 */
+export function drawBoltIcon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  color: string = TOKENS.signal,
+  alpha = 1,
+): void {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x + size * 0.22, y - size * 0.92);
+  ctx.lineTo(x - size * 0.52, y + size * 0.08);
+  ctx.lineTo(x - size * 0.04, y + size * 0.08);
+  ctx.lineTo(x - size * 0.24, y + size * 0.92);
+  ctx.lineTo(x + size * 0.52, y - size * 0.08);
+  ctx.lineTo(x + size * 0.04, y - size * 0.08);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+/** 单色矢量喇叭静音开关图标，以 (x, y) 为中心、size 为半径 */
+export function drawSpeakerIcon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  muted: boolean,
+  color: string = TOKENS.bone,
+  alpha = 1,
+): void {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = Math.max(1.5, size * 0.18);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  // 喇叭主体
+  ctx.beginPath();
+  ctx.moveTo(x - size * 0.78, y - size * 0.28);
+  ctx.lineTo(x - size * 0.35, y - size * 0.28);
+  ctx.lineTo(x + size * 0.15, y - size * 0.72);
+  ctx.lineTo(x + size * 0.15, y + size * 0.72);
+  ctx.lineTo(x - size * 0.35, y + size * 0.28);
+  ctx.lineTo(x - size * 0.78, y + size * 0.28);
+  ctx.closePath();
+  ctx.fill();
+  if (muted) {
+    // 静音：右侧小叉
+    const cx = x + size * 0.56;
+    const r = size * 0.28;
+    ctx.beginPath();
+    ctx.moveTo(cx - r, y - r);
+    ctx.lineTo(cx + r, y + r);
+    ctx.moveTo(cx + r, y - r);
+    ctx.lineTo(cx - r, y + r);
+    ctx.stroke();
+  } else {
+    // 发声：两道声波弧
+    ctx.beginPath();
+    ctx.arc(x + size * 0.16, y, size * 0.4, -0.72, 0.72);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x + size * 0.16, y, size * 0.72, -0.78, 0.78);
+    ctx.stroke();
+  }
+  ctx.restore();
+}

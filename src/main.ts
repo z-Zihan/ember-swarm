@@ -29,7 +29,7 @@ import { LevelUpScreen } from './ui/LevelUpScreen';
 import { MutationScreen } from './ui/MutationScreen';
 import { PauseMenu } from './ui/PauseMenu';
 import { TitleScreen } from './ui/TitleScreen';
-import { drawTag, drawText, setKeyHintsDeviceTouch, setKeyHintsVisible, TAG_H } from './ui/widgets';
+import { drawTag, drawText, setKeyHintsDeviceTouch, setKeyHintsVisible, setPointerDown, TAG_H } from './ui/widgets';
 import { TOKENS } from './render/color';
 
 /** 地址带 ?debug 时才在暂停页显示帧率（玩家平时不该看到调试信息） */
@@ -144,6 +144,8 @@ class Game {
     setKeyHintsVisible(this.input.showKeyHints);
     // 触屏设备上键帽一律不画（手机浏览器会偶发 keydown，不能让它把 Esc/Enter 召回屏幕）
     setKeyHintsDeviceTouch(this.input.isTouch);
+    // 同步当前按住坐标，供全站按钮提供机械开关式即时按下反馈
+    setPointerDown(this.input.pointerDown);
     // 虚拟摇杆只在游戏进行中生效；刚回到 playing 时把还按着的手指转成摇杆
     const playing = this.fsm.state === 'playing';
     if (playing && !this.input.joystickEnabled) this.input.resumeJoystickIfHeld();
@@ -344,6 +346,7 @@ class Game {
       case 'paused': {
         const world = this.world;
         if (!world) break;
+        this.pause.muted = this.audio.muted;
         const action = this.pause.update(dt, input, w, h, world);
         if (action === 'resume') {
           this.audio.play('select');
@@ -351,6 +354,10 @@ class Game {
         } else if (action === 'quit') {
           this.audio.play('select');
           this.toMenu();
+        } else if (action === 'mute') {
+          this.audio.toggleMute();
+          this.pause.muted = this.audio.muted;
+          if (!this.audio.muted) this.audio.play('select');
         }
         break;
       }
@@ -564,6 +571,7 @@ class Game {
 
       if (state === 'levelup') this.levelUp.draw(ctx, w, h, world.player.level);
       else if (state === 'paused') {
+        this.pause.muted = this.audio.muted;
         this.pause.perf = DEBUG_URL ? { fps: this.fps, minFps: this.minFps === 999 ? this.fps : this.minFps, perfLevel: this.renderer.perfLevel } : null;
         this.pause.draw(ctx, world, w, h);
       }

@@ -2,7 +2,7 @@ import { ACT_NAMES } from '../systems/Levels';
 import { ITEM_BY_ID } from '../systems/Items';
 import { RARITY_NAME, RARITY_COLOR } from '../systems/Rewards';
 import { clamp, easeOutCubic } from '../game/math';
-import { ASSET, drawCover, loadImage } from '../render/assets';
+import { ASSET } from '../render/assets';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
 import type { UpgradeOption } from '../systems/Upgrades';
@@ -12,7 +12,27 @@ import { ITEM_KEY_PREFIX, isItemCard } from '../systems/Upgrades';
 import type { World } from '../game/World';
 import { drawUpgradeIcon } from './icons';
 import { drawIconArt } from './iconArt';
-import { contains, dimScreen, drawEmberButton, drawKey, drawKeyRow, drawRule, drawTag, drawText, fitTextStyle, measureText, MIN_TOUCH, RARITY_HEX, TAG_H, TYPE, wrapText, type Rect, type TextStyle } from './widgets';
+import {
+  contains,
+  drawActionButton,
+  drawEmberButton,
+  drawKey,
+  drawKeyRow,
+  drawRule,
+  drawScreenBackdrop,
+  drawTag,
+  drawText,
+  fitTextStyle,
+  isPressed,
+  measureText,
+  MIN_TOUCH,
+  PAGE_SIDE,
+  TAG_H,
+  TYPE,
+  wrapText,
+  type Rect,
+  type TextStyle,
+} from './widgets';
 
 /** 卡片基准尺寸（1280×800 下）；窄屏按可用宽度缩窄，矮屏按高度压缩 */
 const CARD_W = 300;
@@ -105,9 +125,6 @@ function qualityOf(opt: UpgradeOption): Quality {
 
 /** 联动提示前缀（Upgrades.withSynergyHint 追加在简介末尾） */
 const LINK_MARK = '联动 → ';
-
-/** 稀有度色（角标用实底的判断）；原来是每张卡每帧 Object.values(RARITY_HEX) 一次 */
-const RARITY_COLORS: ReadonlySet<string> = new Set(Object.values(RARITY_HEX));
 
 /** 卡面上只取决于这张卡本身的文字：发牌后算一次并缓存（WeakMap 以卡为键），不再每帧重拼 */
 interface CardText {
@@ -310,20 +327,8 @@ export class LevelUpScreen {
     const t = this.time;
     const fade = clamp(t / 0.3, 0, 1);
 
-    // 底图：暗色战场概念图（cover）+ 压暗 + 四周暗角
-    const img = loadImage(ASSET.levelup);
-    if (img) {
-      ctx.save();
-      ctx.globalAlpha = fade * 0.7;
-      drawCover(ctx, img, w, h, 1.04);
-      ctx.restore();
-    }
-    dimScreen(ctx, w, h, fade * 0.62);
-    const vg = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.max(w, h) * 0.75);
-    vg.addColorStop(0, 'rgba(6,8,10,0)');
-    vg.addColorStop(1, `rgba(6,8,10,${0.55 * fade})`);
-    ctx.fillStyle = vg;
-    ctx.fillRect(0, 0, w, h);
+    // 底图：统一极暗底图 + 暗角
+    drawScreenBackdrop(ctx, w, h, fade, ASSET.levelup);
 
     // 标题区：角标行 → 大字 → 细线 + 琥珀短条
     const first = this.rects[0];
@@ -331,19 +336,22 @@ export class LevelUpScreen {
     const left = first?.x ?? w / 2 - 200;
     const right = last ? last.x + last.w : w / 2 + 200;
     const top = first?.y ?? h / 2;
-    const tw = drawTag(ctx, `LV ${level}`, left, top - 100, { size: 11, variant: 'outline', h: TAG_H, alpha: fade });
-    drawText(ctx, '幸存者等级提升', left + tw + 12, top - 100, {
+    const tagY = Math.max(24, top - 94);
+    const titleY = Math.max(66, top - 52);
+    const ruleY = Math.max(92, top - 22);
+    const tw = drawTag(ctx, `LV ${level}`, left, tagY, { size: TYPE.note, variant: 'outline', h: TAG_H, alpha: fade });
+    drawText(ctx, '幸存者等级提升', left + tw + 12, tagY, {
       size: TYPE.note,
       weight: 600,
-      spacing: 0.26,
+      spacing: 0.24,
       align: 'left',
       color: TOKENS.boneDim,
       alpha: fade,
     });
-    drawText(ctx, '选择强化', left - 2, top - 54, {
+    drawText(ctx, '选择强化', left - 2, titleY, {
       size: TYPE.title,
       weight: 900,
-      spacing: 0.16,
+      spacing: 0.14,
       align: 'left',
       color: TOKENS.bone,
       alpha: fade,
@@ -351,58 +359,57 @@ export class LevelUpScreen {
       glow: 'rgba(0,0,0,0.5)',
       glowBlur: 18,
     });
-    drawRule(ctx, left, top - 24, right - left, rgba(TOKENS.bone, 0.22), fade);
+    drawRule(ctx, left, ruleY, right - left, rgba(TOKENS.bone, 0.22), fade);
     ctx.save();
     ctx.globalAlpha = fade;
     ctx.fillStyle = TOKENS.signal;
-    ctx.fillRect(left, top - 25, 80, 3);
+    ctx.fillRect(left, ruleY - 1, 80, 3);
     ctx.restore();
 
     this.options.forEach((opt, i) => {
       const r = this.rects[i];
       if (r) this.drawCard(ctx, opt, r, i);
     });
-    // 卡角按钮：钉 / 封（入场动画结束后出现）
+    // 卡角按钮：钉 / 封（统一 4px 斜切方牌 + drawText，热区保持 44×44）
     const mode = this.time > INPUT_DELAY ? this.cornerMode() : null;
     if (mode) {
       const pinnedKey = this.world?.rewards.pinned?.key ?? null;
       this.options.forEach((opt, i) => {
-        const r = this.cornerRects[i];
-        if (!r) return;
+        const hit = this.cornerRects[i];
+        if (!hit) return;
         const on = mode === 'pin' && pinnedKey === opt.key;
-        ctx.save();
-        ctx.globalAlpha = fade;
-        ctx.fillStyle = on ? PALETTE.gold : 'rgba(12,14,16,0.82)';
-        ctx.strokeStyle = mode === 'banish' ? PALETTE.hp : PALETTE.gold;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(r.x + r.w / 2, r.y + r.h / 2, 14, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = mode === 'banish' ? PALETTE.hp : on ? TOKENS.ink : PALETTE.gold;
-        ctx.font = 'bold 13px system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(mode === 'banish' ? '封' : '钉', r.x + r.w / 2, r.y + r.h / 2 + 1);
-        ctx.restore();
+        const pressed = isPressed(hit);
+        const vis: Rect = { x: hit.x + (hit.w - 30) / 2, y: hit.y + (hit.h - 30) / 2, w: 30, h: 30 };
+        const variant = mode === 'banish' ? 'danger' : on ? 'primary' : 'secondary';
+        drawEmberButton(ctx, vis, variant, fade, { cut: 4, pressed });
+        drawText(ctx, mode === 'banish' ? '封' : '钉', vis.x + vis.w / 2, vis.y + vis.h / 2 + 1 + (pressed ? 1 : 0), {
+          size: 13,
+          weight: 800,
+          align: 'center',
+          color: mode === 'banish' ? TOKENS.alarm : on ? TOKENS.ink : TOKENS.signal,
+          alpha: fade,
+        });
       });
     }
 
     drawKeyRow(ctx, w >= 640 && !this.touch ? KEY_HINTS : [], right, top - 54, { size: TYPE.note, weight: 600, spacing: 0.2, align: 'right', color: TOKENS.steel, alpha: fade });
-    // 触屏：底部具名确认键（Codex：点卡只预选，点按钮才提交）
+    // 触屏：底部具名确认键（未选卡为 disabled 哑光禁用态无亮条；选卡后切 primary 琥珀实底）
     if (this.touch && this.confirmRect) {
       const c = this.confirmRect;
       const ready = this.tapped !== null;
-      const label = ready ? `▶ 强化：${this.tapped?.title ?? ''}` : '先点选一张卡';
-      drawEmberButton(ctx, c, ready, fade, { cut: 10 });
-      drawText(ctx, label, c.x + c.w / 2, c.y + c.h / 2 + 1, { size: 15, weight: 700, spacing: 0.16, align: 'center', color: ready ? TOKENS.ink : TOKENS.boneDim, alpha: fade });
+      const label = ready ? `强化：${this.tapped?.title ?? ''}` : '先点选一张卡';
+      drawActionButton(ctx, c, label, ready ? 'primary' : 'disabled', fade, {
+        cut: ready ? 12 : 10,
+        arrow: ready,
+        size: 15,
+        spacing: 0.14,
+      });
     }
     // 重掷按钮
     if (this.rerollRect && this.canReroll()) {
       const r = this.rerollRect;
       const n = this.world?.rewards.rerolls ?? 0;
-      drawEmberButton(ctx, r, false, fade, { cut: 8 });
-      drawText(ctx, `↻ 重掷 ${n}`, r.x + r.w / 2, r.y + r.h / 2 + 1, { size: 14, weight: 700, spacing: 0.1, align: 'center', color: TOKENS.bone, alpha: fade });
+      drawActionButton(ctx, r, `↻ 重掷 ${n}`, 'secondary', fade, { cut: 8, size: 14, spacing: 0.08 });
     }
     // 封条提示
     if (this.cornerMode() === 'banish') {
@@ -429,23 +436,19 @@ export class LevelUpScreen {
     const narrow = cw < CARD_W - 40 || ch < CARD_H - 40;
     const { body, synergy, links } = text;
 
-    // ── 底板：竖向渐变 + 选中时的品质色外发光 ──
+    // ── 底板：竖向渐变 + 选中时克制外发光（进化/金卡保留高一档爽感） ──
     ctx.save();
     ctx.globalAlpha = alpha;
-    if (active) {
-      // 替代 shadowBlur=28：双层半透明外框模拟柔和外发光
-      ctx.strokeStyle = rgba(q.color, 0.14);
-      ctx.lineWidth = 10;
-      ctx.strokeRect(x - 1, y - 1, cw + 2, ch + 2);
-      ctx.strokeStyle = rgba(q.color, 0.28);
-      ctx.lineWidth = 4;
-      ctx.strokeRect(x - 0.5, y - 0.5, cw + 1, ch + 1);
+    if (active || golden) {
+      ctx.shadowColor = rgba(q.color, golden ? 0.52 : 0.36);
+      ctx.shadowBlur = golden ? 20 : 12;
     }
     const grad = ctx.createLinearGradient(0, y, 0, y + ch);
     grad.addColorStop(0, rgba(TOKENS.ink2, 0.97));
     grad.addColorStop(1, rgba(TOKENS.ink, 0.97));
     ctx.fillStyle = grad;
     ctx.fillRect(x, y, cw, ch);
+    ctx.shadowBlur = 0;
     // 左侧品质色光柱（横版卡：从图标方向渐隐），让卡片有余烬"能量"感而不是素色块
     const beam = ctx.createLinearGradient(x, 0, x + Math.min(110, cw * 0.35), 0);
     beam.addColorStop(0, rgba(q.color, active ? 0.22 : 0.12));
@@ -495,13 +498,16 @@ export class LevelUpScreen {
     }
     ctx.restore();
 
-    // ── 角标：左上品质，右上快捷键 ──
-    // 角标：稀有度色与进化/强化金卡才用实底；恢复、被动、挑战等一律描边
-    const solidTag = golden || evolve || RARITY_COLORS.has(q.color);
-    const tagW = drawTag(ctx, q.label, x + 16, y + 26, { size: 11, bg: q.color, variant: solidTag ? 'solid' : 'outline', h: TAG_H, alpha });
-    // v1.3 武器卡：出处角标后补一枚「新武器」小标（描边，不占琥珀实底）
-    if (q.extra) drawTag(ctx, q.extra, x + 16 + tagW + 6, y + 26, { size: 11, bg: q.color, variant: 'outline', h: TAG_H, alpha });
-    if (!this.touch) drawKey(ctx, String(i + 1), x + cw - 16, y + 26, { align: 'right', alpha, size: 11 });
+    // ── 角标：按 opt.kind 严格判定实底（修复「补给」误变实底）；恢复、补给、挑战、普通被动一律描边 ──
+    const solidTag =
+      golden ||
+      evolve ||
+      opt.kind === 'weapon' ||
+      (opt.kind === 'passive' && opt.rarity !== undefined);
+    const tagW = drawTag(ctx, q.label, x + 16, y + 26, { size: TYPE.note, bg: q.color, variant: solidTag ? 'solid' : 'outline', h: TAG_H, alpha });
+    // 武器卡：出处角标后补一枚「新武器」小标（描边，不占实底）
+    if (q.extra) drawTag(ctx, q.extra, x + 16 + tagW + 6, y + 26, { size: TYPE.note, bg: q.color, variant: 'outline', h: TAG_H, alpha });
+    if (!this.touch) drawKey(ctx, String(i + 1), x + cw - 16, y + 26, { align: 'right', alpha, size: TYPE.note });
 
 
     // ── 图标圆盘：品质色径向辉光 + 深色圆盘 + 细环 + 放大的几何图标 ──
@@ -530,27 +536,25 @@ export class LevelUpScreen {
     ctx.beginPath();
     ctx.arc(cx, iy, pr, 0, Math.PI * 2);
     ctx.stroke();
-    // 外圈六边形符文环缓慢旋转（与异变屏同一套语言），顶点带刻点
-    const hexR = pr + 7;
-    const spin = this.time * 0.35 + i * 0.6;
-    ctx.strokeStyle = rgba(opt.color, active ? 0.75 : 0.3);
+    // 外圈：静止仪表刻度环（12 刻度点 + 细圆环，契合值班台终端；进化/金卡叠柔和脉冲外环保爽感）
+    const ringR = pr + 6;
+    ctx.strokeStyle = rgba(opt.color, active || golden ? 0.65 : 0.3);
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let v = 0; v < 6; v++) {
-      const a0 = spin + (v / 6) * Math.PI * 2;
-      const px = cx + Math.cos(a0) * hexR;
-      const py = iy + Math.sin(a0) * hexR;
-      if (v === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
+    ctx.arc(cx, iy, ringR, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = rgba(opt.color, active ? 0.9 : 0.4);
-    for (let v = 0; v < 6; v++) {
-      const a0 = spin + (v / 6) * Math.PI * 2;
+    ctx.fillStyle = rgba(opt.color, active || golden ? 0.85 : 0.42);
+    for (let v = 0; v < 12; v++) {
+      const a0 = (v / 12) * Math.PI * 2;
       ctx.beginPath();
-      ctx.arc(cx + Math.cos(a0) * hexR, iy + Math.sin(a0) * hexR, 1.6, 0, Math.PI * 2);
+      ctx.arc(cx + Math.cos(a0) * ringR, iy + Math.sin(a0) * ringR, v % 3 === 0 ? 1.7 : 1.0, 0, Math.PI * 2);
       ctx.fill();
+    }
+    if (golden) {
+      ctx.strokeStyle = rgba(q.color, 0.28 + 0.22 * Math.sin(this.time * 4));
+      ctx.beginPath();
+      ctx.arc(cx, iy, pr + 11, 0, Math.PI * 2);
+      ctx.stroke();
     }
     if (isItemCard(opt)) {
       // v1.2 道具图标：统一走 itemIcon（优先类别物件图 + 稀有度角标，图没加载好时回退几何图标）
@@ -578,88 +582,79 @@ export class LevelUpScreen {
       shadow: true,
     });
     if (opt.tag.startsWith('Lv')) {
-      drawText(ctx, opt.tag.toUpperCase(), x + cw - 18, titleY + 1, { size: 11, mono: true, align: 'right', color: q.color, alpha });
+      drawText(ctx, opt.tag.toUpperCase(), x + cw - 18, titleY + 1, { size: TYPE.note, mono: true, align: 'right', color: q.color, alpha });
       if (!evolve && golden) {
-        drawText(ctx, '★ 双倍强化 ★', verticalCard ? x + cw - 18 : x + cw / 2, verticalCard ? titleY + 2 : titleY - 20, { size: 10, weight: 700, spacing: 0.3, color: q.color, alpha, align: verticalCard ? 'right' : 'center' });
+        drawText(ctx, '★ 双倍强化 ★', verticalCard ? x + cw - 18 : x + cw / 2, verticalCard ? titleY - 18 : titleY - 20, { size: TYPE.note, weight: 700, spacing: 0.24, color: q.color, alpha, align: verticalCard ? 'right' : 'center' });
       }
     } else if (evolve) {
-      drawText(ctx, '超形态', x + cw - 18, titleY + 1, { size: 11, weight: 700, spacing: 0.2, align: 'right', color: q.color, alpha });
-      drawText(ctx, '★ 武器觉醒 ★', verticalCard ? x + cw - 18 : x + cw / 2, verticalCard ? titleY - 22 : titleY - 20, { size: 10, weight: 700, spacing: 0.3, color: q.color, alpha, align: verticalCard ? 'right' : 'center' });
+      drawText(ctx, '超形态', x + cw - 18, titleY + 1, { size: TYPE.note, weight: 700, spacing: 0.2, align: 'right', color: q.color, alpha });
+      drawText(ctx, '★ 武器觉醒 ★', verticalCard ? x + cw - 18 : x + cw / 2, verticalCard ? titleY - 20 : titleY - 20, { size: TYPE.note, weight: 700, spacing: 0.24, color: q.color, alpha, align: verticalCard ? 'right' : 'center' });
     }
     const ruleY = titleY + 22;
     drawRule(ctx, tx, ruleY, tw, rgba(TOKENS.bone, 0.22), alpha);
 
-    // ── 简介（协同提示单独做成底部胶囊）──
+    // ── 简介（有底行联动/协同/道具标时严控行数与底边预算，绝不压底行标签）──
     const compact = verticalCard && ch < 190;
     const bodySize = TYPE.body;
     const lines = wrapSegments(ctx, body, tw, bodySize);
     const lh = compact ? 18 : 20;
-    // v1.3 道具卡底部要多一行「出处 · 受益」，竖排矮卡里简介最多留 3 行，不压到底部那一行
-    const maxLines = isItemCard(opt) && compact ? 3 : compact ? (wideTag ? 3 : 4) : 5;
-    // v1.3 道具卡预选（手指点选 / 高亮）时，底行上面多给一行来历（flavor）；放不下时简介少显示一行，不压底行
+    const hasBottomRow = !!(text.item || synergy || links);
+    const maxLines = hasBottomRow && compact ? (wideTag ? 2 : 3) : compact ? (wideTag ? 3 : 4) : 5;
     const flavor = active ? (text.item?.flavor ?? '') : '';
+    const bottomLimitY = hasBottomRow ? y + ch - 38 : y + ch - 12;
     const flavorY = flavor ? y + ch - 24 - lh : Number.POSITIVE_INFINITY;
     const firstLineY = ruleY + (compact ? 18 : 22);
     lines.slice(0, maxLines).forEach((line, li) => {
       const ly = firstLineY + li * lh;
-      if (ly > flavorY - (lh - 4)) return;
+      if (ly > Math.min(flavorY - (lh - 4), bottomLimitY - 4)) return;
       drawText(ctx, line, tx, ly, { size: bodySize, align: 'left', color: TOKENS.boneDim, alpha });
     });
     if (flavor) {
       drawText(ctx, flavor, tx, flavorY, fitTextStyle(ctx, flavor, tw, { size: 12, weight: 600, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha }));
     }
-    // 协同 / 联动提示：卡片底部各一枚标签（v1.0.6：联动提示不再挤在简介末尾）
+    // 协同 / 联动提示：卡片底部各一枚描边标签（用矢量闪电替代 Emoji ⚡）
     let tagX = tx;
-    // v1.3 道具卡：底部一行「出处 · 受益：X」；场上还没有东西接它的，再标「需要：X」（Upgrades.itemNeeds）
     const item = text.item;
     if (item) {
       const metaStyle: TextStyle = { size: TYPE.note, weight: 600, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha };
-      drawText(ctx, item.meta, tx, y + ch - 24, metaStyle);
+      drawText(ctx, item.meta, tx, y + ch - 22, metaStyle);
       tagX += measureText(ctx, item.meta, metaStyle) + 10;
-      if (item.need) tagX += drawTag(ctx, item.need, tagX, y + ch - 24, { size: TYPE.note, bg: PALETTE.gold, variant: 'outline', h: TAG_H, alpha }) + 6;
+      if (item.need) tagX += drawTag(ctx, item.need, tagX, y + ch - 22, { size: TYPE.note, bg: TOKENS.signal, variant: 'outline', h: TAG_H, alpha }) + 6;
     }
-    if (synergy) tagX += drawTag(ctx, `⚡ 协同 → ${synergy}`, tagX, y + ch - 24, { size: 11, bg: '#ffe27a', variant: 'outline', h: TAG_H, alpha }) + 6;
-    if (links && tagX < x + cw - 60) drawTag(ctx, `联动 → ${links}`, tagX, y + ch - 24, { size: 11, bg: TOKENS.signal, variant: 'outline', h: TAG_H, alpha });
+    if (synergy) tagX += drawTag(ctx, `协同 → ${synergy}`, tagX, y + ch - 22, { size: TYPE.note, bg: TOKENS.signal, variant: 'outline', h: TAG_H, icon: 'bolt', alpha }) + 6;
+    if (links && tagX < x + cw - 60) drawTag(ctx, `联动 → ${links}`, tagX, y + ch - 22, { size: TYPE.note, bg: TOKENS.signal, variant: 'outline', h: TAG_H, alpha });
   }
 
   /**
-   * 卡片排列：宽屏横向居中（窄屏按宽度缩窄）；手机竖屏（w < 640）改为竖排全宽卡片，
-   * 每张「左图标右文字」，高度按剩余空间均分，保证中文描述不挤成 5 行。
+   * 卡片排列：宽屏横向居中；手机竖屏（w < 640）竖排全宽卡片（左右 PAGE_SIDE=14 与全站齐平）。
    */
   private layout(w: number, h: number): void {
     const n = Math.max(1, this.options.length);
     if (w < 640) {
-      // 手机竖排：卡片高度上限 160，底部留 60 给确认键
       const gap = 10;
-      const side = 12;
+      const side = PAGE_SIDE;
       const cw = w - side * 2;
-      const confirmH = this.touch ? 64 : 0;
-      // 底部重掷条（52 + 边距）触屏与非触屏都要留位：非触屏没有确认键，但重掷键仍在
-      const reserve = Math.max(confirmH, 64);
-      const ch = Math.min(160, (h - 118 - reserve - 20 - gap * (n - 1)) / n);
+      const barY = h - 50 - 14;
+      const topMin = 114;
+      const ch = Math.max(108, Math.min(160, Math.floor((barY - topMin - 16 - gap * (n - 1)) / n)));
       const total = ch * n + gap * (n - 1);
-      const y0 = Math.max(112, (h - reserve - total) / 2 + 8);
+      const y0 = Math.max(topMin, Math.round(topMin + (barY - 16 - topMin - total) / 2));
       this.rects = this.options.map((_, i) => ({ x: side, y: y0 + i * (ch + gap), w: cw, h: ch }));
       const hasReroll = this.canReroll();
-      // 重掷放左下：右下角是技能键的区域，Input 会把那里的点按当成按技能而不是点击
-      // v1.0.6 修复：非触屏窄窗（confirmH=0）时原来把「底边」当成了顶边，整条按钮落到屏幕外
-      const barY = this.touch ? h - confirmH - 12 : h - 12 - 52;
-      this.confirmRect = this.touch ? { x: side + (hasReroll ? 104 : 0), y: barY, w: hasReroll ? cw - 104 : cw, h: 52 } : null;
-      this.rerollRect = hasReroll ? { x: side, y: barY, w: 96, h: 52 } : null;
-      // 卡角按钮（钉 / 封）：热区 44×44，圆心位置不变
+      this.confirmRect = this.touch ? { x: side + (hasReroll ? 104 : 0), y: barY, w: hasReroll ? cw - 104 : cw, h: 50 } : null;
+      this.rerollRect = hasReroll ? { x: side, y: barY, w: 96, h: 50 } : null;
       this.cornerRects = this.rects.map((r) => ({ x: r.x + r.w - 48, y: r.y + 2, w: MIN_TOUCH, h: MIN_TOUCH }));
       return;
     }
-    this.confirmRect = this.touch ? { x: w - 280, y: h - 70, w: 260, h: 52 } : null;
-    this.rerollRect = this.canReroll() ? { x: w - 280, y: h - 134, w: 128, h: 52 } : null;
-    this.cornerRects = this.rects.map((r) => ({ x: r.x + r.w - 48, y: r.y + 4, w: MIN_TOUCH, h: MIN_TOUCH }));
     const sidePad = 40;
     const cw = Math.min(CARD_W, (w - sidePad * 2 - CARD_GAP * (n - 1)) / n);
-    // 顶部 130 给标题区，底部留 36；矮屏时卡片高度按剩余空间收缩
     const ch = Math.min(CARD_H, Math.max(260, h - 130 - 36));
     const total = cw * n + CARD_GAP * (n - 1);
     const x0 = (w - total) / 2;
     const y = Math.max(124, (h - ch) / 2 + 26);
     this.rects = this.options.map((_, i) => ({ x: x0 + i * (cw + CARD_GAP), y, w: cw, h: ch }));
+    this.confirmRect = this.touch ? { x: w - 280, y: h - 70, w: 260, h: 50 } : null;
+    this.rerollRect = this.canReroll() ? { x: w - 280, y: h - 132, w: 128, h: 50 } : null;
+    this.cornerRects = this.rects.map((r) => ({ x: r.x + r.w - 48, y: r.y + 4, w: MIN_TOUCH, h: MIN_TOUCH }));
   }
 }

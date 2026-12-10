@@ -61,6 +61,7 @@ export class Input {
    */
   cancelPendingTouch(): void {
     this.tapDown = null;
+    this.mouseDownPt = null;
     this.click = null;
   }
 
@@ -132,7 +133,9 @@ export class Input {
   /** 虚拟摇杆状态 */
   private joyId: number | null = null;
   /** 触屏点按：按下时记录位置与时间，抬起时若仍在同一处且未超时才算一次点击（避免一次点按被当成两次） */
-  private tapDown: { id: number; x: number; y: number; t: number } | null = null;
+  private tapDown: { id: number; x: number; y: number; cx: number; cy: number; t: number } | null = null;
+  /** 桌面鼠标左键按住时的当前坐标（用于按钮按下态反馈） */
+  private mouseDownPt: Vec2 | null = null;
   private lastDragY: number | null = null;
   private readonly TAP_MAX_MS = 400;
   private readonly TAP_SLOP = 14;
@@ -166,17 +169,30 @@ export class Input {
     // 窗口失焦时清空按键，避免"粘键"导致角色一直移动
     window.addEventListener('blur', () => {
       this.down.clear();
+      this.mouseDownPt = null;
+      this.tapDown = null;
       this.releaseJoystick();
     });
     target.addEventListener('mousemove', (e) => {
       this.updateMouse(e);
       this.mouseMoved = true;
+      if (this.mouseDownPt) {
+        this.mouseDownPt.x = this.mouse.x;
+        this.mouseDownPt.y = this.mouse.y;
+      }
     });
     target.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
       this.updateMouse(e);
+      this.mouseDownPt = { x: this.mouse.x, y: this.mouse.y };
       this.click = { x: this.mouse.x, y: this.mouse.y };
       this.fireGesture();
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 0) this.mouseDownPt = null;
+    });
+    target.addEventListener('mouseleave', () => {
+      this.mouseDownPt = null;
     });
     target.addEventListener('contextmenu', (e) => e.preventDefault());
     target.addEventListener(
@@ -200,14 +216,16 @@ export class Input {
         e.preventDefault();
         this.updatePointer(e);
         this.fireGesture();
-        this.tapDown = { id: e.pointerId, x: this.mouse.x, y: this.mouse.y, t: performance.now() };
-        // 技能按钮：按下即触发（不等抬起，手感更跟手）
+        this.tapDown = { id: e.pointerId, x: this.mouse.x, y: this.mouse.y, cx: this.mouse.x, cy: this.mouse.y, t: performance.now() };
         const r = this.getRect();
-        const sb = skillButtonRect(r.width, r.height);
-        if (this.mouse.x >= sb.x && this.mouse.x <= sb.x + sb.w && this.mouse.y >= sb.y && this.mouse.y <= sb.y + sb.h) {
-          this.skillPressed = true;
-          this.tapDown = null;
-          return;
+        // 技能按钮：仅战斗进行中（joystickEnabled）生效，避免非战斗菜单右下角点击被误吞
+        if (this.joystickEnabled) {
+          const sb = skillButtonRect(r.width, r.height);
+          if (this.mouse.x >= sb.x && this.mouse.x <= sb.x + sb.w && this.mouse.y >= sb.y && this.mouse.y <= sb.y + sb.h) {
+            this.skillPressed = true;
+            this.tapDown = null;
+            return;
+          }
         }
         // 只有游戏进行中才在左半屏起摇杆（菜单里按按钮不应有摇杆副作用）
         if (this.joystickEnabled && this.joyId === null && e.clientX - r.left < r.width * JOY_ZONE) {
@@ -234,7 +252,16 @@ export class Input {
         // 非摇杆触点的拖动（列表滚动）
         if (e.pointerId !== this.joyId) {
           const r0 = this.getRect();
+          const px = e.clientX - r0.left;
           const y = e.clientY - r0.top;
+          if (this.tapDown && e.pointerId === this.tapDown.id) {
+            this.tapDown.cx = px;
+            this.tapDown.cy = y;
+            if (Math.hypot(px - this.tapDown.x, y - this.tapDown.y) > this.TAP_SLOP) {
+              // 拖动超过点按容差即取消按下态，避免列表滑动时手指下方的项闪烁
+              this.tapDown = null;
+            }
+          }
           if (this.lastDragY !== null) this.dragDY += y - this.lastDragY;
           this.lastDragY = y;
           return;
@@ -303,6 +330,12 @@ export class Input {
     const c = this.click;
     this.click = null;
     return c;
+  }
+
+  /** 当前按住的屏幕坐标（触屏点按或鼠标左键按住；列表拖动超容差或抬起时自动清零），供按钮按下态使用 */
+  get pointerDown(): Vec2 | null {
+    if (this.tapDown) return { x: this.tapDown.cx, y: this.tapDown.cy };
+    return this.mouseDownPt;
   }
 
   /** 虚拟摇杆当前状态（未按下时为 null），供 HUD 绘制 */
