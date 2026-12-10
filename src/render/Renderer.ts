@@ -448,6 +448,10 @@ export class Renderer {
       ctx.save();
       ctx.globalAlpha = Math.min(1, dc.left / 0.4) * 0.9;
       const wob = Math.sin(this.time * 9) * 2;
+      // v1.6.9：纸壳替身换成草人贴图；贴图没加载好才退回色块
+      if (drawEffectSolid(ctx, 'decoy', undefined, dc.x + wob, dc.y - 2, 50)) {
+        // 只画草人贴图
+      } else {
       ctx.fillStyle = '#d8cbb0';
       ctx.beginPath();
       ctx.arc(dc.x + wob, dc.y - 10, 6, 0, TAU);
@@ -456,6 +460,7 @@ export class Renderer {
       ctx.strokeStyle = rgba(TOKENS.ink, 0.5);
       ctx.lineWidth = 1;
       ctx.strokeRect(dc.x - 6 + wob, dc.y - 4, 12, 16);
+      }
       ctx.restore();
     }
     const evac = world.evac;
@@ -696,11 +701,15 @@ export class Renderer {
       if (!this.visible(pr.x, pr.y, 20)) continue;
       ctx.save();
       if (pr.hot) {
-        ctx.globalAlpha = 0.6;
-        ctx.fillStyle = PALETTE.emberHot;
-        ctx.beginPath();
-        ctx.arc(pr.x, pr.y, 16, 0, TAU);
-        ctx.fill();
+        ctx.globalAlpha = 0.75;
+        // v1.6.9：发烫的脚印换成焦痕爪印贴图
+        ctx.globalCompositeOperation = 'lighter';
+        if (!drawEffectGlow(ctx, 'print', PALETTE.emberHot, pr.x, pr.y, 17, pr.x * 0.01)) {
+          ctx.fillStyle = PALETTE.emberHot;
+          ctx.beginPath();
+          ctx.arc(pr.x, pr.y, 16, 0, TAU);
+          ctx.fill();
+        }
       } else {
         ctx.globalAlpha = 0.35;
         ctx.strokeStyle = PALETTE.emberHot;
@@ -1456,8 +1465,8 @@ export class Renderer {
     let grad = pd.web ? this.puddleGradWeb : this.puddleGrad;
     if (!grad) {
       const g0 = ctx.createRadialGradient(0, 0, 0.2, 0, 0, 1);
-      g0.addColorStop(0, rgba(col, pd.web ? 0.16 : 0.1));
-      g0.addColorStop(0.8, rgba(col, pd.web ? 0.26 : 0.2));
+      g0.addColorStop(0, rgba(col, pd.web ? 0.06 : 0.1));
+      g0.addColorStop(0.8, rgba(col, pd.web ? 0.12 : 0.2));
       g0.addColorStop(1, rgba(col, 0));
       grad = g0;
       if (pd.web) this.puddleGradWeb = g0;
@@ -1481,6 +1490,13 @@ export class Renderer {
       ctx.restore();
     }
     if (pd.web) {
+      // v1.6.9：蛛网换成贴图（按武器色着色）；贴图没加载好才退回下面的线条画法
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 1.0 * k;
+      const drawn = drawEffectGlow(ctx, 'web', col, pd.x, pd.y, r * 0.95, pd.x * 0.003);
+      ctx.restore();
+      if (drawn) return;
       // 蛛网：8 根辐条 + 两圈同心网，随时间轻微抖动
       const wob = this.time * 0.8;
       ctx.strokeStyle = rgba(col, 0.55 * k);

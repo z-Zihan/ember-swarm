@@ -10,8 +10,8 @@ import { loadImage } from './assets';
  * 黑底灰度图用「乘法着色 + 叠加」画：黑底在叠加模式下不添色，亮处变成武器色；第三张沿用武器母模的着色法。
  * 贴图没加载好时各函数返回 false，调用方回退到原来的纯色画法。
  */
-export type GlowKey = 'aura' | 'zone' | 'ebullet';
-export type SolidKey = 'orb' | 'chest' | 'crate' | 'evac';
+export type GlowKey = 'aura' | 'zone' | 'ebullet' | 'shock' | 'spark' | 'web' | 'print';
+export type SolidKey = 'orb' | 'chest' | 'crate' | 'evac' | 'decoy';
 
 const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
 
@@ -29,6 +29,12 @@ export function prewarmEffectSprites(): void {
   img('crate');
   img('evac');
   img('ebullet');
+  // v1.6.9：冲击环 / 星芒 / 蛛网 / 脚印 / 替身草人
+  img('shock');
+  img('spark');
+  img('web');
+  img('print');
+  img('decoy');
 }
 
 const tintCache = new Map<string, HTMLCanvasElement>();
@@ -78,7 +84,7 @@ function tinted(key: string, color: string, glow: boolean): HTMLCanvasElement | 
 }
 
 /** 光环半径 / 区域半径在贴图里占整张图的比例（出图时定好的） */
-const GLOW_RADIUS: Readonly<Record<GlowKey, number>> = { aura: 0.45, zone: 0.47, ebullet: 0.4 };
+const GLOW_RADIUS: Readonly<Record<GlowKey, number>> = { aura: 0.45, zone: 0.47, ebullet: 0.4, shock: 0.66, spark: 0.16, web: 0.88, print: 0.6 };
 
 /**
  * 画一张按颜色着色的发光贴图（叠加混合）。radius 是世界单位下的圆半径；返回 false = 贴图没就绪。

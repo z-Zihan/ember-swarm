@@ -1,5 +1,6 @@
 import { easeOutCubic, randRange, TAU } from '../game/math';
 import { drawGlow } from './glow';
+import { drawEffectGlow } from './effectSprites';
 
 /**
  * 粒子类型：
@@ -232,10 +233,14 @@ export class ParticleSystem {
           ctx.stroke();
           break;
         case 'dot':
+          // v1.6.9：大颗的（爆发、开箱、撤离）换成四角星芒贴图，小颗的余烬仍是光点
+          if (p.size >= 2.5 && drawEffectGlow(ctx, 'spark', p.color, p.x, p.y, p.size * 4.2 * (0.5 + t * 0.5))) break;
           drawGlow(ctx, p.color, p.x, p.y, p.size * 3 * (0.4 + t * 0.6), t);
           break;
         case 'ring': {
           const r = p.size * easeOutCubic(1 - t);
+          // v1.6.9：冲击环换成带火边的环形贴图（按颜色着色）；贴图没加载好才退回细线圆
+          if (drawEffectGlow(ctx, 'shock', p.color, p.x, p.y, r)) break;
           ctx.strokeStyle = p.color;
           ctx.globalAlpha = t;
           ctx.lineWidth = p.vx * t + 0.5;
