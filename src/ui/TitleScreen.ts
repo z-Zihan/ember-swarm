@@ -254,16 +254,14 @@ export class TitleScreen {
     drawCreditIcon(ctx, cr - measureText(ctx, creditText, cs) - 12, cy, 7, TOKENS.signal, intro);
     drawText(ctx, '信用点', cr - measureText(ctx, creditText, cs) - 26, cy, { size: TYPE.note, weight: 600, spacing: 0.16, align: 'right', color: TOKENS.steel, alpha: intro });
 
-    // 等宽注脚：战绩或基础操作
+    // v1.7.8：首局说明异变的解锁条件，结算过的玩家仍显示战绩。
     const narrow = w < 640;
     const note =
-      records.runs > 0
-        ? narrow
+      records.runs === 0
+        ? '首局不带异变，打完一局后解锁。'
+        : narrow
           ? `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills}`
-          : `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills} · 共 ${records.runs} 局`
-        : this.touch
-          ? '左半屏拖动移动 · 武器自动攻击'
-          : 'WASD 移动 · 武器自动攻击 · M 静音';
+          : `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills} · 共 ${records.runs} 局`;
     drawText(ctx, note, L.left, L.noteY, { size: TYPE.note, mono: true, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha: intro });
     if (!narrow) {
       // 桌面右下角有键位说明时，脚注上移一行，避免叠字

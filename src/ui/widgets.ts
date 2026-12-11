@@ -29,6 +29,30 @@ export const MIN_TOUCH = 44;
 /** 手机竖屏标准左右边距（全站对齐） */
 export const PAGE_SIDE = 14;
 
+/** v1.7.8 快速选卡：暂停页与选卡页共用偏好，首次使用时才读存储。 */
+const QUICK_PICK_KEY = 'ember.quickPick';
+let quickPick: boolean | undefined;
+
+export function quickPickEnabled(): boolean {
+  if (quickPick === undefined) {
+    try {
+      quickPick = localStorage.getItem(QUICK_PICK_KEY) === '1';
+    } catch {
+      quickPick = false;
+    }
+  }
+  return quickPick;
+}
+
+export function toggleQuickPick(): void {
+  quickPick = !quickPickEnabled();
+  try {
+    localStorage.setItem(QUICK_PICK_KEY, quickPick ? '1' : '0');
+  } catch {
+    // 存储不可写时，本次页面内仍按刚选的模式操作。
+  }
+}
+
 /** 当前按住的屏幕坐标（由 main.ts 每帧从 input.pointerDown 同步，供全站按钮立即反馈按下态） */
 let currentPointerDown: Vec2 | null = null;
 export function setPointerDown(p: Vec2 | null): void {

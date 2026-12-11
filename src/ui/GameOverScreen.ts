@@ -8,7 +8,7 @@ import type { Input } from '../systems/Input';
 import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
 import { type MutationId, mutationDefOf } from '../systems/Mutations';
 import { CHARACTER_BY_ID } from '../systems/Characters';
-import { baseGoalStatus } from '../systems/BaseTree';
+import { baseGoalStatus, baseNodePrice } from '../systems/BaseTree';
 import { drawCreditIcon } from './icons';
 import { loadImage } from '../render/assets';
 import {
@@ -74,6 +74,8 @@ const PAD = 20;
 const MENU_GAP = 10;
 /** 竖屏卡片宽度上限 */
 const CARD_W = 430;
+/** v1.7.8：信用点卡固定三行，计高与绘制共用 */
+const CREDIT_ROW_H = 80;
 
 /** 结算评级（适配 3 分钟关卡：结合通关 / 难度 / 无伤 / 存活时长） */
 function ratingOf(s: RunSummary): { name: string; sub: string } {
@@ -90,34 +92,35 @@ function ratingOf(s: RunSummary): { name: string; sub: string } {
   return { name: '余烬', sub: '下一班再回来' };
 }
 
-function drawCreditBreakdown(ctx: CanvasRenderingContext2D, parts: string[], x: number, y: number, width: number, alpha: number): void {
-  const text = parts.join(' · ');
-  const style = fitTextStyle(ctx, text, width, { size: TYPE.note, weight: 500, spacing: 0.06, align: 'left', color: TOKENS.signal, alpha }, 10.5);
-  if (measureText(ctx, text, style) <= width) {
-    drawText(ctx, text, x, y, style);
-    return;
-  }
+/** v1.7.8：只拆 submit 明列的金额；次数与倍率不能当作入账金额相加 */
+function creditSources(ctx: CanvasRenderingContext2D, sub: RunSubmitResult, width: number, style: TextStyle): string {
+  const parts: { name: string; amount: number }[] = [];
+  if (sub.guarantee > 0) parts.push({ name: '保底', amount: sub.guarantee });
+  if (sub.achievementCredits > 0) parts.push({ name: '成就', amount: sub.achievementCredits });
+  let other = sub.creditsGained - parts.reduce((sum, p) => sum + p.amount, 0);
+  if (other < 0) return '来源未细分';
 
-  // 只在项之间断行，选较长一行最短的切分点。
-  let lines = [text];
-  let best = Infinity;
-  for (let i = 1; i < parts.length; i++) {
-    const pair = [parts.slice(0, i).join(' · '), parts.slice(i).join(' · ')];
-    const widest = Math.max(...pair.map(line => measureText(ctx, line, style)));
-    if (widest < best) {
-      best = widest;
-      lines = pair;
+  // v1.7.8：从末项起并入「其它」，合并前后总额不变。
+  for (;;) {
+    let text = parts.map(p => `${p.name} ${p.amount.toLocaleString('en-US')}`).join(' + ');
+    if (other > 0) text += (text ? ' · ' : '') + `其它 +${other.toLocaleString('en-US')}`;
+    if (parts.length === 0 || (parts.length === 1 && other === 0) || measureText(ctx, text, style) <= width) {
+      return text || '本局无入账';
     }
+    other += parts.pop()!.amount;
   }
-  lines.forEach((line, i) => {
-    // 极端数值连两行也装不下时，仅横向压紧超宽行，不丢掉末项。
-    const scale = Math.min(1, width / measureText(ctx, line, style));
-    ctx.save();
-    ctx.translate(x, y + (lines.length === 1 ? 0 : i * 13 - 8));
-    ctx.scale(scale, 1);
-    drawText(ctx, line, 0, 0, style);
-    ctx.restore();
-  });
+}
+
+/** v1.7.8：账目保持单行；到最小字号仍放不下才横向压紧，不截掉金额 */
+function drawCreditLine(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, width: number, style: TextStyle): void {
+  if (width <= 0) return;
+  const fitted = fitTextStyle(ctx, text, width, style, 10.5);
+  const tw = measureText(ctx, text, fitted);
+  ctx.save();
+  ctx.translate(x, y);
+  if (tw > width) ctx.scale(width / tw, 1);
+  drawText(ctx, text, 0, 0, fitted);
+  ctx.restore();
 }
 
 /** 结算界面（v0.9.3 重做）：评级为主视觉 + 三块数据卡 + 信用点入账 + 异变/合约标签 + 按钮 */
@@ -134,6 +137,8 @@ export class GameOverScreen {
   private narrow = false;
   /** 信用点数字滚动到的当前值 */
   private creditsShown = 0;
+  /** v1.7.8：打开结算页时取一次目标，滚数期间不逐帧读本机存储 */
+  private creditProgress = '';
 
   open(summary: RunSummary): void {
     this.summary = summary;
@@ -141,6 +146,7 @@ export class GameOverScreen {
     this.menu.selected = 0;
     this.time = 0;
     this.creditsShown = 0;
+    this.creditProgress = this.creditProgressLine(summary.submit);
   }
 
   private get menuH(): number {
@@ -179,12 +185,19 @@ export class GameOverScreen {
     this.drawCard(ctx, w, h, fade);
   }
 
-  /** 改装目标一句话（基地页用 ☆ 设定）；没设或已升满时返回空串 */
-  private goalLine(): string {
-    const s = this.summary;
-    if (!s) return '';
-    const g = baseGoalStatus(s.submit.records);
-    return g && !/已升满/.test(g.text) ? g.text : '';
+  /** v1.7.8：用入账后的余额对照目标下一级价格；没有有效目标就保留余额对照 */
+  private creditProgressLine(sub: RunSubmitResult): string {
+    const rec = sub.records;
+    const g = baseGoalStatus(rec);
+    if (g) {
+      const price = baseNodePrice(g.id, rec.base[g.id] ?? 0);
+      if (price !== null) {
+        const diff = price - rec.credits;
+        if (diff > 0) return `距离 ${g.name} 还差 ${diff.toLocaleString('en-US')}`;
+        return `信用点已够，回基地升级 ${g.name}${g.ready ? '' : '（需先满足前置）'}`;
+      }
+    }
+    return `入场 ${sub.balanceBefore.toLocaleString('en-US')}  →  可用 ${rec.credits.toLocaleString('en-US')}`;
   }
 
   private scaleFor(w: number, h: number): number {
@@ -200,10 +213,9 @@ export class GameOverScreen {
     const achH = (this.summary?.submit.newAchievements.length ?? 0) > 0 ? 26 : 0;
     // 竖屏：标题区 + 数据卡 + 信用点 + 新成就 + 合约/异变 + 注脚 + 按钮 2×50+10 + 边距
     const cause = this.summary && this.summary.lastHurt && !(this.summary.evacuated || this.summary.levelCleared) ? 44 : 0;
-    const goal = this.goalLine() ? 24 : 0;
-    if (portrait) return PAD + 130 + 24 + 88 + 80 + 14 + achH + 64 + 18 + cause + goal + 14 + (50 * 2 + MENU_GAP) + PAD;
+    if (portrait) return PAD + 130 + 24 + 88 + CREDIT_ROW_H + 14 + achH + 64 + 18 + cause + 14 + (50 * 2 + MENU_GAP) + PAD;
     // 横屏 / 桌面
-    return PAD + 122 + 24 + 82 + 54 + 14 + achH + 54 + 18 + cause + goal + 14 + (48 * 2 + MENU_GAP) + PAD;
+    return PAD + 122 + 24 + 82 + CREDIT_ROW_H + 14 + achH + 54 + 18 + cause + 14 + (48 * 2 + MENU_GAP) + PAD;
   }
 
   private layout(w: number, h: number): { cx: number; cy: number; cw: number; ix: number; iw: number; menuY: number } {
@@ -370,7 +382,7 @@ export class GameOverScreen {
       const target = s.submit.creditsGained;
       const roll = clamp((t - 0.6) / 0.9, 0, 1);
       this.creditsShown = Math.round(target * easeOutCubic(roll));
-      const rowH = portrait ? 80 : 54;
+      const rowH = CREDIT_ROW_H;
       ctx.save();
       ctx.globalAlpha = a * 0.9;
       roundPath(ctx, ix, y, iw, rowH, 10);
@@ -380,35 +392,19 @@ export class GameOverScreen {
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.restore();
-      drawCreditIcon(ctx, ix + 20, y + rowH / 2, 11, TOKENS.signal, a);
-      drawText(ctx, '信用点入账', ix + 40, y + 20, { size: TYPE.note, weight: 600, spacing: 0.18, align: 'left', color: TOKENS.steel, alpha: a });
-      const numText = `+${this.creditsShown.toLocaleString('en-US')}`;
+      // v1.7.8：总额滚数，来源与目标始终显示最终结算值。
+      drawCreditIcon(ctx, ix + 20, y + 21, 11, TOKENS.signal, a);
+      const labelStyle: TextStyle = { size: TYPE.body, weight: 600, spacing: 0.06, align: 'left', color: TOKENS.bone, alpha: a };
+      drawText(ctx, '本局共得', ix + 40, y + 21, labelStyle);
+      const numX = ix + 40 + measureText(ctx, '本局共得', labelStyle) + 8;
       const numStyle: TextStyle = { size: portrait ? 24 : 28, weight: 900, mono: true, align: 'left', color: TOKENS.signal, alpha: a };
-      drawText(ctx, numText, ix + 40, portrait ? y + 46 : y + rowH - 18, numStyle);
+      drawCreditLine(ctx, this.creditsShown.toLocaleString('en-US'), numX, y + 21, ix + iw - 16 - numX, numStyle);
+
       const sub = s.submit;
-      const balText = `入场 ${sub.balanceBefore.toLocaleString('en-US')}  →  可用 ${sub.records.credits.toLocaleString('en-US')}`;
-      const balStyle = { size: 13, mono: true, align: 'right', color: TOKENS.bone, alpha: a } as const;
-      drawText(ctx, balText, ix + iw - 14, portrait ? y + 44 : y + rowH - 18, fitTextStyle(ctx, balText, iw - 14 - 40 - measureText(ctx, numText, numStyle) - 12, balStyle, 10.5));
-      const parts: string[] = [];
-      if (sub.bossesKilled > 0) parts.push(`Boss ${sub.bossesKilled}×${'70'}`);
-      const diffMul = s.difficultyMul ?? 1;
-      if (diffMul !== 1) parts.push(`难度 ×${diffMul.toFixed(2)}`);
-      if (s.mutations.length) parts.push(`异变 ×${(s.mutationMul ?? s.creditMul / diffMul).toFixed(2)}`);
-      if (s.contract?.done) parts.push(`合约 +${s.contract.bonus}`);
-      if (s.lastStandKills) parts.push(`临终礼炮 ${s.lastStandKills} 只 +${s.lastStandKills * 4}`);
-      if (sub.achievementCredits > 0) parts.push(`成就 +${sub.achievementCredits}`);
-      if (won && (s.evacMul ?? 1) > 1) parts.push(`撤离 ×${s.evacMul}`);
-      if (sub.guarantee > 0) parts.push(`保底 +${sub.guarantee}`);
-      if (parts.length) {
-        if (portrait) {
-          // 测宽不含末尾字距，另留 2px 容纳字形边缘。
-          drawCreditBreakdown(ctx, parts, ix + 14, y + 69, iw - 30, a * 0.92);
-        } else {
-          const text = parts.join(' · ');
-          const style = fitTextStyle(ctx, text, iw - 120, { size: TYPE.note, weight: 500, spacing: 0.06, align: 'right', color: TOKENS.signal, alpha: a * 0.92 }, 10.5);
-          drawText(ctx, text, ix + iw - 14, y + 20, style);
-        }
-      }
+      const lineW = iw - 30;
+      const sourceStyle: TextStyle = { size: TYPE.note, weight: 500, spacing: 0.06, align: 'left', color: TOKENS.signal, alpha: a * 0.92 };
+      drawCreditLine(ctx, creditSources(ctx, sub, lineW, sourceStyle), ix + 14, y + 46, lineW, sourceStyle);
+      drawCreditLine(ctx, this.creditProgress, ix + 14, y + 66, lineW, { size: 13, weight: 600, align: 'left', color: TOKENS.bone, alpha: a });
       if (!sub.saved) drawTag(ctx, '未保存 · 勿清除数据', ix + iw - 14, y - 12, { size: TYPE.note, bg: TOKENS.alarm, color: TOKENS.ink, h: TAG_H, align: 'right', alpha: 1 });
       y += rowH + 14;
       if (sub.newAchievements.length > 0) {
@@ -490,13 +486,6 @@ export class GameOverScreen {
         drawText(ctx, advice, ix, y + 34, fitTextStyle(ctx, advice, iw, { size: TYPE.note, weight: 500, spacing: 0.04, align: 'left', color: TOKENS.boneDim, alpha: a }, 11));
       }
       y += 44;
-    }
-
-    // ── 改装目标：把这一局的入账和下一局的小目标连起来 ──
-    if (this.goalLine()) {
-      const g = baseGoalStatus(s.submit.records)!;
-      const a = fade * 0.92;
-      drawText(ctx, ellipsize(ctx, g.text, iw, { size: TYPE.body, weight: 600, spacing: 0.04, align: 'left', color: g.ready ? TOKENS.signal : TOKENS.bone }), ix, y + 10, { size: TYPE.body, weight: 600, spacing: 0.04, align: 'left', color: g.ready ? TOKENS.signal : TOKENS.bone, alpha: a });
     }
 
     // ── 按钮 ──

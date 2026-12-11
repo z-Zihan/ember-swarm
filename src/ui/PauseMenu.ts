@@ -14,6 +14,7 @@ import {
   TYPE,
   contains,
   dimScreen,
+  drawActionButton,
   drawEmberButton,
   drawPanel,
   drawRule,
@@ -21,7 +22,9 @@ import {
   fitTextStyle,
   isPressed,
   measureText,
+  quickPickEnabled,
   shortScale,
+  toggleQuickPick,
   type Rect,
   type TextStyle,
   wrapText,
@@ -56,6 +59,8 @@ export class PauseMenu {
   muted = false;
   /** 标题行右端 44×44 静音按钮（虚拟坐标系下） */
   private muteRect: Rect = { x: 0, y: 0, w: MIN_TOUCH, h: MIN_TOUCH };
+  /** v1.7.8 触屏专用开关，位于构筑滚动区与「继续游戏」之间。 */
+  private quickPickRect: Rect | null = null;
 
   private scroll = 0;
   private maxScroll = 0;
@@ -97,12 +102,15 @@ export class PauseMenu {
     const headH = narrow ? (this.perf ? 126 : 110) : 120;
     const preferredH =
       pad + headH + 34 + world.weapons.length * rowH + 10 + 24 + statRows * rowH + 10 + 24 + rowH + 10 + 24 + rowH + (narrow ? 16 : 24) + menuH * 2 + MENU_GAP + pad;
-    const ch = Math.min(h - 20, preferredH);
+    // v1.7.8 复用菜单行高（缩放后仍 ≥ MIN_TOUCH）；非触屏不占行。
+    const quickPickSpace = this.menu.showHints ? 0 : menuH + MENU_GAP;
+    const ch = Math.min(h - 20, preferredH + quickPickSpace);
     const cx = Math.round((w - cw) / 2);
     const cy = Math.round(Math.max(10, (h - ch) / 2));
     const ix = cx + pad;
     const iw = cw - pad * 2;
     const menuY = cy + ch - pad - (menuH * 2 + MENU_GAP);
+    this.quickPickRect = quickPickSpace ? { x: ix, y: menuY - quickPickSpace, w: iw, h: menuH } : null;
     // 静音按钮放卡片右上角标题行右端（44×44，绝不压大标题与信息行）
     const muteSize = Math.ceil(MIN_TOUCH / this.k);
     this.muteRect = { x: ix + iw - muteSize, y: cy + pad + 4, w: muteSize, h: muteSize };
@@ -130,6 +138,10 @@ export class PauseMenu {
     if (peekClick) {
       const pt = this.k === 1 ? peekClick : { x: peekClick.x / this.k, y: peekClick.y / this.k };
       if (contains(this.muteRect, pt)) return 'mute';
+      if (this.quickPickRect && contains(this.quickPickRect, pt)) {
+        toggleQuickPick();
+        return null;
+      }
       const rects = this.menu.getRects();
       const idx = rects.findIndex((r) => contains(r, pt));
       if (idx >= 0) {
@@ -238,7 +250,8 @@ export class PauseMenu {
     }
     y += 28;
 
-    this.buildRect = { x: ix, y, w: iw, h: Math.max(0, L.menuY - 8 - y) };
+    const buildBottom = this.quickPickRect?.y ?? L.menuY;
+    this.buildRect = { x: ix, y, w: iw, h: Math.max(0, buildBottom - 8 - y) };
     const contentH = 4 * 24 + (world.weapons.length + statRows + 2) * rowH + 3 * 10;
     this.maxScroll = Math.max(0, contentH - this.buildRect.h + 1);
     this.scroll = Math.min(this.scroll, this.maxScroll);
@@ -340,6 +353,9 @@ export class PauseMenu {
 
     ctx.restore();
     // 按钮（已在 layoutCard 中同步位置）
+    if (this.quickPickRect) {
+      drawActionButton(ctx, this.quickPickRect, `快速选卡：${quickPickEnabled() ? '开' : '关'}`, 'secondary', 1, { scale: this.k });
+    }
     this.menu.draw(ctx, this.time, 1, this.k);
   }
 

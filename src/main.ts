@@ -49,7 +49,11 @@ class Game {
   private readonly renderer: Renderer;
   private readonly input: Input;
   private readonly audio = new SoundFx();
-  private readonly fsm = new StateMachine<GameState>('menu', GAME_TRANSITIONS);
+  private readonly fsm = new StateMachine<GameState>('menu', {
+    ...GAME_TRANSITIONS,
+    // v1.7.8：首局允许从标题直接进入战斗，保留原有菜单转移。
+    menu: [...GAME_TRANSITIONS.menu, 'playing'],
+  });
 
   private readonly title = new TitleScreen();
   private readonly base = new BaseScreen();
@@ -62,6 +66,8 @@ class Game {
   private world: World | null = null;
   /** 本局启用的异变：「再来一局」沿用，回标题后重新选择；只存在内存，不写存档 */
   private runMutations: readonly MutationId[] = [];
+  /** v1.7.8：本局打法偏好，与异变一起在「再来一局」时沿用，不写存档。 */
+  private runBuildPref: World['buildPref'] = 'free';
   /** 本局主角（标题屏「选择主角」） */
   private runCharacter = DEFAULT_CHARACTER_ID;
   private readonly characterScreen = new CharacterScreen();
@@ -193,10 +199,17 @@ class Game {
         this.menuCamY += MENU_DRIFT.y * dt;
         this.title.heroId = this.runCharacter;
         this.title.heroName = CHARACTER_BY_ID.get(this.runCharacter)?.name ?? '幸存者';
-        this.title.levelLabel = `第 ${this.runLevel + 1} 关 · ${levelAt(this.runLevel).name} · ${difficultyOf(this.runTier).name}`;
+        // v1.7.8：首局主按钮显示实际要去的第 1 关，点出发才覆盖此前的选关。
+        const firstRun = this.records.runs === 0;
+        const level = firstRun ? 0 : this.runLevel;
+        const tier = firstRun ? 0 : this.runTier;
+        this.title.levelLabel = `第 ${level + 1} 关 · ${levelAt(level).name} · ${difficultyOf(tier).name}`;
         const action = this.title.update(dt, input, w, h);
-        if (action === 'start') this.openMutation();
-        else if (action === 'level') this.openLevel();
+        if (action === 'start') {
+          this.runLevel = level;
+          this.runTier = tier;
+          this.prepareDeparture(firstRun);
+        } else if (action === 'level') this.openLevel();
         else if (action === 'character') this.openCharacter();
         else if (action === 'save') this.openSave();
         break;
@@ -244,7 +257,8 @@ class Game {
           this.fsm.go(this.choosingForLevel ? 'level' : 'menu');
         } else if (action && action.kind === 'pick') {
           this.runCharacter = action.id;
-          if (this.choosingForLevel) this.openMutation();
+          // v1.7.8：主动选关仍走异变页，不按首局跳过。
+          if (this.choosingForLevel) this.prepareDeparture();
           else {
             this.audio.play('levelup');
             this.fsm.go('menu');
@@ -285,6 +299,7 @@ class Game {
           this.fsm.go('menu');
         } else if (action === 'start') {
           this.runMutations = this.mutation.selected;
+          this.runBuildPref = this.mutation.buildPref;
           this.startRun();
         }
         break;
@@ -442,20 +457,28 @@ class Game {
     this.fsm.go('character');
   }
 
-  private openMutation(): void {
+  /** v1.7.8：两条出发路径共用合约与贴图预载，只有标题首局跳过异变选择。 */
+  private prepareDeparture(skipMutation = false): void {
     this.runContract = rollContract();
-    // v1.2.0：异变屏流派标签默认选中该角色的擅长流派
-    this.mutation.open(rollMutationOffer(), this.runContract, CHARACTER_BY_ID.get(this.runCharacter)?.affinity ?? 'free');
+    const defaultPref = CHARACTER_BY_ID.get(this.runCharacter)?.affinity ?? 'free';
     const lv = levelAt(this.runLevel);
-    const difficulty = difficultyOf(this.runTier);
-    this.mutation.runLabel = `第 ${this.runLevel + 1} 关 · ${lv.name}`;
-    this.mutation.difficultyLabel = `${difficulty.name} / 难度 ×${difficulty.creditMul.toFixed(2)}`;
     // 提前异步预载本关敌人池 + 本关 Boss + 主角贴图，既省内存又消除开局首见闪烁
     preloadLevelSprites(
       ['swarmer', ...lv.enemies.map((e) => e.kind)],
       lv.bosses.map((idx) => BOSSES[idx]?.kind).filter((k): k is NonNullable<typeof k> => !!k),
     );
     preloadHeroSprite(this.runCharacter);
+    if (skipMutation) {
+      // v1.7.8：不读取异变页残留的选择，使用无异变和当前主角的默认偏好。
+      this.runMutations = [];
+      this.runBuildPref = defaultPref;
+      this.startRun();
+      return;
+    }
+    this.mutation.open(rollMutationOffer(), this.runContract, defaultPref);
+    const difficulty = difficultyOf(this.runTier);
+    this.mutation.runLabel = `第 ${this.runLevel + 1} 关 · ${lv.name}`;
+    this.mutation.difficultyLabel = `${difficulty.name} / 难度 ×${difficulty.creditMul.toFixed(2)}`;
     this.audio.play('select');
     this.fsm.go('mutation');
   }
@@ -473,7 +496,7 @@ class Game {
     clearEffectTintCache();
     const world = new World(this.audio, this.runMutations, this.records.base, this.runContract, this.runCharacter, { levelIndex: this.runLevel, difficultyTier: this.runTier });
     // v1.0.8：出发前选的流派偏好（只加权新武器候选）
-    world.buildPref = this.mutation.buildPref;
+    world.buildPref = this.runBuildPref;
     world.camera.snap(world.player.x, world.player.y);
     this.syncView(world);
     this.world = world;

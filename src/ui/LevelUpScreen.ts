@@ -29,6 +29,7 @@ import {
   measureText,
   MIN_TOUCH,
   PAGE_SIDE,
+  quickPickEnabled,
   TAG_H,
   TYPE,
   wrapText,
@@ -302,9 +303,10 @@ export class LevelUpScreen {
       const opt = this.options[i] ?? null;
       if (!opt) return null;
       if (this.touch) {
-        // 只预选：高亮 + 底部按钮亮起
-        this.tapped = opt;
         this.selected = i;
+        // v1.7.8 快速选卡直接提交；默认只预选，由底部按钮确认。
+        if (quickPickEnabled()) return opt;
+        this.tapped = opt;
         return null;
       }
       return opt;
@@ -659,6 +661,8 @@ export class LevelUpScreen {
    */
   private layout(w: number, h: number): void {
     const n = Math.max(1, this.options.length);
+    // v1.7.8 快速模式不生成确认键，绘制与命中都由 confirmRect 控制。
+    const needsConfirm = this.touch && !quickPickEnabled();
     if (w < 640) {
       const gap = 10;
       const side = PAGE_SIDE;
@@ -670,7 +674,7 @@ export class LevelUpScreen {
       const y0 = Math.max(topMin, Math.round(topMin + (barY - 16 - topMin - total) / 2));
       this.rects = this.options.map((_, i) => ({ x: side, y: y0 + i * (ch + gap), w: cw, h: ch }));
       const hasReroll = this.canReroll();
-      this.confirmRect = this.touch ? { x: side + (hasReroll ? 104 : 0), y: barY, w: hasReroll ? cw - 104 : cw, h: 50 } : null;
+      this.confirmRect = needsConfirm ? { x: side + (hasReroll ? 104 : 0), y: barY, w: hasReroll ? cw - 104 : cw, h: 50 } : null;
       this.rerollRect = hasReroll ? { x: side, y: barY, w: 96, h: 50 } : null;
       this.cornerRects = this.rects.map((r) => ({ x: r.x + r.w - 48, y: r.y + 2, w: MIN_TOUCH, h: MIN_TOUCH }));
       return;
@@ -682,7 +686,7 @@ export class LevelUpScreen {
     const x0 = (w - total) / 2;
     const y = Math.max(124, (h - ch) / 2 + 26);
     this.rects = this.options.map((_, i) => ({ x: x0 + i * (cw + CARD_GAP), y, w: cw, h: ch }));
-    this.confirmRect = this.touch ? { x: w - 280, y: h - 70, w: 260, h: 50 } : null;
+    this.confirmRect = needsConfirm ? { x: w - 280, y: h - 70, w: 260, h: 50 } : null;
     this.rerollRect = this.canReroll() ? { x: w - 280, y: h - 132, w: 128, h: 50 } : null;
     this.cornerRects = this.rects.map((r) => ({ x: r.x + r.w - 48, y: r.y + 4, w: MIN_TOUCH, h: MIN_TOUCH }));
   }
