@@ -1658,8 +1658,8 @@ export class World {
       for (const e of this.enemiesNear(p.x, p.y, p.radius, this.scratch)) {
         if (p.hitSet.has(e)) continue;
         p.hitSet.add(e);
-        // pierceSecond 联动：穿透到第二个敌人
-        if (p.pierce === 0) this.links.fire('pierceSecond', e, p.x, p.y);
+        // pierceSecond 联动：这颗子弹打到第二个不同的敌人时触发（v1.7.13 改；原来判断的是「最后一只」，不穿透的子弹每次命中都会触发）
+        if (p.hitSet.size === 2) this.links.fire('pierceSecond', e, p.x, p.y);
         const dx = p.vx / p.speed, dy = p.vy / p.speed;
         // v1.7.11：hitSet 此时已包含当前敌人；首只满伤，之后逐只乘 0.85，最低保留 35%。
         const hitDamage = p.pierceFalloff ? p.damage * Math.max(0.35, 0.85 ** (p.hitSet.size - 1)) : p.damage;
