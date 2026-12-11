@@ -250,8 +250,14 @@ export class HUD {
     if (done) { this.tutSeen = true; return false; }
     if (!ready) return false;
     if (this.tutUntil === 0) this.tutUntil = world.time + 10;
-    if (world.time > this.tutUntil) { this.tutSeen = true; return false; }
+    if (world.time > this.tutUntil) { this.finishSkillTut(); return false; }
     return true;
+  }
+
+  /** 教学结束（放过一次或超时）：内存标记 + 写入本机，刷新后不再教 */
+  private finishSkillTut(): void {
+    this.tutSeen = true;
+    try { localStorage.setItem(HUD.tutKey, '1'); } catch { /* ignore */ }
   }
 
   /** 触屏技能按钮：右下角圆形，就绪时琥珀光、冷却时扇形遮罩 */
@@ -319,8 +325,7 @@ export class HUD {
       ctx.save();
     } else if (!ready && this.tutUntil !== 0 && !this.tutSeen) {
       // 放过一次了：记下来，以后不再教
-      this.tutSeen = true;
-      try { localStorage.setItem(HUD.tutKey, '1'); } catch { /* ignore */ }
+      this.finishSkillTut();
     }
     // 就绪提示
     if (ready) {
@@ -715,25 +720,20 @@ export class HUD {
     const progress = def.progress(world);
     const value = c.done ? `${def.name} · 达成` : c.failed ? `${def.name} · 失败` : progress ? `${def.name} ${progress}` : def.name;
     const contractStyle = { ...LABEL, size: 10, spacing: 0.1, align: 'left' as const, color: c.done ? PALETTE.gold : c.failed ? TOKENS.steel : TOKENS.bone };
-    if (p.synergies.length === 0) {
-      // 没有协同：合约居中放在第 2 行正下方，顶部只剩两行
-      drawText(ctx, `合约 ${value}`, w / 2, N_WEAPON_ROW_Y + 26, { ...contractStyle, align: 'center' });
-    } else {
-      drawText(ctx, `合约 ${value}`, N_PAD, y3, contractStyle);
-      // 协同标签：合约右侧接着排，放不下就换行
-      let sx = N_PAD + measureText(ctx, `合约 ${value}`, contractStyle) + 10;
-      for (const s of p.synergies) {
-        const t = `协同 · ${s.name}`;
-        const tw2 = measureText(ctx, t, { size: 10, weight: 800, spacing: 0.06 }) + 10;
-        if (sx + tw2 > rightLimit) {
-          sx = N_PAD;
-          y3 += 16;
-        }
-        drawTag(ctx, t, sx, y3, { size: 10, bg: s.color, alpha: 0.92 });
-        sx += tw2 + 6;
+    // 合约固定在第三行左侧（第二行下方居中会压到波次标和烬环倒计时），协同标签接在后面
+    drawText(ctx, `合约 ${value}`, N_PAD, y3, contractStyle);
+    let sx = N_PAD + measureText(ctx, `合约 ${value}`, contractStyle) + 10;
+    for (const s of p.synergies) {
+      const t = `协同 · ${s.name}`;
+      const tw2 = measureText(ctx, t, { size: 10, weight: 800, spacing: 0.06 }) + 10;
+      if (sx + tw2 > rightLimit) {
+        sx = N_PAD;
+        y3 += 16;
       }
-      y3 += 16;
+      drawTag(ctx, t, sx, y3, { size: 10, bg: s.color, alpha: 0.92 });
+      sx += tw2 + 6;
     }
+    y3 += 16;
 
     // ── 事件状态行（血月潮 / 军械挑战 / 金卡计数）与横幅 ──
     const banner = world.events.banner ?? world.chapters.banner;

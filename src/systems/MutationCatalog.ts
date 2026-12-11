@@ -82,12 +82,12 @@ const FX: Readonly<Record<string, { label: string; fmt: (v: number) => string; b
   playerCritAdd: { label: '暴击率', fmt: add, bad: (v) => v < 0 },
   playerLifestealAdd: { label: '吸血', fmt: add, bad: (v) => v < 0 },
   playerArmorAdd: { label: '护甲（受伤减免）', fmt: add, bad: (v) => v < 0 },
-  playerRegenAdd: { label: '每秒回血', fmt: (v) => `${v.toFixed(1).replace(/\.0$/, '')} 生命`, bad: () => false },
+  playerRegenAdd: { label: '每秒回血', fmt: (v) => `${Math.abs(v).toFixed(1).replace(/\.0$/, '')} 生命`, bad: (v) => v < 0 },
   xpGainMul: { label: '经验', fmt: pct, bad: (v) => v < 1 },
   creditMul: { label: '信用点', fmt: pct, bad: (v) => v < 1 },
   chestChanceMul: { label: '宝箱掉率', fmt: pct, bad: (v) => v < 1 },
   healMul: { label: '治疗效果', fmt: pct, bad: (v) => v < 1 },
-  reviveCount: { label: '复活次数', fmt: (v) => `+${v} 次`, bad: () => false },
+  reviveCount: { label: '复活次数', fmt: (v) => `${v > 0 ? '+' : ''}${v} 次`, bad: (v) => v < 0 },
   nightVisionLoss: { label: '视野', fmt: () => '收缩', bad: (v) => v > 0 },
   hordeIntervalMul: { label: '波次间隔', fmt: pct, bad: (v) => v < 1 },
   rangedEnemyChanceAdd: { label: '远程敌人比例', fmt: add, bad: (v) => v > 0 },
@@ -103,8 +103,11 @@ export function mutationTradeoff(id: string): { cost: string[]; gain: string[] }
       const fx = FX[key];
       if (!fx || raw === undefined) continue;
       const v = Number(raw);
-      if (!Number.isFinite(v) || v === 0) continue;
-      (fx.bad(v) ? cost : gain).push(`${fx.label} ${fx.fmt(v)}`);
+      // 中性值不显示：倍率类的中性是 1，增量类的中性是 0
+      const neutral = /Mul$/.test(key) ? 1 : 0;
+      if (!Number.isFinite(v) || v === neutral) continue;
+      const text = `${fx.label} ${fx.fmt(v)}`.replace('+-', '-');
+      (fx.bad(v) ? cost : gain).push(text);
     }
   }
   return { cost, gain };

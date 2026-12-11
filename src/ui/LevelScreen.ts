@@ -172,27 +172,27 @@ export class LevelScreen {
     this.footY = fy;
     const footTop = fy - 22;
     const rowGap = portrait && footTop - this.listTop < 420 ? 6 : 8;
-    const prevScroll = this.scroll;
     const rowH = portrait
       ? clamp(Math.floor((footTop - this.listTop) / PER_ACT), MIN_ROW_H, ROW_H)
       : clamp(Math.floor((h - this.listTop - 20) / PER_ACT), MIN_ROW_H, ROW_H);
     this.listBottom = portrait ? footTop - (this.act === 0 ? 0 : 0) : h - 20;
     // 未解锁的关压成短行，其余保持原高度；按顺序累加 y
-    let rowY = this.listTop - this.scroll;
-    this.rows = LEVELS.slice(this.act * PER_ACT, this.act * PER_ACT + PER_ACT).map((_lv, i) => {
-      const open = this.unlocked(this.act * PER_ACT + i);
-      const hgt = open ? rowH : LOCKED_ROW_H;
-      const row = { x: side, y: rowY, w: w - side * 2, h: hgt };
-      rowY += hgt + rowGap;
-      return row;
-    });
-    this.maxScroll = Math.max(0, rowY - rowGap - this.listBottom);
+    // 行宽 = 左栏宽 lw（桌面右栏放难度和出征按钮，列表不能横过去）
+    const place = (scroll: number): number => {
+      let y = this.listTop - scroll;
+      this.rows = LEVELS.slice(this.act * PER_ACT, this.act * PER_ACT + PER_ACT).map((_lv, i) => {
+        const open = this.unlocked(this.act * PER_ACT + i);
+        const hgt = open ? rowH : LOCKED_ROW_H;
+        const row = { x: side, y, w: lw, h: hgt };
+        y += hgt + rowGap;
+        return row;
+      });
+      return y - rowGap - this.listTop; // 内容总高（不含滚动）
+    };
+    const contentH = place(0);
+    this.maxScroll = Math.max(0, contentH - (this.listBottom - this.listTop));
     this.scroll = clamp(this.scroll, 0, this.maxScroll);
-    if (this.scroll !== prevScroll) {
-      // 滚动量变了就按新值重排一次（y 里已减 this.scroll，直接重算）
-      rowY = this.listTop - this.scroll;
-      for (const row of this.rows) { row.y = rowY; rowY += row.h + rowGap; }
-    }
+    place(this.scroll);
 
     const tn = DIFFICULTIES.length;
     const tw = (w - side * 2 - 8 * (tn - 1)) / tn;
@@ -264,9 +264,9 @@ export class LevelScreen {
       const ry = r.y + (pressed ? 1 : 0);
       const compactCard = r.h < 76;
 
-      ctx.save();
-      ctx.globalAlpha = fade;
       if (!open) {
+        ctx.save();
+        ctx.globalAlpha = fade;
         // 未解锁：压成短行「关名 · 解锁条件」，不占一整张卡（列表里其它关因此更宽松）
         const lockedRowH = LOCKED_ROW_H;
         roundPath(ctx, r.x, ry, r.w, lockedRowH, 10);
@@ -408,18 +408,6 @@ export class LevelScreen {
       {
         const prog = `通关 ${cleared} / 3`;
         drawText(ctx, prog, r.x + r.w - 14, row1Y, { size: TYPE.note, weight: 700, mono: true, align: 'right', color: cleared > 0 ? difficultyOf(Math.min(2, cleared - 1) as DifficultyTier).color : TOKENS.steel, alpha: fade });
-      }
-      let sx = r.x + r.w - 16;
-      for (let k = 2; k >= 0; k--) {
-        const got = cleared > k;
-        ctx.save();
-        ctx.globalAlpha = fade * (got ? 1 : 0.25);
-        ctx.fillStyle = got ? difficultyOf(k as DifficultyTier).color : TOKENS.bone;
-        ctx.beginPath();
-        ctx.arc(sx, row1Y, 4.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-        sx -= 13;
       }
     });
     ctx.restore();

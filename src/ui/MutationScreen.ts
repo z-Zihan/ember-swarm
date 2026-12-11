@@ -464,9 +464,12 @@ export class MutationScreen {
       if (li >= maxLines) break;
       const headW = measureText(ctx, row.head, { size: descSize, weight: 800, spacing: 0.04 });
       const bodyLines = wrapText(ctx, row.body, Math.max(40, tw - headW - 6), descSize);
-      const room = Math.max(1, maxLines - li);
+      // 两项各保底一行：代价折成两行时不能把「换来」整项挤掉
+      const room = Math.max(1, Math.min(maxLines - (narrow ? 1 : 2), maxLines - li));
       bodyLines.slice(0, room).forEach((line, bi) => {
         const ly = ruleY + 20 + (li++) * lh;
+        const clipped = bi === room - 1 && bodyLines.length > room;
+        if (clipped) line = line.slice(0, Math.max(1, line.length - 1)) + '…';
         if (bi === 0) drawText(ctx, row.head, tx, ly, { size: descSize, weight: 800, spacing: 0.04, align: 'left', color: row.headColor, alpha });
         drawText(ctx, line, tx + headW + 6, ly, { size: descSize, weight: 500, align: 'left', color: row.bodyColor, alpha });
       });

@@ -169,10 +169,11 @@ export function getBaseTarget(): BaseNodeId | null {
     return v && BASE_NODE_IDS.includes(v as BaseNodeId) ? (v as BaseNodeId) : null;
   } catch { return null; }
 }
-export function setBaseTarget(id: BaseNodeId | null): void {
+export function setBaseTarget(id: BaseNodeId | null): boolean {
   try {
     if (id) localStorage.setItem(BASE_TARGET_KEY, id); else localStorage.removeItem(BASE_TARGET_KEY);
-  } catch { /* 隐私模式下忽略 */ }
+    return true;
+  } catch { return false; /* 隐私模式等不能写存储 */ }
 }
 /** 目标节点相对当前记录的一句话：还差多少信用点 / 已经买得起 / 已升满或未设置 */
 export function baseGoalStatus(records: { credits: number; base: Record<string, number> }): { id: BaseNodeId; name: string; text: string; ready: boolean } | null {
@@ -183,7 +184,11 @@ export function baseGoalStatus(records: { credits: number; base: Record<string, 
   const price = baseNodePrice(id, lv);
   const missing = basePrereqMissing(id, records.base as never);
   const name = def?.name ?? id;
-  if (price === null) return { id, name, text: `改装目标「${name}」已升满，去基地换一个吧`, ready: false };
+  if (price === null) {
+    // 目标已升满：自动取消，不在基地页里叫玩家「去基地换一个」
+    setBaseTarget(null);
+    return null;
+  }
   if (missing.length > 0) return { id, name, text: `改装目标「${name}」：先买 ${missing.join('、')}`, ready: false };
   const diff = price - records.credits;
   if (diff > 0) return { id, name, text: `改装目标「${name}」还差 ${diff} 信用点`, ready: false };

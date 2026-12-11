@@ -55,6 +55,8 @@ export class SaveScreen {
   private rows: Rect[] = [];
   private listTop = 0;
   private nextCardH = 0;
+  /** 恢复确认框里的说明段这次是否画得下（layout 算，draw 用） */
+  private noteShown = false;
   /** 未解锁里「离完成最近」的一项：有进度的优先（比例最高），其次按目录顺序 */
   private nextAchievement(rec: Records): { a: (typeof ACHIEVEMENTS)[number]; cur: number; max: number } | null {
     let best: { a: (typeof ACHIEVEMENTS)[number]; cur: number; max: number; ratio: number } | null = null;
@@ -180,8 +182,15 @@ export class SaveScreen {
     const btnY = p.y + 178;
     this.exportRect = { x: p.x + PAD, y: btnY, w: bw, h: 50 };
     this.importRect = { x: p.x + PAD + bw + 12, y: btnY, w: bw, h: 50 };
-    // 有恢复确认框时按钮下移（框里多了差异表，需要更高）；平时保持原位
-    const confirmY = this.pending ? Math.min(p.y + 372, p.y + p.h - 66) : Math.min(p.y + 306, p.y + p.h - 66);
+    // 有恢复确认框时：按钮排在差异行和说明之后（矮屏放不下说明就只排差异行）；平时保持原位
+    let confirmY = Math.min(p.y + 306, p.y + p.h - 66);
+    this.noteShown = false;
+    if (this.pending) {
+      const noteTop = p.y + 136 + 56 + 72 + 14;
+      const noteH = 54;
+      this.noteShown = noteTop + noteH + 10 <= p.y + p.h - 66;
+      confirmY = Math.min(noteTop + (this.noteShown ? noteH + 10 : 8), p.y + p.h - 66);
+    }
     this.confirmRect = { x: p.x + PAD, y: confirmY, w: bw, h: 50 };
     this.cancelRect = { x: p.x + PAD + bw + 12, y: confirmY, w: bw, h: 50 };
     // 分段页签：高度 MIN_TOUCH(44)
@@ -217,13 +226,15 @@ export class SaveScreen {
       }
       return cy - this.listTop;
     };
-    this.contentH = place(this.scroll);
-    this.scroll = clamp(this.scroll, 0, Math.max(0, this.contentH - this.listH));
-    place(this.scroll);
+    if (this.tab === 'achievements') {
+      this.contentH = place(this.scroll);
+      this.scroll = clamp(this.scroll, 0, Math.max(0, this.contentH - this.listH));
+      place(this.scroll);
+    } else this.contentH = 0;
   }
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    const rec = this.refreshRecords();
+    const rec = this.cachedRecords ?? this.refreshRecords();
     this.layout(w, h, rec);
     const fade = easeOutCubic(clamp(this.time / 0.25, 0, 1));
     drawScreenBackdrop(ctx, w, h, fade, ASSET.title);
@@ -304,6 +315,7 @@ export class SaveScreen {
       const boxTop = p.y + 136;
       const boxH = Math.max(220, (this.confirmRect ? this.confirmRect.y + this.confirmRect.h + 14 - boxTop : 240));
       drawPanel(ctx, { x: p.x + PAD - 6, y: boxTop, w: p.w - PAD * 2 + 12, h: boxH }, TOKENS.alarm, fade, 0.96);
+      drawText(ctx, '本机 → 备份', p.x + p.w - PAD, boxTop + 28, { size: 11, weight: 600, spacing: 0.08, align: 'right', color: TOKENS.steel, alpha: fade });
       drawText(ctx, '确认覆盖本机存档？', p.x + PAD, boxTop + 28, { size: TYPE.cardTitle, weight: 800, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: fade });
       // 差异表：本机 → 来档，四项分开写，让玩家知道恢复后会失去什么
       const rows: [string, number, number][] = [
@@ -319,9 +331,13 @@ export class SaveScreen {
         drawText(ctx, `${a.toLocaleString('en-US')}  →  ${b.toLocaleString('en-US')}`, p.x + PAD + 72, ry, { size: 13, weight: 700, mono: true, align: 'left', color: changed ? (b < a ? PALETTE.hp : TOKENS.signal) : TOKENS.boneDim, alpha: fade });
         ry += 18;
       }
-      drawText(ctx, `信用点余额 ${r.before.toLocaleString('en-US')}  →  ${r.after.toLocaleString('en-US')}`, p.x + PAD, ry + 2, { size: TYPE.note, mono: true, align: 'left', color: TOKENS.signal, alpha: fade });
-      const lines = wrapText(ctx, '将替换本机档案（不是相加）。导入前会自动备份当前档到「导入前备份」。', p.w - PAD * 2, 12);
-      lines.slice(0, 3).forEach((line, i) => drawText(ctx, line, p.x + PAD, boxTop + 56 + 72 + 18 + 14 + i * 18, { size: 12, align: 'left', color: TOKENS.boneDim, alpha: fade }));
+      const allEqual = rows.every(([, a, b]) => a === b);
+      const sameNote = allEqual && !r.same ? '四项数量相同，但两份存档的内容并不完全一样。' : allEqual ? '四项数量都相同。' : '';
+      drawText(ctx, sameNote, p.x + PAD, ry + 2, { size: TYPE.note, mono: false, align: 'left', color: TOKENS.signal, alpha: fade });
+      if (this.noteShown) {
+        const lines = wrapText(ctx, '将替换本机档案（不是相加）。导入前会自动备份当前档到「导入前备份」。', p.w - PAD * 2, 12);
+        lines.slice(0, 3).forEach((line, i) => drawText(ctx, line, p.x + PAD, boxTop + 56 + 72 + 18 + 14 + i * 18, { size: 12, align: 'left', color: TOKENS.boneDim, alpha: fade }));
+      }
       const cr = this.confirmRect;
       const xr = this.cancelRect;
       if (cr && xr) {
@@ -339,7 +355,7 @@ export class SaveScreen {
     const done = this.cachedUnlockedCount;
     const barX = p.x + PAD;
     const barW = p.w - PAD * 2;
-    const barY = this.listTop - 5;
+    const barY = p.y + 87; // 固定在「下一个」卡上方；原来用 listTop-5，加了卡之后会穿进卡里
     ctx.save();
     ctx.globalAlpha = fade * 0.25;
     ctx.fillStyle = TOKENS.bone;
@@ -400,9 +416,8 @@ export class SaveScreen {
       const r = this.rows[it.ach ?? -1];
       if (!a || !r) continue;
       const unlocked = rec.achievements[a.id] !== undefined;
-      this.drawAchievementRow(ctx, a, r, unlocked, fade);
       const pr = !unlocked ? achievementProgressOf(a.id, rec) : null;
-      if (pr) drawText(ctx, `${pr.cur.toLocaleString('en-US')} / ${pr.max.toLocaleString('en-US')}`, r.x + r.w - 10, r.y + r.h - 12, { size: 11, mono: true, align: 'right', color: TOKENS.steel, alpha: fade });
+      this.drawAchievementRow(ctx, a, r, unlocked, fade, pr ? `${pr.cur.toLocaleString('en-US')} / ${pr.max.toLocaleString('en-US')}` : undefined);
     }
     ctx.restore();
     // 滚动条
@@ -419,7 +434,8 @@ export class SaveScreen {
     }
   }
 
-  private drawAchievementRow(ctx: CanvasRenderingContext2D, a: AchievementDef, r: Rect, unlocked: boolean, fade: number): void {
+  /** progressText：未解锁的累计型成就显示实际进度，代替右下角的类别字（列表已有分组标题） */
+  private drawAchievementRow(ctx: CanvasRenderingContext2D, a: AchievementDef, r: Rect, unlocked: boolean, fade: number, progressText?: string): void {
     const y = r.y;
     // 底色 + 左侧 3px 色条（与全站卡片语言一致）
     ctx.save();
@@ -459,7 +475,7 @@ export class SaveScreen {
 
     // 先算右侧宽度，再限制左侧名称/描述宽度防撞
     const rewardText = `+${a.reward}`;
-    const groupText = ACHIEVEMENT_GROUP_NAMES[a.group];
+    const groupText = progressText ?? ACHIEVEMENT_GROUP_NAMES[a.group];
     const rewardStyle = { size: 12, weight: 700, mono: true, align: 'right' as const, color: unlocked ? TOKENS.signal : TOKENS.steel, alpha: fade };
     const groupStyle = { size: TYPE.note, spacing: 0.1, align: 'right' as const, color: unlocked ? TOKENS.steel : TOKENS.muted, alpha: fade };
     const rightW = Math.max(measureText(ctx, rewardText, rewardStyle), measureText(ctx, groupText, groupStyle));

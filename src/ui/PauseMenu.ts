@@ -8,6 +8,10 @@ import { PASSIVE_DEFS, PASSIVE_IDS } from '../systems/Passives';
 import { weaponDefOf } from '../weapons/registry';
 import { drawSpeakerIcon } from './icons';
 import {
+  MIN_TOUCH,
+  MenuList,
+  SHORT_H,
+  TYPE,
   contains,
   dimScreen,
   drawEmberButton,
@@ -17,13 +21,10 @@ import {
   fitTextStyle,
   isPressed,
   measureText,
-  MenuList,
-  MIN_TOUCH,
-  SHORT_H,
   shortScale,
-  TYPE,
   type Rect,
   type TextStyle,
+  wrapText,
 } from './widgets';
 
 export type PauseAction = 'resume' | 'quit' | 'mute';
@@ -262,8 +263,10 @@ export class PauseMenu {
     // 当前被动 + 本班异变：两者都没有时合成一行，不让暂停页一半是「暂无 / 无」
     if (stats.length === 0 && world.mutations.length === 0) {
       y = this.section(ctx, '本局构筑', ix, y, iw);
-      drawText(ctx, '还没有被动和异变——升级时优先拿道具或武器，局外可在异变页加成', ix, y + rowH / 2, { size: narrow ? 12 : 13, align: 'left', color: TOKENS.boneDim });
-      y += rowH;
+      const tip = '还没有被动和异变。升级时优先拿道具或武器，出发前可在异变页加成。';
+      const tipLines = wrapText(ctx, tip, iw, narrow ? 12 : 13);
+      tipLines.slice(0, 3).forEach((tipLine, i) => drawText(ctx, tipLine, ix, y + rowH / 2 + i * 18, { size: narrow ? 12 : 13, align: 'left', color: TOKENS.boneDim }));
+      y += rowH + (Math.min(3, tipLines.length) - 1) * 18;
       drawRule(ctx, ix, y, iw);
       y += 10;
     } else {

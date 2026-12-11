@@ -176,8 +176,9 @@ export class BaseScreen {
       const lvNow = this.recordsCache?.base[hit.id] ?? 0;
       if (vr && baseNodePrice(hit.id, lvNow) !== null && contains({ x: vr.x + vr.w - 40, y: vr.y + vr.h - 40, w: 40, h: 40 }, click)) {
         const next = getBaseTarget() === hit.id ? null : hit.id;
-        setBaseTarget(next);
-        this.feedback[hit.id] = { t: FEEDBACK_TIME, ok: true };
+        // 本机不允许写存储时如实提示（目标只在这一次点击里没存下来）
+        const saved = setBaseTarget(next);
+        this.feedback[hit.id] = saved ? { t: FEEDBACK_TIME, ok: true } : { t: FEEDBACK_TIME, ok: false, reason: '本机浏览器不允许保存目标' };
         return null;
       }
       return this.tryBuy(hit.id);

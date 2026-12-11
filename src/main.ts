@@ -533,6 +533,7 @@ class Game {
       difficultyTier: world.difficultyTier,
       damageTaken: world.damageTaken,
       bossesTotal: world.level.bosses.length,
+      lastLevel: !levelAt(world.levelIndex + 1),
       lastHurt: world.lastHurt,
     });
     this.fsm.go('gameover');

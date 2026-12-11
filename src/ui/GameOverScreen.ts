@@ -64,6 +64,8 @@ export interface RunSummary {
   damageTaken?: number;
   /** 本关关主总数（结算页写「关主 1/3」） */
   bossesTotal?: number;
+  /** 本关是否是最后一关（通关时不写「下一关已解锁」） */
+  lastLevel?: boolean;
   /** 最后一次有效受伤的来源（死亡时写死因） */
   lastHurt?: { kind: string; by: string } | null;
 }
@@ -323,7 +325,9 @@ export class GameOverScreen {
       const back = s.evacuated === true || s.levelCleared === true;
       chip(back ? (s.evacuated && !s.levelCleared ? '✓ 撤离成功' : '✓ 活着回来') : '✗ 本班失守', back);
       chip(`关主 ${s.submit.bossesKilled}/${s.bossesTotal ?? s.submit.bossesKilled}`, s.submit.bossesKilled > 0);
-      chip(s.levelCleared ? '下一关已解锁' : '下一关未解锁', !!s.levelCleared);
+      // 第三枚写真实状态：通关且不是最后一关 = 下一关已解锁；通关最后一关；没通关
+      const nextChip = s.levelCleared ? (s.lastLevel ? '已是最后一关' : '下一关已解锁') : '本关未通关';
+      chip(nextChip, !!s.levelCleared);
     }
     if (s.levelCleared && s.clearLine) {
       drawText(ctx, s.clearLine, ix, y + 54, fitTextStyle(ctx, s.clearLine, iw, { size: TYPE.body, weight: 600, spacing: 0.04, align: 'left', color: accent, alpha: fade * clamp((t - 0.1) / 0.3, 0, 1) }, 11));
@@ -473,8 +477,8 @@ export class GameOverScreen {
     drawText(ctx, ellipsize(ctx, bestText, iw, bestStyle), ix, y, bestStyle);
     y += 20;
 
-    // ── 死因 + 下一局能执行的一条建议（只陈述已记录的事实，不猜） ──
-    if (!won) {
+    // ── 死因 + 下一局能执行的一条建议（只陈述已记录的事实，不猜；没有来源记录时整块不画，与计高一致） ──
+    if (!won && s.lastHurt) {
       const a = fade * 0.92;
       const h = s.lastHurt;
       const byName = (h?.by ?? '').trim();
