@@ -6,12 +6,26 @@ import { computeModifiers, PASSIVE_IDS, type PassiveId } from './Passives';
 import { CATALOG_MAP, EVOLUTIONS, weaponDefOf } from '../weapons/registry';
 
 /** 发牌时的受益快照；缺对象才进备用池，不拿技能冷却或等候触发当作缺对象。 */
-export interface CardBenefit { line: string; inactive: boolean }
+export interface CardBenefit {
+  line: string;
+  inactive: boolean;
+  /** v1.7.10 卡面分开排「谁受益」和「改了什么」，不从 line 反拆角色名或数值。 */
+  target?: string;
+  changes?: string[];
+}
 
 export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
   const hero = w.character.name;
   const weaponName = (id: string) => w.weapons.some(x => x.id === id) ? weaponDefOf(id).name : id;
-  const yes = (names: string[], note?: string): CardBenefit => ({ inactive: false, line: `当前受益：${weaponName(names[0] ?? hero)}${names.length > 1 ? ` 等 ${names.length} 件` : ''}${note ? `｜${note}` : ''}` });
+  // v1.7.10 只取确实在场的受益武器；角色名、技能名不是装备名。
+  const weaponTarget = (ids: readonly string[]): string | undefined => {
+    const weapons = w.weapons.filter(x => ids.includes(x.id));
+    const first = weapons[0];
+    if (first) return `${weaponName(first.id)}${weapons.length > 1 ? ` 等 ${weapons.length} 件` : ''}`;
+    // v1.7.10 被动卡（移速、护甲、回血等）受益的是角色本人
+    return ids.includes(hero) ? hero : undefined;
+  };
+  const yes = (names: string[], note?: string): CardBenefit => ({ inactive: false, target: weaponTarget(names), line: `当前受益：${weaponName(names[0] ?? hero)}${names.length > 1 ? ` 等 ${names.length} 件` : ''}${note ? `｜${note}` : ''}` });
   const no = (what: string): CardBenefit => ({ inactive: true, line: `尚无${what}｜本班暂不生效` });
   const forWeapons = (weapons: World['weapons'], what: string, note?: string) => weapons.length ? yes(weapons.map(x => x.id), note) : no(what);
   const item = ITEM_BY_ID.get(o.key.slice(5));
@@ -30,7 +44,8 @@ export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
       // 还没有任何同类加成时只写结果（「+3 点」），已有加成才写「前 → 后」
       const neutral = add ? before === 0 : before === 1;
       const value = neutral ? effectText(key, after) : `${effectText(key, before)} → ${effectText(key, after)}`;
-      return { targets, text: `道具${ITEM_EFFECT_NAME[key]} ${value}` };
+      const change = `${ITEM_EFFECT_NAME[key]} ${value}`;
+      return { targets, change, text: `道具${change}` };
     });
     // 一组受益对象的名字：武器写名字（多把写「等 N 件」），其余是角色
     const namesOf = (ids: readonly string[]): string[] => {
@@ -47,17 +62,24 @@ export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
     const text = sameTargets
       ? segments.map(seg => seg.text).join('；')
       : segments.map(seg => `${namesOf(seg.targets).join('、')}｜${seg.text}`).join('；');
-    return sameTargets
-      ? yes([groups.join('、')], `${text}${condition}`)
-      : { inactive: false, line: `当前受益：${text}${condition}` };
+    return {
+      inactive: false,
+      line: sameTargets ? `当前受益：${groups.join('、')}｜${text}${condition}` : `当前受益：${text}${condition}`,
+      target: groups.join('、'),
+      changes: segments.map(seg => seg.change),
+    };
   }
   if (o.key.startsWith('weapon:') || o.kind === 'evolve') {
     const from = w.getWeapon(o.icon)?.level ?? 0;
     if (o.kind === 'evolve') {
       const evo = EVOLUTIONS.find(e => e.to === o.icon);
-      if (evo) return yes([weaponDefOf(evo.from).name], `进化成${o.title}`);
+      if (evo) return { ...yes([weaponDefOf(evo.from).name], `进化成${o.title}`), target: weaponDefOf(evo.from).name };
     }
-    return yes([o.title], `等级 ${from} → ${from + (o.kind === 'boost' ? 2 : 1)}`);
+    const benefit = yes([o.title], `等级 ${from} → ${from + (o.kind === 'boost' ? 2 : 1)}`);
+    // v1.7.10 新武器取自己的一级参数，原简介（包括协同 / 联动提示）不动。
+    if (o.tag === '新武器') { benefit.changes = [weaponDefOf(o.icon).describe(1)]; benefit.target = '本局新增的武器'; }
+    else benefit.target = o.title;
+    return benefit;
   }
   const shots = w.weapons.filter(emitsProjectile);
   const matches = (id: string) => w.weapons.filter(x => x.id === id);
@@ -69,13 +91,18 @@ export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
     const after = computeModifiers({ ...lv, [id]: lv[id] + (o.kind === 'boost' ? 2 : 1) });
     const [label, key] = ({ swiftboots: ['移速', 'speedMul'], magnet: ['拾取范围', 'pickupMul'], armor: ['接触承伤', 'contactDamageMul'], regen: ['每跳回血', 'regenPerTick'], cooldown: ['冷却', 'cooldownMul'], power: ['伤害', 'damageMul'], homing: ['转向', 'homingMul'] } as const)[id];
     const fmt = (n: number) => id === 'regen' ? `${n}` : `${+(n * 100).toFixed(1)}%`;
-    const note = `${id === 'homing' ? '' : '被动'}${label} ${fmt(before[key])} → ${fmt(after[key])}`;
-    if (id === 'homing') return forWeapons(w.weapons.filter(x => weaponArch(x) === 'missile'), '追踪飞弹', note);
-    if (id === 'cooldown' || id === 'power') {
+    const change = `${label} ${fmt(before[key])} → ${fmt(after[key])}`;
+    const note = `${id === 'homing' ? '' : '被动'}${change}`;
+    let benefit: CardBenefit;
+    if (id === 'homing') {
+      benefit = forWeapons(w.weapons.filter(x => weaponArch(x) === 'missile'), '追踪飞弹', note);
+    } else if (id === 'cooldown' || id === 'power') {
       const targets = effectTargets(w, id === 'cooldown' ? 'playerCooldownMul' : 'playerDamageMul');
-      return targets.length ? yes(targets, note) : no('适用武器');
+      benefit = targets.length ? yes(targets, note) : no('适用武器');
+    } else {
+      benefit = yes([hero], note);
     }
-    return yes([hero], note);
+    return { ...benefit, changes: [change] };
   }
   switch (o.key) {
     case 'reward:P01': return forWeapons(matches('boomerang'), '回程镖');

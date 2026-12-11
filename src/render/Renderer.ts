@@ -414,7 +414,8 @@ export class Renderer {
         ctx.save();
         ctx.translate(z.x, z.y);
         ctx.scale(z.r, z.r);
-        ctx.globalAlpha = 0.5 * Math.min(1, z.life / 0.6);
+        // v1.7.10：友方焦土保留原来的淡出曲线，亮度降到原来的六成
+        ctx.globalAlpha = 0.3 * Math.min(1, z.life / 0.6);
         ctx.fillStyle = this.emberPatchGrad;
         ctx.fillRect(-1, -1, 2, 2);
         ctx.restore();
@@ -423,7 +424,8 @@ export class Renderer {
     for (const z of world.ashPatches) {
       if (!this.visible(z.x, z.y, z.r)) continue;
       ctx.save();
-      ctx.globalAlpha = 0.45 * Math.min(1, z.life / 0.5);
+      // v1.7.10：灰印同样压暗，只改地面表现
+      ctx.globalAlpha = 0.27 * Math.min(1, z.life / 0.5);
       ctx.fillStyle = '#9aa3a8';
       ctx.beginPath();
       ctx.ellipse(z.x, z.y, z.r, z.r * 0.7, 0, 0, TAU);
@@ -482,14 +484,38 @@ export class Renderer {
     // perfLevel >= 1 跳过宝石辉光（宝石本体贴图自带亮面与白核，依然醒目）
     if (this.perfLevel === 0 && world.gems.length > 0) {
       ctx.globalCompositeOperation = 'lighter';
-      for (const g of world.gems) if (this.visible(g.x, g.y, 10)) this.drawGemGlow(g);
+      // v1.7.10：只给近处经验石叠辉光，远处不再做加色混合
+      for (const g of world.gems) {
+        if (this.visible(g.x, g.y, 10) && this.gemNearPlayer(g, world.player)) this.drawGemGlow(g);
+      }
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
     }
-    for (const g of world.gems) if (this.visible(g.x, g.y, 10)) this.drawGem(g);
+    for (const g of world.gems) {
+      if (!this.visible(g.x, g.y, 10)) continue;
+      if (this.gemNearPlayer(g, world.player)) {
+        this.drawGem(g);
+      } else {
+        // v1.7.10：以宝石自身为中心缩到 7/8，仍用原半径取精灵缓存
+        ctx.save();
+        ctx.globalAlpha = 0.5;
+        ctx.transform(0.875, 0, 0, 0.875, g.x * 0.125, g.y * 0.125);
+        this.drawGem(g);
+        ctx.restore();
+      }
+    }
     for (const c of world.chests) if (this.visible(c.x, c.y, c.radius * 5)) this.drawChest(c);
     const crate = world.events.crate;
     if (crate && this.visible(crate.x, crate.y, CRATE_DROP_HEIGHT + 40)) this.drawSupplyCrate(crate);
+    // v1.7.10：拾取范围是地面提示，不跟主角一起提到虫群和飘字之上
+    if (!world.player.dead) {
+      const p = world.player;
+      ctx.strokeStyle = rgba(PALETTE.player, 0.036);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.pickupRange, 0, TAU);
+      ctx.stroke();
+    }
     for (const w of world.weapons) if (w.layer === 'under') w.draw(ctx, world);
     for (const egg of world.eggs) {
       if (this.visible(egg.x, egg.y, 20)) drawEgg(ctx, egg.x, egg.y, 1 - egg.time / egg.maxTime);
@@ -557,11 +583,18 @@ export class Renderer {
       ctx.globalCompositeOperation = 'source-over';
     }
     ctx.globalAlpha = 1;
+    // v1.7.10：武器上层、命中粒子和飘字先画，不把它们的画笔状态带到角色层
+    ctx.save();
+    for (const w of world.weapons) if (w.layer === 'over' && !world.player.dead) w.draw(ctx, world);
+    world.particles.draw(ctx);
+    world.texts.draw(ctx);
+    ctx.restore();
+
     this.ashForm = world.ashLeft > 0;
     if (!world.player.dead) {
-      this.drawPlayer(world.player);
       this.drawWeaponDrones(world);
       this.drawSkillMinions(world);
+      this.drawPlayer(world.player);
     }
     // 敌方子弹画在玩家之上，保证始终可见
     if (world.enemyProjectiles.length > 0) {
@@ -570,9 +603,6 @@ export class Renderer {
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
     }
-    for (const w of world.weapons) if (w.layer === 'over' && !world.player.dead) w.draw(ctx, world);
-    world.particles.draw(ctx);
-    world.texts.draw(ctx);
 
     ctx.restore();
   }
@@ -963,13 +993,6 @@ export class Renderer {
     const ctx = this.ctx;
     const t = this.time;
 
-    // 拾取范围提示
-    ctx.strokeStyle = rgba(PALETTE.player, 0.06);
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.pickupRange, 0, TAU);
-    ctx.stroke();
-
     // 无敌帧闪烁；灰身（A8）期间整体半透明
     const blink = p.invuln > 0 && Math.floor(p.invuln * 20) % 2 === 0;
     const ash = this.ashForm;
@@ -978,6 +1001,24 @@ export class Renderer {
     ctx.globalCompositeOperation = 'lighter';
     drawGlow(ctx, PALETTE.player, p.x, p.y - 3, p.radius * 4 + Math.sin(t * 4) * 2, 0.45 * (blink ? 0.35 : 1));
     ctx.globalCompositeOperation = 'source-over';
+    // v1.7.10：脚标定点贴地，只让半径轻微呼吸；暗边与两层同色柔光衬出亮圈
+    const footScale = 1 + 0.06 * Math.sin(t * TAU / 1.2);
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y + 10, 20 * footScale, 8 * footScale, 0, 0, TAU);
+    ctx.strokeStyle = TOKENS.ink;
+    ctx.lineWidth = 7.5;
+    ctx.stroke();
+    ctx.strokeStyle = '#d5ff47';
+    ctx.globalAlpha = 0.2;
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.globalAlpha = 0.35;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
     ctx.globalAlpha = ash ? 0.3 : blink ? 0.35 : 1;
 
     // v1.0.5：主角 3D 精灵（按朝向选 8 向帧）；贴图未就绪时回退矢量小人
@@ -1321,6 +1362,13 @@ export class Renderer {
     ctx.arc(b.x, b.y, b.radius * 0.7, 0, TAU);
     ctx.fill();
     ctx.stroke();
+  }
+
+  // v1.7.10：按世界坐标的平方距离分级，不开方，也不创建临时向量
+  private gemNearPlayer(g: Gem, p: Player): boolean {
+    const dx = g.x - p.x;
+    const dy = g.y - p.y;
+    return dx * dx + dy * dy <= 160 * 160;
   }
 
   private drawGemGlow(g: Gem): void {

@@ -1,7 +1,7 @@
 {
   "name": "ember-swarm",
   "private": true,
-  "version": "1.7.9",
+  "version": "1.7.10",
   "description": "Ember Swarm（余烬虫群）—— 吸血鬼幸存者-like 原型",
   "type": "module",
   "scripts": {
@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.3.8"
   }

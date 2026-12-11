@@ -36,9 +36,11 @@ let quickPick: boolean | undefined;
 export function quickPickEnabled(): boolean {
   if (quickPick === undefined) {
     try {
-      quickPick = localStorage.getItem(QUICK_PICK_KEY) === '1';
+      // v1.7.10 触屏首次选卡默认点一次即选；存过「关」仍走确认键。
+      const saved = localStorage.getItem(QUICK_PICK_KEY);
+      quickPick = saved === null || saved === '1';
     } catch {
-      quickPick = false;
+      quickPick = true;
     }
   }
   return quickPick;

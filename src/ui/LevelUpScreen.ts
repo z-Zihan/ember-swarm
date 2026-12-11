@@ -134,10 +134,14 @@ const LINK_MARK = '联动 → ';
 /** 卡面上只取决于这张卡本身的文字：发牌后算一次并缓存（WeakMap 以卡为键），不再每帧重拼 */
 interface CardText {
   q: Quality;
+  /** v1.7.10 标题下面先回答「拿了有什么不同」。 */
+  headline: string;
   body: string;
   synergy: string | null;
   links: string | null;
   benefit: string;
+  /** 选卡条件（部分需要、尚无适用武器以外的条件），卡面上单独成行 */
+  need?: string;
   flavor?: string;
 }
 const CARD_TEXT = new WeakMap<UpgradeOption, CardText>();
@@ -168,10 +172,106 @@ export function benefitLayout(ctx: CanvasRenderingContext2D, text: string, width
   return {style, lines: halves(objects!) ?? [ellipsize(ctx, objects!, width, style)]};
 }
 
+// v1.7.10 以完整属性段为单位提升，不按逗号切开触发条件，也不从等级差猜弹数。
+function statParts(s: string): string[] {
+  return s.split('·').map(part => part.trim()).filter(Boolean);
+}
+
+function mechanicRank(s: string): number {
+  if (/数量|弹数|弹丸数|投射物数|连发|齐射|连跳|弹射|分裂|(?:多打|额外).{0,4}[发枚个只]|[×x]\s*\d|\d+\s*[枚发]/.test(s)) return 3;
+  if (/新增|解锁|获得|穿透|贯穿|追踪|爆炸|召唤|回旋|灼烧|冰缓/.test(s)) return 2;
+  if (/冷却|间隔|每\s*[\d.]+\s*(?:秒|s)/i.test(s)) return 1;
+  return 0;
+}
+
+function keyChange(parts: string[]): string {
+  const score = (s: string) => (/→|[+＋−-]\s*\d|新增|解锁|额外|增加|减少/.test(s) ? 8 : 0) + mechanicRank(s);
+  return parts.reduce((best, s) => !best || score(s) > score(best) ? s : best, '');
+}
+
+// 在最接近中点的标点处把一行字分成两行，两行都要放得下；分不开时原样返回（由字号收缩兜底）
+export function breakHeadline(s: string, ctx: CanvasRenderingContext2D, style: TextStyle, width: number): string[] {
+  if (measureText(ctx, s, style) <= width) return [s];
+  const cuts = [...s.matchAll(/[，、；;／/]/g)].map(m => m.index! + 1);
+  let best: string[] | undefined;
+  let bestGap = Infinity;
+  for (const c of cuts) {
+    const head = s.slice(0, c), tail = s.slice(c).trim();
+    if (!tail) continue;
+    const gap = Math.abs(head.length - tail.length);
+    if (gap < bestGap && measureText(ctx, head, style) <= width && measureText(ctx, tail, style) <= width) {
+      best = [head, tail]; bestGap = gap;
+    }
+  }
+  if (best) return best;
+  // 没有可用标点：在最靠近中点的任意两个字之间切开，两行都要放得下
+  const chars = [...s];
+  for (let off = 0; off < chars.length; off++) {
+    for (const cut of [Math.floor(chars.length / 2) + off, Math.floor(chars.length / 2) - off]) {
+      if (cut <= 0 || cut >= chars.length) continue;
+      const head = chars.slice(0, cut).join(''), tail = chars.slice(cut).join('');
+      if (measureText(ctx, head, style) <= width && measureText(ctx, tail, style) <= width) return [head, tail];
+    }
+  }
+  // 两行也放不下：切成三行，每行取尽量多的字（都放不下时原样返回，交给截图和检查脚本发现）
+  const out: string[] = [];
+  let rest = chars.join('');
+  while (rest && out.length < 3) {
+    let n = chars.length;
+    while (n > 1 && measureText(ctx, [...rest].slice(0, n).join(''), style) > width) n--;
+    if (n <= 0) break;
+    out.push([...rest].slice(0, n).join('')); rest = [...rest].slice(n).join('');
+  }
+  return out.length > 1 ? out : [s];
+}
+
+function newWeaponLine(body: string, stats: string[]): string {
+  const summary = statParts(body);
+  const parts = [...stats, ...summary];
+  const core = parts.reduce((best, s) => mechanicRank(s) > mechanicRank(best) ? s : best, '');
+  if (!core) return summary[0] ?? stats[0] ?? '';
+  // 两个短参数可以合读，如「连跳 4 次，穿透」「飞弹数 3，间隔 1.1s」。
+  const extra = parts.find(s => mechanicRank(s) > 0 && mechanicRank(s) !== mechanicRank(core) &&
+    !core.includes(s) && !s.includes(core) && core.length + s.length <= 20);
+  return extra ? `${core}，${extra}` : core;
+}
+
+function pactLine(body: string): string {
+  const sep = /[\s，,。；;·/／]+$/;
+  const clean = (s: string) => s.trim().replace(sep, '');
+  const reward = /^(.*?)\s*(?:换来|换取|回报[：:]|奖励[：:])\s*[：:]?\s*(.+)$/.exec(body);
+  if (reward && clean(reward[1]!)) {
+    return `代价 ${clean(reward[1]!).replace(/^代价\s*[：:]?\s*/, '')} / 换来 ${clean(reward[2]!)}`;
+  }
+  const cost = /^(.+?)[\s，,。；;·/／]+(?:代价是|代价为|代价[：:])\s*(.+)$/.exec(body);
+  if (cost) return `代价 ${clean(cost[2]!)} / 换来 ${clean(cost[1]!).replace(/^(?:回报|奖励)\s*[：:]\s*/, '')}`;
+  // 没标方向的挑战保留完整交易，不把后半句当次要说明，更不猜哪一项是奖励。
+  return body;
+}
+
 function cardTextOf(opt: UpgradeOption, world: World | null): CardText {
   const hit = CARD_TEXT.get(opt);
   if (hit) return hit;
-  const t: CardText = { q: qualityOf(opt), ...splitSynergy(opt.description), benefit: world ? cardBenefit(opt, world).line : `当前受益：${opt.title}` };
+  const snapshot = world ? cardBenefit(opt, world) : null;
+  const t: CardText = {
+    q: qualityOf(opt), ...splitSynergy(opt.description), headline: '',
+    benefit: snapshot?.target ? `当前受益：${snapshot.target}` : '',
+  };
+  const facts = (snapshot?.changes ?? []).flatMap(statParts);
+  if (opt.kind === 'pact') {
+    t.headline = pactLine(t.body);
+    t.body = '';
+  } else if (opt.tag === '新武器') {
+    t.headline = newWeaponLine(t.body, facts);
+    // 新武器卡：主行保留，正文开头重复的那一句去掉
+    if (t.headline && t.body.startsWith(t.headline)) t.body = t.body.slice(t.headline.length).replace(/^[\s。．.，,·、；;]+/, '');
+  } else if (opt.kind === 'weapon' || opt.kind === 'boost' || opt.kind === 'evolve' || opt.kind === 'passive') {
+    const parts = statParts(t.body);
+    const main = keyChange(facts.length ? facts : parts);
+    t.headline = main.replace(/\s*→\s*/g, ' → ');
+    const details = [...new Set([...facts, ...parts])].filter(s => s !== main);
+    t.body = details.join(' · ');
+  }
   if (isItemCard(opt)) {
     const def = ITEM_BY_ID.get(opt.key.slice(ITEM_KEY_PREFIX.length));
     if (def) {
@@ -180,6 +280,10 @@ function cardTextOf(opt: UpgradeOption, world: World | null): CardText {
       t.flavor = def.flavor;
     }
   }
+  // v1.7.10 「尚无适用武器」是选卡条件，不伪装成受益对象，也不被道具风味文案挤走。
+  const need = snapshot?.inactive ? snapshot.line : opt.needs;
+  if (need && !t.body.includes(need)) t.body = [need, t.body].filter(Boolean).join(' · ');
+  if (need) t.need = need;
   CARD_TEXT.set(opt, t);
   return t;
 }
@@ -550,9 +654,10 @@ export class LevelUpScreen {
     // ── 图标圆盘：品质色径向辉光 + 深色圆盘 + 细环 + 放大的几何图标 ──
     // 横版卡片（手机竖排）时图标放左侧、文字放右侧；竖版卡片时图标在上方居中
     const verticalCard = r.w > r.h * 1.25;
-    const iy = verticalCard ? y + ch / 2 : y + (narrow ? 104 : 122);
-    const {style, lines: benefitLines} = benefitLayout(ctx, text.benefit, cw - 28);
-    const pr = verticalCard ? (ch < 135 && benefitLines.length > 1 ? 24 : ch < 190 ? 36 : 44) : narrow ? 40 : 50;
+    // v1.7.10 矮卡先给标题和主行留位置，不再由底部受益行数决定图标大小。
+    const portraitTitle = Math.min(narrow ? 178 : 204, ch - 58);
+    const pr = verticalCard ? (ch < 135 ? 24 : ch < 190 ? 36 : 44) : Math.min(narrow ? 40 : 50, Math.max(16, (portraitTitle - 78) / 2));
+    const iy = verticalCard ? y + ch / 2 : y + Math.min(narrow ? 104 : 122, portraitTitle - pr - 29);
     const cx = verticalCard ? x + 18 + pr : x + cw / 2;
     const tx = verticalCard ? x + 18 + pr * 2 + 14 : x + 18; // 文字区左边界
     const tw = verticalCard ? x + cw - 18 - tx : cw - 36; // 文字区宽度
@@ -609,7 +714,7 @@ export class LevelUpScreen {
     // v1.3 武器卡的出处角标（「烬土 · 哨站班组打的」）比原来的「稀有 II」宽，右缘伸进标题区时，标题及其下各行整体下移 10px，不让角标压住名字
     const tagRight = x + 16 + tagW + (q.extra ? measureText(ctx, q.extra, { size: 11, weight: 800, spacing: 0.06, mono: false, align: 'left' }) + 11 + 6 : 0);
     const wideTag = verticalCard && tagRight > tx - 4;
-    const titleY = (verticalCard ? (ch < 190 ? y + 44 : y + 54) : y + (narrow ? 178 : 204)) + (wideTag ? 10 : 0);
+    const titleY = y + (verticalCard ? (ch < 190 ? 44 : 54) : portraitTitle) + (wideTag ? 10 : 0);
     drawText(ctx, opt.title, tx, titleY, {
       size: TYPE.cardTitle,
       weight: 800,
@@ -628,32 +733,56 @@ export class LevelUpScreen {
       drawText(ctx, '超形态', x + cw - 18, titleY + 1, { size: TYPE.note, weight: 700, spacing: 0.2, align: 'right', color: q.color, alpha });
       drawText(ctx, '★ 武器觉醒 ★', verticalCard ? x + cw - 18 : x + cw / 2, verticalCard ? titleY - 20 : titleY - 20, { size: TYPE.note, weight: 700, spacing: 0.24, color: q.color, alpha, align: verticalCard ? 'right' : 'center' });
     }
-    const ruleY = titleY + 22;
+    // v1.7.10 主行紧跟名字；宽度不足先收字号，长挑战保留两端的数值，不加省略号。
+    const compact = verticalCard && ch < 190;
+    const mainY = titleY + (compact ? 22 : 28);
+    let headlineExtra = 0;
+    if (text.headline) {
+      const style = fitTextStyle(ctx, text.headline, tw, { size: compact ? 16 : 17, weight: 800, align: 'left', color: TOKENS.signal, alpha }, TYPE.body);
+      const mw = measureText(ctx, text.headline, style);
+      // 放不下就在标点处折成两行，不横向压扁、不截断
+      const lines = mw > tw ? breakHeadline(text.headline, ctx, style, tw) : [text.headline];
+      ctx.save();
+      ctx.translate(tx, mainY);
+      lines.forEach((line, i) => drawText(ctx, line, 0, i * style.size * 1.3, style));
+      ctx.restore();
+      headlineExtra = (lines.length - 1) * style.size * 1.3;
+    }
+    const ruleY = (text.headline ? mainY + (compact ? 10 : 14) : titleY + 22) + headlineExtra;
     drawRule(ctx, tx, ruleY, tw, rgba(TOKENS.bone, 0.22), alpha);
 
-    // ── 简介（有底行联动/协同/道具标时严控行数与底边预算，绝不压底行标签）──
-    const compact = verticalCard && ch < 190;
-    const bodySize = TYPE.body;
-    const lines = wrapSegments(ctx, body, tw, bodySize);
-    const lh = compact ? 18 : 20;
-    const maxLines = compact ? (wideTag ? 2 : 3) : 5;
-    const flavor = active && (!compact || ch >= 145) ? text.flavor : undefined;
-    const benefitTop = y + ch - 13 - (benefitLines.length - 1) * 14;
-    const bottomLimitY = benefitTop - (synergy || links ? 36 : 16);
-    const flavorY = flavor ? bottomLimitY - 5 : Number.POSITIVE_INFINITY;
-    const firstLineY = ruleY + (compact ? 18 : 22);
-    lines.slice(0, maxLines).forEach((line, li) => {
-      const ly = firstLineY + li * lh;
-      if (ly > Math.min(flavorY - (lh - 4), bottomLimitY - 4)) return;
-      drawText(ctx, line, tx, ly, { size: bodySize, align: 'left', color: TOKENS.boneDim, alpha });
+    // 副文案共用剩余高度：先列其余变化，再放提示、受益对象和风味。空底行不占位。
+    const bodySize = compact ? TYPE.note : TYPE.body;
+    const lh = compact ? 15 : 19;
+    const firstLineY = ruleY + (compact ? 10 : 16);
+    const bottom = y + ch - 12;
+    const rows = Math.max(0, Math.floor((bottom - firstLineY) / lh) + 1);
+    // v1.7.10 底部的受益对象和协同提示必须留出位置，正文最多占到它们上面一行；风味文字优先级最低，可以被挤掉
+    const reserveFoot = Math.min(rows, Number(!!text.benefit) + Number(!![synergy && `协同`, links && `联动`].filter(Boolean).length));
+    // 选卡条件（如「部分需要…」）排在正文最前，不会被说明文字挤掉；其余正文用剩下的行数
+    const needText = text.need ?? '';
+    const bodyRest = needText && body.startsWith(needText) ? body.slice(needText.length).replace(/^\s*·\s*/, '') : body;
+    const needLines = needText ? wrapSegments(ctx, needText, tw, bodySize).slice(0, rows > 0 ? Math.min(2, Math.max(1, rows - reserveFoot)) : 0) : [];
+    const lines = [
+      ...needLines,
+      ...(bodyRest ? wrapSegments(ctx, bodyRest, tw, bodySize).slice(0, Math.max(0, Math.min(5, rows - reserveFoot) - needLines.length)) : []),
+    ];
+    lines.forEach((line, li) => {
+      drawText(ctx, line, tx, firstLineY + li * lh, { size: bodySize, align: 'left', color: TOKENS.boneDim, alpha });
     });
-    if (flavor) {
-      drawText(ctx, flavor, tx, flavorY, fitTextStyle(ctx, flavor, tw, { size: 12, weight: 600, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha }));
-    }
-    // 协同 / 联动提示：卡片底部各一枚描边标签（用矢量闪电替代 Emoji ⚡）
-    benefitLines.forEach((line, k) => drawText(ctx, line, x + 14, benefitTop + k * 14, { ...style, alpha }));
+    const nextY = firstLineY + lines.length * lh;
+    let footY = bottom;
+    const foot = (s: string | undefined, color: string) => {
+      if (!s || footY < nextY) return;
+      const style = fitTextStyle(ctx, s, tw, { size: TYPE.note, weight: 600, align: 'left', color, alpha }, 11);
+      drawText(ctx, ellipsize(ctx, s, tw, style), tx, footY, style);
+      footY -= lh;
+    };
     const hint = [synergy && `协同 → ${synergy}`, links && `联动 → ${links}`].filter(Boolean).join(' · ');
-    if (hint && bottomLimitY > ruleY) drawText(ctx, ellipsize(ctx, hint, tw, style), tx, benefitTop - 21, { ...style, alpha, color: TOKENS.steel });
+    // v1.7.10 受益对象比协同提示重要，先占最下面一行
+    foot(text.benefit, TOKENS.boneDim);
+    foot(hint, TOKENS.steel);
+    if (active) foot(text.flavor, TOKENS.steel);
   }
 
   /**

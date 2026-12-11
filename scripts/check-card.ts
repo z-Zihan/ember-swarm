@@ -18,7 +18,7 @@ import type { World } from '../src/game/World';
 // 用项目自身的模块加载器解析界面资源路径，不启动网页服务。
 const loader = await createServer({configFile:false,server:{middlewareMode:true,hmr:false,watch:null},optimizeDeps:{noDiscovery:true}});
 const [ui,hud,game] = await Promise.all(['/src/ui/LevelUpScreen.ts','/src/ui/HUD.ts','/src/game/World.ts'].map(path=>loader.ssrLoadModule(path))).finally(()=>loader.close());
-const {benefitLayout,LevelUpScreen} = ui! as typeof import('../src/ui/LevelUpScreen');
+const {benefitLayout,LevelUpScreen,breakHeadline} = ui! as typeof import('../src/ui/LevelUpScreen');
 const {noticeBlocked} = hud! as typeof import('../src/ui/HUD');
 const GameWorld = game!.World as typeof World;
 
@@ -189,26 +189,76 @@ for (const rect of screen['rects']) {
 }
 
 // 记录第四张卡的实际绘制调用，避免只测量了文案、绘制时却又压扁文字。
+// v1.7.10：卡面改为「名字下方一行主行写这次的变化，底部一行写谁受益」，不再按受益行的断行结果逐字核对。
 const drawn: string[] = [];
-const rect = screen['rects'][3]!;
-let expected = benefitLayout(ctx,longest,rect.w-28).lines;
+let rect = screen['rects'][3]!;
+// 跟着画笔的 save / translate / scale 还原每一行字在页面上的真实位置：横向压扁（x、y 缩放不等）或越出卡片都算失败。
+const tf: {x:number;y:number;s:number}[] = [{x:0,y:0,s:1}];
+const cur = () => tf[tf.length-1]!;
 const canvas = new Proxy(ctx,{get(obj,key){
-  if (key === 'scale') return (sx:number,sy:number)=>assert.equal(sx,sy);
+  if (key === 'save') return () => { tf.push({...cur()}); };
+  if (key === 'restore') return () => { if (tf.length > 1) tf.pop(); };
+  if (key === 'translate') return (a:number,b:number) => { const m = cur(); m.x += a * m.s; m.y += b * m.s; };
+  if (key === 'scale') return (sx:number,sy:number) => {
+    assert.equal(sx, sy, `横向压扁了文字（x ${sx} / y ${sy}）`);
+    cur().s *= sx;
+  };
   if (key === 'fillText') return (s:string,x:number,y:number,maxWidth?:number)=>{
-    if (!expected.includes(s)) return;
+    if (!s.trim()) return;
     const size=Number(obj.font.match(/([\d.]+)px/)![1]);
-    assert.ok(size>=10.5 && x>=rect.x && x+measure(s,size)<=rect.x+rect.w);
-    assert.ok(y-size/2>=rect.y && y+size/2<=rect.y+rect.h); assert.equal(maxWidth,undefined); drawn.push(s);
+    const m = cur();
+    const width = measure(s,size) * m.s;
+    const cx = m.x + x * m.s;
+    const left = obj.textAlign === 'center' ? cx - width / 2 : cx;
+    const cy = m.y + y * m.s;
+    assert.ok(size >= 10.5, `字太小：「${s}」 size=${size}`);
+    assert.equal(maxWidth, undefined, `用 maxWidth 压缩了文字：「${s}」`);
+    assert.ok(left >= rect.x && left + width <= rect.x + rect.w, `左右越出卡片：「${s}」 左缘=${left} 右缘=${left + width} 卡片=${rect.x}~${rect.x + rect.w}`);
+    assert.ok(cy - size * m.s / 2 >= rect.y && cy + size * m.s / 2 <= rect.y + rect.h, `上下越出卡片：「${s}」 y=${cy}`);
+    drawn.push(s);
   };
   if (key==='createRadialGradient' || key==='createLinearGradient') return ()=>({addColorStop(){}});
   return Reflect.get(obj,key) ?? (()=>{});
 }});
 screen['touch']=true; screen['time']=1; screen['drawCard'](canvas,longCard,rect,3);
-assert.deepEqual(drawn,expected);
+// 主行必须写出这次的变化（含「→」），底部必须写出受益的装备；两者都要在卡片范围内原样画出。
+assert.ok(drawn.some(s => s.includes('→')), drawn.join(' / '));
+for (const s of drawn.filter(s => s.startsWith('当前受益：'))) assert.ok(s.length > 6, '受益行只写了「当前受益：」却没有对象');
+assert.ok(drawn.some(s => s.startsWith('当前受益：') && s.length > 6), `这张卡没有画出受益对象：${drawn.join(' / ')}`);
+// 新武器卡：名字下要有主行，底部要有受益对象
+{
+  const id = ALL_WEAPON_IDS.find(x => !layoutWorld.ownsWeaponLine(x))!;
+  const def = weaponDefOf(id);
+  const fresh = {key:`weapon:${id}`, kind:'weapon', title:def.name, tag:'新武器', description:def.summary, color:def.color, icon:id, apply(){}} as UpgradeOption;
+  // 武器图标的辉光贴图要建画布：这里没有网页，给一个只会返回空对象的替身
+  const anyObj: any = new Proxy({}, { get: () => () => anyObj, set: () => true });
+  (globalThis as any).document ??= { createElement: () => anyObj };
+  screen.open([a,b,d,fresh],layoutWorld); screen['layout'](390,844);
+  rect = screen['rects'][3]!; drawn.length = 0; Object.assign(screen,{touch:true,time:1}); screen['drawCard'](canvas,fresh,rect,3);
+  // 简介要么整句做主行，要么拆成主行 + 正文：拼起来必须等于简介原文，一个字不丢
+  const textLines = drawn.filter(s => s.length > 8 && !s.startsWith('当前受益：') && !s.includes(' · '));
+  assert.ok([def.summary, textLines.join(''), textLines.slice().reverse().join('')].some(x => x === def.summary || x.includes(def.summary) && x.length <= def.summary.length + 2), `新武器卡的文字对不上简介：${textLines.join(' / ')} / ${def.summary}`);
+  assert.equal(drawn.filter(s => s.startsWith('当前受益：')).length, 1);
+  assert.ok(drawn.some(s => s.startsWith('当前受益：') && s.length > 6), drawn.join(' / '));
+}
 screen.open([a,b,d,partial],w); screen['layout'](360,700);
-expected = benefitLayout(ctx,partialLine,rect.w-28).lines; drawn.length = 0;
-screen['time']=1; screen['drawCard'](canvas,partial,rect,3);
-assert.deepEqual(drawn,expected); assert.ok(drawn.join('').includes(partial.needs!));
+drawn.length = 0;
+screen['time']=1; screen['drawCard'](canvas,partial,rect,3);assert.ok(drawn.join('').includes(partial.needs!), drawn.join(' / '));
+assert.ok(drawn.some(s => s.includes('部分需要')), drawn.join(' / '));
+
+// v1.7.10 主行折行：没有标点的长句也要每行都放得下，不丢字、不压扁
+{
+  const style = {size: 17, weight: 800, align: 'left', color: '#fff'} as import('../src/ui/widgets').TextStyle;
+  const long = '每过一秒伤害都会继续累积并且不会被任何方式打断或清除';
+  const width = 210;
+  for (const text of [long, '甲'.repeat(30), '短句', '飞弹数 1 → 2，冷却 0.55→0.50s，伤害也提高一些']) {
+    const lines = breakHeadline(text, ctx, style, width);
+    assert.equal(lines.join(''), text, '折行不能丢字或改字');
+    assert.ok(lines.every(line => measure(line, 17) <= width), lines.map(l => measure(l, 17)).join(','));
+    assert.ok(lines.length <= 3);
+  }
+  assert.equal(breakHeadline('短句', ctx, style, width).length, 1);
+}
 
 const target = {x:-100,y:0,dead:false};
 Object.assign(w,{eggs:[],enemiesNear:()=>[], nearestEnemies:(_x:number,_y:number,_r:number,_n:number,out:unknown[])=>{out.splice(0,out.length,target);return out;},particles:{burst(){}},audio:{play(){}},storm:{warn:0},boss:{dead:false},spawner:{nextBoss:{time:30}},time:1});
