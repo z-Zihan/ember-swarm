@@ -1636,7 +1636,8 @@ export class World {
     this.particles.ring(e.x, e.y, e.def.color, r * 2, 0.5, 4);
   }
 
-  private updateProjectiles(dt: number): void {
+  // v1.7.11：穿透弹每多打一只伤害递减（第 2 只 85%，最低 35%）。结算函数做成参数只为回归检查能记录入参。
+  private updateProjectiles(dt: number, applyDamage = damageEnemy): void {
     for (const p of this.projectiles) {
       // 目标丢失后就近重新索敌
       if (p.turnRate > 0 && (!p.target || p.target.dead || p.target.phased)) {
@@ -1659,8 +1660,10 @@ export class World {
         // pierceSecond 联动：穿透到第二个敌人
         if (p.pierce === 0) this.links.fire('pierceSecond', e, p.x, p.y);
         const dx = p.vx / p.speed, dy = p.vy / p.speed;
-        const dealt = damageEnemy(this, e, p.damage * (p.dmgMul ?? 1), dx, dy, p.knockback, { crit: p.crit, weapon: p.weapon });
-        p.onHit?.(this, e, p.damage, dealt, dx, dy);
+        // v1.7.11：hitSet 此时已包含当前敌人；首只满伤，之后逐只乘 0.85，最低保留 35%。
+        const hitDamage = p.damage * Math.max(0.35, 0.85 ** (p.hitSet.size - 1));
+        const dealt = applyDamage(this, e, hitDamage * (p.dmgMul ?? 1), dx, dy, p.knockback, { crit: p.crit, weapon: p.weapon });
+        p.onHit?.(this, e, hitDamage, dealt, dx, dy);
         p.pierce--;
         if (p.target === e) p.target = null;
         if (p.pierce <= 0) {

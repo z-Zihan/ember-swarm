@@ -60,7 +60,7 @@ const MOD_PHRASE: Readonly<Record<WeaponModifier, string>> = {
   burn: '挨到的虫接着烧',
   chill: '挨到的虫走慢',
   knock: '撞得远',
-  pierce: '穿过前排继续走',
+  pierce: '穿过前排继续走，越往后越轻',
   lifesteal: '打中回血',
   execute: '残血的直接带走',
   slowzone: '留一段走不快的地',

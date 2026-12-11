@@ -24,6 +24,7 @@ jobs:
       - run: npx tsx scripts/check-card.ts
       - run: npx tsx scripts/story-check.ts
       - run: npx tsx scripts/boss-schedule-check.ts
+      - run: npx tsx scripts/pierce-falloff-check.ts
       - name: 可玩性检查（最多 3 次）
         run: |
           for attempt in 1 2 3; do
