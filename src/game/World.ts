@@ -1659,7 +1659,7 @@ export class World {
         if (p.hitSet.has(e)) continue;
         p.hitSet.add(e);
         // v1.7.13：pierceSecond（串灯）= 这颗子弹打到第二个不同的敌人，必须有穿透才可能发生。
-        // lastHit（临时通电）保持原来的触发方式：子弹打完最后一下时触发。
+        // lastHit（临时通电）保持原来的触发方式：不穿透的子弹命中时触发。
         if (p.hitSet.size === 2) this.links.fire('pierceSecond', e, p.x, p.y);
         if (p.pierce === 0) this.links.fire('lastHit', e, p.x, p.y);
         const dx = p.vx / p.speed, dy = p.vy / p.speed;
