@@ -233,8 +233,8 @@ export class TitleScreen {
     ctx.fillStyle = TOKENS.signal;
     ctx.fillRect(L.left, L.premiseY - 24, 72, 3);
     ctx.restore();
-    // v1.7.8：首局把异变解锁条件放进正文，给注脚留出完整的操作说明。
-    const premise = records.runs === 0 ? '守住信号。首局不带异变，结算后解锁。' : '虫巢一关一关打出去。守住信号，肃清五片巢群。';
+    // v1.7.8：首局说明两条出发路径的区别，操作提示仍放在注脚。
+    const premise = records.runs === 0 ? '守住信号。直接出发不带异变，选关时可自选。' : '虫巢一关一关打出去。守住信号，肃清五片巢群。';
     drawText(ctx, premise, L.left, L.premiseY, {
       size: clamp(w * 0.0155, 15, 20),
       weight: 500,

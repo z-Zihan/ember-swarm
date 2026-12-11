@@ -217,7 +217,7 @@ export class Spawner {
     const trickleMul = world.events.spawnRateMul * this.lateTrickleMul(world);
     // v1.7.8：无关卡的旧模式仍以其末位 Boss 所在波次为满量程。
     const peak = this.level ? MAX_SPAWN_RATE : peakSpawnRate(bossTimes[bossTimes.length - 1] ?? 600);
-    const raw = Math.min(1, (effectiveRate(p, world.events.spawnRateMul) * evacMul) / peak);
+    const raw = Math.min(1, (effectiveRate(p, trickleMul) * evacMul) / peak);
     this.intensity = damp(this.intensity, raw, INTENSITY_DAMP, dt);
 
     // 血月潮等事件只放大零散刷怪速率，总量仍受 maxEnemies 硬顶
@@ -256,12 +256,12 @@ export class Spawner {
     }
   }
 
-  /** v1.7.8：后两幕从 60s 起用 45s 渐增补怪速率，接近目标密度就收油，不一次补齐缺口。 */
+  /** v1.7.8：后三幕从 60s 起用 45s 渐增补怪速率，接近目标密度就收油，不一次补齐缺口。 */
   private lateTrickleMul(world: World): number {
     const lv = this.level;
     const time = world.time;
-    if (!lv || lv.act < 3 || time <= 60) return 1;
-    const target = lv.act === 3 ? 110 : 115;
+    if (!lv || lv.act <= 1 || time <= 60) return 1;
+    const target = lv.act === 2 ? 90 : lv.act === 3 ? 110 : 115;
     const gap = target - world.enemies.length;
     if (gap <= 0) return 1;
 
@@ -272,8 +272,8 @@ export class Spawner {
     const distance = Math.min(sinceBoss, untilBoss);
     // 前后 3s 只给 60% 的额外速率，至 8s 平滑恢复；压低的部分不记欠账。
     const bossEase = 0.6 + 0.4 * Math.min(1, Math.max(0, (distance - 3) / 5));
-    // v1.7.8：第 3 幕成型后清怪快，大缺口提高速率上限，接近 110 只时按剩余缺口收油。
-    const extra = lv.act === 3 ? Math.min(24, gap * 1.25) : Math.min(5, gap / 3);
+    // v1.7.8：第 11~15 关给成型构筑更高的补怪上限；三档都按剩余缺口收油。
+    const extra = lv.act === 2 ? Math.min(48, gap * 2) : Math.min(24, gap * 1.25);
     return 1 + ramp * bossEase * extra;
   }
 

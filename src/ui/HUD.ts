@@ -251,16 +251,14 @@ export class HUD {
 
   /** v1.7.8：在模拟子步结束时检查经验到账，避免同一步拾取并升级、还没画 HUD 就进了选卡页。 */
   updateGemTut(world: World, prevXp: number, prevLevel: number): void {
-    if (this.gemTutSeen) return;
+    if (world.spawner.level?.id !== 'l01' || this.gemTutSeen) return;
     const p = world.player;
     if (p.xp <= prevXp && p.level <= prevLevel) {
-      // 其他关拾到经验也记为学会，但只有第 1 关能开始提示。
-      if (world.spawner.level?.id !== 'l01' || world.ended) return;
-      if (this.gemTutUntil === 0) {
-        if (world.gems.some(g => !g.dead && g.hot === undefined)) this.gemTutUntil = world.time + GEM_TUT_HOLD;
-        return;
+      // v1.7.8：超时只停止绘制，保留截止时间以免本局重复提示；经验到账才算学会。
+      if (!world.ended && this.gemTutUntil === 0 && world.gems.some(g => !g.dead && g.hot === undefined)) {
+        this.gemTutUntil = world.time + GEM_TUT_HOLD;
       }
-      if (world.time < this.gemTutUntil) return;
+      return;
     }
     this.gemTutUntil = 0;
     this.gemTutSeen = true;
@@ -1349,7 +1347,7 @@ export class HUD {
     this.displayHp = 1;
     this.lagHp = 1;
     this.meterTimer = 0;
-    // v1.7.8：中途退出且没拾取、没超时，下次第 1 关从首次掉落重新计时。
+    // v1.7.8：没在第 1 关拾取过，下次进第 1 关仍从首次掉落重新计时。
     this.gemTutUntil = 0;
     if (!this.gemTutSeen) {
       try { this.gemTutSeen = localStorage.getItem(GEM_TUT_KEY) === '1'; } catch { /* 使用内存标记 */ }

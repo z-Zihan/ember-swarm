@@ -1,5 +1,5 @@
 // v1.7.8：先接管启动期图片预载，再初始化渲染器和各个页面模块。
-import { afterTitleFrame, allowScreenImages, beginTitleBackdrop, finishStartupPreload } from './render/startupImages';
+import { afterTitleFrame, allowScreenImages, beginTitleBackdrop } from './render/startupImages';
 import { CharacterScreen } from './ui/CharacterScreen';
 import { LevelScreen } from './ui/LevelScreen';
 import { baseTreeCheck } from './systems/BaseTree';
@@ -501,8 +501,8 @@ class Game {
   runTier: DifficultyTier = 0;
 
   private startRun(): void {
-    // v1.7.8：出发页已优先请求本关专用图；补发剩余通用图，不等网络或解码才开局。
-    finishStartupPreload(COMBAT_PRELOADS);
+    // v1.7.8：本关专用图已直接请求；通用图仍等标题就绪后分批预载，不阻塞开局。
+    afterTitleFrame(COMBAT_PRELOADS);
     // 切局释放上一局的白剪影与武器着色离屏画布，防止 iOS Safari 显存阶梯上涨
     clearBossWhiteCache();
     clearEnemyWhiteCache();
@@ -578,7 +578,7 @@ class Game {
   }
 
   private openPause(): void {
-    this.pause.open();
+    this.pause.open(this.input.isTouch);
     this.fsm.go('paused');
   }
 

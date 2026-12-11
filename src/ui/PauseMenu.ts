@@ -66,7 +66,11 @@ export class PauseMenu {
   private maxScroll = 0;
   private buildRect: Rect = { x: 0, y: 0, w: 0, h: 0 };
 
-  open(): void {
+  /** v1.7.8：打开暂停页的首帧就要布局，不能等下一次 update 才区分触屏。 */
+  private isTouch = false;
+
+  open(isTouch = false): void {
+    this.isTouch = isTouch;
     this.scroll = 0;
     this.menu.selected = 0;
     this.time = 0;
@@ -103,7 +107,7 @@ export class PauseMenu {
     const preferredH =
       pad + headH + 34 + world.weapons.length * rowH + 10 + 24 + statRows * rowH + 10 + 24 + rowH + 10 + 24 + rowH + (narrow ? 16 : 24) + menuH * 2 + MENU_GAP + pad;
     // v1.7.8 复用菜单行高（缩放后仍 ≥ MIN_TOUCH）；非触屏不占行。
-    const quickPickSpace = this.menu.showHints ? 0 : menuH + MENU_GAP;
+    const quickPickSpace = this.isTouch ? menuH + MENU_GAP : 0;
     const ch = Math.min(h - 20, preferredH + quickPickSpace);
     const cx = Math.round((w - cw) / 2);
     const cy = Math.round(Math.max(10, (h - ch) / 2));
@@ -120,6 +124,7 @@ export class PauseMenu {
 
   /** 横屏矮屏（k<1）时按虚拟坐标布局，触点除以 k 再命中 */
   update(dt: number, input: Input, w: number, h: number, world: World): PauseAction | null {
+    this.isTouch = input.isTouch;
     this.menu.showHints = input.showKeyHints;
     this.time += dt;
     if (this.quitConfirmTimer > 0) {
