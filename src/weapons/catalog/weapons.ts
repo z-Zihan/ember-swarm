@@ -62,7 +62,7 @@ const bolt: CatalogRow[] = [
   { name: '雷管速射', archetype: 'bolt', rarity: 'rare', mods: ['pierce'], cd: CD_DOWN(0.45, 0.3), cnt: CNT(1, 3), size: LIN(300, 360), speed: 640 },
   { name: '裂甲重弹', archetype: 'bolt', rarity: 'epic', mods: ['knock', 'pierce'], cd: CD_DOWN(1.4, 1.0), cnt: CNT(1, 3), size: LIN(380, 460), speed: 680, knock: 220, radius: 6 },
   { name: '三连燧发', archetype: 'bolt', rarity: 'epic', mods: ['burn'], cd: CD_DOWN(0.9, 0.55), cnt: CNT(3, 6), size: LIN(320, 380), speed: 580, spread: 0.3, burnMul: 0.3 },
-  { name: '霜火交替', archetype: 'bolt', rarity: 'epic', mods: ['burn', 'chill'], cd: CD_DOWN(0.7, 0.45), cnt: CNT(2, 4), size: LIN(300, 360), speed: 560, burnMul: 0.25, chillMul: 0.7 },
+  { name: '霜火交替', archetype: 'bolt', rarity: 'epic', mods: ['burn', 'chill', 'pierce'], cd: CD_DOWN(0.7, 0.45), cnt: CNT(2, 4), size: LIN(300, 360), speed: 560, burnMul: 0.25, chillMul: 0.7 }, // v1.7.9 加强：霜火弹加穿透，让前后排都能吃到灼烧和冰缓，不提高单次状态强度。
   { name: '烬王狙击', archetype: 'bolt', rarity: 'legendary', mods: ['pierce', 'execute'], cd: CD_DOWN(2.0, 1.4), cnt: CNT_UP(1), size: LIN(560, 680), speed: 900, radius: 5, executeAt: 0.2 },
 ];
 

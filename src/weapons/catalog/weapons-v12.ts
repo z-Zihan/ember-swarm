@@ -21,7 +21,7 @@ const codex_bolt: CatalogRow[] = [
   { name: '碎瓷弹弓', archetype: 'bolt', rarity: 'common', pref: 'free', mods: [], cd: [0.92, 0.85, 0.78, 0.71, 0.64], cnt: [1, 1, 2, 2, 2], size: [240, 260, 280, 300, 320], speed: 480, spread: 12 },
   { name: '骨梭袖弩', archetype: 'bolt', rarity: 'common', pref: 'ranged', mods: ['pierce'], cd: [0.9, 0.83, 0.76, 0.69, 0.62], cnt: [1, 1, 1, 1, 1], size: [310, 335, 360, 385, 410], speed: 610 },
   { name: '炭笔弹筒', archetype: 'bolt', rarity: 'common', pref: 'free', mods: ['burn'], cd: [1.05, 0.98, 0.91, 0.84, 0.77], cnt: [1, 1, 1, 1, 2], size: [260, 280, 300, 320, 340], speed: 510 },
-  { name: '环城哨弓', archetype: 'bolt', rarity: 'common', pref: 'ranged', mods: [], cd: [0.88, 0.82, 0.76, 0.7, 0.64], cnt: [1, 1, 1, 2, 2], size: [320, 335, 350, 365, 380], speed: 570 },
+  { name: '环城哨弓', archetype: 'bolt', rarity: 'common', pref: 'ranged', mods: ['pierce'], cd: [0.88, 0.8, 0.72, 0.64, 0.56], cnt: [1, 1, 1, 1, 1], size: [320, 335, 350, 365, 380], speed: 570 }, // v1.7.9 加强：各级固定单发穿透，略缩升级后的冷却，让每箭都重新瞄准并能射到后排。
   { name: '税关封签铳', archetype: 'bolt', rarity: 'uncommon', pref: 'ranged', mods: ['execute'], cd: [1.18, 1.09, 1.0, 0.91, 0.82], cnt: [1, 1, 1, 1, 2], size: [320, 345, 370, 395, 420],
     speed: 620, executeAt: 0.08 },
   { name: '冻瓷长弩', archetype: 'bolt', rarity: 'uncommon', pref: 'ranged', mods: ['chill', 'pierce'], cd: [1.2, 1.1, 1.0, 0.9, 0.8], cnt: [1, 1, 1, 1, 1], size: [360, 380, 400, 420, 440],
@@ -29,7 +29,7 @@ const codex_bolt: CatalogRow[] = [
   { name: '焦糖黏珠弓', archetype: 'bolt', rarity: 'uncommon', pref: 'free', mods: ['web'], cd: [1.06, 0.98, 0.9, 0.82, 0.74], cnt: [1, 1, 1, 2, 2], size: [260, 280, 300, 320, 340], speed: 460 },
   { name: '烬纹对铳', archetype: 'bolt', rarity: 'uncommon', pref: 'ranged', mods: ['burn'], cd: [1.1, 1.02, 0.94, 0.86, 0.78], cnt: [2, 2, 2, 2, 3], size: [280, 300, 320, 340, 360],
     speed: 550, spread: 15 },
-  { name: '钟舌弹杆', archetype: 'bolt', rarity: 'uncommon', pref: 'free', mods: ['knock'], cd: [1.3, 1.2, 1.1, 1.0, 0.9], cnt: [1, 1, 1, 2, 2], size: [280, 300, 320, 340, 360], speed: 490 },
+  { name: '钟舌弹杆', archetype: 'bolt', rarity: 'uncommon', pref: 'free', mods: ['knock', 'pierce'], cd: [1.3, 1.2, 1.1, 1.0, 0.9], cnt: [1, 1, 1, 2, 2], size: [280, 300, 320, 340, 360], speed: 490 }, // v1.7.9 加强：击退弹加穿透，推开头一只虫后还能打到后排，保留原有重击节奏。
   { name: '琥珀透甲弓', archetype: 'bolt', rarity: 'uncommon', pref: 'ranged', mods: ['pierce'], cd: [1.02, 0.94, 0.86, 0.78, 0.7], cnt: [1, 1, 1, 2, 2], size: [340, 365, 390, 415, 440], speed: 670 },
   { name: '虫蜕连珠筒', archetype: 'bolt', rarity: 'uncommon', pref: 'ranged', mods: [], cd: [0.96, 0.89, 0.82, 0.75, 0.68], cnt: [2, 2, 2, 3, 3], size: [290, 310, 330, 350, 370],
     speed: 530, spread: 10 },
@@ -421,10 +421,10 @@ const cc_bolt: CatalogRow[] = [
   { name: '汽阀短铳', archetype: 'bolt', rarity: 'common', pref: 'ranged', mods: [], cd: CD_DOWN(0.7, 0.5), cnt: CNT(1, 2), size: LIN(300, 360), speed: 560 },
   { name: '松脂喷铳', archetype: 'bolt', rarity: 'common', pref: 'summon', mods: ['burn'], cd: CD_DOWN(0.9, 0.6), cnt: CNT_UP(1), size: LIN(320, 400), speed: 540, burnMul: 0.25 },
   { name: '锡箔镖筒', archetype: 'bolt', rarity: 'common', pref: 'free', mods: [], cd: CD_DOWN(0.8, 0.55), cnt: CNT(1, 2), size: LIN(280, 340), speed: 500 },
-  { name: '焦煤喷子', archetype: 'bolt', rarity: 'common', pref: 'free', mods: [], cd: CD_DOWN(1.1, 0.8), cnt: CNT(3, 5), size: LIN(250, 310), speed: 480, spread: 0.5 },
+  { name: '焦煤喷子', archetype: 'bolt', rarity: 'common', pref: 'free', mods: ['pierce'], cd: CD_DOWN(1.1, 0.8), cnt: CNT(3, 5), size: LIN(250, 310), speed: 480, spread: 0.28 }, // v1.7.9 加强：弹丸加穿透并将扇幅从 0.5 收到 0.28，让两侧弹丸更容易打进虫群而不丢掉喷射感。
   { name: '铆钉排枪', archetype: 'bolt', rarity: 'common', pref: 'ranged', mods: ['knock'], cd: CD_DOWN(1.2, 0.85), cnt: CNT(2, 3), size: LIN(270, 330), speed: 520, knock: 140 },
   { name: '云母长针', archetype: 'bolt', rarity: 'uncommon', pref: 'ranged', mods: ['pierce'], cd: CD_DOWN(1.0, 0.7), cnt: CNT(1, 2), size: LIN(400, 480), speed: 740, radius: 3 },
-  { name: '蛾翅连珠弩', archetype: 'bolt', rarity: 'uncommon', pref: 'ranged', mods: [], cd: CD_DOWN(0.5, 0.35), cnt: CNT(1, 2), size: LIN(300, 360), speed: 620 },
+  { name: '蛾翅连珠弩', archetype: 'bolt', rarity: 'uncommon', pref: 'ranged', mods: ['pierce'], cd: CD_DOWN(0.5, 0.35), cnt: CNT(1, 2), size: LIN(300, 360), speed: 620 }, // v1.7.9 加强：每支弩箭加穿透，让快速连发能打进虫列深处，不再靠提速或加弹补输出。
   { name: '霜铁燧发', archetype: 'bolt', rarity: 'uncommon', pref: 'free', mods: ['chill'], cd: CD_DOWN(0.95, 0.65), cnt: CNT(1, 2), size: LIN(320, 380), speed: 520, chillMul: 0.65 },
   { name: '黑曜重矢', archetype: 'bolt', rarity: 'uncommon', pref: 'ranged', mods: ['knock'], cd: CD_DOWN(1.3, 0.9), cnt: CNT_UP(1), size: LIN(380, 440), speed: 600, radius: 5, knock: 200 },
   { name: '铜绿速射', archetype: 'bolt', rarity: 'rare', pref: 'ranged', mods: ['pierce'], cd: CD_DOWN(0.45, 0.3), cnt: CNT(1, 2), size: LIN(310, 370), speed: 660 },
