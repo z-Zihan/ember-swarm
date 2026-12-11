@@ -1,3 +1,5 @@
+// v1.7.8：先接管启动期图片预载，再初始化渲染器和各个页面模块。
+import { afterTitleFrame, allowScreenImages, beginTitleBackdrop, finishStartupPreload } from './render/startupImages';
 import { CharacterScreen } from './ui/CharacterScreen';
 import { LevelScreen } from './ui/LevelScreen';
 import { baseTreeCheck } from './systems/BaseTree';
@@ -14,7 +16,8 @@ import { clearBossWhiteCache } from './render/bossSprites';
 import { clearEnemyWhiteCache } from './render/enemySprites';
 import { clearHeroWhiteCache, preloadHeroSprite } from './render/heroSprites';
 import { clearWeaponTintCache } from './render/weaponSprites';
-import { clearEffectTintCache } from './render/effectSprites';
+import { clearEffectTintCache, prewarmEffectSprites } from './render/effectSprites';
+import { prewarmPickupSprites } from './render/pickupSprites';
 import { preloadLevelSprites } from './render/creatures';
 import { BOSSES } from './systems/Bosses';
 import { SoundFx } from './systems/Audio';
@@ -40,6 +43,8 @@ const DEBUG_URL = new URLSearchParams(window.location.search).has('debug');
 const MENU_DRIFT = { x: 18, y: -10 };
 /** F3 耗时显示的滑动平均系数（指数平均，约 20 帧窗口） */
 const PERF_SMOOTH = 0.05;
+/** v1.7.8：空闲预载和快速开局补载共用原来的拾取物 → 特效顺序。 */
+const COMBAT_PRELOADS = [prewarmPickupSprites, prewarmEffectSprites] as const;
 
 /**
  * 游戏入口：组装渲染/输入/音频/UI，用状态机驱动 menu(⇄ base) → mutation → playing ⇄ levelup/paused → gameover 的循环。
@@ -149,7 +154,10 @@ class Game {
       }
     };
     document.addEventListener('visibilitychange', check);
-    window.addEventListener('pageshow', check);
+    // v1.7.8：首次打开刚取过入口 HTML；只有从往返缓存恢复时才需在 pageshow 补查。
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted) void check();
+    });
   }
 
   private readonly frame = (now: number): void => {
@@ -418,7 +426,10 @@ class Game {
     // 多子步 = 设备已经在吃力：告诉 World 降频（分离每 2 步一次、粒子只推寿命）
     world.lowPower = steps > 1;
     for (let i = 0; i < steps; i++) {
+      // v1.7.8：比较子步前后的经验与等级，不把开局自带的数值或刚开始磁吸当成拾取。
+      const { xp, level } = world.player;
       world.update(sub, move);
+      this.hud.updateGemTut(world, xp, level);
       ran++;
       // 升级或死亡演出结束时立即停下，剩余子步不再推进
       if (world.isOver || (world.player.pendingLevelUps > 0 && !world.ended)) break;
@@ -462,6 +473,8 @@ class Game {
     this.runContract = rollContract();
     const defaultPref = CHARACTER_BY_ID.get(this.runCharacter)?.affinity ?? 'free';
     const lv = levelAt(this.runLevel);
+    // v1.7.8：即使首帧就收到出发输入，本关敌人、Boss 和所选主角也直接请求，不排在通用特效后。
+    allowScreenImages();
     // 提前异步预载本关敌人池 + 本关 Boss + 主角贴图，既省内存又消除开局首见闪烁
     preloadLevelSprites(
       ['swarmer', ...lv.enemies.map((e) => e.kind)],
@@ -488,6 +501,8 @@ class Game {
   runTier: DifficultyTier = 0;
 
   private startRun(): void {
+    // v1.7.8：出发页已优先请求本关专用图；补发剩余通用图，不等网络或解码才开局。
+    finishStartupPreload(COMBAT_PRELOADS);
     // 切局释放上一局的白剪影与武器着色离屏画布，防止 iOS Safari 显存阶梯上涨
     clearBossWhiteCache();
     clearEnemyWhiteCache();
@@ -633,10 +648,13 @@ class Game {
     const state = this.fsm.state;
 
     if (state === 'menu' || state === 'mutation' || state === 'base' || state === 'character' || state === 'save' || !world) {
+      // v1.7.8：区分标题背后的公共背景和标题自身；标题实际用到的图不按目录误拦。
+      if (state === 'menu') beginTitleBackdrop();
       renderer.beginFrame(dt, this.menuCamX, this.menuCamY);
       // 这些子页会用自己的不透明底图盖满全屏，背后的大气余烬粒子和（基地页的）标题页不必每帧重画
       const opaquePage = state === 'mutation' || state === 'character' || state === 'level' || state === 'save' || state === 'base';
       if (!opaquePage) renderer.drawAtmosphere();
+      allowScreenImages();
       if (state === 'mutation') this.mutation.draw(ctx, w, h);
       else if (state === 'character') this.characterScreen.draw(ctx, w, h);
       else if (state === 'level') this.levelScreen.draw(ctx, w, h);
@@ -646,6 +664,7 @@ class Game {
         if (state === 'base' && this.base.settled) this.base.draw(ctx, w, h, this.records);
         else {
           this.title.draw(ctx, w, h, this.records);
+          if (state === 'menu') afterTitleFrame(COMBAT_PRELOADS);
           if (state === 'base') this.base.draw(ctx, w, h, this.records);
         }
       }
@@ -668,7 +687,7 @@ class Game {
       renderer.drawBloodMoon(world.events.bloodMoonIntensity);
       renderer.drawStormEdge(world.storm.warn);
       // 暂停/升级时 HUD 的血条动画也随之冻结
-      this.hud.draw(ctx, world, w, h, state === 'playing' ? dt : 0, state !== 'playing', this.input);
+      this.hud.draw(ctx, world, w, h, state === 'playing' ? dt : 0, state !== 'playing', this.input, renderer.zoom);
 
       if (state === 'levelup') this.levelUp.draw(ctx, w, h, world.player.level);
       else if (state === 'paused') {

@@ -219,8 +219,12 @@ export interface RunSubmitResult {
   records: Records;
   newBestTime: boolean;
   newBestKills: boolean;
-  /** 本局入账的信用点（含保底） */
+  /** v1.7.8：含保底、不含成就；成就另由 achievementCredits 返回 */
   creditsGained: number;
+  /** v1.7.8：对局、关主、每日的实际入账分项，只随本次结算返回 */
+  credits: number;
+  bossBonus: number;
+  daily: number;
   /** 不含保底的应得 */
   earned: number;
   /** 保底补足 */
@@ -287,7 +291,8 @@ export function submitRun(
   // E8 周转金：每天第一场有效结算 +100（按本地日期，一天一次）
   const today = todayKey();
   const daily = valid && (prev.base.E8 ?? 0) > 0 && prev.daily !== today ? 100 : 0;
-  const earned = Math.floor(readCount(credits)) + bossBonus + daily;
+  const runCredits = Math.floor(readCount(credits));
+  const earned = runCredits + bossBonus + daily;
   const gained = Math.max(floor, earned);
   const guarantee = gained - earned;
   const records: Records = {
@@ -317,6 +322,9 @@ export function submitRun(
     newBestTime: time > prev.bestTime,
     newBestKills: kills > prev.bestKills,
     creditsGained: gained,
+    credits: runCredits,
+    bossBonus,
+    daily,
     earned,
     guarantee,
     bossesKilled: Math.floor(readCount(bossesKilled)),

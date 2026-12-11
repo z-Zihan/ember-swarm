@@ -20,6 +20,9 @@ const PAD = 20;
 /** v1.7.8：窄屏 HUD 的左右边距；合约明细按战斗时间停留（秒） */
 const N_PAD = 12;
 const N_CONTRACT_HOLD = 4;
+/** v1.7.8：首颗经验石落地后，按战斗时间提示 10 秒，不计暂停时间 */
+const GEM_TUT_HOLD = 10;
+const GEM_TUT_KEY = 'ember.gemTut';
 
 /** 血条分段数（每段 5%） */
 const HP_SEGMENTS = 20;
@@ -81,6 +84,9 @@ export class HUD {
   private contractRun: World | null = null;
   private contractValue = '';
   private contractUntil = 0;
+  /** v1.7.8：已看过标记跨局保留；截止时间只属于当前这一局 */
+  private gemTutSeen = false;
+  private gemTutUntil = 0;
   /** 尸潮表离屏缓存（标签 + 条 + 百分比），每 METER_REFRESH 秒重绘一次 */
   private meterCanvas: HTMLCanvasElement | null = null;
   private meterTimer = 0;
@@ -89,10 +95,12 @@ export class HUD {
   private lowHpGrad: CanvasGradient | null = null;
 
   /** overlay 为 true 时有菜单（暂停 / 升级 / 结算）盖在上面：整个 HUD 不画，避免与菜单标题叠字 */
-  draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, dt: number, overlay = false, input?: Input): void {
+  draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, dt: number, overlay = false, input?: Input, zoom = world.viewZoom): void {
     // 暂停 / 升级 / 结算屏盖在上面时不画 HUD：菜单自带标题与数据，HUD 的计时、血条会透出来
     // 和菜单标题行叠字（360 宽的升级屏最明显）
     if (overlay) return;
+    // v1.7.8：在手机 HUD 字体缩放前画拾取教学，文字用 CSS 像素，不跟世界镜头一起缩小。
+    if (!world.ended && this.gemTutUntil > world.time) this.drawGemTut(ctx, world, w, h, zoom);
     const p = world.player;
     // 手机（触屏或窄屏）：游戏内 HUD 文字整体缩小一档，少挡视野；菜单/卡片不受影响
     const prevScale = 1;
@@ -239,6 +247,74 @@ export class HUD {
     ctx.fillRect(cx - 7, cy - 8, 5, 16);
     ctx.fillRect(cx + 2, cy - 8, 5, 16);
     ctx.restore();
+  }
+
+  /** v1.7.8：在模拟子步结束时检查经验到账，避免同一步拾取并升级、还没画 HUD 就进了选卡页。 */
+  updateGemTut(world: World, prevXp: number, prevLevel: number): void {
+    if (this.gemTutSeen) return;
+    const p = world.player;
+    if (p.xp <= prevXp && p.level <= prevLevel) {
+      // 其他关拾到经验也记为学会，但只有第 1 关能开始提示。
+      if (world.spawner.level?.id !== 'l01' || world.ended) return;
+      if (this.gemTutUntil === 0) {
+        if (world.gems.some(g => !g.dead && g.hot === undefined)) this.gemTutUntil = world.time + GEM_TUT_HOLD;
+        return;
+      }
+      if (world.time < this.gemTutUntil) return;
+    }
+    this.gemTutUntil = 0;
+    this.gemTutSeen = true;
+    try { localStorage.setItem(GEM_TUT_KEY, '1'); } catch { /* 存储不可用，本次打开仍只教一次 */ }
+  }
+
+  /** v1.7.8：只在提示期间找最近的普通经验石，不改变吸附、掉落或拾取判定。 */
+  private drawGemTut(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, zoom: number): void {
+    const p = world.player;
+    let nearest: World['gems'][number] | undefined;
+    let best = Infinity;
+    for (const g of world.gems) {
+      if (g.dead || g.hot !== undefined) continue;
+      const d = (g.x - p.x) ** 2 + (g.y - p.y) ** 2;
+      if (d < best) { best = d; nearest = g; }
+    }
+    if (!nearest) return;
+
+    // 对齐 Renderer.drawWorld 的取整、震动偏移和实际镜头倍率。
+    const cam = world.camera;
+    const ox = Math.round(w / 2 + cam.offsetX) - Math.round(cam.x) * zoom;
+    const oy = Math.round(h / 2 + cam.offsetY) - Math.round(cam.y) * zoom;
+    const bob = Math.sin(nearest.age * 5 + nearest.x * 0.05) * 1.5;
+    const x = ox + nearest.x * zoom;
+    const y = oy + (nearest.y + bob) * zoom;
+    if (x < 0 || x > w || y < 0 || y > h) return;
+
+    const pulse = 0.5 + 0.5 * Math.sin(world.time * 5);
+    const radius = nearest.radius * zoom + 5 + 5 * pulse;
+    const px = ox + p.x * zoom;
+    const py = oy + p.y * zoom;
+    const guard = 32 * zoom + 2;
+    ctx.save();
+    // 吸到脚边时只画角色轮廓以外的环，不在小人脸上闪。
+    if (Math.abs(x - px) < radius + guard + 2 && Math.abs(y - py) < radius + guard + 2) {
+      ctx.beginPath();
+      ctx.rect(0, 0, w, h);
+      ctx.rect(px - guard, py - guard, guard * 2, guard * 2);
+      ctx.clip('evenodd');
+    }
+    ctx.strokeStyle = rgba(nearest.color, 0.65 + 0.35 * pulse);
+    ctx.lineWidth = 2 + pulse;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    const text = '走过去拾取';
+    const style: TextStyle = { ...LABEL, size: TYPE.body, spacing: 0.04, align: 'center', color: TOKENS.bone };
+    const half = measureText(ctx, text, style) / 2 + 4;
+    const tx = clamp(x, half, w - half);
+    let ty = clamp(y - nearest.radius * zoom - 12 - TYPE.body, TYPE.body, h - TYPE.body);
+    if (Math.abs(tx - px) < half + guard && Math.abs(ty - py) < TYPE.body + guard) ty = py - guard - TYPE.body;
+    drawText(ctx, text, tx, ty, style);
   }
 
   /** 技能教学：只在本机第一次玩到「技能就绪」时出现，玩家放过一次（或 10 秒后）就不再出现 */
@@ -1273,6 +1349,11 @@ export class HUD {
     this.displayHp = 1;
     this.lagHp = 1;
     this.meterTimer = 0;
+    // v1.7.8：中途退出且没拾取、没超时，下次第 1 关从首次掉落重新计时。
+    this.gemTutUntil = 0;
+    if (!this.gemTutSeen) {
+      try { this.gemTutSeen = localStorage.getItem(GEM_TUT_KEY) === '1'; } catch { /* 使用内存标记 */ }
+    }
     this.contractRun = null;
     this.contractValue = '';
     this.contractUntil = 0;

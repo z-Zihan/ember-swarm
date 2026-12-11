@@ -6,16 +6,42 @@
 const cache = new Map<string, HTMLImageElement>();
 /** 已通过 img.decode() 异步解码完成的图片集合：避免大图首帧绘制时主线程同步解码卡 20~60ms */
 const decoded = new WeakSet<HTMLImageElement>();
+/** v1.7.8：按路径等就绪，失败换图重试时不丢监听；成功后一次性清掉。 */
+const readyCallbacks = new Map<string, Set<() => void>>();
+/** v1.7.8：标题图即使下载成功也可能解码失败，沿用加载失败的退避重试。 */
+const failedDecode = new WeakSet<HTMLImageElement>();
 /** 加载失败的图片下次调用时重试（原来失败一次就永远 null）；间隔逐次加倍，最长 8s */
 const retryState = new Map<string, { at: number; tries: number }>();
 /** 缓存上限：超过后删掉最早未在使用的条目（原来无上限，长时间挂机会一直涨） */
 const CACHE_MAX = 320;
 
-export function loadImage(src: string): HTMLImageElement | null {
+/** v1.7.8：启动预热期间只登记缺图；传 null 恢复按需加载。单独使用渲染模块时默认不延迟。 */
+let preloadQueue: Set<string> | null = null;
+export function setImagePreloadQueue(queue: Set<string> | null): void {
+  preloadQueue = queue;
+}
+
+export function loadImage(src: string, onReady?: () => void): HTMLImageElement | null {
   if (typeof Image === 'undefined') return null;
   let img = cache.get(src);
+  if (img && img.complete && img.naturalWidth > 0 && decoded.has(img)) {
+    onReady?.();
+    return img;
+  }
+  if (onReady) {
+    let callbacks = readyCallbacks.get(src);
+    if (!callbacks) {
+      callbacks = new Set();
+      readyCallbacks.set(src, callbacks);
+    }
+    callbacks.add(onReady);
+  }
+  if (!img && preloadQueue && src !== ASSET.title) {
+    preloadQueue.add(src);
+    return null;
+  }
   const now = performance.now();
-  if (img && img.complete && img.naturalWidth === 0) {
+  if (img && img.complete && (img.naturalWidth === 0 || failedDecode.has(img))) {
     // 加载失败：到期后重试
     const rs = retryState.get(src) ?? { at: 0, tries: 0 };
     if (now >= rs.at) {
@@ -35,24 +61,27 @@ export function loadImage(src: string): HTMLImageElement | null {
     img.src = src;
     cache.set(src, img);
     const el = img;
-    if (typeof el.decode === 'function') {
-      el.decode().then(
-        () => {
-          if (el.naturalWidth > 0) decoded.add(el);
-        },
-        () => {
-          // 部分环境对 SVG/未完成图可能提前 reject：已加载完直接放行，未加载完则挂一次性 load 兜底
-          if (el.complete && el.naturalWidth > 0) {
-            decoded.add(el);
-          } else if (typeof el.addEventListener === 'function') {
-            el.addEventListener('load', () => {
-              if (el.naturalWidth > 0) decoded.add(el);
-            }, { once: true });
-          }
-        },
-      );
-    } else {
+    const ready = (): void => {
+      if (el.naturalWidth === 0 || cache.get(src) !== el) return;
       decoded.add(el);
+      const callbacks = readyCallbacks.get(src);
+      if (!callbacks) return;
+      readyCallbacks.delete(src);
+      for (const callback of callbacks) callback();
+    };
+    const afterLoad = (): void => {
+      if (el.complete) ready();
+      else el.addEventListener('load', ready, { once: true });
+    };
+    if (typeof el.decode === 'function') {
+      el.decode().then(afterLoad, () => {
+        // v1.7.8：标题图不能把解码失败当作就绪；其它图保留原有的 load 兜底。
+        if (src === ASSET.title) failedDecode.add(el);
+        else afterLoad();
+      });
+    } else {
+      // v1.7.8：旧浏览器没有 decode，至少等到整张图成功加载。
+      afterLoad();
     }
   }
   return img.complete && img.naturalWidth > 0 && decoded.has(img) ? img : null;

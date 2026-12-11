@@ -46,14 +46,11 @@ const SCREAMER_WAVE = Math.floor((ENEMY_DEFS.screamer.unlockTime ?? 240) / CONFI
 /** waveParams 按波次号缓存（纯函数、只读结果）。需在 MAX_SPAWN_RATE 之前声明：后者在模块加载时即调用 waveParams */
 const waveCache = new Map<number, Readonly<WaveParams>>();
 
-/**
- * 尸潮强度的归一化分母「本局最大刷怪速率」：取最后一个 Boss 所在波次（600s → 第 11 波）叠加血月潮时的有效速率。
- * 此后波次继续增长，强度按 1 封顶（满潮）。
- */
-const MAX_SPAWN_RATE = effectiveRate(
-  waveParams(Math.floor((CONFIG.waves.bossTimes[CONFIG.waves.bossTimes.length - 1] ?? 600) / CONFIG.waves.duration)),
-  BLOOD_MOON_SPAWN_MUL,
-);
+/** v1.7.8：把尸潮表的满量程与关主调度分开；关卡 HUD 按原注释的 600s 标尺，不在模块加载时读旧时间表。 */
+function peakSpawnRate(seconds: number): number {
+  return effectiveRate(waveParams(Math.floor(seconds / CONFIG.waves.duration)), BLOOD_MOON_SPAWN_MUL);
+}
+const MAX_SPAWN_RATE = peakSpawnRate(600);
 /** 尸潮强度的平滑系数（1/秒）：波次切换/血月潮开始时约 1 秒内过渡到位 */
 const INTENSITY_DAMP = 3;
 
@@ -151,6 +148,8 @@ export class Spawner {
   private trickle = 0;
   private groupTimer = 6;
   private eliteTimer = 10;
+  /** v1.7.8：下一批待出场的教学小虫，不占用常规冲锋计时器 */
+  private openingScoutIndex = 0;
   /** 下一个待触发的 Boss 在时间表中的下标 */
   private bossIndex = 0;
   /** 下一次成群冲锋的方向，提前确定以便无线电播报 */
@@ -200,13 +199,29 @@ export class Spawner {
     }
 
     const p = waveParams(wave);
+    // v1.7.8：教学小虫沿原刷怪环分散出场。移动时让一只位于前进方向，方便沿路打掉、拾取。
+    const opening = this.level?.openingScouts;
+    if (opening && world.time >= (opening.times[this.openingScoutIndex] ?? Infinity)) {
+      this.openingScoutIndex++;
+      const player = world.player;
+      const angle = player.moving ? Math.atan2(player.facing.y, player.facing.x) : randRange(0, TAU);
+      // 只削弱额外出场的小虫，不改缓存的波次参数，也不让整批虫从同一侧压上来。
+      const scout = { ...p, hpMul: p.hpMul * 0.5, speedMul: p.speedMul * 0.85 };
+      for (let i = 0; i < opening.size; i++) {
+        this.spawnAtEdge(world, 'swarmer', angle + TAU * i / opening.size, 0, scout);
+      }
+    }
     // 撤离阶段（最后的尸潮）：零散刷怪速率与成群冲锋频率同乘，等价于有效刷怪速率整体 ×evacMul
     const evacMul = world.evacSpawnMul;
-    const raw = Math.min(1, (effectiveRate(p, world.events.spawnRateMul) * evacMul) / MAX_SPAWN_RATE);
+    // v1.7.8：只加密零散来敌，尸潮表与实际刷怪使用同一倍率；成群冲锋不扩编。
+    const trickleMul = world.events.spawnRateMul * this.lateTrickleMul(world);
+    // v1.7.8：无关卡的旧模式仍以其末位 Boss 所在波次为满量程。
+    const peak = this.level ? MAX_SPAWN_RATE : peakSpawnRate(bossTimes[bossTimes.length - 1] ?? 600);
+    const raw = Math.min(1, (effectiveRate(p, world.events.spawnRateMul) * evacMul) / peak);
     this.intensity = damp(this.intensity, raw, INTENSITY_DAMP, dt);
 
     // 血月潮等事件只放大零散刷怪速率，总量仍受 maxEnemies 硬顶
-    this.trickle += p.rate * world.events.spawnRateMul * evacMul * dt * (world.difficulty.enemySpawnMul ?? 1) * pactSpawnMul(world);
+    this.trickle += p.rate * trickleMul * evacMul * dt * (world.difficulty.enemySpawnMul ?? 1) * pactSpawnMul(world);
     while (this.trickle >= 1) {
       this.trickle -= 1;
       // 满员时这一只本来就生成不了（spawnAtEdge 会直接返回），跳过种类/词缀抽取
@@ -239,6 +254,27 @@ export class Spawner {
         this.spawnAtEdge(world, 'elite', randRange(0, TAU), 0, p);
       }
     }
+  }
+
+  /** v1.7.8：后两幕从 60s 起用 45s 渐增补怪速率，接近目标密度就收油，不一次补齐缺口。 */
+  private lateTrickleMul(world: World): number {
+    const lv = this.level;
+    const time = world.time;
+    if (!lv || lv.act < 3 || time <= 60) return 1;
+    const target = lv.act === 3 ? 110 : 115;
+    const gap = target - world.enemies.length;
+    if (gap <= 0) return 1;
+
+    const ramp = Math.min(1, (time - 60) / 45);
+    // bossIndex 已越过刚登场的 Boss：同时看前后两个时间点，幕终双 Boss 也适用。
+    const sinceBoss = time - (lv.bossTimes[this.bossIndex - 1] ?? -Infinity);
+    const untilBoss = this.bossIndex < lv.bosses.length ? (lv.bossTimes[this.bossIndex] ?? Infinity) - time : Infinity;
+    const distance = Math.min(sinceBoss, untilBoss);
+    // 前后 3s 只给 60% 的额外速率，至 8s 平滑恢复；压低的部分不记欠账。
+    const bossEase = 0.6 + 0.4 * Math.min(1, Math.max(0, (distance - 3) / 5));
+    // v1.7.8：第 3 幕成型后清怪快，大缺口提高速率上限，接近 110 只时按剩余缺口收油。
+    const extra = lv.act === 3 ? Math.min(24, gap * 1.25) : Math.min(5, gap / 3);
+    return 1 + ramp * bossEase * extra;
   }
 
   /** 零散刷怪的种类权重表（按波次改写复用的数组） */

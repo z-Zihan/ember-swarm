@@ -21,9 +21,9 @@ import type { BulletShape, BulletVisual } from './bulletLook';
 import { polygonPath } from './shapes';
 import { buildLayer, getLayer, type LayerSprite } from './spriteCache';
 import { drawSummonSprite } from './summonSprites';
-import { drawPickupSprite, prewarmPickupSprites } from './pickupSprites';
+import { drawPickupSprite } from './pickupSprites';
 import { loadImage } from './assets';
-import { drawEffectSolid, prewarmEffectSprites, drawEffectGlow } from './effectSprites';
+import { drawEffectSolid, drawEffectGlow } from './effectSprites';
 
 /** 被霜牙减速的敌人叠加的冷色调 */
 const CHILL_TINT = '#9fdcff';
@@ -330,8 +330,7 @@ export class Renderer {
     if (!container) throw new Error('找不到画布安全容器');
     this.container = container;
     this.ctx = ctx;
-    prewarmPickupSprites();
-    prewarmEffectSprites();
+    // v1.7.8：战斗贴图由入口在标题首帧后预热，构造渲染器不发这两批请求。
     this.resize();
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => this.resize()).observe(container);
     window.addEventListener('resize', () => this.resize());

@@ -45,6 +45,8 @@ export interface LevelDef {
   readonly biome: number;
   /** 本关敌人池（swarmer 永远在） */
   readonly enemies: readonly LevelEnemyEntry[];
+  /** v1.7.8：开局教学小虫的出场秒数与每批只数；未配置时只走常规刷怪 */
+  readonly openingScouts?: { readonly times: readonly number[]; readonly size: number };
   /** 本关 Boss（对应 BOSSES 下标），最后一个倒地即通关 */
   readonly bosses: readonly number[];
   /** 与 bosses 一一对应的到场秒数 */
@@ -165,6 +167,8 @@ export const STORY_MAX_LEN = 18;
 const LEVEL_ROWS: readonly Omit<LevelDef, 'story' | 'tip'>[] = [
   // ── 第 1 幕 · 烬土 ──
   { id: 'l01', act: 0, name: '哨站外围', sub: '虫群的起点', biome: 1, color: '#ffb454', pref: 'free',
+    // v1.7.8：先分批出容易击杀的余烬虫，不提前解锁焰魄。
+    openingScouts: { times: [0, 3, 7], size: 6 },
     rule: '焰魄会追人，别直线跑', enemies: [{ kind: 'wisp', from: 30, weight: 0.5 }], bosses: [6], bossTimes: [105], mods: {}, rangedMixAdd: 0,
     weapons: ['flamethrower', 'nova'], passives: ['power'] },
   { id: 'l02', act: 0, name: '焰魄小径', sub: '焰魄成群飘来', biome: 1, color: '#ffb454', pref: 'ranged',

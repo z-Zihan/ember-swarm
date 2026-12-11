@@ -233,7 +233,9 @@ export class TitleScreen {
     ctx.fillStyle = TOKENS.signal;
     ctx.fillRect(L.left, L.premiseY - 24, 72, 3);
     ctx.restore();
-    drawText(ctx, '虫巢一关一关打出去。守住信号，肃清五片巢群。', L.left, L.premiseY, {
+    // v1.7.8：首局把异变解锁条件放进正文，给注脚留出完整的操作说明。
+    const premise = records.runs === 0 ? '守住信号。首局不带异变，结算后解锁。' : '虫巢一关一关打出去。守住信号，肃清五片巢群。';
+    drawText(ctx, premise, L.left, L.premiseY, {
       size: clamp(w * 0.0155, 15, 20),
       weight: 500,
       spacing: 0.03,
@@ -254,11 +256,11 @@ export class TitleScreen {
     drawCreditIcon(ctx, cr - measureText(ctx, creditText, cs) - 12, cy, 7, TOKENS.signal, intro);
     drawText(ctx, '信用点', cr - measureText(ctx, creditText, cs) - 26, cy, { size: TYPE.note, weight: 600, spacing: 0.16, align: 'right', color: TOKENS.steel, alpha: intro });
 
-    // v1.7.8：首局说明异变的解锁条件，结算过的玩家仍显示战绩。
+    // v1.7.8：首局按输入方式提示操作，结算过的玩家仍按屏宽显示战绩。
     const narrow = w < 640;
     const note =
       records.runs === 0
-        ? '首局不带异变，打完一局后解锁。'
+        ? (this.touch ? '左半屏拖动移动 · 武器自动攻击' : 'WASD 移动 · 武器自动攻击 · M 静音')
         : narrow
           ? `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills}`
           : `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills} · 共 ${records.runs} 局`;

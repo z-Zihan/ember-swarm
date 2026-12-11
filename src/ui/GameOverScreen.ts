@@ -92,23 +92,18 @@ function ratingOf(s: RunSummary): { name: string; sub: string } {
   return { name: '余烬', sub: '下一班再回来' };
 }
 
-/** v1.7.8：只拆 submit 明列的金额；次数与倍率不能当作入账金额相加 */
-function creditSources(ctx: CanvasRenderingContext2D, sub: RunSubmitResult, width: number, style: TextStyle): string {
-  const parts: { name: string; amount: number }[] = [];
-  if (sub.guarantee > 0) parts.push({ name: '保底', amount: sub.guarantee });
-  if (sub.achievementCredits > 0) parts.push({ name: '成就', amount: sub.achievementCredits });
-  let other = sub.creditsGained - parts.reduce((sum, p) => sum + p.amount, 0);
-  if (other < 0) return '来源未细分';
-
-  // v1.7.8：从末项起并入「其它」，合并前后总额不变。
-  for (;;) {
-    let text = parts.map(p => `${p.name} ${p.amount.toLocaleString('en-US')}`).join(' + ');
-    if (other > 0) text += (text ? ' · ' : '') + `其它 +${other.toLocaleString('en-US')}`;
-    if (parts.length === 0 || (parts.length === 1 && other === 0) || measureText(ctx, text, style) <= width) {
-      return text || '本局无入账';
-    }
-    other += parts.pop()!.amount;
-  }
+/** v1.7.8：直接列出结算时的实付金额；行宽由 drawCreditLine 适配，不合并来源。 */
+function creditSources(sub: RunSubmitResult): string {
+  const parts: string[] = [];
+  const add = (name: string, amount: number): void => {
+    if (amount > 0) parts.push(`${name} ${amount.toLocaleString('en-US')}`);
+  };
+  add('对局', sub.credits);
+  add('关主奖励', sub.bossBonus);
+  add('每日', sub.daily);
+  add('保底', sub.guarantee);
+  add('成就', sub.achievementCredits);
+  return parts.join(' + ') || '本局无入账';
 }
 
 /** v1.7.8：账目保持单行；到最小字号仍放不下才横向压紧，不截掉金额 */
@@ -139,6 +134,8 @@ export class GameOverScreen {
   private creditsShown = 0;
   /** v1.7.8：打开结算页时取一次目标，滚数期间不逐帧读本机存储 */
   private creditProgress = '';
+  /** v1.7.8：分项在打开结算页时排好，不随总额滚数重复格式化。 */
+  private creditSourceLine = '';
 
   open(summary: RunSummary): void {
     this.summary = summary;
@@ -147,6 +144,7 @@ export class GameOverScreen {
     this.time = 0;
     this.creditsShown = 0;
     this.creditProgress = this.creditProgressLine(summary.submit);
+    this.creditSourceLine = creditSources(summary.submit);
   }
 
   private get menuH(): number {
@@ -379,7 +377,7 @@ export class GameOverScreen {
     // ── 信用点入账：大字 + 数字滚动 ──
     {
       const a = fade * clamp((t - 0.55) / 0.3, 0, 1);
-      const target = s.submit.creditsGained;
+      const target = s.submit.creditsGained + s.submit.achievementCredits;
       const roll = clamp((t - 0.6) / 0.9, 0, 1);
       this.creditsShown = Math.round(target * easeOutCubic(roll));
       const rowH = CREDIT_ROW_H;
@@ -403,7 +401,7 @@ export class GameOverScreen {
       const sub = s.submit;
       const lineW = iw - 30;
       const sourceStyle: TextStyle = { size: TYPE.note, weight: 500, spacing: 0.06, align: 'left', color: TOKENS.signal, alpha: a * 0.92 };
-      drawCreditLine(ctx, creditSources(ctx, sub, lineW, sourceStyle), ix + 14, y + 46, lineW, sourceStyle);
+      drawCreditLine(ctx, this.creditSourceLine, ix + 14, y + 46, lineW, sourceStyle);
       drawCreditLine(ctx, this.creditProgress, ix + 14, y + 66, lineW, { size: 13, weight: 600, align: 'left', color: TOKENS.bone, alpha: a });
       if (!sub.saved) drawTag(ctx, '未保存 · 勿清除数据', ix + iw - 14, y - 12, { size: TYPE.note, bg: TOKENS.alarm, color: TOKENS.ink, h: TAG_H, align: 'right', alpha: 1 });
       y += rowH + 14;
