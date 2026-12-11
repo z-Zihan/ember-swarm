@@ -49,7 +49,7 @@ export interface LinkDef {
   readonly a: LinkTag;
   readonly b: LinkTag;
   /** 触发时机 */
-  readonly on: 'hitStatus' | 'pierceSecond' | 'returnHit' | 'pushedIntoZone' | 'shieldAbsorb' | 'beamFocus' | 'summonFifth' | 'bladeChill' | 'poisonCharge' | 'killWhileChilled' | 'shieldBreak' | 'pickupNearStatus';
+  readonly on: 'hitStatus' | 'pierceSecond' | 'lastHit' | 'returnHit' | 'pushedIntoZone' | 'shieldAbsorb' | 'beamFocus' | 'summonFifth' | 'bladeChill' | 'poisonCharge' | 'killWhileChilled' | 'shieldBreak' | 'pickupNearStatus';
   /** 内置 CD（秒） */
   readonly cd: number;
   readonly toast: string;
@@ -95,7 +95,7 @@ export const LINKS: readonly LinkDef[] = [
     run: (w, e, H) => { if (!e) return; const ts = w.nearestEnemies(e.x, e.y, 120, 2, []); for (const t of ts) applyBurn(t, 0.5 * H, w); } },
   { id: 'echo', name: '双心跳', a: 'nova', b: 'burst', on: 'hitStatus', cd: 5, toast: '还有一下。',
     run: (w, e, H) => { if (e) aoe(w, e.x, e.y, 50, 0.8 * H); } },
-  { id: 'liveWire', name: '临时通电', a: 'chain', b: 'zone', on: 'pierceSecond', cd: 4, toast: '两端勿碰。',
+  { id: 'liveWire', name: '临时通电', a: 'chain', b: 'zone', on: 'lastHit', cd: 4, toast: '两端勿碰。',
     run: (w, e, H) => { if (e) aoe(w, e.x, e.y, 70, 0.8 * H); } },
   { id: 'bullseye', name: '红心验章', a: 'burst', b: 'execute', on: 'returnHit', cd: 3, toast: '三孔算一个章。',
     run: (w, e, H) => { if (e) damageEnemy(w, e, 0.4 * H, 0, 0, 0); } },
