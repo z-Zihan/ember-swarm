@@ -8,6 +8,7 @@ import { SaveScreen } from './ui/SaveScreen';
 import { DEFAULT_CHARACTER_ID } from './systems/Characters';
 import { CONFIG } from './game/config';
 import { loadRecords, purchaseBaseNode, submitRun, type Records } from './game/save';
+import { requestPersistentStorage } from './game/storageGuard';
 import { GAME_TRANSITIONS, StateMachine, type GameState } from './game/StateMachine';
 import { World } from './game/World';
 import { Renderer } from './render/Renderer';
@@ -110,7 +111,17 @@ class Game {
     this.renderer = new Renderer(canvas);
     this.input = new Input(canvas);
     this.fsm.onChange(() => this.input.clearClicks());
-    this.input.onFirstGesture(() => this.audio.unlock());
+    this.input.onFirstGesture(() => {
+      this.audio.unlock();
+      // v1.7.11：首次手势后申请持久存储；结果仅供排查，不参与存档读写。
+      void requestPersistentStorage().then((persistent) => {
+        try {
+          localStorage.setItem('ember-swarm.storage.persistent', persistent ? '1' : '0');
+        } catch {
+          // 浏览器禁止写入时忽略，不影响游戏。
+        }
+      });
+    });
     canvas.focus();
     // 开发环境暴露实例，便于在浏览器控制台 / 自动化里复现问题（生产构建不含）
     if (import.meta.env.DEV) (window as unknown as { __ember?: Game }).__ember = this;
@@ -127,6 +138,17 @@ class Game {
     window.addEventListener('blur', () => {
       if (this.fsm.state === 'playing') this.openPause();
     });
+
+    // v1.7.11：从当前部署目录注册离线缓存，不阻塞游戏启动。
+    if ((location.protocol === 'http:' || location.protocol === 'https:') && 'serviceWorker' in navigator) {
+      void (async () => {
+        try {
+          await navigator.serviceWorker.register(new URL('sw.js', document.baseURI));
+        } catch (error) {
+          console.warn('v1.7.11：离线缓存注册失败', error);
+        }
+      })();
+    }
   }
 
   start(): void {
