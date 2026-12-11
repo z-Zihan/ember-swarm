@@ -21,7 +21,7 @@ import { SoundFx } from './systems/Audio';
 import { Input, pauseButtonRect } from './systems/Input';
 import { rollContract, type ContractId } from './systems/Contracts';
 import { creditMultiplier, rollMutationOffer, type MutationId } from './systems/Mutations';
-import { difficultyOf, levelAt, type DifficultyTier } from './systems/Levels';
+import { difficultyOf, isLastLevel, levelAt, type DifficultyTier } from './systems/Levels';
 import { rollUpgrades } from './systems/Upgrades';
 import { BaseScreen } from './ui/BaseScreen';
 import { GameOverScreen } from './ui/GameOverScreen';
@@ -533,7 +533,7 @@ class Game {
       difficultyTier: world.difficultyTier,
       damageTaken: world.damageTaken,
       bossesTotal: world.level.bosses.length,
-      lastLevel: !levelAt(world.levelIndex + 1),
+      lastLevel: isLastLevel(world.levelIndex),
       lastHurt: world.lastHurt,
     });
     this.fsm.go('gameover');
