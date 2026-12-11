@@ -16,6 +16,8 @@ export interface ProjectileInit {
   life: number;
   /** 可命中的敌人数量 */
   pierce: number;
+  /** v1.7.11：靠穿透修饰获得的穿透要收递减代价；回旋镖等自带的穿透不收 */
+  pierceFalloff?: boolean;
   /** 发射时是否用到了追踪仪的转向加成 */
   homingAssisted?: boolean;
   /** 追踪转向速度（弧度/秒），0 为直线飞行 */
@@ -45,6 +47,7 @@ export class Projectile {
   readonly radius: number;
   life: number;
   pierce: number;
+  pierceFalloff?: boolean;
   /** 烫手纪念币：本轮必暴击 */
   crit?: boolean;
   /** 影印弹（空仓铃 / 空白模具 / 回声火柴）：仅用于区分视觉 */
@@ -78,6 +81,7 @@ export class Projectile {
     this.radius = init.radius * PROJ_MOD.size;
     this.life = init.life;
     this.pierce = init.pierce;
+    this.pierceFalloff = init.pierceFalloff === true;
     this.homingAssisted = init.homingAssisted === true;
     this.turnRate = init.turnRate;
     this.color = init.color;

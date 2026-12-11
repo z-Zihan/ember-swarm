@@ -7,11 +7,11 @@ const World = (await (async () => { const l = await createServer({ configFile: f
 const worldProto = World.World.prototype as unknown as { updateProjectiles: (dt: number, apply: unknown) => void };
 
 // v1.7.11：走实际命中循环，只替换伤害结算，分别检查结算入参和 onHit 的基础伤害。
-function check(pierce: number, expected: number[]): void {
+function check(pierce: number, expected: number[], falloff = true): void {
   const applied: number[] = [], bases: number[] = [];
   const p = new Projectile({
     x: 0, y: 0, angle: 0, speed: 100, damage: 100, radius: 4, life: 1,
-    pierce, turnRate: 0, color: '#fff', knockback: 0, target: null,
+    pierce, pierceFalloff: falloff, turnRate: 0, color: '#fff', knockback: 0, target: null,
     onHit: (_world, _enemy, base, dealt) => {
       if (dealt !== applied[bases.length]) throw new Error(`pierce=${pierce}：回传实伤不符`);
       bases.push(base);
@@ -47,4 +47,6 @@ check(3, four.slice(0, 3));
 check(4, four);
 check(0, [1]);
 check(9, [...four, 0.85 ** 4, 0.85 ** 5, 0.85 ** 6, 0.35, 0.35]);
+// 回旋镖这类自带的穿透没有 pierceFalloff：打满一排也不递减。
+check(6, [1, 1, 1, 1, 1, 1], false);
 console.log('通过');
