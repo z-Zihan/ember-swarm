@@ -561,6 +561,8 @@ class Game {
     const levelCleared = world.bossesKilled >= world.level.bosses.length;
     const levelClear = levelCleared ? { levelId: world.level.id, tier: world.difficultyTier } : undefined;
     const prevProgress = this.records.levelProgress ?? {};
+    // v1.7.12：用提交前的本关进度判断首通，重打或提高难度不算首通。
+    const firstClear = levelCleared && (prevProgress[world.level.id] ?? 0) === 0;
     const nextProgress = levelClear
       ? { ...prevProgress, [levelClear.levelId]: Math.max(prevProgress[levelClear.levelId] ?? 0, levelClear.tier + 1) }
       : prevProgress;
@@ -580,7 +582,8 @@ class Game {
       mutations: world.mutations,
       creditMul: world.creditMul,
       evacuated: world.evacuated,
-      levelCleared: world.bossesKilled >= world.level.bosses.length,
+      levelCleared,
+      firstClear,
       levelName: world.level?.name,
       clearLine: world.level?.story?.clearLine,
       evacMul: world.evacMul,

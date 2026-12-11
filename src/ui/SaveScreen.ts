@@ -148,7 +148,14 @@ export class SaveScreen {
       return null;
     }
     if (hit(this.exportRect)) {
-      downloadSave().then(() => this.say('已导出备份文件，请妥善保存', TOKENS.signal)).catch(() => this.say('导出失败', PALETTE.hp));
+      downloadSave().then(() => {
+        try {
+          localStorage.setItem('ember-swarm.backup.exported', '1');
+        } catch {
+          // v1.7.12：标记写入失败不影响已经成功的导出。
+        }
+        this.say('已导出备份文件，请妥善保存', TOKENS.signal);
+      }).catch(() => this.say('导出失败', PALETTE.hp));
     } else if (hit(this.importRect)) {
       pickAndImportSave((r) => {
         if (r.ok) {

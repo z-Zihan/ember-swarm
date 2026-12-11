@@ -47,6 +47,8 @@ export interface RunSummary {
   evacuated?: boolean;
   /** v1.1.0 通关：打掉本关 3 个 Boss（第 15 分钟的通关 Boss 倒地即通关） */
   levelCleared?: boolean;
+  /** v1.7.12：本局是否首次通关这一关 */
+  firstClear?: boolean;
   levelName?: string;
   /** v1.3：这一关「通了什么」（story.clearLine），通关时写在简报里 */
   clearLine?: string;
@@ -76,6 +78,8 @@ const MENU_GAP = 10;
 const CARD_W = 430;
 /** v1.7.8：信用点卡固定三行，计高与绘制共用 */
 const CREDIT_ROW_H = 80;
+/** v1.7.12：首通备份提醒的行高，计高与绘制共用 */
+const BACKUP_NOTE_H = 20;
 
 /** 结算评级（适配 3 分钟关卡：结合通关 / 难度 / 无伤 / 存活时长） */
 function ratingOf(s: RunSummary): { name: string; sub: string } {
@@ -136,6 +140,8 @@ export class GameOverScreen {
   private creditProgress = '';
   /** v1.7.8：分项在打开结算页时排好，不随总额滚数重复格式化。 */
   private creditSourceLine = '';
+  /** v1.7.12：打开结算页时确定是否显示备份提醒，不逐帧读取本机存储 */
+  private showBackupNote = false;
 
   open(summary: RunSummary): void {
     this.summary = summary;
@@ -145,6 +151,14 @@ export class GameOverScreen {
     this.creditsShown = 0;
     this.creditProgress = this.creditProgressLine(summary.submit);
     this.creditSourceLine = creditSources(summary.submit);
+    this.showBackupNote = false;
+    if (summary.firstClear) {
+      try {
+        this.showBackupNote = localStorage.getItem('ember-swarm.backup.exported') !== '1';
+      } catch {
+        this.showBackupNote = true;
+      }
+    }
   }
 
   private get menuH(): number {
@@ -211,9 +225,10 @@ export class GameOverScreen {
     const achH = (this.summary?.submit.newAchievements.length ?? 0) > 0 ? 26 : 0;
     // 竖屏：标题区 + 数据卡 + 信用点 + 新成就 + 合约/异变 + 注脚 + 按钮 2×50+10 + 边距
     const cause = this.summary && this.summary.lastHurt && !(this.summary.evacuated || this.summary.levelCleared) ? 44 : 0;
-    if (portrait) return PAD + 130 + 24 + 88 + CREDIT_ROW_H + 14 + achH + 64 + 18 + cause + 14 + (50 * 2 + MENU_GAP) + PAD;
+    const backupH = this.showBackupNote ? BACKUP_NOTE_H : 0;
+    if (portrait) return PAD + 130 + backupH + 24 + 88 + CREDIT_ROW_H + 14 + achH + 64 + 18 + cause + 14 + (50 * 2 + MENU_GAP) + PAD;
     // 横屏 / 桌面
-    return PAD + 122 + 24 + 82 + CREDIT_ROW_H + 14 + achH + 54 + 18 + cause + 14 + (48 * 2 + MENU_GAP) + PAD;
+    return PAD + 122 + backupH + 24 + 82 + CREDIT_ROW_H + 14 + achH + 54 + 18 + cause + 14 + (48 * 2 + MENU_GAP) + PAD;
   }
 
   private layout(w: number, h: number): { cx: number; cy: number; cw: number; ix: number; iw: number; menuY: number } {
@@ -343,6 +358,13 @@ export class GameOverScreen {
       drawText(ctx, s.clearLine, ix, y + 54, fitTextStyle(ctx, s.clearLine, iw, { size: TYPE.body, weight: 600, spacing: 0.04, align: 'left', color: accent, alpha: fade * clamp((t - 0.1) / 0.3, 0, 1) }, 11));
     }
     y += portrait ? 110 : 104;
+    if (this.showBackupNote) {
+      // v1.7.12：复用单行适配，缩小字号后仍放不下就横向压紧，保留完整路径。
+      drawCreditLine(ctx, '第一次通关 · 建议到「仓库 → 存档」导出一份备份', ix, y, iw, {
+        size: TYPE.note, weight: 500, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha: fade * 0.92,
+      });
+      y += BACKUP_NOTE_H;
+    }
     drawRule(ctx, ix, y, iw, rgba(TOKENS.bone, 0.16), fade);
     y += 14;
 
