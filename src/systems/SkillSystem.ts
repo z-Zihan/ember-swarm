@@ -65,7 +65,7 @@ export class PassiveState {
   /** v1.6.4：技能炮台同样能引怪、会被打碎（见 Ally） */
   turrets: (Ally & { life: number; tick: number; dmg: number; color: string })[] = [];
   /** 技能召唤物（与武器的 summon 分开） */
-  minions: (Ally & { life: number; tick: number; dmg: number; speed: number; color: string; swings?: number; facing?: number })[] = [];
+  minions: (Ally & { life: number; tick: number; dmg: number; speed: number; color: string; swings?: number; facing?: number; summonTarget?: Enemy | null; rethinkT?: number })[] = [];
   /** 待爆（bomb/meteor） */
   pending: { x: number; y: number; r: number; dmg: number; t: number; burn: boolean }[] = [];
   /** 圣盾：剩余无敌 */
@@ -149,7 +149,27 @@ export class SkillSystem {
       m.tick -= dt;
       m.hitCd = Math.max(0, m.hitCd - dt);
       world.registerAlly?.(m);
-      const target = this.nearest(world, m.x, m.y, 280);
+      // v1.7.7 分火：技能随从也登记占用；发现同伴扎堆且附近有别人没被管时改去打它
+      let target: Enemy | null = null;
+      if (m.summonTarget && m.summonTarget.hp > 0 && !m.summonTarget.phased && Math.hypot(m.summonTarget.x - m.x, m.summonTarget.y - m.y) <= 280) {
+        target = m.summonTarget;
+        m.rethinkT = (m.rethinkT ?? 0) - dt;
+        if (target.focus > 1 && m.rethinkT <= 0) {
+          m.rethinkT = 0.35;
+          const alt = world.nearestUnclaimed?.(m.x, m.y, 280) ?? null;
+          if (alt && alt !== target) {
+            world.releaseFocus?.(m, target);
+            target = m.summonTarget = alt;
+            world.claimFocus?.(m, alt);
+          }
+        }
+      } else {
+        target = this.nearest(world, m.x, m.y, 280);
+        if (m.summonTarget) world.releaseFocus?.(m, m.summonTarget);
+        m.summonTarget = target;
+        if (target) world.claimFocus?.(m, target);
+        m.rethinkT = 0.35;
+      }
       const mSpeed = m.speed * minionSpeedMul;
       if (target) {
         const dx = target.x - m.x;
@@ -183,6 +203,7 @@ export class SkillSystem {
       const m = p.minions[i];
       if (m && (m.life <= 0 || !m.alive)) {
         world.unregisterAlly?.(m);
+        if (m.summonTarget) world.releaseFocus?.(m, m.summonTarget);
         p.minions.splice(i, 1);
       }
     }

@@ -19,6 +19,7 @@ import {
   type BroodProfile,
   type EliteAffix,
   type EnemyDef,
+  type EnemyKind,
   type PuddleProfile,
   type ScreamProfile,
 } from '../entities/Enemy';
@@ -99,6 +100,11 @@ const BOSS_SELF_DEFEND_RANGE = 64;
 const BOSS_FOCUS_HZ = 2.7;
 /** nearestEnemies 用插入法维护前 k 个的上限，超过则退回全量排序 */
 const TOP_K_MAX = 8;
+/**
+ * v1.7.7 分火：每个「已有盯梢」折算成的距离代价（像素平方）。
+ * 候选到查询点的距离差小于它时，后来者才会改选没人打的敌人；差得远仍然选最近的。
+ */
+const FOCUS_PENALTY = 260 * 260;
 /** 投射物目标丢失后的重新索敌半径 */
 const RETARGET_RANGE = 320;
 /** 粒子视口剔除的额外边距（与 Renderer 的剔除边距一致，覆盖震屏偏移） */
@@ -227,6 +233,9 @@ export class World {
   private readonly scratch: Enemy[] = [];
   private readonly allyScratch: Enemy[] = [];
   /** nearestEnemies 的候选缓冲与距离缓冲（top-k 插入用） */
+  /** v1.7.7 分火：每帧开头清零，见 update */
+  /** v1.7.7 分火：每个敌人当前被哪些单位盯着（随从 / 炮台 / 弹体），用于后来者让开 */
+  private readonly focusOwners = new Map<Enemy, Set<object>>();
   private readonly nearScratch: Enemy[] = [];
   private readonly nearDist: number[] = [];
   /** 子步序号：投射物索敌候选池按子步失效 */
@@ -707,6 +716,11 @@ export class World {
 
   // ───────────────────────── 生成 ─────────────────────────
 
+  /** 供测试脚本使用：按名字取敌人定义（游戏代码请直接用 ENEMY_DEFS） */
+  enemyDefOf(kind: EnemyKind): EnemyDef {
+    return ENEMY_DEFS[kind];
+  }
+
   spawnEnemy(def: EnemyDef, x: number, y: number, hpMul: number, speedMul: number, affix?: EliteAffix): Enemy {
     // 异变的敌人生命/移速乘区在此统一乘入（零散/成群/精英/Boss/分裂/召唤都经过这里）
     const d = this.difficulty;
@@ -853,13 +867,62 @@ export class World {
    * 等距时保持遍历顺序在前者优先，与原稳定排序一致。
    */
   nearestEnemies(x: number, y: number, range: number, count: number, out: Enemy[]): Enemy[] {
+    return this.nearestEnemiesRaw(x, y, range, count, out);
+  }
+
+  /**
+   * v1.7.7 分火：range 内「没人盯」的敌人里离 (x, y) 最近的那个；没有就返回 null。
+   * 给随从 / 炮台用：发现自己和同伴扎堆时，优先去补没人管的位置。
+   */
+  nearestUnclaimed(x: number, y: number, range: number): Enemy | null {
+    let best: Enemy | null = null;
+    let bestD = Infinity;
+    const rr = range * range;
+    for (const e of this.enemies) {
+      if (!this.inReach(e, x, y, range) || e.focus > 0) continue;
+      const d = distSq(x, y, e.x, e.y);
+      if (d < bestD && d <= rr) {
+        bestD = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * v1.7.7 分火：登记「owner 现在盯着 e」。
+   * 查询本身不算占用（武器每帧都可能查询），只有真正锁定 / 开始追打的才算，否则计数会被查询次数刷高。
+   * 返回 true 表示这是一次新的占用。
+   */
+  claimFocus(owner: object, e: Enemy): boolean {
+    let m = this.focusOwners.get(e);
+    if (!m) {
+      m = new Set();
+      this.focusOwners.set(e, m);
+    }
+    if (m.has(owner)) return false;
+    m.add(owner);
+    e.focus = m.size;
+    return true;
+  }
+
+  /** owner 不再盯着它（目标换了 / 单位消失） */
+  releaseFocus(owner: object, e: Enemy): void {
+    const m = this.focusOwners.get(e);
+    if (!m || !m.delete(owner)) return;
+    if (m.size === 0) this.focusOwners.delete(e);
+    e.focus = m.size;
+  }
+
+  private nearestEnemiesRaw(x: number, y: number, range: number, count: number, out: Enemy[]): Enemy[] {
     const cand = this.enemiesNear(x, y, range, this.nearScratch);
     out.length = 0;
     if (count <= 0) return out;
     const dist = this.nearDist;
     if (count > TOP_K_MAX) {
       for (const e of cand) out.push(e);
-      out.sort((a, b) => distSq(x, y, a.x, a.y) - distSq(x, y, b.x, b.y));
+      // v1.7.7 分火：排序键同样带上已有人盯梢的代价
+      out.sort((a, b) => distSq(x, y, a.x, a.y) + a.focus * FOCUS_PENALTY - (distSq(x, y, b.x, b.y) + b.focus * FOCUS_PENALTY));
       if (out.length > count) out.length = count;
       return out;
     }
@@ -873,7 +936,7 @@ export class World {
         if (limit > 0) {
           for (const e of cand) {
             if (e === b) continue;
-            const d = distSq(x, y, e.x, e.y);
+            const d = distSq(x, y, e.x, e.y) + e.focus * FOCUS_PENALTY;
             if (n === limit && d >= (dist[n - 1] as number)) continue;
             let i = n < limit ? n++ : n - 1;
             while (i > 0 && (dist[i - 1] as number) > d) {
@@ -891,7 +954,7 @@ export class World {
     }
     let n = 0;
     for (const e of cand) {
-      const d = distSq(x, y, e.x, e.y);
+      const d = distSq(x, y, e.x, e.y) + e.focus * FOCUS_PENALTY;
       if (n === count && d >= (dist[n - 1] as number)) continue;
       // 从尾部向前挪，找到插入位置（严格小于才前移，保持等距时的先来后到）
       let i = n < count ? n++ : n - 1;
@@ -949,7 +1012,8 @@ export class World {
     for (const e of cand) {
       if (checkReach && !this.inReach(e, x, y, range)) continue;
       if (exclude?.has(e)) continue;
-      const d = distSq(x, y, e.x, e.y);
+      // v1.7.7 分火：已被别的单位锁定的敌人加距离代价，后来者转向没人打的敌人（只有一个敌人时照旧集火）
+      const d = distSq(x, y, e.x, e.y) + e.focus * FOCUS_PENALTY;
       if (d < bestD) {
         bestD = d;
         best = e;
@@ -1095,6 +1159,8 @@ export class World {
     this.texts.update(dt);
     this.camera.follow(this.player.x, this.player.y, dt);
 
+    // v1.7.7 分火：死掉的敌人从占用表里清掉，避免 Map 一直变大
+    if (this.focusOwners.size > 0) for (const e of [...this.focusOwners.keys()]) if (e.dead) this.focusOwners.delete(e);
     removeWhere(this.enemies, isDeadEntity);
     removeWhere(this.projectiles, isDeadEntity);
     removeWhere(this.enemyProjectiles, isDeadEntity);

@@ -905,6 +905,10 @@ export class Enemy {
   /** 朝向角，用于绘制 */
   angle = 0;
   dead = false;
+  /** v1.7.7 分火：最近 FOCUS_HOLD 秒内有多少我方单位 / 弹体把它选为目标（见 World.decayFocus） */
+  focus = 0;
+  /** focus 最后一次增加的时刻（world.time，秒） */
+  focusAt = -10;
 
   dashPhase: DashPhase = 'idle';
   dashTimer: number;

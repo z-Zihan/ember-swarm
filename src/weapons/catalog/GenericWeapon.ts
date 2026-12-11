@@ -124,6 +124,8 @@ const isMinionGone = (m: Minion): boolean => m.life <= 0 || (m.kind === 'turret'
 export class GenericWeapon extends Weapon {
   override readonly id: WeaponId;
   private cooldown = 0;
+  /** v1.7.7 分火：本武器当前登记占用的目标（见 pickTarget） */
+  private aimTarget: Enemy | null = null;
   private queued = 0;
   private volleyTimer = 0;
   /** 本轮连发总发数（排布用） */
@@ -302,7 +304,7 @@ export class GenericWeapon extends Weapon {
               m.hp = m.maxHp;
               m.alive = true;
               m.tick = 0;
-              m.target = null;
+              this.setMinionTarget(world, m, null);
               world.particles.burst(m.x, m.y, s.color, 14, 200, { life: 0.4, size: 2 });
             }
           }
@@ -477,7 +479,7 @@ export class GenericWeapon extends Weapon {
 
     switch (s.archetype) {
       case 'bolt': {
-        const t = this.nearest(world, p.x, p.y, range);
+        const t = this.pickTarget(world, p.x, p.y, range);
         if (!t) {
           this.cooldown = 0.1;
           return;
@@ -523,7 +525,7 @@ export class GenericWeapon extends Weapon {
         break;
       }
       case 'chain': {
-        const first = this.nearest(world, p.x, p.y, range);
+        const first = this.pickTarget(world, p.x, p.y, range);
         if (!first) {
           this.cooldown = 0.1;
           return;
@@ -662,15 +664,47 @@ export class GenericWeapon extends Weapon {
     return this.bulletVisualCache;
   }
 
+  /** v1.7.7 分火：随从 / 炮台换目标时登记占用，让后选的去找没人打的敌人 */
+  private setMinionTarget(world: World, m: Minion, t: Enemy | null): Enemy | null {
+    if (m.target === t) return t;
+    if (m.target) world.releaseFocus?.(m, m.target);
+    m.target = t;
+    if (t) world.claimFocus?.(m, t);
+    return t;
+  }
+
   /** v1.0.8 召唤物索敌：0.25s 缓存（按 dt 扣秒，Codex）；目标死亡/虚化/离开半径立即重搜 */
   private minionTarget(world: World, m: Minion, radius: number, dt: number): Enemy | null {
-    if (m.target && m.target.hp > 0 && !m.target.phased && (m.targetTtl ?? 0) > 0) {
+    const cur = m.target;
+    if (cur && cur.hp > 0 && !cur.phased && (m.targetTtl ?? 0) > 0) {
       m.targetTtl = (m.targetTtl ?? 0) - dt;
-      if (Math.hypot(m.target.x - m.x, m.target.y - m.y) <= radius) return m.target;
+      if (Math.hypot(cur.x - m.x, cur.y - m.y) <= radius) {
+        // v1.7.7 分火：缓存期间如果发现好几个同伴都盯着同一个、附近还有别人没被管，就重新挑一次
+        m.rethink = (m.rethink ?? 0) - dt;
+        if (cur.focus > 1 && m.rethink <= 0) {
+          m.rethink = 0.25;
+          const alt = world.nearestUnclaimed?.(m.x, m.y, radius) ?? null;
+          if (alt && alt !== cur) this.setMinionTarget(world, m, alt);
+        }
+        return m.target ?? null;
+      }
     }
     const t = this.nearest(world, m.x, m.y, radius);
-    m.target = t;
+    this.setMinionTarget(world, m, t);
     m.targetTtl = 0.25;
+    m.rethink = 0.35;
+    return t;
+  }
+
+  /**
+   * v1.7.7 分火：武器开火时选目标。最近敌人已被别的武器 / 随从盯着时，让给没人管的敌人；
+   * 本武器上一次的目标先释放，再登记新目标。只有射程内确实有别的敌人才会换。
+   */
+  private pickTarget(world: World, x: number, y: number, r: number): Enemy | null {
+    const t = this.nearest(world, x, y, r);
+    if (this.aimTarget && this.aimTarget !== t) world.releaseFocus?.(this, this.aimTarget);
+    if (t && t !== this.aimTarget) world.claimFocus?.(this, t);
+    this.aimTarget = t;
     return t;
   }
 
@@ -1127,6 +1161,8 @@ interface Minion extends Ally {
   /** 索敌缓存（审阅者建议：召唤物每子步扫全场 → 0.25s 缓存） */
   target?: Enemy | null;
   targetTtl?: number;
+  /** v1.7.7 分火：下次重新考虑目标的时间（按 dt 扣） */
+  rethink?: number;
   /** 炮台槽位（0..cnt-1） */
   slot?: number;
   /** 宠物：距复活的剩余时间 */
