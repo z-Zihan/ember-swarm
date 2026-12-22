@@ -4,7 +4,7 @@ import { REWARD_BY_ID, RewardState, updateRewards, pactHurtMul, rewardOnHurt, tr
 import { onReturnHit, onVolley, onPickup, onChest, onChillEnd, onShieldBreak } from '../systems/PassiveHooks';
 import { LinkSystem, type LinkDef } from '../systems/Links';
 import { BOSSES } from '../systems/Bosses';
-import { BossSystem } from '../systems/BossSystem';
+import { BossSystem, LESSON_SECONDS } from '../systems/BossSystem';
 import { CHARACTER_BY_ID, DEFAULT_CHARACTER_ID, type CharacterSpec } from '../systems/Characters';
 import { SkillSystem } from '../systems/SkillSystem';
 import { Chest } from '../entities/Chest';
@@ -35,7 +35,7 @@ import { PALETTE } from '../render/color';
 import { FloatingTexts } from '../render/FloatingText';
 import { ParticleSystem } from '../render/Particles';
 import type { SoundFx } from '../systems/Audio';
-import { canHitEnemy, damageEnemy, emitShards, killEnemy, tickBurn } from '../systems/Combat';
+import { BloodMoonDrain, canHitEnemy, damageEnemy, emitShards, killEnemy, tickBurn } from '../systems/Combat';
 import { computeRunCredits, type BaseLevels, type BaseNodeId } from '../systems/BaseTree';
 import { ChapterTracker } from '../systems/Chapters';
 import { ContractTracker, rollContract, type ContractId } from '../systems/Contracts';
@@ -61,6 +61,13 @@ const isDeadEntity = (x: { dead: boolean }): boolean => x.dead;
 const isLifeExpired = (x: { life: number }): boolean => x.life <= 0;
 const isTimeExpired = (x: { time: number }): boolean => x.time <= 0;
 
+// v1.8.0：界面只读快照，确认时交回同一份，旧弹窗不能操作另一局的武器
+type ArmoryWeapon = Readonly<{ id: WeaponId; name: string; level: number }>;
+export interface ArmoryOffer {
+  readonly current: ArmoryWeapon;
+  readonly next: ArmoryWeapon;
+}
+
 /** 无线电呼叫字幕（波次、Boss 等），HUD 以打字机效果逐字显示 */
 export interface Banner {
   /** 呼叫方标签，如「避难所呼叫」 */
@@ -72,10 +79,16 @@ export interface Banner {
   warn?: string;
   /** v1.8.0：站位指令保留到关门，最终击破和撤离指令连续播完 */
   stage?: 'gate' | 'cleared' | 'evac';
+  // v1.8.0：首招与击破可以同屏，读完再接最近的普通消息
+  cue?: 'lesson' | 'arrival' | 'defeat' | 'order';
+  holdUntil?: number;
+  next?: Banner;
   time: number;
   duration: number;
 }
 
+// v1.8.0：击破正文的最短展示时间，不延迟另一位关主的首招
+const DEFEAT_SECONDS = 1.5;
 /** 敌人之间的分离力度 */
 const SEPARATION = 9;
 /** 玩家死亡后到进入结算前的演出时长 */
@@ -218,6 +231,8 @@ export class World {
   readonly storm: Storm;
   /** 本局启用的异变（只影响本局，不写存档） */
   readonly mutations: readonly MutationId[];
+  // v1.8.0：吸血额度属于本局，不随换装、道具刷新和下一次血月潮重置
+  readonly bloodMoonDrain: BloodMoonDrain | null;
   /** 本局难度修正层（异变乘区汇总，敌人生成 / 刷怪 / 烬环统一读这里） */
   /** 本局难度汇总（关卡 / 难度档 / 异变 + v1.2 道具的世界侧乘区，后者由 refreshItemMods 重新叠入） */
   difficulty;
@@ -366,6 +381,30 @@ export class World {
   trialWeapon: { id: WeaponId; left: number } | null = null;
   /** F9 遗物军械柜 */
   armoryUsed = false;
+  private readonly openingWeaponLevel: number;
+  private pendingArmory: { weapon: Weapon; offer: ArmoryOffer } | null = null;
+
+  // v1.8.0：只在武器及等级仍与预览一致时接受选择，升级、进化或另一条途径拿到候选时作废
+  get armoryOffer(): ArmoryOffer | null {
+    const pending = this.pendingArmory;
+    if (!pending || this.ended) return null;
+    const { weapon, offer } = pending;
+    return weapon === this.weapons[0] && weapon.level === offer.current.level && !this.ownsWeaponLine(offer.next.id)
+      ? offer : null;
+  }
+
+  resolveArmory(offer: ArmoryOffer, accept: boolean): boolean {
+    if (!this.pendingArmory || this.pendingArmory.offer !== offer) return false;
+    const valid = this.armoryOffer === offer;
+    this.pendingArmory = null;
+    if (!valid || !accept) return valid;
+    const next = weaponDefOf(offer.next.id).create();
+    for (let i = 1; i < offer.next.level; i++) next.levelUp();
+    this.removeWeapon(0, next);
+    this.announce('遗物军械柜', `${offer.current.name} → ${offer.next.name}（传说）`, PALETTE.gold, 4, '换装');
+    this.particles.ring(this.player.x, this.player.y, PALETTE.gold, 200, 0.7, 6);
+    return true;
+  }
   /** v1.0.5：每把武器开火后的后坐（0~1，每帧衰减），浮游炮绘制用 */
   weaponKick: number[] = [];
 
@@ -407,7 +446,7 @@ export class World {
         this.announce('试射票', `试用 ${pick.name}（${12 + 6 * f7} 秒，不占格）`, PALETTE.gold, 3);
       }
     }
-    // F9 遗物军械柜：脚边的柜子，碰到才换
+    // F9 遗物军械柜：碰到脚边的柜子再给出候选
     if (this.base('F9') > 0) this.spawnArmory(this.player.x + 70, this.player.y);
   }
 
@@ -493,8 +532,10 @@ export class World {
     if (cleared && this.contract.id === 'ringKeeper') this.contract.update(this);
     const deployed = cleared && this.deployEvac(enemy.x, enemy.y);
     const line = god ? '烬神倒了，瓷宫的水闸露出来了。' : `${enemy.def.name}已击破。`;
-    const next = this.boss ? `还剩${this.boss.def.name}。` : '';
-    this.announce('幸存者回报', line + next, PALETTE.gold, deployed ? 2 : 4, cleared ? '关主已清' : undefined, deployed ? 'cleared' : undefined);
+    // v1.8.0：同屏的登场故事已经点明剩下的关主
+    const teaching = this.banner?.cue === 'lesson' && this.banner.time < LESSON_SECONDS;
+    const next = this.boss && !teaching ? `还剩${this.boss.def.name}。` : '';
+    this.announce('幸存者回报', line + next, PALETTE.gold, deployed ? 2 : 4, cleared ? '关主已清' : undefined, deployed ? 'cleared' : undefined, 'defeat');
 
     const t5 = this.base('T5');
     if (t5 > 0) this.regenBee = { left: 4, perSec: t5 };
@@ -614,6 +655,7 @@ export class World {
     run: { levelIndex?: number; difficultyTier?: DifficultyTier } = {},
   ) {
     this.mutations = mutations;
+    this.bloodMoonDrain = mutations.includes('bloodMoon') ? new BloodMoonDrain() : null;
     this.levelIndex = run.levelIndex ?? 0;
     this.difficultyTier = run.difficultyTier ?? 0;
     this.contract = new ContractTracker(contract);
@@ -639,6 +681,8 @@ export class World {
     // v1.6 越级出征补给：高关卡的敌人更厚，初始武器按关卡序号先升几级（环绕 / 光环开局不再 60 秒 0 击杀）
     const supply = startWeaponBonusLevels(this.levelIndex) + startWeaponMeleeBonus(this.levelIndex, this.character.startWeapon);
     for (let i = supply; i > 0; i--) this.getWeapon(this.character.startWeapon)?.levelUp();
+    // v1.8.0：只继承初武实际拿到的越级补给，不复制后续升级
+    this.openingWeaponLevel = this.weapons[0]!.level;
     // 异变「远程潮/铁雨」：把远程权重增量交给 Spawner
     this.spawner.rangedAdd = this.difficulty.rangedEnemyChanceAdd ?? 0;
     // v1.8.0：关卡与难度的混编增量不并入协议权重，保留原来的出怪强度
@@ -906,12 +950,32 @@ export class World {
     this.blasts.push({ x, y, radius, damage, color, time: delay, maxTime: delay });
   }
 
-  announce(who: string, line: string, color: string, duration: number, warn?: string, stage?: Banner['stage']): void {
+  announce(who: string, line: string, color: string, duration: number, warn?: string, stage?: Banner['stage'], cue?: Banner['cue']): void {
     // v1.8.0：波次、挑战和转阶段共用这里；关门或女爵死亡会先撤掉门再播结果
     if (this.banner?.stage === 'gate') {
       if (this.stormGate && !stage) return;
     } else if (this.banner?.stage && !this.evacuated) return;
-    this.banner = { who, line, color, warn, time: 0, duration, stage };
+    // v1.8.0：所有普通插播共用一处优先级，不能在同一子步把首招和故事一起冲掉
+    const current = this.banner;
+    const holdUntil = cue === 'lesson' ? LESSON_SECONDS : cue === 'defeat' ? DEFEAT_SECONDS : undefined;
+    const incoming: Banner = { who, line, color, warn, time: 0, duration, stage, cue, holdUntil };
+    if (!stage && !this.evacuated && current?.holdUntil && current.time < current.holdUntil) {
+      if (!cue) {
+        current.next = incoming;
+        return;
+      }
+      // v1.8.0：技能可在登场前击破，武器和灼烧也可在登场后击破。两种顺序都让首招立即显示
+      if ((current.cue === 'defeat' && cue === 'lesson') || (current.cue === 'lesson' && cue === 'defeat')) {
+        const lesson = cue === 'lesson' ? incoming : current;
+        const report = cue === 'defeat' ? incoming : current;
+        lesson.line = report.line + lesson.line;
+        lesson.holdUntil = Math.max(LESSON_SECONDS, lesson.time + DEFEAT_SECONDS);
+        lesson.next ??= report.next;
+        this.banner = lesson;
+        return;
+      }
+    }
+    this.banner = incoming;
   }
 
   // ───────────────────────── 查询 ─────────────────────────
@@ -1089,6 +1153,7 @@ export class World {
     range: number,
     exclude: ReadonlySet<Enemy> | undefined,
     checkReach: boolean,
+    ignore?: Enemy,
   ): Enemy | null {
     if (!checkReach) {
       const b = this.bossFocus(x, y, range, exclude);
@@ -1098,7 +1163,7 @@ export class World {
     let bestD = Infinity;
     for (const e of cand) {
       if (checkReach && !this.inReach(e, x, y, range)) continue;
-      if (exclude?.has(e)) continue;
+      if (e === ignore || exclude?.has(e)) continue;
       // v1.7.7 分火：已被别的单位锁定的敌人加距离代价，后来者转向没人打的敌人（只有一个敌人时照旧集火）
       const d = distSq(x, y, e.x, e.y) + e.focus * FOCUS_PENALTY;
       if (d < bestD) {
@@ -1330,6 +1395,12 @@ export class World {
     // v1.8.0：顿帧期间门不扣时，指令也只跟着门的实际倒计时走
     if (this.banner.stage === 'gate' && this.stormGate) return;
     this.banner.time += dt;
+    // v1.8.0：只延后普通消息，首招和击破已经同屏
+    const next = this.banner.next;
+    if (next && !this.ended && this.banner.time >= (this.banner.holdUntil ?? 0)) {
+      this.banner = next;
+      return;
+    }
     if (this.banner.time < this.banner.duration) return;
     const stage = this.banner.stage;
     this.banner = null;
@@ -1409,7 +1480,7 @@ export class World {
           e.fireTimer = ranged.fireInterval;
           const a = Math.atan2(target.y - e.y, target.x - e.x);
           this.enemyProjectiles.push(
-            new EnemyBullet(e.x, e.y, a, ranged.shotSpeed, ranged.shotDamage, ranged.shotLife, ENEMY_SHOT_COLOR),
+            EnemyBullet.fire(e, '射击', a, ranged.shotSpeed, ranged.shotDamage, ranged.shotLife, ENEMY_SHOT_COLOR),
           );
           this.particles.burst(e.x, e.y, e.def.color, 4, 120, { life: 0.2, size: 1.5 });
           this.audio.play('spit');
@@ -1664,15 +1735,8 @@ export class World {
     for (let i = 0; i < count; i++) {
       const a = offset + (i / count) * TAU;
       this.enemyProjectiles.push(
-        new EnemyBullet(
-          e.x + Math.cos(a) * e.radius * 0.8,
-          e.y + Math.sin(a) * e.radius * 0.8,
-          a,
-          brood.ringSpeed,
-          brood.ringDamage,
-          brood.ringLife,
-          BROOD_SHOT_COLOR,
-        ),
+        // v1.8.0：自行放出的弹环也要记录烬之母，保留原来的出手位置和寿命
+        EnemyBullet.fire(e, '弹环', a, brood.ringSpeed, brood.ringDamage, brood.ringLife, BROOD_SHOT_COLOR, e.radius * 0.8),
       );
     }
     this.particles.ring(e.x, e.y, BROOD_SHOT_COLOR, e.radius * 2.2, 0.4, 4);
@@ -1754,11 +1818,14 @@ export class World {
   // v1.7.11：靠穿透修饰获得的穿透，每多打一只伤害递减（第 2 只 85%，最低 35%）；回旋镖等自带的穿透不递减。
   // 结算函数做成参数只为回归检查能记录入参。
   private updateProjectiles(dt: number, applyDamage = damageEnemy): void {
-    for (const p of this.projectiles) {
+    // v1.8.0：命中时产生的追击弹从下一步开始移动，重新索敌也遵守原目标限制
+    const count = this.projectiles.length;
+    for (let i = 0; i < count; i++) {
+      const p = this.projectiles[i]!;
       if (p.dead) continue;
       // 目标丢失后就近重新索敌
       if (p.turnRate > 0 && (!p.target || p.target.dead || p.target.phased)) {
-        p.target = this.nearestIn(this.retargetPool(), p.x, p.y, RETARGET_RANGE, p.hitSet, true);
+        p.target = this.nearestIn(this.retargetPool(), p.x, p.y, RETARGET_RANGE, p.hitSet, true, p.ignore);
       }
       if (p.update(dt, this.player) && p.homingAssisted) this.links.homingTurn(p.weapon);
       if (p.dead) continue;
@@ -1773,7 +1840,7 @@ export class World {
       }
       for (const e of this.enemiesNear(p.x, p.y, p.radius, this.scratch)) {
         // v1.8.0：连锁击杀后不消耗穿透，也不触发联动
-        if (p.hitSet.has(e) || !canHitEnemy(e)) continue;
+        if (e === p.ignore || p.hitSet.has(e) || !canHitEnemy(e)) continue;
         p.hitSet.add(e);
         // v1.7.13：pierceSecond（串灯）= 这颗子弹打到第二个不同的敌人，必须有穿透才可能发生。
         // lastHit（临时通电）保持原来的触发方式：不穿透的子弹命中时触发。
@@ -1785,7 +1852,7 @@ export class World {
         // v1.8.0：回程沿用原有击退，真实命中才触发回程票和联动
         const dealt = applyDamage(this, e, hitDamage * (p.dmgMul ?? 1), dx, dy, p.returning ? 40 : p.knockback, { crit: p.crit, weapon: p.weapon });
         if (dealt > 0 && p.returning && p.boomerang) onReturnHit(this, p.boomerang.owner, p.boomerang.baseCooldown, e, p.x, p.y);
-        p.onHit?.(this, e, hitDamage, dealt, dx, dy);
+        p.onHit?.(this, e, hitDamage, dealt, dx, dy, p);
         p.pierce--;
         if (p.target === e) p.target = null;
         if (p.pierce <= 0) {
@@ -1823,7 +1890,7 @@ export class World {
         }
       }
       b.dead = true;
-      if (!this.hurtPlayer(b.damage, 'bullet')) {
+      if (!this.hurtPlayer(b.damage, 'bullet', b.by)) {
         this.particles.burst(b.x, b.y, b.color, 4, 120, { life: 0.2, size: 1.5 });
       }
     }
@@ -1836,7 +1903,9 @@ export class World {
     for (const e of this.enemiesNear(player.x, player.y, player.radius, this.scratch)) {
       // v1.6.4：这一帧正在打炮台 / 宠物的敌人，不再同时伤害玩家
       if (e.allyTouch === this.time) continue;
-      if (this.hurtPlayer(e.damage, 'contact', e.def.name) && e.affix?.id === 'vampiric') {
+      // v1.8.0：冲锋仍走接触判定，只在实际冲刺时记招式
+      const by = e.dashedThisStep ? `${e.def.name} · 冲锋` : e.def.name;
+      if (this.hurtPlayer(e.damage, 'contact', by) && e.affix?.id === 'vampiric') {
         // 吸血词缀：命中玩家时回复自身 30% 最大生命
         const healed = Math.min(e.maxHp - e.hp, Math.round(e.maxHp * VAMPIRIC_HEAL_RATIO));
         e.hp += healed;
@@ -2023,18 +2092,17 @@ export class World {
       const r = player.radius + c.radius;
       if (distSq(c.x, c.y, player.x, player.y) > r * r) continue;
       c.dead = true;
-      // F9 遗物军械柜：用随机传说武器替换初武（每局一次）
+      // v1.8.0：每局只抽一次。触碰不销毁初武，放弃也不重抽
       if (c.armory) {
-        if (this.armoryUsed) continue;
+        const weapon = this.weapons[0];
+        if (this.armoryUsed || this.ended || !weapon || this.trialWeapon?.id === weapon.id) continue;
         this.armoryUsed = true;
-        const cand = [...CATALOG_MAP.values()].filter((x) => x.rarity === 'legendary' && x.id !== this.weapons[0]?.id && !this.ownsWeaponLine(x.id as WeaponId));
+        const cand = [...CATALOG_MAP.values()].filter(x => x.rarity === 'legendary' && !this.ownsWeaponLine(x.id));
         const pick = cand[Math.floor(Math.random() * cand.length)];
         if (pick) {
-          const old = this.weapons[0] ? weaponDefOf(this.weapons[0].id).name : '';
-          if (this.weapons[0]) this.removeWeapon(0, weaponDefOf(pick.id as WeaponId).create());
-          else this.addWeapon(pick.id as WeaponId);
-          this.announce('遗物军械柜', `${old} → ${pick.name}（传说）`, PALETTE.gold, 4, '换装');
-          this.particles.ring(this.player.x, this.player.y, PALETTE.gold, 200, 0.7, 6);
+          const current = Object.freeze({ id: weapon.id, name: weaponDefOf(weapon.id).name, level: weapon.level });
+          const next = Object.freeze({ id: pick.id, name: pick.name, level: this.openingWeaponLevel });
+          this.pendingArmory = { weapon, offer: Object.freeze({ current, next }) };
         }
         continue;
       }

@@ -28,7 +28,7 @@ export interface ProjectileInit {
   // v1.8.0：回旋镖记录出手时的武器和射程，换装后不向同名新武器返还
   boomerang?: { readonly owner: CooldownWeapon; readonly range: number; readonly baseCooldown: number };
   /** 命中回调（目录武器用它附加灼烧/冰缓/吸血/处决等修饰） */
-  onHit?: (world: import('../game/World').World, enemy: Enemy, baseDmg: number, dealt: number, dx: number, dy: number) => void;
+  onHit?: (world: import('../game/World').World, enemy: Enemy, baseDmg: number, dealt: number, dx: number, dy: number, shot: Projectile) => void;
   /** v1.2.0：发射它的武器 id（角色擅长流派加成要知道伤害来自哪把武器） */
   weapon?: WeaponId;
   /** v1.0.8：子弹外观（形状/拖尾/拉伸/自转），缺省 null = 旧画法 */
@@ -61,6 +61,8 @@ export class Projectile {
   readonly color: string;
   readonly knockback: number;
   target: Enemy | null;
+  // v1.8.0：第二枚追击弹不能锁回或撞回原目标，也不把它算进穿透次数
+  ignore?: Enemy;
   readonly onHit?: ProjectileInit['onHit'];
   /** v1.2.0 发射它的武器 id（缺省 = 手写武器/技能等不参与流派加成的来源） */
   readonly weapon?: WeaponId;
@@ -119,24 +121,26 @@ export class Projectile {
     return c;
   }
 
-  // v1.8.0：到端点才折返，沿用回程原有的两秒上限，追随玩家而非重新索敌
+  // v1.8.0：去程按射程截到端点，回程按折返时距离留出 0.45 秒追人的余量
   private flyBoomerang(dt: number, player: { x: number; y: number; radius: number }): void {
     if (!this.returning && this.distanceLeft <= 0) {
       this.returning = true;
       this.hitSet.clear();
       this.pierce = 99;
-      this.life = 2;
+      this.life = Math.hypot(player.x - this.x, player.y - this.y) / this.speed + 0.45;
+    }
+    if (!this.returning) {
+      // 末步按剩余路程收尾，不能因寿命先减到零而丢掉端点碰撞和整段回程
+      const travel = this.distanceLeft <= this.speed * dt + 1e-9 ? this.distanceLeft : this.speed * dt;
+      this.distanceLeft -= travel;
+      this.life = this.distanceLeft / this.speed;
+      this.x += this.vx * travel / this.speed;
+      this.y += this.vy * travel / this.speed;
+      return;
     }
     this.life -= dt;
     if (this.life <= 0) {
       this.dead = true;
-      return;
-    }
-    if (!this.returning) {
-      const travel = Math.min(this.distanceLeft, this.speed * dt);
-      this.distanceLeft -= travel;
-      this.x += this.vx * travel / this.speed;
-      this.y += this.vy * travel / this.speed;
       return;
     }
     const dx = player.x - this.x, dy = player.y - this.y;

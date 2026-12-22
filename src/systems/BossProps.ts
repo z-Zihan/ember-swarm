@@ -13,6 +13,12 @@ export interface BossProp {
   readonly owner: Enemy;
 }
 
+// v1.8.0：机关归属以施法者为准。保留原有穿身免疫，区域伤害不再记成虫群贴身
+function hurtByProp(w: World, prop: BossProp, amount: number, move: string): boolean {
+  if (w.rewards.phaseLeft > 0) return false;
+  return w.hurtPlayer(amount, 'zone', `${prop.owner.def.name} · ${move}`);
+}
+
 // ───────────────────────── 折墙（B09 折脊兽） ─────────────────────────
 /** 地上虚线折起的墙：预警 1.1s → 升起伤人 → 成墙后只挡通行 */
 export interface FoldWall extends BossProp {
@@ -32,7 +38,7 @@ export function updateFoldWalls(w: World, dt: number): void {
       wall.state = 1;
       wall.t = 0;
       // 升起伤害：踩在墙线上的人
-      if (distToSegment(p.x, p.y, wall.x1, wall.y1, wall.x2, wall.y2) < wall.thickness + p.radius) w.hurtPlayer(14);
+      if (distToSegment(p.x, p.y, wall.x1, wall.y1, wall.x2, wall.y2) < wall.thickness + p.radius) hurtByProp(w, wall, 14, '折墙');
     } else if (wall.state === 1 && wall.t >= 0.3) {
       wall.state = 2;
     }
@@ -87,7 +93,7 @@ export function updateTracePrints(w: World, dt: number): void {
     pr.hitCooldown = Math.max(0, pr.hitCooldown - dt);
     if (!pr.hot && pr.t >= 1.2) pr.hot = true;
     if (pr.hot && pr.hitCooldown <= 0 && distSq(p.x, p.y, pr.x, pr.y) < (16 + p.radius) ** 2) {
-      if (w.hurtPlayer(10)) pr.hitCooldown = 1;
+      if (hurtByProp(w, pr, 10, '烫脚印')) pr.hitCooldown = 1;
     }
   }
 }
@@ -120,7 +126,7 @@ export function updateExposure(w: World, dt: number): void {
       ex.tick = 0;
       const p = w.player;
       const inShadow = w.coverBoards.some((b) => b.owner === ex.owner && !b.broken && inBoardShadow(p.x, p.y, b, ex.angle));
-      if (!inShadow) w.hurtPlayer(8);
+      if (!inShadow) hurtByProp(w, ex, 8, '曝光');
     }
   }
 }
@@ -169,7 +175,7 @@ export function updateStormGates(w: World, dt: number): void {
   if (g.t <= 1e-9) {
     const p = w.player;
     const ok = stormGateSide(g, p) === g.side;
-    if (!ok) w.hurtPlayer(16);
+    if (!ok) hurtByProp(w, g, 16, '环门错侧');
     // A6 环行证：每局第一次走对回复生命
     else if (w.base('A6') > 0 && !w.gateHealUsed) {
       w.gateHealUsed = true;
@@ -195,6 +201,12 @@ export interface WeftLine extends BossProp {
   freeEnd: 0 | 1;
 }
 
+// v1.8.0：解扣、超时、线断和关主退场统一撤销该线的操作提示
+function releaseWeft(w: World, line: WeftLine): void {
+  w.weftHook.line = null;
+  w.bosses.onWeftRelease(line, w);
+}
+
 export function updateWeftLines(w: World, dt: number): void {
   const p = w.player;
   const hook = w.weftHook;
@@ -216,12 +228,15 @@ export function updateWeftLines(w: World, dt: number): void {
     const ex = l.freeEnd === 0 ? l.x1 : l.x2;
     const ey = l.freeEnd === 0 ? l.y1 : l.y2;
     if (Math.hypot(p.x - ex, p.y - ey) < 14) {
-      hook.line = null;
+      releaseWeft(w, l);
       w.texts.add(p.x, p.y - 30, '解扣', PALETTE.gold, 14);
     } else if (hook.left <= 0) {
-      w.hurtPlayer(15);
-      hook.line = null;
-    }
+      hurtByProp(w, l, 15, '线扣');
+      releaseWeft(w, l);
+    } else if (l.life <= 0) {
+      releaseWeft(w, l);
+      w.texts.add(p.x, p.y - 30, '线已断', '#b04050', 12);
+    } else w.bosses.onWeftHook(l, w);
   }
 }
 
@@ -250,7 +265,7 @@ export function updateDuty(w: World, dt: number): void {
   }
   if (d.left <= 0) {
     const over = Math.max(0, d.walked - d.allow);
-    if (over > 0) w.hurtPlayer(14);
+    if (over > 0) hurtByProp(w, d, 14, '步税');
     w.duty = null;
     removeWhere(w.mintSeals, (seal) => seal.owner === d.owner);
   }
@@ -288,7 +303,7 @@ export function updateSeals(w: World, dt: number): void {
           return;
         }
       } else {
-        w.hurtPlayer(8);
+        hurtByProp(w, s, 8, '踩错印');
         s.progress = Math.max(0, s.progress - 1);
         w.texts.add(spot.x, spot.y - 20, '✗', PALETTE.hp, 16);
       }
@@ -296,7 +311,7 @@ export function updateSeals(w: World, dt: number): void {
     spot.on = on;
   }
   if (s.left <= 0) {
-    w.hurtPlayer(12);
+    hurtByProp(w, s, 12, '解印超时');
     w.sealPuzzle = null;
     removeWhere(w.sealSpots, (spot) => spot.owner === s.owner);
   }
@@ -338,7 +353,7 @@ export function updateJaws(w: World, dt: number): void {
         while (rel < -Math.PI) rel += Math.PI * 2;
         if (Math.abs(Math.abs(rel) - j.spread) < 0.12) {
           j.hit = true;
-          w.hurtPlayer(18);
+          hurtByProp(w, j, 18, '剪颚');
         }
       }
     }
@@ -359,12 +374,6 @@ export function updateBossProps(w: World, dt: number): void {
   if (w.tracePrints.length) removeWhere(w.tracePrints, (x) => x.t >= 4);
   if (w.weftLines.length) removeWhere(w.weftLines, (x) => x.life <= 0);
   if (w.jaws.length) removeWhere(w.jaws, (x) => x.state !== 0 && x.t >= 1.5);
-  // 线先于解扣过期：同步解扣，否则挂扣永久悬挂、后续线再也挂不上（修 CC P0-3）
-  const hk = w.weftHook.line;
-  if (hk && hk.life <= 0) {
-    w.weftHook.line = null;
-    w.texts.add(w.player.x, w.player.y - 30, '线已断', '#b04050', 12);
-  }
 }
 
 // v1.8.0：只撤下这位关主的场景物，包括尚未落地的脚印与未孵化的卵
@@ -381,7 +390,7 @@ export function disposeEncounter(w: World, owner: Enemy): void {
   removeWhere(w.eggs, owned);
   if (w.exposure?.owner === owner) w.exposure = null;
   if (w.stormGate?.owner === owner) w.stormGate = null;
-  if (w.weftHook.line?.owner === owner) w.weftHook.line = null;
+  if (w.weftHook.line?.owner === owner) releaseWeft(w, w.weftHook.line);
   if (w.duty?.owner === owner) w.duty = null;
   if (w.sealPuzzle?.owner === owner) w.sealPuzzle = null;
 }

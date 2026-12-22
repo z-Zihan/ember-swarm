@@ -5,6 +5,7 @@ import {
   VOLATILE_RADIUS,
   type Enemy,
 } from '../entities/Enemy';
+import { MUTATION_CATALOG_BY_ID } from './MutationCatalog';
 import type { World } from '../game/World';
 import { onEnemyKilled } from './PassiveHooks';
 import { endPact, pactDamageMul } from './Rewards';
@@ -67,14 +68,36 @@ function shieldBlocks(world: World, enemy: Enemy, dirX: number, dirY: number): b
   return (ax * Math.cos(enemy.angle) + ay * Math.sin(enemy.angle)) / len > Math.cos(shield.halfArc);
 }
 
+// v1.8.0：血月只限制协议那一份。按模拟时间保留最近一秒的实回量，群攻同一刻只记一笔
+export class BloodMoonDrain {
+  readonly rate = MUTATION_CATALOG_BY_ID.get('bloodMoon')!.effects.playerLifestealAdd!;
+  private readonly heals: { at: number; hp: number }[] = [];
+  private used = 0;
+
+  apply(world: World, dealt: number): void {
+    const now = world.time;
+    while (this.heals.length && this.heals[0]!.at <= now - 1 + 1e-9) {
+      this.used -= this.heals.shift()!.hp;
+    }
+    if (this.used >= 2 || world.player.hp >= world.player.maxHp) return;
+    const hp = world.player.heal(Math.min(2 - this.used, dealt * this.rate), true);
+    if (hp <= 0) return;
+    this.used += hp;
+    const last = this.heals[this.heals.length - 1];
+    if (last?.at === now) last.hp += hp;
+    else this.heals.push({ at: now, hp });
+  }
+}
+
 /** 命中和灼烧共用扣血入口：只按实际扣掉的生命值吸血。 */
 function deductHealth(world: World, enemy: Enemy, dmg: number): number {
   const hpBefore = enemy.hp;
   enemy.hp = Math.max(0, hpBefore - dmg);
   const dealt = hpBefore - enemy.hp;
-  const steal = (world.player.character?.id === 'vampire' ? 0.04 : 0) + (world.player.mods.lifestealAdd ?? 0);
+  const steal = (world.player.character?.id === 'vampire' ? 0.04 : 0) + (world.player.mods.lifestealAdd ?? 0) - (world.bloodMoonDrain?.rate ?? 0);
   // v1.8.0：直击与灼烧吸血同样受单挑契约束
   if (steal > 0) world.player.heal(dealt * steal, true);
+  world.bloodMoonDrain?.apply(world, dealt);
   return dealt;
 }
 

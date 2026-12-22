@@ -29,8 +29,8 @@ const C = CONFIG.contract;
 /** 守圈人：关卡模式 2:00 前或通关前从未踏出烬环 */
 const RING_KEEPER_SECONDS = 120;
 /** 满编出发：持有道具件数门槛 / 内置被动总等级门槛（满足其一即可） */
-const FULL_KIT_ITEMS = 5;
-const FULL_KIT_PASSIVE_LEVELS = 8;
+const FULL_KIT_ITEMS = C.fullKitItems;
+const FULL_KIT_PASSIVE_LEVELS = C.fullKitPassiveLevels;
 
 /** 当前持有道具件数（等级 > 0） */
 function ownedItemCount(world: World): number {
@@ -44,6 +44,13 @@ function totalPassiveLevels(world: World): number {
   let n = 0;
   for (const id of PASSIVE_IDS) n += world.player.passiveLevels[id];
   return n;
+}
+
+// v1.8.0：首幕混算道具、内置被动和常驻奖励被动。补给与挑战不在持有集合中
+function firstKitCount(world: World): number {
+  let count = ownedItemCount(world) + world.rewards.owned.size;
+  for (const id of PASSIVE_IDS) if (world.player.passiveLevels[id] > 0) count++;
+  return Math.min(count, C.passiveCount);
 }
 
 export const CONTRACT_DEFS: Readonly<Record<ContractId, ContractDef>> = {
@@ -79,10 +86,12 @@ export const CONTRACT_DEFS: Readonly<Record<ContractId, ContractDef>> = {
   fullKit: {
     id: 'fullKit',
     name: '满编出发',
-    // 适配 3 分钟关卡：持有 ≥5 件道具，或内置被动总等级 ≥8（二选一达成）
-    description: `持有 ≥${FULL_KIT_ITEMS} 件道具，或被动总等级 ≥${FULL_KIT_PASSIVE_LEVELS}`,
-    done: (w) => ownedItemCount(w) >= FULL_KIT_ITEMS || totalPassiveLevels(w) >= FULL_KIT_PASSIVE_LEVELS,
+    // v1.8.0：首幕按件数，后四幕保留原来的两条达成途径
+    description: `首幕凑齐 ${C.passiveCount} 件被动或道具，之后要 ${FULL_KIT_ITEMS} 件道具或被动共 ${FULL_KIT_PASSIVE_LEVELS} 级`,
+    done: w => w.level.act === 0 ? firstKitCount(w) >= C.passiveCount
+      : ownedItemCount(w) >= FULL_KIT_ITEMS || totalPassiveLevels(w) >= FULL_KIT_PASSIVE_LEVELS,
     progress: (w) => {
+      if (w.level.act === 0) return `${firstKitCount(w)}/${C.passiveCount} 件`;
       const ic = ownedItemCount(w);
       const pl = totalPassiveLevels(w);
       return ic / FULL_KIT_ITEMS >= pl / FULL_KIT_PASSIVE_LEVELS

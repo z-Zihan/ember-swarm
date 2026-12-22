@@ -152,9 +152,10 @@ export const CONFIG = {
     eliteKills: 3,
     /** 清道夫：累计击杀数 */
     totalKills: 300,
-    /** 满编出发：被动数量与等级门槛（采用放宽判定「4 个被动各达 3 级以上」，金卡 +2 级自然计入） */
+    // v1.8.0：首幕按不同被动与道具件数计，后四幕仍按道具件数或被动总等级计
     passiveCount: 4,
-    passiveLevel: 3,
+    fullKitItems: 5,
+    fullKitPassiveLevels: 8,
   },
 
   /**

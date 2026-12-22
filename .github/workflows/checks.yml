@@ -41,3 +41,11 @@ jobs:
       - run: node_modules/.bin/tsx scripts/regress-boss.ts
       # v1.8.0：挑战与协议的代价、武器返还和角色保护
       - run: node_modules/.bin/tsx scripts/regress-rewards.ts
+      # v1.8.0：数值、首次招式与死因、换装确认和满编门槛
+      - run: node_modules/.bin/tsx scripts/regress-balance.ts
+      - run: node_modules/.bin/tsx scripts/regress-moves.ts
+      - run: node_modules/.bin/tsx scripts/regress-kit.ts
+      # v1.8.0：血月上限须在协议选择时可见
+      - run: node_modules/.bin/tsx scripts/regress-mutation-card.ts
+      # v1.8.0：关主首招须早于伤害，未显示的线扣教学要保留
+      - run: node_modules/.bin/tsx scripts/regress-lesson-timing.ts

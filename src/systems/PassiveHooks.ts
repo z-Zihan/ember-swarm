@@ -91,7 +91,8 @@ export function onVolley(world: World, weapon: Weapon, start: number): void {
     // 直射（bolt 原型）或穿透（手写飞弹及其进化 / 目录 pierce 修饰）；不 import Links 以免模块环
     if (cat?.archetype === 'bolt' || cat?.modifiers.includes('pierce') || weapon.id === 'missile' || weapon.id === 'missile_prime') {
       const lifeMul = 1 + 0.05 * f2;
-      for (const q of volley) q.life *= lifeMul;
+      // v1.8.0：目录镖按射程折返，加长夹具不改两段寿命
+      for (const q of volley) if (!q.boomerang) q.life *= lifeMul;
     }
   }
   // F3 尾针槽：初武每第 (7-r) 轮追加一枚 35% 尾针

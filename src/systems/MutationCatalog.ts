@@ -107,7 +107,9 @@ export function mutationTradeoff(id: string): { cost: string[]; gain: string[] }
       // 中性值不显示：倍率类的中性是 1，增量类的中性是 0
       const neutral = /Mul$/.test(key) ? 1 : 0;
       if (!Number.isFinite(v) || v === neutral) continue;
-      const text = `${fx.label} ${fx.fmt(v)}`.replace('+-', '-');
+      // v1.8.0：选择页从收益项取字，血月的上限不能只写在目录里，也不能套给嗜血
+      const cap = id === 'bloodMoon' && key === 'playerLifestealAdd' ? ' 每秒限2点' : '';
+      const text = `${fx.label} ${fx.fmt(v)}${cap}`.replace('+-', '-');
       (fx.bad(v) ? cost : gain).push(text);
     }
   }
@@ -185,7 +187,8 @@ export const MUTATION_CATALOG: readonly MutationSpec[] = [
   // ───────── 组合型（高难度） ─────────
   { id: 'apocalypse', name: '末日', desc: '敌人生命 +40%、伤害 +30%、移速 +15%', color: C_DARK, tier: 'hard', effects: { enemyHpMul: 1.4, enemyDamageMul: 1.3, enemySpeedMul: 1.15 } },
   { id: 'ironRain', name: '铁雨', desc: '已登场的远程增援权重 +40%，敌人伤害 +25%', color: C_ENEMY, tier: 'hard', effects: { rangedEnemyChanceAdd: 0.4, enemyDamageMul: 1.25 } },
-  { id: 'bloodMoon', name: '血月', desc: '吸血 +5%，敌人再生 +2%', color: C_BLOOD, tier: 'hard', effects: { playerLifestealAdd: 0.05, enemyRegenAdd: 0.02 } },
+  // v1.8.0：只限制血月额外提供的回血
+  { id: 'bloodMoon', name: '血月', desc: '吸血 +5%（每秒最多回 2 点），敌人再生 +2%', color: C_BLOOD, tier: 'hard', effects: { playerLifestealAdd: 0.05, enemyRegenAdd: 0.02 } },
   { id: 'famine', name: '饥荒', desc: '拾取 -40%、宝箱 -40%', color: C_ECON, tier: 'hard', effects: { playerPickupMul: 0.6, chestChanceMul: 0.6 } },
   { id: 'hunters', name: '猎手', desc: '精英概率 ×3、Boss 生命 +30%', color: TOKENS.alarm, tier: 'hard', effects: { eliteChanceMul: 3, bossHpMul: 1.3 } },
   { id: 'glassFortress', name: '玻璃堡垒', desc: '伤害 +30%，最大生命 -30%', color: C_PLAYER, tier: 'hard', effects: { playerDamageMul: 1.3, playerHpMul: 0.7 } },

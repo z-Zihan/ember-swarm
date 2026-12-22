@@ -913,6 +913,8 @@ export class Enemy {
   focusAt = -10;
 
   dashPhase: DashPhase = 'idle';
+  // v1.8.0：接触在移动之后判定，要区分刚蓄好力和冲完最后一步
+  dashedThisStep = false;
   dashTimer: number;
   dashDirX = 0;
   dashDirY = 0;
@@ -1091,6 +1093,7 @@ export class Enemy {
     const wasChill = this.chillTime > 0;
     this.chillTime = Math.max(0, this.chillTime - dt);
     if (wasChill && this.chillTime === 0) this.chillEnded = true;
+    if (this.isBoss) this.dashedThisStep = this.dashPhase === 'dash' && this.stun <= 0;
     if (this.stun > 0) { this.stun = Math.max(0, this.stun - dt); return; }
     if (this.marked > 0) this.marked = Math.max(0, this.marked - dt);
     this.snareTime = Math.max(0, this.snareTime - dt);

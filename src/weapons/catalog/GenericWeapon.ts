@@ -429,8 +429,8 @@ export class GenericWeapon extends CooldownWeapon {
       const cdMul = Math.max(0.25, p.mods.cooldownMul);
       this.angle += dt * ((s.speed ?? 3) / cdMul);
       const hitCd = 0.35 * cdMul;
-      const r = area;
       for (let i = 0; i < cnt; i++) {
+        const r = this.orbitRadius(i, area);
         const a = this.angle + (i / cnt) * Math.PI * 2;
         const ox = p.x + Math.cos(a) * r;
         const oy = p.y + Math.sin(a) * r;
@@ -517,10 +517,11 @@ export class GenericWeapon extends CooldownWeapon {
           this.retryAfter();
           return;
         }
+        const onHit = this.missileHit(range);
         // 目标不足 cnt 时复用锁定已有目标（如单挑 Boss 时多发集火）
         for (let i = 0; i < cnt; i++) {
           const t = targets[i % targets.length];
-          if (t) this.fireMissile(world, t, dmg, knock, i, cnt);
+          if (t) this.fireMissile(world, t, dmg, knock, i, cnt, onHit);
         }
         this.cooldown = cd;
         break;
@@ -824,7 +825,37 @@ export class GenericWeapon extends CooldownWeapon {
     );
   }
 
-  private fireMissile(world: World, target: Enemy, dmg: number, knock: number, slot = 0, n = 1): void {
+  // v1.8.0：石片环固定一片护身，画面与命中共用轨道，范围加成仍作用于外圈
+  private orbitRadius(slot: number, outer: number): number {
+    return this.id === 'g_orbit_01' && slot === 0 ? 55 : outer;
+  }
+
+  // v1.8.0：陨星锤和星陨纸鹤每轮共用一次裂弹，命中顺序可能与发射顺序不同
+  private missileHit(range: number): NonNullable<Projectile['onHit']> {
+    if (this.id !== 'g_missile_12' && this.id !== 'g_missile_41') return this.boundOnHit;
+    let split = false;
+    return (world, e, baseDmg, dealt, dx, dy, shot) => {
+      this.boundOnHit(world, e, baseDmg, dealt, dx, dy, shot);
+      if (split || dealt <= 0) return;
+      split = true;
+      for (let i = 0; i < 2; i++) {
+        const target = i === 0 && canHitEnemy(e) ? e : this.nearestExcept(world, shot.x, shot.y, range, shot.hitSet);
+        const angle = target ? Math.atan2(target.y - shot.y, target.x - shot.x) : Math.atan2(dy, dx);
+        // 沿用出膛时的尺寸、速度与整轮强化，不复制命中回调或再触发开火奖励
+        const child = new Projectile({
+          x: shot.x, y: shot.y, angle, speed: shot.speed, radius: shot.radius, life: 2.2,
+          damage: shot.damage / 2, pierce: 0, knockback: 0, turnRate: this.spec.turnRate ?? 6,
+          color: shot.color, target, visual: shot.visual, scale: shot.scale, weapon: shot.weapon,
+        }, true);
+        if (i === 1) child.ignore = e;
+        child.crit = shot.crit;
+        child.dmgMul = shot.dmgMul;
+        world.projectiles.push(child);
+      }
+    };
+  }
+
+  private fireMissile(world: World, target: Enemy, dmg: number, knock: number, slot: number, n: number, onHit: Projectile['onHit']): void {
     const p = world.player;
     const a = Math.atan2(target.y - p.y, target.x - p.x) + randRange(-0.04, 0.04);
     // v1.6.13：多发导弹同样左右错开，不打成一股
@@ -848,7 +879,7 @@ export class GenericWeapon extends CooldownWeapon {
         target,
         visual: this.bulletVisual(),
         scale: this.bulletScale(),
-        onHit: this.boundOnHit,
+        onHit,
         weapon: this.id,
       }),
     );
@@ -906,7 +937,8 @@ export class GenericWeapon extends CooldownWeapon {
       speed,
       damage: dmg,
       radius: this.spec.radius ?? 8,
-      life: (range * 2) / speed,
+      // v1.8.0：去程只飞一倍射程，按出手时加成后的弹速计算
+      life: range / (speed * p.mods.projSpeedMul),
       boomerang: { owner: this, range, baseCooldown: levelValue(this.spec.stats.cooldown, this.level) },
       pierce: 99,
       turnRate: 0,
@@ -993,8 +1025,9 @@ export class GenericWeapon extends CooldownWeapon {
     }
     // 环绕物
     if (s.archetype === 'orbit' && this.orbs > 0) {
-      const r = levelValue(s.stats.area, this.level) * p.mods.meleeAreaMul;
+      const outer = levelValue(s.stats.area, this.level) * p.mods.meleeAreaMul;
       for (let i = 0; i < this.orbs; i++) {
+        const r = this.orbitRadius(i, outer);
         const a = this.angle + (i / this.orbs) * Math.PI * 2;
         const ox = p.x + Math.cos(a) * r;
         const oy = p.y + Math.sin(a) * r;

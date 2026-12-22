@@ -8,7 +8,7 @@ export class Chest {
   readonly radius: number;
   dead = false;
   age = 0;
-  /** F9 遗物军械柜：碰到即用随机传说武器替换初武 */
+  // v1.8.0：F9 军械柜只提供换装选择，不触发普通宝箱效果
   armory = false;
 
   constructor(

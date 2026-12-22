@@ -98,7 +98,8 @@ for (const armory of [false, true]) {
   if (armory) {
     w.player.x = w.chests.find(c => c.armory)!.x;
     w['updatePickups'](dt);
-    assert.ok(w.armoryUsed);
+    // v1.8.0：确认换装后再核对旧随从退场
+    assert.ok(w.armoryUsed && w.armoryOffer && w.resolveArmory(w.armoryOffer, true));
   } else {
     w.trialWeapon!.left = dt;
     w.update(dt, still);
@@ -214,6 +215,8 @@ for (const id of ['g_lob_08', 'g_boomerang_07', 'g_lob_09']) {
   w.update(dt, still);
   w.player.x = w.chests.find(c => c.armory)!.x;
   w.update(dt, still);
+  // v1.8.0：确认换装后，旧手雷仍应落地
+  assert.ok(w.armoryOffer && w.resolveArmory(w.armoryOffer, true));
   assert.ok(w.armoryUsed && w['inFlight'].length === 1);
   w.weapons[0]!.update = () => {};
   for (let i = 0; i < 25; i++) w.update(dt, still);
