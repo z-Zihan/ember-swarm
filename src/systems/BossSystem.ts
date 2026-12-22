@@ -7,7 +7,7 @@
 import { ENEMY_DEFS, type Enemy, type EnemyKind } from '../entities/Enemy';
 import { EnemyBullet } from '../entities/EnemyBullet';
 import type { World } from '../game/World';
-import { randRange, removeWhere, TAU } from '../game/math';
+import { distSq, randRange, removeWhere, TAU } from '../game/math';
 import { PALETTE } from '../render/color';
 import { BOSSES, BOSS_BY_KIND, type BossMove, type BossPhase, type BossSpec } from './Bosses';
 import type { LevelDef } from './Levels';
@@ -51,15 +51,14 @@ export class BossSystem {
   /** 当前 Boss 的阶段（供 HUD 画阶段点） */
   readonly phaseOf = new Map<Enemy, number>();
 
+  // v1.8.0：死亡当步立即停掉该关主的时间轴和机关，不等下一帧全场清理
+  unregister(boss: Enemy, world: World): void {
+    this.runtimes.delete(boss);
+    this.phaseOf.delete(boss);
+    disposeEncounter(world, boss);
+  }
+
   update(dt: number, world: World): void {
-    // 清理已死 Boss
-    for (const e of this.runtimes.keys()) {
-      if (e.dead || e.hp <= 0) {
-        disposeEncounter(world);
-        this.runtimes.delete(e);
-        this.phaseOf.delete(e);
-      }
-    }
     for (const rt of this.runtimes.values()) this.tick(rt, dt, world);
   }
 
@@ -82,6 +81,8 @@ export class BossSystem {
 
   private tick(rt: Runtime, dt: number, world: World): void {
     const { boss, spec } = rt;
+    // v1.8.0：祭主本来就不移动，解印僵直期间还要暂停施法，避免转阶段立即重开印阵
+    if (boss.stun > 0) return;
     const p = world.player;
     // 阶段切换
     const ratio = Math.max(0, boss.hp) / boss.maxHp;
@@ -203,7 +204,7 @@ export class BossSystem {
         for (let i = 0; i < move.count; i++) {
           const a = randRange(0, TAU);
           const d = randRange(40, 140);
-          world.eggs.push({ x: boss.x + Math.cos(a) * d, y: boss.y + Math.sin(a) * d, time: move.hatch, maxTime: move.hatch, dead: false });
+          world.eggs.push({ owner: boss, x: boss.x + Math.cos(a) * d, y: boss.y + Math.sin(a) * d, time: move.hatch, maxTime: move.hatch, dead: false });
         }
         break;
       }
@@ -240,8 +241,8 @@ export class BossSystem {
         const len = Math.hypot(dx, dy);
         if (len < r && len > 1) {
           const pull = (r - len) * move.strength * 0.5;
-          p.x += (dx / len) * pull;
-          p.y += (dy / len) * pull;
+          // v1.8.0：被血侯或烬神拉出烬环也要立即记录站位
+          p.moveBy((dx / len) * pull, (dy / len) * pull);
         }
         break;
       }
@@ -261,62 +262,66 @@ export class BossSystem {
           const cx = p.x + randRange(-80, 80);
           const cy = p.y + randRange(-80, 80);
           const half = randRange(70, 120);
-          world.foldWalls.push({ x1: cx - Math.cos(ang) * half, y1: cy - Math.sin(ang) * half, x2: cx + Math.cos(ang) * half, y2: cy + Math.sin(ang) * half, state: 0, t: 0, thickness: move.thickness, life: 1.1 + 0.3 + move.life });
+          world.foldWalls.push({ owner: boss, x1: cx - Math.cos(ang) * half, y1: cy - Math.sin(ang) * half, x2: cx + Math.cos(ang) * half, y2: cy + Math.sin(ang) * half, state: 0, t: 0, thickness: move.thickness, life: 1.1 + 0.3 + move.life });
         }
         world.camera.shake(0.2);
         break;
       }
       case 'trace': {
         // 脚印：从现在起每 interval 秒取一次玩家位置，共 count 枚
-        for (let i = 0; i < move.count; i++) world.traceQueue.push({ at: world.time + i * move.interval });
+        for (let i = 0; i < move.count; i++) world.traceQueue.push({ owner: boss, at: world.time + i * move.interval });
         break;
       }
       case 'cover': {
         // 遮光板：以 Boss 为中心环形放几块；第一块是救命板（不可破坏）
-        world.coverBoards.length = 0;
+        removeWhere(world.coverBoards, (prop) => prop.owner === boss);
         for (let i = 0; i < move.count; i++) {
           const a = (i / move.count) * TAU + randRange(-0.2, 0.2);
           const d = randRange(90, 160);
-          world.coverBoards.push({ x: boss.x + Math.cos(a) * d, y: boss.y + Math.sin(a) * d, w: 38, h: 14, hp: move.hp, unbreakable: i === 0, broken: false });
+          world.coverBoards.push({ owner: boss, x: boss.x + Math.cos(a) * d, y: boss.y + Math.sin(a) * d, w: 38, h: 14, hp: move.hp, unbreakable: i === 0, broken: false });
         }
         break;
       }
       case 'light': {
         // 定向曝光：1.5s 预警后每 0.75s 灼烧不在影内者
-        world.exposure = { angle: (move.angle * Math.PI) / 180, t: 0, tick: 0, left: 1.5 + move.duration };
+        world.exposure = { owner: boss, angle: (move.angle * Math.PI) / 180, t: 0, tick: 0, left: 1.5 + move.duration };
         world.announce('百叶圣甲', '灯亮——站到板影里', PALETTE.gold, 1.5);
         break;
       }
       case 'gate': {
-        // 烬环门：标目标侧，2.4s 后关账
-        world.stormGate = { angle: (move.centerAngle * Math.PI) / 180, width: move.width, side: move.side, t: 2.4, closed: false };
-        world.announce('环钥女爵', move.side === 0 ? '回到环内' : '走到环外', PALETTE.gold, 2);
+        // v1.8.0：女爵在屏外出生，玩家靠近后才发指令，转阶段也不抢占上一轮的时间
+        const outerRadius = 250;
+        if (world.stormGate || distSq(p.x, p.y, boss.x, boss.y) > outerRadius ** 2) break;
+        world.stormGate = {
+          owner: boss, innerRadius: outerRadius / 2, outerRadius, side: move.side, t: 2.4,
+          angle: (move.centerAngle * Math.PI) / 180, width: move.width,
+        };
+        world.announce('环钥女爵', move.side === 0 ? '靠近女爵，回到内圈' : '退到女爵身边的外圈', PALETTE.gold, world.stormGate.t, undefined, 'gate');
         break;
       }
       case 'weft': {
         // 线：玩家周围生成短线段；window = 解扣时限（按阶段收紧）
-        world.weftHook.window = move.window ?? 2.2;
         for (let i = 0; i < move.count; i++) {
           const a = randRange(0, TAU);
           const cx = p.x + randRange(-60, 60);
           const cy = p.y + randRange(-60, 60);
           const half = randRange(40, 100);
-          world.weftLines.push({ x1: cx - Math.cos(a) * half, y1: cy - Math.sin(a) * half, x2: cx + Math.cos(a) * half, y2: cy + Math.sin(a) * half, life: move.life, hooked: false, freeEnd: 0 });
+          world.weftLines.push({ owner: boss, window: move.window ?? 2.2, x1: cx - Math.cos(a) * half, y1: cy - Math.sin(a) * half, x2: cx + Math.cos(a) * half, y2: cy + Math.sin(a) * half, life: move.life, hooked: false, freeEnd: 0 });
         }
         break;
       }
       case 'mint': {
         // 税印：玩家周围放可清零的印
-        world.mintSeals.length = 0;
+        removeWhere(world.mintSeals, (prop) => prop.owner === boss);
         for (let i = 0; i < move.count; i++) {
           const a = randRange(0, TAU);
-          world.mintSeals.push({ x: p.x + Math.cos(a) * randRange(80, 160), y: p.y + Math.sin(a) * randRange(80, 160), used: false });
+          world.mintSeals.push({ owner: boss, x: p.x + Math.cos(a) * randRange(80, 160), y: p.y + Math.sin(a) * randRange(80, 160), used: false });
         }
         break;
       }
       case 'duty': {
         // 计税：接下来 seconds 秒累计移动距离，超过 allow 结算伤害
-        world.duty = { left: move.seconds, allow: move.allow, walked: 0, lastX: p.x, lastY: p.y };
+        world.duty = { owner: boss, left: move.seconds, allow: move.allow, walked: 0, lastX: p.x, lastY: p.y };
         world.announce('仲裁者', `${move.seconds} 秒内少走`, PALETTE.hp, 1.5);
         break;
       }
@@ -325,19 +330,19 @@ export class BossSystem {
         const glyphs = [0, 1, 2].sort(() => Math.random() - 0.5);
         const order: number[] = [];
         for (let i = 0; i < move.length; i++) order.push(glyphs[i % 3] ?? 0);
-        world.sealSpots.length = 0;
+        removeWhere(world.sealSpots, (prop) => prop.owner === boss);
         for (let g = 0; g < 3; g++) {
           const a = (g / 3) * TAU + randRange(-0.3, 0.3);
           const d = randRange(36, 72);
-          world.sealSpots.push({ x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d, glyph: g, on: false });
+          world.sealSpots.push({ owner: boss, x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d, glyph: g, on: false });
         }
-        world.sealPuzzle = { order, progress: 0, left: move.seconds };
+        world.sealPuzzle = { owner: boss, order, progress: 0, left: move.seconds };
         world.announce('祭主', `踩印顺序：${order.map((g) => ['点', '杠', '叉'][g]).join(' → ')}`, PALETTE.gold, 3);
         break;
       }
       case 'jaw': {
         // 剪颚：以玩家当前位置为轴心，预警后闭合
-        world.jaws.push({ cx: p.x, cy: p.y, axis: (move.axis * Math.PI) / 180, spread: (move.spread * Math.PI) / 180, spread0: (move.spread * Math.PI) / 180, len: move.len, state: 0, t: 0, hit: false });
+        world.jaws.push({ owner: boss, cx: p.x, cy: p.y, axis: (move.axis * Math.PI) / 180, spread: (move.spread * Math.PI) / 180, spread0: (move.spread * Math.PI) / 180, len: move.len, state: 0, t: 0, hit: false });
         break;
       }
     }

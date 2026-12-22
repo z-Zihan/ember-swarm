@@ -350,7 +350,7 @@ export class Spawner {
     const def = ENEMY_DEFS[kind];
     const { x, y } = this.edgePoint(world, randRange(0, TAU), 0);
     const boss = world.spawnEnemy(def, x, y, 1 + wave * 0.15, 1);
-    world.boss = boss;
+    // v1.8.0：由世界在生成时更新存活关主名单和当前目标
     // 登场横幅由 BossSystem.register 统一播（含称号与台词）
     world.bosses.register(boss, world);
     world.camera.shake(0.6);

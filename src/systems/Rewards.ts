@@ -303,8 +303,10 @@ export function endPact(w: World, won = false): void {
     }
   }
   if (def.op === 'pactDuel' && won) {
-    rs.pactCredits += def.args[1] ?? 80;
-    w.announce('挑战', `${def.name} · 兑现 +${def.args[1] ?? 80} 信用点`, PALETTE.gold, 3.5);
+    // v1.8.0：单挑契随关主击破结算，奖励用飘字提示，给击破和剩余关主留出无线电
+    const credits = def.args[1] ?? 80;
+    rs.pactCredits += credits;
+    w.texts.add(p.x, p.y - 44, `${def.name} · +${credits} 信用点`, PALETTE.gold, 16);
   } else {
     w.announce('挑战', `${def.name} ${won ? '兑现' : '结束'}`, PALETTE.gold, 2.5);
   }
@@ -326,7 +328,8 @@ export function updateRewards(dt: number, w: World): void {
   }
   // 逆光布：站在己方区域内 1s 给盾（之后 6s 冷却）
   if (rs.owned.has('P08')) {
-    const inZone = w.weapons.some((wp) => (wp as unknown as { zones?: { x: number; y: number; r: number }[] }).zones?.some((z) => Math.hypot(z.x - p.x, z.y - p.y) < z.r));
+    // v1.8.0：试射结束后由在途弹生成的地面场也算站在场内
+    const inZone = w.hasGroundZoneAt(p.x, p.y);
     rs.zoneTime = inZone ? rs.zoneTime + dt : 0;
     if (rs.zoneTime > 1) { p.shield = Math.max(p.shield ?? 0, 3); rs.zoneTime = -6; }
   }

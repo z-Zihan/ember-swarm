@@ -3,14 +3,19 @@
  * 需要独立的场景实体（墙 / 脚印 / 遮光板 / 烬环门 / 线扣 / 税印 / 解印 / 剪颚）。
  * 全部由 BossSystem 生成、World 推进、Renderer 绘制；Boss 死亡时 disposeEncounter 清理。
  */
+import type { Enemy } from '../entities/Enemy';
 import type { World } from '../game/World';
-import { removeWhere } from '../game/math';
-import { distSq } from '../game/math';
+import { distSq, removeWhere, type Vec2 } from '../game/math';
 import { PALETTE } from '../render/color';
+
+// v1.8.0：幕终关的机关由各自的施法者持有，归属不随血条切换
+export interface BossProp {
+  readonly owner: Enemy;
+}
 
 // ───────────────────────── 折墙（B09 折脊兽） ─────────────────────────
 /** 地上虚线折起的墙：预警 1.1s → 升起伤人 → 成墙后只挡通行 */
-export interface FoldWall {
+export interface FoldWall extends BossProp {
   x1: number; y1: number; x2: number; y2: number;
   /** 状态：0 预警 / 1 升起中（伤人）/ 2 成墙 */
   state: 0 | 1 | 2;
@@ -42,8 +47,8 @@ export function updateFoldWalls(w: World, dt: number): void {
         const ny = wall.x2 - wall.x1;
         const len = Math.hypot(nx, ny) || 1;
         const push = (wall.thickness + p.radius - d) * side;
-        p.x += (nx / len) * push;
-        p.y += (ny / len) * push;
+        // v1.8.0：每面折墙推移后都要记录落点，同一步可能再次被推回
+        p.moveBy((nx / len) * push, (ny / len) * push);
       }
     }
   }
@@ -63,7 +68,7 @@ function pointSide(px: number, py: number, x1: number, y1: number, x2: number, y
 
 // ───────────────────────── 脚印（B10 拾迹螟） ─────────────────────────
 /** 玩家走过的位置烙热：每枚独立延迟 1.2s 后变热，半径 16u，伤害 10 */
-export interface TracePrint {
+export interface TracePrint extends BossProp {
   x: number; y: number;
   t: number;
   hot: boolean;
@@ -75,7 +80,7 @@ export function updateTracePrints(w: World, dt: number): void {
   // 按游戏时钟落印
   for (let i = w.traceQueue.length - 1; i >= 0; i--) {
     const q = w.traceQueue[i];
-    if (q && w.time >= q.at) { w.tracePrints.push({ x: p.x, y: p.y, t: 0, hot: false, hitCooldown: 0 }); w.traceQueue.splice(i, 1); }
+    if (q && w.time >= q.at) { w.tracePrints.push({ owner: q.owner, x: p.x, y: p.y, t: 0, hot: false, hitCooldown: 0 }); w.traceQueue.splice(i, 1); }
   }
   for (const pr of w.tracePrints) {
     pr.t += dt;
@@ -88,7 +93,7 @@ export function updateTracePrints(w: World, dt: number): void {
 }
 
 // ───────────────────────── 遮光板 + 定向曝光（B11 百叶圣甲） ─────────────────────────
-export interface CoverBoard {
+export interface CoverBoard extends BossProp {
   x: number; y: number;
   w: number; h: number;
   /** 耐久；≤0 破碎 */
@@ -114,7 +119,7 @@ export function updateExposure(w: World, dt: number): void {
     if (ex.tick >= 0.75) {
       ex.tick = 0;
       const p = w.player;
-      const inShadow = w.coverBoards.some((b) => !b.broken && inBoardShadow(p.x, p.y, b, ex.angle));
+      const inShadow = w.coverBoards.some((b) => b.owner === ex.owner && !b.broken && inBoardShadow(p.x, p.y, b, ex.angle));
       if (!inShadow) w.hurtPlayer(8);
     }
   }
@@ -135,7 +140,9 @@ function inBoardShadow(px: number, py: number, b: CoverBoard, angle: number): bo
 }
 
 // ───────────────────────── 烬环门（B12 环钥女爵） ─────────────────────────
-export interface StormGate {
+export interface StormGate extends BossProp {
+  readonly innerRadius: number;
+  readonly outerRadius: number;
   /** 门中心角（弧度） */
   angle: number;
   /** 门宽（弧度） */
@@ -144,22 +151,24 @@ export interface StormGate {
   side: 0 | 1;
   /** 开门倒计时 */
   t: number;
-  /** 是否已关账（结算） */
-  closed: boolean;
+}
+
+// v1.8.0：关门与守圈人共用同一条内外圈分界，场地外两侧都不算
+export function stormGateSide(g: StormGate, p: Vec2): 0 | 1 | null {
+  const d2 = distSq(p.x, p.y, g.owner.x, g.owner.y);
+  if (d2 > g.outerRadius ** 2) return null;
+  return d2 < g.innerRadius ** 2 ? 0 : 1;
 }
 
 export function updateStormGates(w: World, dt: number): void {
   const g = w.stormGate;
   if (!g) return;
   g.t -= dt;
-  // 关账：判定玩家在内/外
-  if (g.t <= 0 && !g.closed) {
-    g.closed = true;
+  if (w.banner?.stage === 'gate') w.banner.time = w.banner.duration - g.t;
+  // v1.8.0：只认女爵身边的内圈和外圈，跑出整块场地也算走错
+  if (g.t <= 1e-9) {
     const p = w.player;
-    const R = w.storm.radius;
-    const pd = Math.hypot(p.x, p.y);
-    const inside = pd < R;
-    const ok = g.side === 0 ? inside : !inside;
+    const ok = stormGateSide(g, p) === g.side;
     if (!ok) w.hurtPlayer(16);
     // A6 环行证：每局第一次走对回复生命
     else if (w.base('A6') > 0 && !w.gateHealUsed) {
@@ -167,14 +176,16 @@ export function updateStormGates(w: World, dt: number): void {
       w.player.heal(3 * w.base('A6'));
       w.texts.add(p.x, p.y - 44, `环行证 +${3 * w.base('A6')}`, '#8fd0a8', 13);
     }
-    w.announce('环钥女爵', ok ? '落脚正确' : '错侧 · 受罚', ok ? PALETTE.gold : PALETTE.hp, 2);
+    // v1.8.0：先解除指令保护，让落脚结果接管播报
     w.stormGate = null;
+    w.announce('环钥女爵', ok ? '落脚正确' : '错侧 · 受罚', ok ? PALETTE.gold : PALETTE.hp, 2);
   }
 }
 
 // ───────────────────────── 线扣（B13 经纬寡妇） ─────────────────────────
-export interface WeftLine {
+export interface WeftLine extends BossProp {
   x1: number; y1: number; x2: number; y2: number;
+  readonly window: number;
   /** 留存秒 */
   life: number;
   /** 已挂扣的玩家（只挂一个） */
@@ -191,7 +202,7 @@ export function updateWeftLines(w: World, dt: number): void {
     if (!hook.line && !l.hooked && distToSegment(p.x, p.y, l.x1, l.y1, l.x2, l.y2) < 6) {
       l.hooked = true;
       hook.line = l;
-      hook.left = w.weftHook.window;
+      hook.left = l.window;
       // 较近端点亮
       const d0 = Math.hypot(p.x - l.x1, p.y - l.y1);
       const d1 = Math.hypot(p.x - l.x2, p.y - l.y2);
@@ -214,7 +225,7 @@ export function updateWeftLines(w: World, dt: number): void {
 }
 
 // ───────────────────────── 税印 + 脚程（B14 秤腹仲裁者） ─────────────────────────
-export interface MintSeal {
+export interface MintSeal extends BossProp {
   x: number; y: number;
   used: boolean;
 }
@@ -231,7 +242,7 @@ export function updateDuty(w: World, dt: number): void {
   if (moved < 30) d.walked += moved;
   // 踏印清零
   for (const s of w.mintSeals) {
-    if (!s.used && distSq(p.x, p.y, s.x, s.y) < 20 ** 2) {
+    if (s.owner === d.owner && !s.used && distSq(p.x, p.y, s.x, s.y) < 20 ** 2) {
       s.used = true;
       d.walked = 0;
     }
@@ -240,12 +251,12 @@ export function updateDuty(w: World, dt: number): void {
     const over = Math.max(0, d.walked - d.allow);
     if (over > 0) w.hurtPlayer(14);
     w.duty = null;
-    w.mintSeals.length = 0;
+    removeWhere(w.mintSeals, (seal) => seal.owner === d.owner);
   }
 }
 
 // ───────────────────────── 解印（B15 封瓷祭主） ─────────────────────────
-export interface SealSpot {
+export interface SealSpot extends BossProp {
   x: number; y: number;
   /** 印符索引 0/1/2 */
   glyph: number;
@@ -259,6 +270,7 @@ export function updateSeals(w: World, dt: number): void {
   s.left -= dt;
   const p = w.player;
   for (const spot of w.sealSpots) {
+    if (spot.owner !== s.owner) continue;
     const on = distSq(p.x, p.y, spot.x, spot.y) < 22 ** 2;
     if (on && !spot.on) {
       // 进入：判定是否正确
@@ -268,10 +280,10 @@ export function updateSeals(w: World, dt: number): void {
         w.texts.add(spot.x, spot.y - 20, '✓', PALETTE.gold, 16);
         if (s.progress >= s.order.length) {
           // 完成：撤壳 + 僵直
-          if (w.boss) w.boss.stun = 1.5;
+          s.owner.stun = 1.5;
           w.texts.add(p.x, p.y - 40, '解印 · 僵直', PALETTE.gold, 18);
           w.sealPuzzle = null;
-          w.sealSpots.length = 0;
+          removeWhere(w.sealSpots, (spot) => spot.owner === s.owner);
           return;
         }
       } else {
@@ -285,12 +297,12 @@ export function updateSeals(w: World, dt: number): void {
   if (s.left <= 0) {
     w.hurtPlayer(12);
     w.sealPuzzle = null;
-    w.sealSpots.length = 0;
+    removeWhere(w.sealSpots, (spot) => spot.owner === s.owner);
   }
 }
 
 // ───────────────────────── 剪颚（B16 铰冠帝蠊） ─────────────────────────
-export interface Jaw {
+export interface Jaw extends BossProp {
   /** 轴心 */
   cx: number; cy: number;
   /** 轴向角 */
@@ -337,7 +349,6 @@ export function updateBossProps(w: World, dt: number): void {
   if (w.foldWalls.length) updateFoldWalls(w, dt);
   if (w.tracePrints.length || w.traceQueue.length) updateTracePrints(w, dt);
   if (w.exposure) updateExposure(w, dt);
-  if (w.stormGate) updateStormGates(w, dt);
   if (w.weftLines.length || w.weftHook.line) updateWeftLines(w, dt);
   if (w.duty) updateDuty(w, dt);
   if (w.sealPuzzle) updateSeals(w, dt);
@@ -355,21 +366,21 @@ export function updateBossProps(w: World, dt: number): void {
   }
 }
 
-/** Boss 死亡 / 撤离 / 切章：清空所有场景物 */
-export function disposeEncounter(w: World): void {
-  w.foldWalls.length = 0;
-  w.tracePrints.length = 0;
-  w.traceQueue.length = 0;
-  w.coverBoards.length = 0;
-  w.exposure = null;
-  w.stormGate = null;
-  w.weftLines.length = 0;
-  w.weftHook.line = null;
-  w.duty = null;
-  w.mintSeals.length = 0;
-  w.sealPuzzle = null;
-  w.sealSpots.length = 0;
-  w.jaws.length = 0;
+// v1.8.0：只撤下这位关主的场景物，包括尚未落地的脚印与未孵化的卵
+export function disposeEncounter(w: World, owner: Enemy): void {
+  const owned = (prop: BossProp): boolean => prop.owner === owner;
+  removeWhere(w.foldWalls, owned);
+  removeWhere(w.tracePrints, owned);
+  removeWhere(w.traceQueue, owned);
+  removeWhere(w.coverBoards, owned);
+  removeWhere(w.weftLines, owned);
+  removeWhere(w.mintSeals, owned);
+  removeWhere(w.sealSpots, owned);
+  removeWhere(w.jaws, owned);
+  removeWhere(w.eggs, owned);
+  if (w.exposure?.owner === owner) w.exposure = null;
+  if (w.stormGate?.owner === owner) w.stormGate = null;
+  if (w.weftHook.line?.owner === owner) w.weftHook.line = null;
+  if (w.duty?.owner === owner) w.duty = null;
+  if (w.sealPuzzle?.owner === owner) w.sealPuzzle = null;
 }
-
-// 工具函数（BossSystem 使用）

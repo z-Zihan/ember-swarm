@@ -1,5 +1,6 @@
 import { CONFIG } from '../game/config';
 import type { World } from '../game/World';
+import { stormGateSide, type StormGate } from './BossProps';
 import { PALETTE } from '../render/color';
 import { PASSIVE_IDS } from './Passives';
 
@@ -103,6 +104,11 @@ export class ContractTracker {
   /** 已失败（仅守圈人会失败） */
   failed = false;
 
+  // v1.8.0：跨圈途中先挂起合约，关门或击破女爵时按最后一次落点确认
+  private pendingExit: StormGate | null = null;
+  private correctSide = false;
+  private returning: StormGate | null = null;
+
   constructor(readonly id: ContractId) {}
 
   get def(): ContractDef {
@@ -114,13 +120,35 @@ export class ContractTracker {
     return this.done ? C.bonus : 0;
   }
 
+  // v1.8.0：烬环伤害在移动前结算，合约按移动后的位置同时检查烬环与女爵的圈
+  trackRing(world: World, gate: StormGate | null): void {
+    if (this.id !== 'ringKeeper' || this.done || this.failed) return;
+    const p = world.player;
+    const outside = p.x * p.x + p.y * p.y > world.storm.radius ** 2;
+    if (!outside || gate?.side === 0) this.returning = null;
+    if (gate?.side === 1 && (outside || gate === this.pendingExit)) {
+      const side = stormGateSide(gate, p);
+      this.pendingExit = gate;
+      this.correctSide = side === 1;
+      this.returning = outside && this.correctSide ? gate : null;
+      if (side !== null) return;
+    }
+    // 正确落脚后可以穿过内圈返回，离开女爵的场地或回到烬环即结束这次豁免
+    if (outside && (!this.returning || stormGateSide(this.returning, p) === null)) this.failRing(world);
+  }
+
+  private failRing(world: World): void {
+    this.failed = true;
+    world.texts.add(world.player.x, world.player.y - 44, `合约失败 · ${this.def.name}`, PALETTE.steel, 15);
+  }
+
   /** 逐帧判定；达成瞬间飘字 + 音效 */
   update(world: World): void {
     if (this.done || this.failed) return;
-    if (this.id === 'ringKeeper' && world.storm.playerOutside) {
-      this.failed = true;
-      world.texts.add(world.player.x, world.player.y - 44, `合约失败 · ${this.def.name}`, PALETTE.steel, 15);
-      return;
+    if (this.pendingExit) {
+      if (world.stormGate === this.pendingExit) return;
+      this.pendingExit = null;
+      if (!this.correctSide) return this.failRing(world);
     }
     if (!this.def.done(world)) return;
     this.done = true;

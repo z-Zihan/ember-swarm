@@ -36,3 +36,6 @@ jobs:
           done
           exit 1
       - run: npx tsx scripts/balance-report.ts
+      # v1.8.0：覆盖战斗子步和关主死亡到撤离的完整调用
+      - run: node_modules/.bin/tsx scripts/regress-combat.ts
+      - run: node_modules/.bin/tsx scripts/regress-boss.ts

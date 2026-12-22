@@ -88,12 +88,21 @@ export class Player {
   /** v1.2 道具：id → 等级（效果经 recalcStats 并入 mods；世界侧乘区由 World.refreshItemMods 并入 difficulty） */
   readonly items: ItemLevels = emptyItems();
 
+  constructor(private readonly onPositionChanged: () => void) {}
+
+  // v1.8.0：移动、技能和机关统一写完两个坐标再采样，不能等到下一步或只看最后一次位移
+  moveBy(dx: number, dy: number): void {
+    this.x += dx;
+    this.y += dy;
+    this.onPositionChanged();
+  }
+
   update(dt: number, move: Vec2): void {
-    if (this.dead) return;
+    // v1.8.0：烬环先收缩，原地不动或当步被烬环烧倒也要检查当前位置
+    if (this.dead) return this.moveBy(0, 0);
+    this.moveBy(move.x * this.speed * this.moveMul * dt, move.y * this.speed * this.moveMul * dt);
     this.moving = move.x !== 0 || move.y !== 0;
     if (this.moving) {
-      this.x += move.x * this.speed * this.moveMul * dt;
-      this.y += move.y * this.speed * this.moveMul * dt;
       this.facing.x = move.x;
       this.facing.y = move.y;
     }

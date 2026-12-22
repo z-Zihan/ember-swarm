@@ -55,6 +55,8 @@ export class PassiveState {
   rallyLeft = 0;
   /** 匿踪：剩余 */
   vanishLeft = 0;
+  // v1.8.0：匿踪开始时复制坐标，不能引用还在移动的玩家
+  readonly lastVisible = { x: 0, y: 0 };
   /** 镜面：剩余 */
   reflectLeft = 0;
   /** 狂怒：剩余 */
@@ -280,8 +282,8 @@ export class SkillSystem {
         const fy = p.facing.y;
         const x0 = p.x;
         const y0 = p.y;
-        p.x += fx * d;
-        p.y += fy * d;
+        // v1.8.0：冲锋和闪现都在伤害前提交落点
+        p.moveBy(fx * d, fy * d);
         if (sk.kind === 'dash') {
           // dash 的 sk.power 是位移距离（200），伤害倍率在 sk.power2（默认 1.2）
           const dashDmg = this.averageWeaponDps(world) * (sk.power2 ?? 1.2);
@@ -408,6 +410,8 @@ export class SkillSystem {
         break;
       }
       case 'vanish': {
+        ps.lastVisible.x = p.x;
+        ps.lastVisible.y = p.y;
         ps.vanishLeft = sk.duration ?? 3;
         break;
       }

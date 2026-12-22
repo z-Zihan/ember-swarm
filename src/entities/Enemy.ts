@@ -1082,7 +1082,7 @@ export class Enemy {
     this.burnCarry = 0;
   }
 
-  update(dt: number, targetX: number, targetY: number, knockDecay = Math.exp(-9 * dt)): void {
+  update(dt: number, targetX: number, targetY: number, knockDecay = Math.exp(-9 * dt), stopAtTarget = false): void {
     this.age += dt;
     this.flash = Math.max(0, this.flash - dt);
     this.blockFlash = Math.max(0, this.blockFlash - dt);
@@ -1155,6 +1155,8 @@ export class Enemy {
     // 锚定型（哨戒晶）：进入锚定距离后不再自主移动，原地开火（击退照常）
     if (this.def.anchor && dist < this.def.anchor.range) speed = 0;
 
+    // v1.8.0：追到匿踪前的位置就停下，不截断已经锁定的冲锋和击退
+    const chasing = stopAtTarget && !keep && !scream && this.dashPhase === 'idle';
     if (this.def.dashInterval > 0 || this.dashPhase !== 'idle') {
       const dash = this.dashProfile;
       switch (this.dashPhase) {
@@ -1191,6 +1193,7 @@ export class Enemy {
 
     // 减速只作用于自主移动，不影响击退；Boss 阶段移速在此乘入
     speed *= this.slowMul * this.bossSpeedMul;
+    if (chasing && speed * dt > dist) speed = dist / dt;
     this.x += (dirX * speed + this.vx) * dt;
     this.y += (dirY * speed + this.vy) * dt;
     this.vx *= knockDecay;

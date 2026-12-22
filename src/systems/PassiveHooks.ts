@@ -209,8 +209,9 @@ export function onEnemyKilled(world: World, e: Enemy, elite: boolean): void {
   if (rs.owned.has('P18')) {
     const r = arg('P18', 0, 120);
     const dmg = Math.max(6, Math.round(e.maxHp * 0.08));
-    for (const o of world.enemiesNear(e.x, e.y, r, scratch)) {
-      if (o === e || o.dead) continue;
+    // v1.8.0：碎瓷可以触发下一次碎瓷，每层独立保存候选，跳过已被内层击倒的目标
+    for (const o of world.enemiesNear(e.x, e.y, r, [])) {
+      if (o === e || o.dead || o.hp <= 0) continue;
       damageEnemy(world, o, dmg, (o.x - e.x) / r, (o.y - e.y) / r, 60);
     }
     world.particles.ring(e.x, e.y, '#e8e2d4', r, 0.4, 5);

@@ -176,39 +176,52 @@ export class GenericWeapon extends Weapon {
     this.modSlowzone = mods.includes('slowzone');
     this.modWeb = mods.includes('web');
     this.modPierce = mods.includes('pierce');
-    this.boundOnHit = (world, e, baseDmg, dealt, dx, dy) =>
+    this.boundOnHit = (world, e, baseDmg, dealt, dx, dy) => {
       this.hit(world, e, 0, dx, dy, this.spec.knock ?? 60, baseDmg, false, dealt);
+      // v1.8.0：炮台退场后，已发出的弹仍可能在击杀时新建减速区
+      if (e.dead) world.registerInFlight(this);
+    };
   }
 
   override deactivate(world: World): void {
-    for (const m of this.minions) world?.unregisterAlly(m);
+    // v1.8.0：先释放武器及随从的分火占用，再清掉武器内部的持续效果
+    if (this.aimTarget) world.releaseFocus?.(this, this.aimTarget);
+    this.aimTarget = null;
+    for (const m of this.minions) this.dismissMinion(world, m);
+    if (this.minions.length) world.unregisterAllies?.(this.minions);
     this.minions.length = 0;
     this.zones.length = 0;
     this.pulses.length = 0;
     this.bolts.length = 0;
-    this.splinters.length = 0;
-    this.pendingBlast.length = 0;
-    this.returns.length = 0;
     this.queued = 0;
+    // v1.8.0：离场时只留下已投出的攻击，整局结束则全部清空
+    if (world.ended) {
+      this.splinters.length = 0;
+      this.pendingBlast.length = 0;
+      this.returns.length = 0;
+    }
   }
 
   get arch(): Archetype {
     return this.spec.archetype;
   }
 
-  override update(dt: number, world: World): void {
+  // v1.8.0：逆光布只认仍有效的地面场，沿用严格小于半径的站位判定
+  hasGroundZoneAt(x: number, y: number): boolean {
+    for (const z of this.zones) {
+      if (z.life > 0 && Math.hypot(z.x - x, z.y - y) < z.r) return true;
+    }
+    return false;
+  }
+
+  // v1.8.0：武器离场后只推进已发出的攻击，不再索敌、开火或登记随从
+  get hasInFlight(): boolean {
+    return this.pendingBlast.length + this.returns.length + this.splinters.length + this.zones.length > 0;
+  }
+
+  updateInFlight(dt: number, world: World, dmg = levelValue(this.spec.stats.damage, this.level)): void {
     const p = world.player;
     const s = this.spec;
-    const st = s.stats;
-    const lv = this.level;
-    const dmg = levelValue(st.damage, lv);
-    const cd = levelValue(st.cooldown, lv) * p.mods.cooldownMul;
-    const cnt = levelValue(st.count, lv);
-    const range = levelValue(st.range, lv);
-    const area = levelValue(st.area, lv) * (s.archetype === 'zone' || s.archetype === 'lob' ? p.mods.zoneAreaMul : s.archetype === 'orbit' || s.archetype === 'nova' || s.archetype === 'aura' ? p.mods.meleeAreaMul : 1); // v1.2 道具：区域 / 近战范围
-    const dur = levelValue(st.duration, lv);
-    const knock = s.knock ?? 60;
-
     // 抛掷物待爆：到点范围伤害
     for (const b of this.pendingBlast) {
       b.t -= dt;
@@ -286,6 +299,22 @@ export class GenericWeapon extends Weapon {
       }
       removeWhere(this.splinters, isExpiredLife);
     }
+  }
+
+  override update(dt: number, world: World): void {
+    const p = world.player;
+    const s = this.spec;
+    const st = s.stats;
+    const lv = this.level;
+    const dmg = levelValue(st.damage, lv);
+    const cd = levelValue(st.cooldown, lv) * p.mods.cooldownMul;
+    const cnt = levelValue(st.count, lv);
+    const range = levelValue(st.range, lv);
+    const area = levelValue(st.area, lv) * (s.archetype === 'zone' || s.archetype === 'lob' ? p.mods.zoneAreaMul : s.archetype === 'orbit' || s.archetype === 'nova' || s.archetype === 'aura' ? p.mods.meleeAreaMul : 1); // v1.2 道具：区域 / 近战范围
+    const dur = levelValue(st.duration, lv);
+    const knock = s.knock ?? 60;
+
+    this.updateInFlight(dt, world, dmg);
     // 召唤物（v1.0.8：索敌缓存 0.25s；带 sprite 的画精灵图；炮台原地射击）
     // v1.2.0：索敌半径 300 → SUMMON_TARGET_RANGE，攻击带小范围溅射（流派标志手感）
     if (this.minions.length > 0) {
@@ -389,6 +418,7 @@ export class GenericWeapon extends Weapon {
       for (let i = this.minions.length - 1; i >= 0; i--) {
         const gone = this.minions[i];
         if (gone && isMinionGone(gone)) {
+          this.dismissMinion(world, gone);
           world.unregisterAlly?.(gone);
           this.minions.splice(i, 1);
         }
@@ -663,6 +693,11 @@ export class GenericWeapon extends Weapon {
   private bulletVisual(): BulletVisual {
     if (!this.bulletVisualCache) this.bulletVisualCache = resolveBulletLook(this.spec.color, this.spec.archetype, this.spec.modifiers, undefined, this.spec.id);
     return this.bulletVisualCache;
+  }
+
+  private dismissMinion(world: World, m: Minion): void {
+    this.setMinionTarget(world, m, null);
+    m.alive = false;
   }
 
   /** v1.7.7 分火：随从 / 炮台换目标时登记占用，让后选的去找没人打的敌人 */
