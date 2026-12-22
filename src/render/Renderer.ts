@@ -16,6 +16,9 @@ import { mix, PALETTE, rgba, TOKENS, UI_FONT } from './color';
 import { drawCreature, drawEgg, drawPlayerFigure } from './creatures';
 import { drawGlow } from './glow';
 import { bulletShade } from './bulletLook';
+import { SpiritWolf } from '../weapons/SpiritWolf';
+import { GenericWeapon } from '../weapons/catalog/GenericWeapon';
+import type { Ally } from '../game/Ally';
 import { weaponDefOf } from '../weapons/registry';
 import type { BulletShape, BulletVisual } from './bulletLook';
 import { polygonPath } from './shapes';
@@ -587,13 +590,15 @@ export class Renderer {
     ctx.save();
     for (const w of world.weapons) if (w.layer === 'over' && !world.player.dead) w.draw(ctx, world);
     world.particles.draw(ctx);
-    world.texts.draw(ctx);
+    // v1.8.0：世界字与飘字按实际镜头倍率换算字号下限。
+    world.texts.draw(ctx, this.zoom);
     ctx.restore();
 
     this.ashForm = world.ashLeft > 0;
     if (!world.player.dead) {
       this.drawWeaponDrones(world);
       this.drawSkillMinions(world);
+      if (!world.ended) this.drawAllyBases(world);
       this.drawPlayer(world.player);
     }
     // 敌方子弹画在玩家之上，保证始终可见
@@ -850,7 +855,7 @@ export class Renderer {
       ctx.arc(s.x, s.y, 18, 0, TAU);
       ctx.stroke();
       ctx.fillStyle = PALETTE.gold;
-      ctx.font = 'bold 12px system-ui';
+      ctx.font = `bold ${Math.max(12, Math.ceil(12 / this.zoom))}px system-ui`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('免', s.x, s.y);
@@ -867,7 +872,7 @@ export class Renderer {
       ctx.arc(sp.x, sp.y, 22, 0, TAU);
       ctx.stroke();
       ctx.fillStyle = sp.on ? PALETTE.gold : '#f0ece0';
-      ctx.font = 'bold 14px system-ui';
+      ctx.font = `bold ${Math.max(14, Math.ceil(12 / this.zoom))}px system-ui`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(['点', '杠', '叉'][sp.glyph] ?? '', sp.x, sp.y);
@@ -974,7 +979,7 @@ export class Renderer {
     const bob = Math.sin(world.time * 6) * 1.5;
     for (let i = 0; i < minions.length; i++) {
       const m = minions[i];
-      if (!m || !this.visible(m.x, m.y, 24)) continue;
+      if (!m?.alive || !this.visible(m.x, m.y, 24)) continue;
       const fade = Math.min(1, m.life / 0.5);
       const y = m.y + bob + (i % 2) * 1.5;
       ctx.save();
@@ -987,6 +992,74 @@ export class Renderer {
       if (drawSummonSprite(ctx, 'drone', m.x, y, 30, m.facing ?? 0, fade)) continue;
       drawDroneFallback(ctx, m.x, y, m.facing ?? 0, m.color, fade);
     }
+  }
+
+  // v1.8.0：试用到期、换装后索敌登记可能滞留。按仍在场的武器和技能本体绘制，含刚放下或复活的那帧。
+  private markedAllies?: Set<object>;
+
+  private drawAllyBases(world: World): void {
+    const marked = this.markedAllies ??= new Set<object>();
+    marked.clear();
+    for (const weapon of world.weapons) {
+      if (weapon instanceof GenericWeapon) this.drawBases(world, weapon['minions'], marked);
+      if (weapon instanceof SpiritWolf) {
+        for (const wolf of weapon['wolves']) {
+          if (wolf.dead || marked.has(wolf)) continue;
+          marked.add(wolf);
+          this.drawBase(world, wolf.x, wolf.y, 11, false, false);
+        }
+      }
+    }
+    this.drawBases(world, world.skill.passive.turrets, marked);
+    this.drawBases(world, world.skill.passive.minions, marked);
+  }
+
+  private drawBases(world: World, allies: readonly Ally[], marked: Set<object>): void {
+    for (const a of allies) {
+      if (!a.alive || marked.has(a)) continue;
+      marked.add(a);
+      this.drawBase(world, a.x, a.y, a.radius, a.kind === 'turret', a.hp <= a.maxHp * 0.4);
+    }
+  }
+
+  private drawBase(world: World, x: number, y: number, r: number, turret: boolean, low: boolean): void {
+    if (!this.visible(x, y, 24)) return;
+    if ((world.player.x - x) ** 2 + (world.player.y - y) ** 2 > 160 ** 2) {
+      let close = false;
+      for (const e of world.enemies) {
+        if (!e.dead && e.hp > 0 && (e.x - x) ** 2 + (e.y - y) ** 2 <= (r + e.radius + 12) ** 2) {
+          close = true;
+          break;
+        }
+      }
+      if (!close) return;
+    }
+    // 只画开口底座，保留原有的蓝金等级圈。低血量时再补一个叹号。
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(x, y + 14);
+    ctx.beginPath();
+    if (turret) {
+      ctx.moveTo(-15, -6);
+      ctx.lineTo(-15, 5);
+      ctx.lineTo(15, 5);
+      ctx.lineTo(15, -6);
+    } else {
+      ctx.ellipse(0, -2, 15, 7, 0, 0.08 * Math.PI, 0.92 * Math.PI);
+    }
+    if (low) {
+      ctx.moveTo(0, -8);
+      ctx.lineTo(0, -3);
+      ctx.moveTo(0, -1);
+      ctx.lineTo(0, 1);
+    }
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = TOKENS.ink;
+    ctx.stroke();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = low ? PALETTE.hp : '#8fffe2';
+    ctx.stroke();
+    ctx.restore();
   }
 
   private drawPlayer(p: Player): void {
@@ -1489,7 +1562,7 @@ export class Renderer {
     const bob = Math.sin(this.time * 2.4) * 2;
     const ly = y - size * 0.42 + bob;
     ctx.save();
-    ctx.font = `bold 13px ${UI_FONT}`;
+    ctx.font = `bold ${Math.max(13, Math.ceil(12 / this.zoom))}px ${UI_FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
     ctx.globalAlpha = Math.min(1, Math.max(0, (evac.age - 0.6) / 0.6));
@@ -1667,7 +1740,7 @@ export class Renderer {
     if (drawEffectSolid(ctx, 'chest', tint, c.x, y, size)) {
       if (c.armory) {
         ctx.fillStyle = '#C9A6F1';
-        ctx.font = 'bold 10px system-ui, sans-serif';
+        ctx.font = `bold ${Math.max(10, Math.ceil(11 / this.zoom))}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('军械柜', c.x, y - size / 2 - 8);
@@ -1696,7 +1769,7 @@ export class Renderer {
     ctx.stroke();
     if (c.armory) {
       ctx.fillStyle = '#C9A6F1';
-      ctx.font = 'bold 10px system-ui, sans-serif';
+      ctx.font = `bold ${Math.max(10, Math.ceil(11 / this.zoom))}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('军械柜', c.x, y - h / 2 - 12);

@@ -181,14 +181,21 @@ let fontCacheEntries = 0;
 
 /** 文字缩放系数：手机游戏内 HUD 用（菜单/卡片不缩，保证可读）；由 HUD.draw 进入时设置、离开时恢复 */
 let fontScale = 1;
-export function setFontScale(v: number): void {
+// v1.8.0：角标、折行和字距共用一次换算。字号下限只在战斗 HUD 内生效。
+let fontFloor = 0;
+export function setFontScale(v: number, floor = 0): void {
   fontScale = v;
+  fontFloor = floor;
+}
+
+function fontPixels(size: number): number {
+  return Math.max(fontFloor, Math.round(size * fontScale * 10) / 10);
 }
 
 function fontCss(s: TextStyle): string {
   const weight = s.weight ?? 'normal';
   const mono = s.mono === true;
-  const size = Math.round(s.size * fontScale * 10) / 10;
+  const size = fontPixels(s.size);
   let byMono = fontCache.get(weight);
   if (!byMono) {
     byMono = new Map();
@@ -219,7 +226,7 @@ function fontCss(s: TextStyle): string {
  */
 function applyFont(ctx: CanvasRenderingContext2D, s: TextStyle): number {
   ctx.font = fontCss(s);
-  const px = (s.spacing ?? 0) * s.size;
+  const px = (s.spacing ?? 0) * fontPixels(s.size);
   if (px !== 0) {
     let css = spacingCache.get(px);
     if (css === undefined) {
@@ -280,7 +287,7 @@ export function textDescent(ctx: CanvasRenderingContext2D, text: string, style: 
 export function measureText(ctx: CanvasRenderingContext2D, text: string, s: TextStyle): number {
   if (!text) return 0;
   const font = fontCss(s);
-  const sp = (s.spacing ?? 0) * s.size;
+  const sp = (s.spacing ?? 0) * fontPixels(s.size);
   const key = `${font}|${sp}|${text}`;
   const cached = measureCache.get(key);
   if (cached !== undefined) return cached;
@@ -324,7 +331,7 @@ export function wrapText(
   size: number,
   weight: 'normal' | 'bold' | number = 'normal',
 ): string[] {
-  const scaled = Math.round(size * fontScale * 10) / 10;
+  const scaled = fontPixels(size);
   const cacheKey = `${weight}|${scaled}|${maxWidth}|${text}`;
   const cached = wrapCache.get(cacheKey);
   if (cached) return cached.slice();
@@ -549,7 +556,7 @@ export function drawActionButton(
   const baseSize = opts.size ?? (variant === 'primary' ? 16 : 15);
   const spacing = opts.spacing ?? 0.1;
   const hintSpace = opts.hint && opts.showHint && keyHintsVisible && !deviceIsTouch
-    ? Math.max(18, measureText(ctx, opts.hint, { size: 10 * fontScale, mono: true, weight: 500 }) + 9) + 8 : 0;
+    ? Math.max(18, measureText(ctx, opts.hint, { size: 10, mono: true, weight: 500 }) + 9) + 8 : 0;
   const cx = labelCenter - hintSpace / 2;
   const arrowSpace = showArrow ? 16 : 0;
   const maxTextW = Math.max(0, r.w - 28 - arrowSpace - hintSpace);
@@ -878,8 +885,8 @@ export interface TagOpts {
 
 /** 角标占用的宽度与高度（与 drawTag 同一套算法，供调用方居中 / 排版） */
 export function tagSize(ctx: CanvasRenderingContext2D, text: string, opts: TagOpts): { w: number; h: number } {
-  const size = (opts.size ?? 12) * fontScale;
-  const tw = measureText(ctx, text, { size, weight: 800, spacing: 0.06, mono: opts.mono, align: 'left' });
+  const size = fontPixels(opts.size ?? 12);
+  const tw = measureText(ctx, text, { size: opts.size ?? 12, weight: 800, spacing: 0.06, mono: opts.mono, align: 'left' });
   const padX = Math.round(size * 0.5);
   const iconW = opts.icon ? Math.round(size * 0.95) + 4 : 0;
   return { w: Math.round(tw + padX * 2 + iconW), h: opts.h ?? Math.round(size * 1.55) };
@@ -892,8 +899,8 @@ export function tagSize(ctx: CanvasRenderingContext2D, text: string, opts: TagOp
  */
 export function drawTag(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, opts: TagOpts = {}): number {
   // 标签随文字缩放（HUD 在手机上整体缩小一档时，标签高度/内边距同步缩小，保持与同行文字对齐）
-  const size = (opts.size ?? 12) * fontScale;
-  const style: TextStyle = { size, weight: 800, spacing: 0.06, mono: opts.mono, align: 'left', color: opts.color ?? TOKENS.ink };
+  const size = fontPixels(opts.size ?? 12);
+  const style: TextStyle = { size: opts.size ?? 12, weight: 800, spacing: 0.06, mono: opts.mono, align: 'left', color: opts.color ?? TOKENS.ink };
   const tw = measureText(ctx, text, style);
   const padX = Math.round(size * 0.5);
   const iconSize = opts.icon ? Math.round(size * 0.48) : 0;
@@ -951,11 +958,11 @@ export function drawKey(
   opts: { align?: 'left' | 'right'; alpha?: number; color?: string; size?: number } = {},
 ): number {
   if (!keyHintsVisible || deviceIsTouch) return 0;
-  const size = (opts.size ?? 10) * fontScale;
+  const size = opts.size ?? 10;
   const style: TextStyle = { size, mono: true, weight: 500, align: 'left', color: opts.color ?? TOKENS.bone };
   const tw = measureText(ctx, text, style);
   const w = Math.max(18, tw + 9);
-  const h = size + 8;
+  const h = fontPixels(size) + 8;
   const left = opts.align === 'right' ? x - w : x;
   ctx.save();
   ctx.globalAlpha = opts.alpha ?? 1;

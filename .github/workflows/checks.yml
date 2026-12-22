@@ -40,3 +40,7 @@ jobs:
       - run: node_modules/.bin/tsx scripts/regress-levelup.ts
       # v1.8.0：升级页首次提示、点选模式与封条确认
       - run: node_modules/.bin/tsx scripts/regress-upgrade-ui.ts
+      # v1.8.0：战斗字号、方位、播报、教学与触区
+      - run: node_modules/.bin/tsx scripts/check-hud.ts
+      - run: node_modules/.bin/tsx scripts/regress-hud.ts
+      - run: node_modules/.bin/tsx scripts/regress-hud-layout.ts

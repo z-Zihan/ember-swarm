@@ -18,6 +18,7 @@ import {
   drawScreenBackdrop,
   drawTag,
   drawText,
+  ellipsize,
   fitTextStyle,
   measureText,
   PAGE_SIDE,
@@ -93,7 +94,9 @@ export class CharacterScreen {
       }
       // cells 在 layout 里已经按 scroll 偏移过（y0 = top - scroll），这里直接用屏幕坐标比较；
       // 原来又加了一次 scroll，列表滚动后点哪一格都会偏到下面的格子（子涵 12-09 反馈）
+      // v1.8.0：只允许点裁剪区内可见的头像，避免详情卡空白处选中被盖住的下一行。
       const cy = click.y;
+      if (cy < this.gridTop || cy >= this.gridTop + this.gridH) return null;
       for (let i = 0; i < this.cells.length; i++) {
         const r = this.cells[i];
         if (!r) continue;
@@ -119,19 +122,23 @@ export class CharacterScreen {
   }
 
   private gridH = 0;
+  private gridW = 0;
   private detailY = 0;
 
   private gridTop = 100;
 
   private layout(w: number, h: number): void {
-    const portrait = w < 640;
+    // v1.8.0：矮屏把头像与详情并排，窄屏用一至两列，给详情和出战留出独立区域。
+    const split = w < 640 && (h < 440 || (h < 520 && w > h));
+    const portrait = w < 640 && !split;
     // 桌面减少列数（头像更大），手机保持 4 列
-    const cols = portrait ? 4 : w < 1100 ? 5 : 7;
-    const side = portrait ? SIDE : 28;
+    const cols = portrait ? 4 : split ? (w < 390 ? 1 : 2) : w < 1100 ? 5 : 7;
+    const side = w < 640 ? SIDE : 28;
     const top = 100;
     this.gridTop = top;
     // 竖屏：网格占上方，详情卡在下方，底部固定 50px 全宽主按钮；桌面：左网格 + 右详情
-    const gridW = portrait ? w - side * 2 : Math.min(w * 0.56, 760);
+    const gridW = portrait ? w - side * 2 : split ? Math.min(w * 0.49, w - 270) : Math.min(w * 0.56, 760, w - 340);
+    this.gridW = gridW;
     const cell = Math.floor((gridW - (cols - 1) * 10) / cols);
     const rows = Math.ceil(CHARACTERS.length / cols);
     this.contentH = rows * (cell + 10) - 10;
@@ -142,9 +149,9 @@ export class CharacterScreen {
     const detailMin = w < 380 ? 340 : 275;
     this.gridH = portrait
       ? Math.min(full, Math.max(cell + 10, Math.min(Math.round(h * 0.54) - top, btnY - top - 12 - detailMin - 10)))
-      : Math.max(160, h - top - 90);
+      : h - top - (split ? 14 : 90);
     this.scroll = clamp(this.scroll, 0, Math.max(0, this.contentH - this.gridH));
-    const x0 = portrait ? side : 28;
+    const x0 = side;
     const y0 = top - this.scroll;
     this.cells = CHARACTERS.map((_, i) => {
       const r = Math.floor(i / cols);
@@ -152,9 +159,11 @@ export class CharacterScreen {
       return { x: x0 + c * (cell + 10), y: y0 + r * (cell + 10), w: cell, h: cell };
     });
     this.detailY = portrait ? top + this.gridH + 10 : top;
-    const dx = portrait ? side : 28 + gridW + 24;
-    const dw = portrait ? w - side * 2 : w - dx - 28;
-    const dh = portrait ? Math.max(140, btnY - this.detailY - 12) : Math.max(180, h - top - 90);
+    const dx = portrait ? side : side + gridW + (split ? 16 : 24);
+    const dw = w - dx - side;
+    const dh = (portrait ? btnY - 12 : h - (h < 360 ? 74 : 90)) - this.detailY;
+    // 旋转后的第一帧仍可能收到旧画面的点击，丢弃旧触区，等当前详情重新绘出。
+    if (dx !== this.detailRect.x || this.detailY !== this.detailRect.y || dw !== this.detailRect.w || dh !== this.detailRect.h) this.storyRect = null;
     this.detailRect = { x: dx, y: this.detailY, w: dw, h: dh };
     // 出战主按钮：竖屏全宽 w-28 与全站主 CTA 齐平；桌面右对齐详情卡下方
     const bw = portrait ? w - SIDE * 2 : Math.min(280, dw);
@@ -194,9 +203,11 @@ export class CharacterScreen {
 
     // 网格（裁剪滚动）
     const gt = this.gridTop;
+    const gx = this.cells[0]?.x ?? 0;
+    const center = gx + this.gridW / 2;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, gt, w, this.gridH);
+    ctx.rect(gx - 1, gt, this.gridW + 2, this.gridH);
     ctx.clip();
     this.cells.forEach((r, i) => {
       const c = CHARACTERS[i];
@@ -259,16 +270,17 @@ export class CharacterScreen {
       g.addColorStop(0.5, 'rgba(11,13,15,0.7)');
       g.addColorStop(1, 'rgba(11,13,15,0.92)');
       ctx.fillStyle = g;
-      ctx.fillRect(0, gy - band, w, band);
+      ctx.fillRect(gx - 1, gy - band, this.gridW + 2, band);
       if (this.scroll < this.contentH - this.gridH - 4) {
         const hintStyle = { size: TYPE.note, weight: 600, spacing: 0.16, align: 'center', color: TOKENS.boneDim, alpha: fade } as const;
-        const hintW = measureText(ctx, '▾ 下滑查看更多', hintStyle);
+        const hint = this.gridW < 130 ? '▾' : '▾ 下滑查看更多';
+        const hintW = measureText(ctx, hint, hintStyle);
         ctx.save();
         ctx.globalAlpha = fade;
         ctx.fillStyle = PALETTE.panel;
-        ctx.fillRect(w / 2 - hintW / 2 - 10, gy - 22, hintW + 20, 20);
+        ctx.fillRect(center - hintW / 2 - 10, gy - 22, hintW + 20, 20);
         ctx.restore();
-        drawText(ctx, '▾ 下滑查看更多', w / 2, gy - 12, hintStyle);
+        drawText(ctx, hint, center, gy - 12, hintStyle);
       }
     }
     // 滚动提示
@@ -277,9 +289,9 @@ export class CharacterScreen {
       const thumbH = Math.max(30, (this.gridH / this.contentH) * trackH);
       const ty = gt + (this.scroll / (this.contentH - this.gridH)) * (trackH - thumbH);
       ctx.fillStyle = rgba(TOKENS.bone, 0.18);
-      ctx.fillRect(w - 6, gt, 2, trackH);
+      ctx.fillRect(gx + this.gridW + 6, gt, 2, trackH);
       ctx.fillStyle = rgba(TOKENS.bone, 0.5);
-      ctx.fillRect(w - 6, ty, 2, thumbH);
+      ctx.fillRect(gx + this.gridW + 6, ty, 2, thumbH);
     }
 
     // 详情
@@ -307,7 +319,8 @@ export class CharacterScreen {
     const pad = 14;
     const x = r.x + pad + 4;
     // 右侧留给角色立绘（增加 12px 安全边距防止与台词紧贴）
-    const ps = r.w > 520 ? 148 : r.h > 150 ? 80 : 0;
+    const compact = r.h < 260 || (r.w < 300 && r.h < 305);
+    const ps = compact ? 0 : r.w > 520 ? 148 : 80;
     const iw = r.w - pad * 2 - 4 - (ps > 0 ? ps + 12 : 0);
     const fullW = r.w - pad * 2 - 4;
     const portraitBottom = ps > 0 ? r.y + pad + ps + 6 : r.y;
@@ -322,8 +335,13 @@ export class CharacterScreen {
       drawHeroSprite(ctx, c.id, r.x + r.w - pad - ps / 2, r.y + pad + ps / 2 + 2, ps, HERO_PORTRAIT_FRAME, 0);
     }
     let y = r.y + 15;
-    const lh = 17;
-    const bottom = r.y + r.h - 6;
+    // v1.8.0：矮卡收紧行距，补高触区后保留技能行的位置。
+    const lh = compact ? 15 : 17;
+    // v1.8.0：给出身留完整触区。展开时为故事留出正文空间，矮屏也能看见。
+    if (this.storyOpenFor !== c.id) { this.storyOpen = false; this.storyOpenFor = c.id; }
+    const end = Math.min(r.y + r.h + 10, this.startRect!.y - 1);
+    const storyTop = this.storyOpen ? Math.max(r.y + 54, end - 128) : end - 44;
+    let bottom = storyTop - 2;
     const dim: TextStyle = { size: 12, align: 'left', color: TOKENS.boneDim, alpha: fade };
     /** 当前行可用宽度：越过右侧立绘底边后自动放宽至整卡内宽，减少折行与截断 */
     const availWAt = (cy: number): number => (cy > portraitBottom ? fullW : iw);
@@ -346,7 +364,7 @@ export class CharacterScreen {
       if (y + 10 > bottom) return;
       const tw = drawTag(ctx, label, x, y, { size: TYPE.note, bg: color, variant: 'outline', h: TAG_H, alpha: fade });
       // 带技能图的一行：标签后先留一个图标位（图片没加载好时留空，文字位置不跳）
-      const icon = iconId !== undefined;
+      const icon = iconId !== undefined && availWAt(y) >= tw + TAG_H + 14 + measureText(ctx, text, { size: 12, weight: 700 });
       if (icon) {
         ctx.save();
         ctx.globalAlpha = fade;
@@ -359,7 +377,7 @@ export class CharacterScreen {
       lines.forEach((l, i) => {
         if (y + i * lh + 8 <= bottom) drawText(ctx, l, tx, y + i * lh, { ...dim, color: textColor, weight: 700 });
       });
-      y += Math.max(TAG_H + 4, lines.length * lh + 4);
+      y += Math.max(TAG_H, lines.length * lh) + (compact ? 0 : 4);
     };
     // 名字 + 称号
     drawText(ctx, c.name, x, y, { size: TYPE.cardTitle, weight: 900, spacing: 0.1, align: 'left', color: TOKENS.bone, alpha: fade });
@@ -369,6 +387,9 @@ export class CharacterScreen {
     const lv = this.level;
     const home = ACT_INFO[c.homeAct];
     const boss = BOSSES[lv.bosses.at(-1) ?? 0];
+    // v1.8.0：短卡优先放下完整技能名和冷却时间，避免被多行的建议或被动挤掉。
+    const skill = () => tagRow('技能', c.color, `${c.skill.name} · 冷却 ${c.skill.cooldown}s`, c.color, 1, c.id);
+    if (compact) skill();
     // 首屏只放对出战有用的：路线、建议、开局武器、擅长、技能、被动、属性；出身故事收进底部折叠区
     wrapped(shiftRoute(c, lv), { ...dim, color: lv.color, weight: 700 }, 2);
     tagRow('本班建议', lv.color, shiftAdvice(c, lv, boss?.name ?? '关主'), TOKENS.bone, 3);
@@ -385,7 +406,7 @@ export class CharacterScreen {
     // 被动
     tagRow('被动', TOKENS.steel, c.passive, TOKENS.bone, 2);
     // 技能
-    tagRow('技能', c.color, `${c.skill.name} · 冷却 ${c.skill.cooldown}s`, c.color, 1, c.id);
+    if (!compact) skill();
     wrapped(c.skill.desc, dim, 2);
     // 属性
     if (line('属性', x, { size: TYPE.note, weight: 600, spacing: 0.24, align: 'left', color: TOKENS.steel, alpha: fade })) {
@@ -394,17 +415,20 @@ export class CharacterScreen {
     }
     y += 4;
     // 出身故事：折叠（首屏不占地方；点一下展开）
-    if (this.storyOpenFor !== c.id) { this.storyOpen = false; this.storyOpenFor = c.id; }
-    const rowY = y;
+    const rowY = Math.min(y, storyTop + 12);
     const tw = drawTag(ctx, this.storyOpen ? '出身 ▴' : '出身 ▾', x, rowY, { size: TYPE.note, bg: home?.color ?? TOKENS.steel, variant: 'outline', h: TAG_H, alpha: fade });
     const brief = this.storyOpen ? '' : c.homeLine;
-    drawText(ctx, brief, x + tw + 8, rowY, fitTextStyle(ctx, brief, Math.max(40, x + availWAt(rowY) - x - tw - 8), { size: 12, weight: 500, spacing: 0.04, align: 'left', color: TOKENS.boneDim, alpha: fade }, 10.5));
-    this.storyRect = { x, y: rowY - 12, w: availWAt(rowY), h: TAG_H + 16 };
-    y += TAG_H + 6;
+    // v1.8.0：窄横屏收起时让摘要留在卡内，点开后读完整台词。
+    const briefW = Math.max(40, availWAt(rowY) - tw - 8);
+    const briefStyle = fitTextStyle(ctx, brief, briefW, { size: 12, weight: 500, spacing: 0.04, align: 'left', color: TOKENS.boneDim, alpha: fade }, 10.5);
+    drawText(ctx, ellipsize(ctx, brief, briefW, briefStyle), x + tw + 8, rowY, briefStyle);
+    this.storyRect = { x, y: rowY - 12, w: availWAt(rowY), h: 44 };
+    y = rowY + TAG_H + 6;
     if (this.storyOpen) {
+      bottom = r.y + r.h - 6;
       tagRow(`出身 · ${home?.name ?? ''}`, home?.color ?? TOKENS.steel, c.homeLine, TOKENS.bone, 3);
       wrapped(c.desc, dim, 4);
-      this.storyRect.h = y - this.storyRect.y + 6;
+      this.storyRect.h = end - this.storyRect.y;
     }
   }
 }

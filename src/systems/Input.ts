@@ -453,11 +453,12 @@ export class Input {
 }
 
 /** 触屏暂停按钮的位置（CSS 像素，右上角、击杀数下方，避免遮挡） */
-export const PAUSE_BTN = { size: 40, margin: 14, top: 118 } as const;
+// v1.8.0：宽屏四边各扩 2 像素，按钮中心不动。
+export const PAUSE_BTN = { size: 44, margin: 12, top: 116 } as const;
 /** 窄屏（手机）：暂停按钮放右上角，可点区域 44px */
 export const PAUSE_BTN_NARROW = { size: 44, margin: 10, top: 10 } as const;
 
-/** 触屏技能按钮：右下角，直径 64（可点区 72） */
+/** 触屏技能按钮：右下角，可点区 64 × 64 */
 export const SKILL_BTN = { size: 64, margin: 18, bottom: 28 } as const;
 export function skillButtonRect(w: number, h: number): { x: number; y: number; w: number; h: number } {
   return { x: w - SKILL_BTN.margin - SKILL_BTN.size, y: h - SKILL_BTN.bottom - SKILL_BTN.size, w: SKILL_BTN.size, h: SKILL_BTN.size };
