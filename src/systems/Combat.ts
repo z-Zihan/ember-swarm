@@ -7,8 +7,7 @@ import {
 } from '../entities/Enemy';
 import type { World } from '../game/World';
 import { onEnemyKilled } from './PassiveHooks';
-import { endPact } from './Rewards';
-import { pactDamageMul } from './Rewards';
+import { endPact, pactDamageMul } from './Rewards';
 import type { WeaponId } from '../weapons/Weapon';
 import { AFFINITY_DAMAGE_MUL, isAffinityWeapon } from './BuildPrefs';
 import { mix, PALETTE, TOKENS } from '../render/color';
@@ -74,8 +73,14 @@ function deductHealth(world: World, enemy: Enemy, dmg: number): number {
   enemy.hp = Math.max(0, hpBefore - dmg);
   const dealt = hpBefore - enemy.hp;
   const steal = (world.player.character?.id === 'vampire' ? 0.04 : 0) + (world.player.mods.lifestealAdd ?? 0);
-  if (steal > 0) world.player.hp = Math.min(world.player.maxHp, world.player.hp + dealt * steal);
+  // v1.8.0：直击与灼烧吸血同样受单挑契约束
+  if (steal > 0) world.player.heal(dealt * steal, true);
   return dealt;
+}
+
+// v1.8.0：范围查询后可能先有碎瓷等连锁击杀，结算每一击前按当前状态复核
+export function canHitEnemy(enemy: Enemy): boolean {
+  return !(enemy.dead || enemy.hp <= 0 || enemy.phased);
 }
 
 /** 对敌人造成伤害。dirX/dirY 为击退方向（单位向量），返回实扣生命。 */
@@ -89,14 +94,14 @@ export function damageEnemy(
   opts?: { crit?: boolean; weapon?: WeaponId; fractional?: boolean },
 ): number {
   // 虚化中的幻影免疫一切伤害
-  if (enemy.dead || enemy.hp <= 0 || enemy.phased) return 0;
+  if (!canHitEnemy(enemy)) return 0;
   const blocked = shieldBlocks(world, enemy, dirX, dirY);
   const mul = (blocked && enemy.def.shield ? enemy.def.shield.mul : 1) * armorMul(enemy);
   // v1.2.0 角色擅长流派：造成伤害的武器属于角色 affinity 时 ×1.1（召唤物/炮台/光环/区域的伤害都带武器 id，同样生效）
   const affinityMul = opts?.weapon && isAffinityWeapon(world.character.affinity, opts.weapon) ? AFFINITY_DAMAGE_MUL : 1;
   // 主角专属：对特定敌人伤害修正 + 被动的伤害乘区（由 World.update 每子步算一次写入 cachedFrameMods）
   const skillMul = world.skill ? world.skill.damageMulAgainst(enemy, world) * world.skill.cachedFrameMods.damageMul : 1;
-  let dmg = baseDamage * affinityMul * world.player.mods.damageMul * mul * skillMul * pactDamageMul(world) * world.baseOpeningDamageMul;
+  let dmg = baseDamage * affinityMul * world.player.mods.damageMul * mul * skillMul * pactDamageMul(world, enemy) * world.baseOpeningDamageMul;
   // 标记粉：首次命中 +50%
   if ((enemy as Enemy & { marked?: number }).marked) { dmg *= 1 + ((enemy as Enemy & { markBonus?: number }).markBonus ?? 0.5); (enemy as Enemy & { marked?: number }).marked = 0; }
   // 蜂蜡保险 P03：每场 Boss 首次受伤封顶为 4
@@ -111,7 +116,7 @@ export function damageEnemy(
   const crit = (world.player.character?.mods.crit ?? 0) + (world.player.mods.critAdd ?? 0);
   if (opts?.crit || (crit > 0 && Math.random() < crit)) {
     dmg *= 1.6 * (world.player.mods.critDamageMul ?? 1); // v1.2 道具：暴击伤害
-    // 决斗者：暴击时 20% 概率再打一次
+    // v1.8.0：决斗者暴击时有两成机会伤害再翻倍，仍算一次命中
     if (world.character.passiveKey === 'critChain' && world.character.id === 'duelist' && Math.random() < 0.2) {
       dmg *= 2;
     }
@@ -197,7 +202,7 @@ export function tickBurn(world: World, enemy: Enemy, dt: number): void {
   const step = Math.min(dt, enemy.burnTime);
   enemy.burnTime -= dt;
   // 虚化期间灼烧照常计时但不结算伤害
-  if (!enemy.phased) enemy.burnCarry += enemy.burnDps * world.player.mods.damageMul * (world.player.mods.burnMul ?? 1) * armorMul(enemy) * step * (world.rewards.owned.has('P14') ? 1.4 : 1);
+  if (!enemy.phased) enemy.burnCarry += enemy.burnDps * pactDamageMul(world, enemy, true) * world.player.mods.damageMul * (world.player.mods.burnMul ?? 1) * armorMul(enemy) * step * (world.rewards.owned.has('P14') ? 1.4 : 1);
   enemy.burnTick -= dt;
   if (enemy.burnTick <= 0 || enemy.burnTime <= 0) {
     enemy.burnTick = BURN_TICK;
@@ -224,8 +229,8 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
   enemy.fuse = -1;
   if (enemy.def.isBoss) {
     world.onBossKilled(enemy);
-    // 单挑契：任何关主倒下即兑现
-    if (world.rewards.pact?.def.op === 'pactDuel') endPact(world, true);
+    // v1.8.0：只认签下的关主，不受血条切换及连锁击破顺序影响
+    if (world.rewards.pact?.target === enemy) endPact(world, true);
   }
   world.skill.onKill(world, enemy);
   // L6 换色油：每局第一次击败精英掉幸运币（+45 信用点，不吃倍率；300 的进价约 7 局回本）
@@ -237,7 +242,7 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
   // 红线账本：挑战期间每 15 杀记 12 信用点
   const rs = world.rewards;
   if (rs.pact?.def.op === 'pactRedLine') { rs.pactKills++; if (rs.pactKills % (rs.pact.def.args[2] ?? 15) === 0 && rs.pactCredits < (rs.pact.def.args[4] ?? 120)) rs.pactCredits += rs.pact.def.args[3] ?? 12; }
-  if (rs.pact?.def.op === 'pactOverdrive' || rs.pact?.def.op === 'pactDuel') rs.pactKills++;
+  if (rs.pact?.def.op === 'pactOverdrive') rs.pactKills++;
   if (!dropLoot) {
     // 自爆不算击杀，也不掉落，表现由调用方负责
     return;

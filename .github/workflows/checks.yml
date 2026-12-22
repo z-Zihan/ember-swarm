@@ -39,3 +39,5 @@ jobs:
       # v1.8.0：覆盖战斗子步和关主死亡到撤离的完整调用
       - run: node_modules/.bin/tsx scripts/regress-combat.ts
       - run: node_modules/.bin/tsx scripts/regress-boss.ts
+      # v1.8.0：挑战与协议的代价、武器返还和角色保护
+      - run: node_modules/.bin/tsx scripts/regress-rewards.ts

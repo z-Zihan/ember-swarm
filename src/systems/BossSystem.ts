@@ -117,6 +117,8 @@ export class BossSystem {
     // 阶段移速：Enemy.speedMul 是构造期只读，用 bossSpeedMul 字段（Enemy 上新增）
     boss.bossSpeedMul = phase.speedMul ?? 1;
 
+    // v1.8.0：仅推进本关主已排队的取样，施法当帧不提前扣下一枚的间隔
+    for (const q of world.traceQueue) if (q.owner === boss) q.left -= dt;
     // 时间轴
     rt.cycleT += dt;
     if (rt.cycleT >= phase.cycle) {
@@ -269,7 +271,7 @@ export class BossSystem {
       }
       case 'trace': {
         // 脚印：从现在起每 interval 秒取一次玩家位置，共 count 枚
-        for (let i = 0; i < move.count; i++) world.traceQueue.push({ owner: boss, at: world.time + i * move.interval });
+        for (let i = 0; i < move.count; i++) world.traceQueue.push({ owner: boss, left: i * move.interval });
         break;
       }
       case 'cover': {

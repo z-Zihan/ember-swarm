@@ -162,6 +162,8 @@ for (const armory of [false, true]) {
 // v1.8.0：试射首发后下一步到期，逐步对照不移除时的落地伤害、弹道、回程和命中
 function trialFlight(id: string, expire: boolean) {
   const w = trial(id);
+  // v1.8.0：在途本体的伤害对照排除「拆线」，它仅在两把武器都还在栏时有效
+  if (id === 'g_boomerang_07') w.links.active = w.links.active.filter(l => l.def.id !== 'screwLoose');
   w.weapons[0]!.update = () => {};
   const old = w.getWeapon(id)!;
   const target = w.spawnEnemy(w.enemyDefOf('brute'), 150, 0, 4, 1);
@@ -184,7 +186,11 @@ function trialFlight(id: string, expire: boolean) {
 for (const id of ['g_lob_08', 'g_boomerang_07', 'g_lob_09']) {
   const control = trialFlight(id, false);
   if (id === 'g_lob_08') assert.equal(control[31]!.damage, 42);
-  if (id === 'g_boomerang_07') assert.deepEqual([control[0]!.shots.length, control[31]!.shots.length], [2, 4]);
+  // v1.8.0：试射镖原弹折返，两发都要掉头，不能另生两发
+  if (id === 'g_boomerang_07') {
+    assert.deepEqual([control[0]!.shots.length, control[31]!.shots.length], [2, 2]);
+    assert.ok(control[0]!.shots.every(q => Number(q[2]) > 0) && control[31]!.shots.every(q => Number(q[2]) < 0));
+  }
   if (id === 'g_lob_09') assert.ok(control[31]!.burn > 0);
   const expired = trialFlight(id, true);
   for (const [i, frame] of expired.entries()) assert.deepEqual(frame, control[i], 'R3 试射到期不改变在途攻击 ' + id);
@@ -219,13 +225,15 @@ for (const id of ['g_lob_08', 'g_boomerang_07']) {
   w.trialWeapon!.left = 2 * dt;
   w.update(dt, still);
   w.update(dt, still);
-  const old = w['inFlight'][0]!;
-  assert.ok(old?.hasInFlight);
+  // v1.8.0：在途回旋镖由世界直接持有，抛掷物仍在原武器的待爆队列
+  const old = w['inFlight'][0];
+  if (id === 'g_boomerang_07') assert.ok(w.projectiles.some(q => q.weapon === id && !!q.boomerang));
+  else assert.ok(old?.hasInFlight);
   w.player.invuln = 0;
   w.hurtPlayer(1e6, 'bullet');
   const before = [target.hp, w.kills, w.runCredits];
   for (let i = 0; i < 60; i++) w.update(dt, still);
-  assert.ok(w.ended && !old.hasInFlight && !w['inFlight'].length && !w.projectiles.length, 'R3 死亡演出清空攻击');
+  assert.ok(w.ended && !old?.hasInFlight && !w['inFlight'].length && !w.projectiles.length, 'R3 死亡演出清空攻击');
   assert.deepEqual([target.hp, w.kills, w.runCredits], before);
 }
 

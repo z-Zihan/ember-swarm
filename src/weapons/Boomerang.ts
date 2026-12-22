@@ -3,9 +3,9 @@ import { levelValue, removeWhere, TAU } from '../game/math';
 import type { World } from '../game/World';
 import { rgba } from '../render/color';
 import { drawGlow } from '../render/glow';
-import { damageEnemy } from '../systems/Combat';
-import { refundOnReturn } from '../systems/PassiveHooks';
-import { Weapon, type StatLabel, type StatTable } from './Weapon';
+import { canHitEnemy, damageEnemy } from '../systems/Combat';
+import { onReturnHit } from '../systems/PassiveHooks';
+import { CooldownWeapon, type StatLabel, type StatTable } from './Weapon';
 
 type BoomerangStat = 'damage' | 'count' | 'cooldown';
 
@@ -60,9 +60,10 @@ interface Rang {
 }
 
 /** 烬木回旋镖：飞出固定距离后折返回到手中，去程回程都穿透造成伤害 */
-export class Boomerang extends Weapon {
+export class Boomerang extends CooldownWeapon {
   override readonly id = 'boomerang' as const;
-  private cooldown = 0.5;
+  // v1.8.0：整轮等待可由替换轴承和醒炉钟清空
+  protected override cooldown = 0.5;
   private readonly rangs: Rang[] = [];
   private readonly scratch: Enemy[] = [];
 
@@ -104,15 +105,15 @@ export class Boomerang extends Weapon {
       r.spin += SPIN * dt;
 
       for (const e of world.enemiesNear(r.x, r.y, RADIUS, this.scratch)) {
-        if (r.hit.has(e)) continue;
+        if (r.hit.has(e) || !canHitEnemy(e)) continue;
+        // v1.8.0：先结算磨边台加成后的实伤，击杀也算本次命中
+        const dealt = damageEnemy(world, e, damage * (1 + 0.06 * world.base('F5')), r.dirX, r.dirY, KNOCKBACK, { weapon: this.id });
+        if (dealt <= 0) continue;
         r.hit.add(e);
         if (r.returning) {
-          // 回程票 P01：返还 12% 基础冷却
-          refundOnReturn(world, this, levelValue(BOOMERANG_STATS.cooldown, this.level));
-          world.links.fire('returnHit', e, r.x, r.y);
+          // v1.8.0：回程票和联动由统一的回程命中事件派发
+          onReturnHit(world, this, levelValue(BOOMERANG_STATS.cooldown, this.level), e, r.x, r.y);
         }
-        // F5 磨边台：回旋镖伤害 +6%×r
-        damageEnemy(world, e, damage * (1 + 0.06 * world.base('F5')), r.dirX, r.dirY, KNOCKBACK, { weapon: this.id });
       }
 
       r.trail -= dt;

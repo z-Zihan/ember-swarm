@@ -77,10 +77,10 @@ export interface TracePrint extends BossProp {
 
 export function updateTracePrints(w: World, dt: number): void {
   const p = w.player;
-  // 按游戏时钟落印
+  // v1.8.0：关主时钟决定取样时机，落地后的预热和伤害仍按地面危险区计时
   for (let i = w.traceQueue.length - 1; i >= 0; i--) {
     const q = w.traceQueue[i];
-    if (q && w.time >= q.at) { w.tracePrints.push({ owner: q.owner, x: p.x, y: p.y, t: 0, hot: false, hitCooldown: 0 }); w.traceQueue.splice(i, 1); }
+    if (q && q.left <= 1e-9) { w.tracePrints.push({ owner: q.owner, x: p.x, y: p.y, t: 0, hot: false, hitCooldown: 0 }); w.traceQueue.splice(i, 1); }
   }
   for (const pr of w.tracePrints) {
     pr.t += dt;
@@ -174,7 +174,8 @@ export function updateStormGates(w: World, dt: number): void {
     else if (w.base('A6') > 0 && !w.gateHealUsed) {
       w.gateHealUsed = true;
       w.player.heal(3 * w.base('A6'));
-      w.texts.add(p.x, p.y - 44, `环行证 +${3 * w.base('A6')}`, '#8fd0a8', 13);
+      // v1.8.0：单挑契禁止治疗时不显示已回血
+      if (!p.healBlocked) w.texts.add(p.x, p.y - 44, `环行证 +${3 * w.base('A6')}`, '#8fd0a8', 13);
     }
     // v1.8.0：先解除指令保护，让落脚结果接管播报
     w.stormGate = null;

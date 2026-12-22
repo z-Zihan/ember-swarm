@@ -3,7 +3,7 @@ import { Projectile } from '../entities/Projectile';
 import { resolveBulletLook } from '../render/bulletLook';
 import { levelValue, randInt, randRange } from '../game/math';
 import type { World } from '../game/World';
-import { MAX_WEAPON_LEVEL, Weapon, type StatLabel, type StatTable, type WeaponId } from './Weapon';
+import { MAX_WEAPON_LEVEL, CooldownWeapon, type StatLabel, type StatTable, type WeaponId } from './Weapon';
 
 type MissileStat = 'damage' | 'count' | 'pierce' | 'cooldown';
 
@@ -58,9 +58,10 @@ export const MISSILE_PRIME = {
 export const MISSILE_PRIME_COLOR = '#ffd98a';
 
 /** 余烬飞弹：瞄准最近的敌人发射飞弹（默认直线飞行；装了被动「追踪仪」后才会转向追踪）；prime=true 时为进化形态「箭雨风暴」 */
-export class MagicMissile extends Weapon {
+export class MagicMissile extends CooldownWeapon {
   override readonly id: WeaponId;
-  private cooldown = 0.4;
+  // v1.8.0：整轮等待可由替换轴承和醒炉钟清空
+  protected override cooldown = 0.4;
   /** 当前轮次剩余待发射的飞弹 */
   private queued = 0;
   private volleyTimer = 0;
@@ -79,16 +80,17 @@ export class MagicMissile extends Weapon {
 
   override update(dt: number, world: World): void {
     const player = world.player;
-    this.cooldown -= dt;
+    // v1.8.0：飞弹和进化共用索敌间隔，已排队的连发照常推进
+    const ready = this.advanceCooldown(dt);
     if (this.prime) {
-      this.updatePrime(world);
+      if (ready) this.updatePrime(world);
       return;
     }
 
-    if (this.queued === 0 && this.cooldown <= 0) {
+    if (this.queued === 0 && ready) {
       world.nearestEnemies(player.x, player.y, RANGE, levelValue(MISSILE_STATS.count, this.level), this.targets);
       if (this.targets.length === 0) {
-        this.cooldown = 0.1; // 没有目标时短间隔重试
+        this.retryAfter(); // 没有目标时短间隔重试
         return;
       }
       this.queued = levelValue(MISSILE_STATS.count, this.level);
@@ -109,12 +111,11 @@ export class MagicMissile extends Weapon {
 
   /** 箭雨风暴：冷却到点后朝最近敌人方向一次性扇形齐射，各发分配不同目标 */
   private updatePrime(world: World): void {
-    if (this.cooldown > 0) return;
     const player = world.player;
     const count = randInt(MISSILE_PRIME.countMin, MISSILE_PRIME.countMax);
     world.nearestEnemies(player.x, player.y, RANGE, count, this.targets);
     if (this.targets.length === 0) {
-      this.cooldown = 0.1;
+      this.retryAfter();
       return;
     }
     this.cooldown = MISSILE_PRIME.cooldown * player.mods.cooldownMul;

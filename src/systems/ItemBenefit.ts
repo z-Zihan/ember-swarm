@@ -90,6 +90,12 @@ export function weaponArch(w: { id: string; arch?: Archetype }): Archetype | und
   return w.arch ?? LEGACY_ARCH[w.id.replace(/_prime$/, '')];
 }
 
+// v1.8.0：回程票和脉搏校准器的发牌、补位与卡面都认实际攻击原型
+export function refundTargets(w: World, key: 'reward:P01' | 'reward:P26'): World['weapons'] {
+  const arch = key === 'reward:P01' ? 'boomerang' : 'nova';
+  return w.weapons.filter(weapon => weaponArch(weapon) === arch);
+}
+
 function weaponMods(w: { id: string; spec?: { modifiers?: readonly string[] } }): readonly string[] {
   return w.spec?.modifiers ?? [];
 }
@@ -127,6 +133,11 @@ export function effectTargets(world: World, key: ItemEffectKey): string[] {
 /** 能从武器更新里射出通用弹体，才吃弹速、弹体和开火钩子。 */
 export function emitsProjectile(w: {id: string; arch?: Archetype}): boolean {
   return weaponArch(w) === 'missile' || (!!w.arch && ['bolt','burst','boomerang','turret'].includes(w.arch));
+}
+
+// v1.8.0：风向袖标延长弹体寿命，按固定距离折返的镖不会因此飞得更远
+export function benefitsFromSleeve(w: { id: string; arch?: Archetype }): boolean {
+  return emitsProjectile(w) && weaponArch(w) !== 'boomerang';
 }
 
 export function hasBeneficiary(world: World, key: ItemEffectKey): boolean {

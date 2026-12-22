@@ -21,7 +21,7 @@ export type SkillKind =
   | 'barrage' // 环形弹幕
   | 'heal' // 回血
   | 'chain' // 链式闪电
-  | 'pull' // 把周围敌人吸到一点（聚怪）
+  | 'pull' // 把周围敌人向自己拉近两成（聚怪）
   | 'bomb' // 延迟大爆炸
   | 'frenzy' // 短时间攻速/移速大幅提升
   | 'freeze' // 冻结周围敌人
@@ -91,13 +91,13 @@ export type PassiveKey =
   | 'killHeal' // 击杀回血
   | 'killSpeed' // 击杀后短时间加速
   | 'lowHpRage' // 低血时伤害提升
-  | 'chestDouble' // 宝箱效果翻倍
-  | 'firstHit' // 每波首次受击无效
-  | 'critChain' // 暴击时 20% 概率连锁
+  | 'chestDouble' // 宝箱基础回血翻倍
+  | 'firstHit' // 每波首次受击无效，保护 0.3 秒
+  | 'critChain' // 雷役按击杀放电，决斗者暴击时有两成再翻倍
   | 'xpMagnet' // 经验拾取范围翻倍
-  | 'burnTouch' // 接触敌人附加灼烧
+  | 'burnTouch' // 闪现中点附近附加灼烧
   | 'dodge' // 15% 闪避
-  | 'bossBane' // 对 Boss 伤害 +30%
+  | 'bossBane' // 对精英和关主直击伤害 +35%
   | 'eliteBane' // 对精英伤害 +30%
   | 'regenKill' // 击杀叠加回血（本局累计）
   | 'weaponDiversity' // 每持有一把不同武器 +8% 伤害
@@ -144,6 +144,7 @@ export function shiftAdvice(c: CharacterSpec, level: LevelDef, bossName: string)
   return `留点空地，等${bossName}出招再躲。`;
 }
 
+// v1.8.0：逐人核对伤害、治疗和技能的实际作用范围，避免把初武效果写成全局加成
 export const CHARACTERS: readonly CharacterSpec[] = [
   {
     id: 'survivor', homeAct: 0, homeLine: '这条线我走过，灯还认得我。',
@@ -152,7 +153,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     startWeapon: 'missile',
     affinity: 'free',
     mods: {},
-    passive: '每击杀 4 名敌人回复 1 点生命', passiveKey: 'killHeal',
+    passive: '每倒下 4 只虫回 1 点生命', passiveKey: 'killHeal',
     skill: { kind: 'nova', name: '余烬爆发', desc: '以自身为中心释放冲击波，伤害并击退周围敌人', cooldown: 12, power: 1.4, power2: 150 },
   },
   {
@@ -162,8 +163,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     startWeapon: 'g_bolt_01',
     affinity: 'ranged',
     mods: { speed: 1.2, pickup: 1.4, hp: 0.85 },
-    passive: '闪现命中敌人时附加灼烧', passiveKey: 'burnTouch',
-    skill: { kind: 'blink', name: '疾影闪现', desc: '向移动方向闪现一段距离', cooldown: 6, power: 180 },
+    passive: '闪现时灼烧路程中点附近的虫群', passiveKey: 'burnTouch',
+    skill: { kind: 'blink', name: '疾影闪现', desc: '向面朝的方向闪现 180', cooldown: 6, power: 180 },
   },
   {
     id: 'bulwark', homeAct: 1, homeLine: '隘口我来堵，你们先过去。',
@@ -172,28 +173,28 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     startWeapon: 'g_nova_01',
     affinity: 'melee',
     mods: { hp: 1.5, armor: 0.7, speed: 0.85, damage: 0.95 },
-    passive: '受击时反伤 20%', passiveKey: 'thorn',
-    skill: { kind: 'fortify', name: '铁壁', desc: '6 秒内受伤减免 60% 并反伤', cooldown: 20, power: 0.6, duration: 6 },
+    passive: '受击时对 60 内的敌人反伤 20%', passiveKey: 'thorn',
+    skill: { kind: 'fortify', name: '铁壁', desc: '6 秒内减伤 60%，对 80 内的敌人再反伤 50%', cooldown: 20, power: 0.6, duration: 6 },
   },
   {
     id: 'pyro', homeAct: 0, homeLine: '地是烫的，正好省我的火柴。',
     name: '纵火者', title: '把一切点着', color: C.crimson, coreColor: '#ffd6c9',
-    desc: '所有攻击附带灼烧，自身脆弱。火焰是她的盾。',
+    desc: '用火雨点燃虫群，再补枪。血少，别挨得太近。',
     startWeapon: 'g_beam_01',
     affinity: 'element',
     mods: { damage: 1.15, hp: 0.85, cooldown: 0.9 },
-    passive: '对灼烧中的敌人伤害 +25%', passiveKey: 'none',
+    passive: '对灼烧中的敌人直击伤害 +25%', passiveKey: 'none',
     skill: { kind: 'meteor', name: '火雨', desc: '在周围落下 6 颗火陨石', cooldown: 18, power: 1.6, power2: 6 },
   },
   {
     id: 'frostwitch', homeAct: 2, homeLine: '渠里没水了，冰先替我说话。',
     name: '霜巫', title: '寒冷是她的话', color: C.ice, coreColor: '#ffffff',
-    desc: '攻击附带冰缓，控场型。冻结技能是团队的救场。',
+    desc: '用极寒拖住虫群，趁它们走不动时补枪。',
     startWeapon: 'g_missile_05',
     affinity: 'element',
     mods: { cooldown: 1.1, damage: 0.95, speed: 0.95 },
-    passive: '冰缓中的敌人受到伤害 +15%', passiveKey: 'none',
-    skill: { kind: 'freeze', name: '极寒', desc: '冻结周围敌人 3 秒', cooldown: 22, power: 3, power2: 220 },
+    passive: '对冰缓中的敌人直击伤害 +15%', passiveKey: 'none',
+    skill: { kind: 'freeze', name: '极寒', desc: '让周围敌人大幅减速 3 秒', cooldown: 22, power: 3, power2: 220 },
   },
   {
     id: 'volt', homeAct: 3, homeLine: '泵站的电还通着，借我用用。',
@@ -202,18 +203,18 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     startWeapon: 'g_chain_01',
     affinity: 'element',
     mods: { damage: 1.1, hp: 0.85 },
-    passive: '每 5 次击杀释放一次小电弧', passiveKey: 'critChain',
-    skill: { kind: 'chain', name: '天罚', desc: '闪电在敌人间跳跃 12 次', cooldown: 16, power: 1.8, power2: 12 },
+    passive: '每倒下 5 只虫，向 240 内的敌人放电', passiveKey: 'critChain',
+    skill: { kind: 'chain', name: '天罚', desc: '闪电最多击中 12 个敌人', cooldown: 16, power: 1.8, power2: 12 },
   },
   {
     id: 'vampire', homeAct: 3, homeLine: '管道是热的，虫血也是热的。',
     name: '血裔', title: '靠别人的血活着', color: C.blood, coreColor: '#ffe0e4',
-    desc: '吸血是唯一的续航。生命越低越危险也越强。',
+    desc: '血少，靠吸血续命。被围时开血祭。',
     startWeapon: 'g_orbit_10',
     affinity: 'melee',
     mods: { hp: 0.85, damage: 1.2, crit: 0.1 },
     passive: '获得 4% 吸血', passiveKey: 'none',
-    skill: { kind: 'heal', name: '血祭', desc: '对周围敌人造成伤害并按伤害回血', cooldown: 14, power: 1.2, power2: 140 },
+    skill: { kind: 'heal', name: '血祭', desc: '打伤周围敌人，回收实伤的一半作为生命', cooldown: 14, power: 1.2, power2: 140 },
   },
   {
     id: 'engineer', homeAct: 1, homeLine: '车场的扳手还挂在我腰上。',
@@ -223,7 +224,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     affinity: 'engineer',
     mods: { cooldown: 1.15, speed: 0.9, damage: 1.05 },
     passive: '武器越多伤害越高（每把 +8%）', passiveKey: 'weaponDiversity',
-    skill: { kind: 'turret', name: '哨戒炮', desc: '放置一座自动炮塔，持续 12 秒', cooldown: 25, power: 1.0, power2: 12 },
+    skill: { kind: 'turret', name: '哨戒炮', desc: '架一座能被打碎的炮台，最多撑 12 秒', cooldown: 25, power: 1.0, power2: 12 },
   },
   {
     id: 'beast', homeAct: 0, homeLine: '哨站是老地方，狼也熟。',
@@ -233,7 +234,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     affinity: 'summon',
     mods: { hp: 0.85, damage: 0.95 },
     passive: '随从攻击附带灼烧', passiveKey: 'none',
-    skill: { kind: 'summon', name: '群狼', desc: '召唤 4 只狼，持续 10 秒', cooldown: 20, power: 1.0, power2: 4 },
+    skill: { kind: 'summon', name: '群狼', desc: '叫来 4 只狼，最多留 10 秒', cooldown: 20, power: 1.0, power2: 4 },
   },
   {
     id: 'duelist', homeAct: 1, homeLine: '车场的账，今天一并算清。',
@@ -242,18 +243,18 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     startWeapon: 'g_boomerang_11',
     affinity: 'melee',
     mods: { crit: 0.25, damage: 1.2, cooldown: 1.3, hp: 0.9 },
-    passive: '暴击时有 20% 概率再打一次', passiveKey: 'critChain',
-    skill: { kind: 'execute', name: '斩首', desc: '处决周围生命低于 25% 的敌人（Boss 除外）', cooldown: 20, power: 0.25, power2: 200 },
+    passive: '暴击有两成再翻倍', passiveKey: 'critChain',
+    skill: { kind: 'execute', name: '斩首', desc: '处决周围生命低于 25% 的敌人（关主除外）', cooldown: 20, power: 0.25, power2: 200 },
   },
   {
     id: 'alchemist', homeAct: 2, homeLine: '渠边的水样，我拿去验一验。',
     name: '炼金师', title: '瓶子里什么都有', color: C.lime, coreColor: '#f3ffe0',
-    desc: '区域毒伤开局。技能是聚怪 + 爆炸，清屏组合。',
+    desc: '先铺好地面陷阱，再用引力瓶把虫群拉近。',
     startWeapon: 'g_zone_04',
     affinity: 'element',
     mods: { damage: 1.0, cooldown: 0.95, pickup: 1.1 },
-    passive: '宝箱回血效果翻倍', passiveKey: 'chestDouble',
-    skill: { kind: 'pull', name: '引力瓶', desc: '把周围敌人吸到一点', cooldown: 16, power: 0.8, power2: 260 },
+    passive: '宝箱基础回血翻倍', passiveKey: 'chestDouble',
+    skill: { kind: 'pull', name: '引力瓶', desc: '把周围敌人向自己拉近两成', cooldown: 16, power: 0.8, power2: 260 },
   },
   {
     id: 'monk', homeAct: 4, homeLine: '内廷太吵，我先静一静。',
@@ -268,22 +269,22 @@ export const CHARACTERS: readonly CharacterSpec[] = [
   {
     id: 'reaper', homeAct: 3, homeLine: '这一段的路，由我来收尾。',
     name: '收割者', title: '低语着带走他们', color: C.shadow, coreColor: '#e6e0ff',
-    desc: '对精英和 Boss 伤害极高。清小怪慢，但 Boss 见了发抖。',
+    desc: '专打精英和关主。噬灵放在原地，算好起爆时间。',
     startWeapon: 'g_boomerang_03',
     affinity: 'melee',
     mods: { damage: 1.05, xp: 0.9 },
-    passive: '对精英/Boss 伤害 +35%', passiveKey: 'bossBane',
-    skill: { kind: 'bomb', name: '噬灵', desc: '1 秒后大范围爆炸', cooldown: 24, power: 2.5, power2: 220 },
+    passive: '对精英和关主直击伤害 +35%', passiveKey: 'bossBane',
+    skill: { kind: 'bomb', name: '噬灵', desc: '在脚下埋雷，1 秒后大范围爆炸', cooldown: 24, power: 2.5, power2: 220 },
   },
   {
     id: 'bard', homeAct: 3, homeLine: '泵一响，这街就有了节拍。',
     name: '诗人', title: '用噪音杀人', color: C.rose, coreColor: '#fff0f6',
-    desc: '范围与弹幕型。技能让所有武器范围 +50%。',
+    desc: '开局靠弹幕。想用上战歌，捡一把烬灭新星。',
     startWeapon: 'g_burst_01',
     affinity: 'ranged',
     mods: { cooldown: 0.9, pickup: 1.2 },
     passive: '击杀后 2 秒内移速 +30%', passiveKey: 'killSpeed',
-    skill: { kind: 'rally', name: '战歌', desc: '6 秒内所有武器范围 +50%', cooldown: 20, power: 0.5, duration: 6 },
+    skill: { kind: 'rally', name: '战歌', desc: '6 秒内烬灭新星、破片榴弹、环绕刃及其进化、荆棘领域范围 +50%', cooldown: 20, power: 0.5, duration: 6 },
   },
   {
     id: 'assassin', homeAct: 4, homeLine: '税关的眼线多，跟紧我的影子。',
@@ -293,7 +294,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     affinity: 'ranged',
     mods: { hp: 0.8, speed: 1.15, crit: 0.15 },
     passive: '15% 概率闪避攻击', passiveKey: 'dodge',
-    skill: { kind: 'vanish', name: '匿踪', desc: '3 秒内敌人不再索敌', cooldown: 18, duration: 3, power: 3 },
+    skill: { kind: 'vanish', name: '匿踪', desc: '3 秒内普通敌人只瞄准你消失的位置', cooldown: 18, duration: 3, power: 3 },
   },
   {
     id: 'knight', homeAct: 1, homeLine: '这段路我巡过班，跟我走。',
@@ -302,8 +303,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     startWeapon: 'g_orbit_01',
     affinity: 'melee',
     mods: { hp: 1.25, armor: 0.85, speed: 0.95 },
-    passive: '每波首次受击无效', passiveKey: 'firstHit',
-    skill: { kind: 'dash', name: '冲锋', desc: '向朝向冲锋，路径上的敌人受伤', cooldown: 10, power: 200, power2: 1.2 },
+    passive: '每波首次受击无效，保护 0.3 秒', passiveKey: 'firstHit',
+    skill: { kind: 'dash', name: '冲锋', desc: '向前冲锋 200，打伤路程中点附近的敌人', cooldown: 10, power: 200, power2: 1.2 },
   },
   {
     id: 'witchdoctor', homeAct: 2, homeLine: '这渠的虫我认得，别踩它的卵。',
@@ -312,8 +313,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     startWeapon: 'g_summon_04',
     affinity: 'summon',
     mods: { hp: 1.1, damage: 0.95, xp: 1.1 },
-    passive: '击杀叠加本局回血（每 20 杀 +0.2/s，上限 2.5/s）', passiveKey: 'regenKill',
-    skill: { kind: 'frenzy', name: '狂怒', desc: '5 秒内攻速 +80%、移速 +40%', cooldown: 28, power: 0.45, duration: 5, power2: 0.4 },
+    passive: '每 20 杀再生 +0.2/秒，最多 2.5/秒，受伤暂停', passiveKey: 'regenKill',
+    skill: { kind: 'frenzy', name: '狂怒', desc: '5 秒内武器冷却 -45%、移速 +40%', cooldown: 28, power: 0.45, duration: 5, power2: 0.4 },
   },
   {
     id: 'gunslinger', homeAct: 4, homeLine: '环城的路我熟，六发就够。',
@@ -322,7 +323,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     startWeapon: 'g_burst_05',
     affinity: 'ranged',
     mods: { damage: 1.05, cooldown: 0.95, hp: 0.9 },
-    passive: '对远处敌人伤害 +20%', passiveKey: 'none',
+    passive: '对 200 以外的敌人直击伤害 +20%', passiveKey: 'none',
     skill: { kind: 'barrage', name: '万弹齐发', desc: '向四周喷射 24 发弹幕', cooldown: 14, power: 1.0, power2: 24 },
   },
   {
@@ -332,18 +333,18 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     startWeapon: 'g_aura_05',
     affinity: 'engineer',
     mods: { hp: 1.3, armor: 0.8, damage: 0.95, speed: 0.9 },
-    passive: '每局自动复活一次（50% 血量）', passiveKey: 'reviveOnce',
-    skill: { kind: 'shield', name: '圣盾', desc: '4 秒无敌并持续回血', cooldown: 30, power: 4, duration: 4 },
+    passive: '每局复活一次，恢复 50% 生命', passiveKey: 'reviveOnce',
+    skill: { kind: 'shield', name: '圣盾', desc: '4 秒内持续回血，免疫烬环以外的伤害', cooldown: 30, power: 4, duration: 4 },
   },
   {
     id: 'trickster', homeAct: 4, homeLine: '总闸的钥匙，镜子里有把一样的。',
     name: '诡术师', title: '镜子里的那个', color: C.void, coreColor: '#e8e2ff',
-    desc: '反弹 + 闪现。靠怪自己的子弹杀怪。',
+    desc: '开镜面把敌弹打回去。附近得有虫子接招。',
     startWeapon: 'g_missile_09',
     affinity: 'ranged',
     mods: { speed: 1.1, hp: 0.85, cooldown: 1.05 },
-    passive: '信用点 +20%', passiveKey: 'greedy',
-    skill: { kind: 'reflect', name: '镜面', desc: '5 秒内反弹敌方投射物', cooldown: 24, power: 5, duration: 5 },
+    passive: '经验折算的信用点 +20%', passiveKey: 'greedy',
+    skill: { kind: 'reflect', name: '镜面', desc: '5 秒内把撞上的敌弹反弹给 400 内的敌人', cooldown: 24, power: 5, duration: 5 },
   },
 ];
 

@@ -137,7 +137,8 @@ export function creditMultiplier(ids: readonly MutationId[]): number {
 
 /** 从异变池不放回随机抽取 count 个，按池内顺序返回 */
 export function rollMutationOffer(count: number = MUTATION_OFFER_COUNT): MutationId[] {
-  const pool = [...MUTATION_IDS];
+  // v1.8.0：停止发放远程潮，保留目录和已签协议的结算
+  const pool = MUTATION_IDS.filter(id => id !== 'rangedHorde');
   const picked: MutationId[] = [];
   while (picked.length < count && pool.length > 0) {
     const id = pool.splice(randInt(0, pool.length - 1), 1)[0];

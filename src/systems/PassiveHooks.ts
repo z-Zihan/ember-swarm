@@ -8,8 +8,8 @@
  */
 import type { World } from '../game/World';
 import type { Enemy } from '../entities/Enemy';
-import { Projectile } from '../entities/Projectile';
-import type { Weapon } from '../weapons/Weapon';
+import type { Projectile } from '../entities/Projectile';
+import type { CooldownWeapon, Weapon } from '../weapons/Weapon';
 import { damageEnemy } from './Combat';
 import { PALETTE } from '../render/color';
 import { REWARD_BY_ID } from './Rewards';
@@ -29,12 +29,8 @@ function cloneVolley(world: World, start: number, mul: number, offset: number): 
   for (let i = start; i < end; i++) {
     const p = world.projectiles[i];
     if (!p || p.dead) continue;
-    const a = Math.atan2(p.vy, p.vx);
-    const ox = -Math.sin(a) * offset;
-    const oy = Math.cos(a) * offset;
-    const c = new Projectile({ x: p.x + ox, y: p.y + oy, angle: a, speed: p.speed, damage: p.damage * mul, radius: p.radius, life: p.life, pierce: p.pierce, turnRate: p.turnRate, homingAssisted: p.homingAssisted, color: p.color, visual: p.visual, knockback: p.knockback, target: p.target ?? null });
-    c.echo = true;
-    world.projectiles.push(c);
+    // v1.8.0：空仓铃、模具、回声火柴与尾针共用成品复制
+    world.projectiles.push(p.copyEcho(mul, offset));
     n++;
   }
   return n;
@@ -80,6 +76,8 @@ export function onVolley(world: World, weapon: Weapon, start: number): void {
     const fy = p.facing.y / fl;
     const lifeMul = 1 + arg('P17', 0, 0.35);
     for (const q of volley) {
+      // v1.8.0：折返镖按距离掉头，回程另计寿命，不占用袖标的首次生效提示
+      if (q.boomerang) continue;
       if ((q.vx * fx + q.vy * fy) / (q.speed || 1) < -0.2) {
         q.life *= lifeMul;
         world.links.witness('backward', '朝身后打，风向袖标让子弹飞得更远');
@@ -102,12 +100,7 @@ export function onVolley(world: World, weapon: Weapon, start: number): void {
     rs.tailVolleys = (rs.tailVolleys + 1) % (7 - f3);
     if (rs.tailVolleys === 0) {
       const src = volley[0];
-      if (src) {
-        const a = Math.atan2(src.vy, src.vx) + 0.18;
-        const c = new Projectile({ x: src.x, y: src.y, angle: a, speed: src.speed, damage: src.damage * 0.35, radius: src.radius, life: src.life, pierce: src.pierce, turnRate: src.turnRate, homingAssisted: src.homingAssisted, color: '#ffd878', visual: src.visual, knockback: src.knockback, target: src.target ?? null });
-        c.echo = true;
-        world.projectiles.push(c);
-      }
+      if (src) world.projectiles.push(src.copyEcho(0.35, 0, 0.18, '#ffd878'));
     }
   }
   // 空仓铃：只有一把武器时每第三轮重放 50%
@@ -268,18 +261,15 @@ export function onSkillEnd(world: World, wasActive: boolean): void {
   world.texts.add(p.x, p.y - 50, '影印胶卷', PALETTE.gold, 13);
 }
 
-/** 回程命中：回程票 P01（返还该武器基础冷却的一部分）。weapon 需暴露 cooldown / baseCooldown */
-export function refundOnReturn(world: World, weapon: Weapon, baseCooldown: number): void {
-  if (!world.rewards.owned.has('P01')) return;
-  const w = weapon as unknown as { cooldown?: number };
-  if (typeof w.cooldown === 'number') w.cooldown = Math.max(0, w.cooldown - baseCooldown * arg('P01', 0, 0.12));
+// v1.8.0：手写和目录回旋镖共用回程事件，每段只结算一次同一目标
+export function onReturnHit(world: World, weapon: CooldownWeapon, baseCooldown: number, e: Enemy, x: number, y: number): void {
+  if (world.rewards.owned.has('P01')) weapon.refundCooldown(baseCooldown * arg('P01', 0, 0.12));
+  world.links.fire('returnHit', e, x, y);
 }
 
-/** 脉冲恰好命中一个敌人：脉搏校准器 P26 */
-export function refundOnSoloNova(world: World, weapon: Weapon, baseCooldown: number): void {
-  if (!world.rewards.owned.has('P26')) return;
-  const w = weapon as unknown as { cooldown?: number };
-  if (typeof w.cooldown === 'number') w.cooldown = Math.max(0, w.cooldown - baseCooldown * arg('P26', 0, 0.25));
+// v1.8.0：脉冲按一整波的独立命中数判定，只在结束时返还一次
+export function onNovaEnd(world: World, weapon: CooldownWeapon, baseCooldown: number, targets: number): void {
+  if (targets === 1 && world.rewards.owned.has('P26')) weapon.refundCooldown(baseCooldown * arg('P26', 0, 0.25));
 }
 
 /** 施加冰缓（统一入口，灰烬病历 P11：满血敌人首个异常时间翻倍） */

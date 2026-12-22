@@ -50,6 +50,8 @@ export type EnemyShape = 'triangle' | 'hexagon' | 'diamond' | 'star' | 'blade' |
 
 /** 冲刺参数：不同敌人可以有不同的蓄力/冲刺节奏 */
 export interface DashProfile {
+  // v1.8.0：突袭附带的一次性冲锋，不依赖循环间隔
+  readonly once?: boolean;
   /** 蓄力时长 */
   readonly windup: number;
   /** 冲刺时长 */
@@ -1157,8 +1159,14 @@ export class Enemy {
 
     // v1.8.0：追到匿踪前的位置就停下，不截断已经锁定的冲锋和击退
     const chasing = stopAtTarget && !keep && !scream && this.dashPhase === 'idle';
-    if (this.def.dashInterval > 0 || this.dashPhase !== 'idle') {
-      const dash = this.dashProfile;
+    const dash = this.dashProfile;
+    if (dash.once || this.def.dashInterval > 0 || this.dashPhase !== 'idle') {
+      // v1.8.0：突袭锁定目标方向，不能被远程后撤、横移或哨戒晶锚定抵消
+      if (dash.once && this.dashPhase !== 'idle') {
+        dirX = dx / dist;
+        dirY = dy / dist;
+        speed = this.speed;
+      }
       switch (this.dashPhase) {
         case 'idle':
           this.dashTimer -= dt;
@@ -1185,7 +1193,7 @@ export class Enemy {
           this.dashTimer -= dt;
           if (this.dashTimer <= 0) {
             this.dashPhase = 'idle';
-            this.dashTimer = (this.def.dashInterval || 999) * randRange(0.8, 1.2);
+            this.dashTimer = dash.once ? Infinity : (this.def.dashInterval || 999) * randRange(0.8, 1.2);
           }
           break;
       }

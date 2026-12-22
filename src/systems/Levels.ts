@@ -12,7 +12,7 @@
  *    通关 N 档解锁 N+1 档，通关普通解锁下一关。
  */
 
-import type { EnemyKind } from '../entities/Enemy';
+import { ENEMY_DEFS, type EnemyKind } from '../entities/Enemy';
 import type { WeaponId } from '../weapons/Weapon';
 import type { PassiveId } from './Passives';
 import type { BuildPref } from './BuildPrefs';
@@ -296,10 +296,15 @@ export const LEVEL_EVAC_HOLD = 10;
 export const LEVEL_EVENT_START = 60;
 export const LEVEL_EVENT_INTERVAL = 60;
 
-export function levelEnemyPool(level: LevelDef, seconds: number): readonly { value: EnemyKind; weight: number }[] {
+export function levelEnemyPool(level: LevelDef, seconds: number, rangedAdd = 0): readonly { value: EnemyKind; weight: number }[] {
   // 提高 swarmer 基础权重（1 → 1.5），保证各关始终有稳定可清小怪与经验供给，避免后期高血/远程怪占比过高引发升不动级死锁
   const out: { value: EnemyKind; weight: number }[] = [{ value: 'swarmer', weight: 1.5 }];
-  for (const e of level.enemies) if (seconds >= e.from && e.kind !== 'swarmer') out.push({ value: e.kind, weight: e.weight });
+  // v1.8.0：先按教学时刻开放，再给会发射敌弹的种类加权。妨愈虫等保持距离的敌人不算
+  for (const e of level.enemies) {
+    if (seconds < e.from || e.kind === 'swarmer') continue;
+    const weight = ENEMY_DEFS[e.kind].ranged ? e.weight * (1 + rangedAdd) : e.weight;
+    out.push({ value: e.kind, weight });
+  }
   return out;
 }
 

@@ -4,7 +4,7 @@ import type { World } from '../game/World';
 import { rgba } from '../render/color';
 import { drawGlow } from '../render/glow';
 import { damageEnemy } from '../systems/Combat';
-import { Weapon, type StatLabel, type StatTable } from './Weapon';
+import { CooldownWeapon, type StatLabel, type StatTable } from './Weapon';
 
 type GrenadeStat = 'damage' | 'count' | 'radius';
 
@@ -44,9 +44,10 @@ interface Shell {
 }
 
 /** 破片榴弹：向附近随机敌人抛出榴弹，落地小范围爆炸并击退 */
-export class Grenade extends Weapon {
+export class Grenade extends CooldownWeapon {
   override readonly id = 'grenade' as const;
-  private cooldown = 1;
+  // v1.8.0：整轮等待可由替换轴承和醒炉钟清空
+  protected override cooldown = 1;
   private queued = 0;
   private volleyTimer = 0;
   private readonly shells: Shell[] = [];
@@ -59,10 +60,10 @@ export class Grenade extends Weapon {
 
   override update(dt: number, world: World): void {
     const player = world.player;
-    this.cooldown -= dt;
-    if (this.queued === 0 && this.cooldown <= 0) {
+    // v1.8.0：空场只等待索敌，不影响在途榴弹
+    if (this.advanceCooldown(dt) && this.queued === 0) {
       if (!world.findNearestEnemy(player.x, player.y, RANGE)) {
-        this.cooldown = 0.15; // 没有目标时短间隔重试
+        this.retryAfter(0.15); // 没有目标时短间隔重试
       } else {
         this.queued = levelValue(GRENADE_STATS.count, this.level);
         this.volleyTimer = 0;

@@ -83,6 +83,8 @@ export class Player {
   healOverflow = 0;
   /** 单挑契：治疗无效 */
   healBlocked = false;
+  // v1.8.0：轻装急送按包含基地加成的完整生命上限打折
+  pactHpMul = 1;
 
   readonly passiveLevels = emptyPassiveLevels();
   /** v1.2 道具：id → 等级（效果经 recalcStats 并入 mods；世界侧乘区由 World.refreshItemMods 并入 difficulty） */
@@ -109,7 +111,7 @@ export class Player {
     this.clock += dt;
     this.invuln = Math.max(0, this.invuln - dt);
     this.flash = Math.max(0, this.flash - dt);
-    if (this.mods.regenPerSec > 0 && !this.regenHeld && this.hp < this.maxHp) this.hp = Math.min(this.maxHp, this.hp + this.mods.regenPerSec * dt);
+    if (this.mods.regenPerSec > 0 && !this.regenHeld && this.hp < this.maxHp) this.heal(this.mods.regenPerSec * dt, true);
     this.slamSlowTime = Math.max(0, this.slamSlowTime - dt);
   }
 
@@ -161,13 +163,14 @@ export class Player {
   }
 
   /** 治疗，返回实际回复量（v1.2：道具的治疗倍率在这里乘入，覆盖宝箱 / 升级 / 道具 / 技能等全部治疗来源） */
-  heal(amount: number): number {
-    if (this.healBlocked) return 0;
-    amount = amount * this.mods.healMul;
+  // v1.8.0：吸血等原本直接加血的来源也遵守禁疗，保留其原定数额和不转盾的规则
+  heal(amount: number, fixed = false): number {
+    if (this.healBlocked || this.dead) return 0;
+    if (!fixed) amount *= this.mods.healMul;
     const before = this.hp;
     this.hp = Math.min(this.maxHp, this.hp + amount);
     const got = this.hp - before;
-    this.healOverflow += Math.max(0, amount - got);
+    if (!fixed) this.healOverflow += Math.max(0, amount - got);
     return got;
   }
 
@@ -207,7 +210,7 @@ export class Player {
   }
 
   /** 根据被动等级重新计算所有派生属性 */
-  recalcStats(): void {
+  recalcStats(keepRatio = this.pactHpMul !== 1): void {
     const base = CONFIG.player;
     this.mods = computeModifiers(this.passiveLevels, this.mutation ?? undefined, this.base ?? undefined, this.synergies, itemBonuses(this.items));
     // 主角属性修正并入
@@ -234,11 +237,14 @@ export class Player {
     PROJ_MOD.size = this.mods.projSizeMul;
     // 异变的最大生命倍率：按比例调整当前血量
     // S1 厚帆布：最大生命 +5×r
-    const newMax = Math.round(base.maxHp * this.mods.hpMul * chHp) + 5 * (this.base?.S1 ?? 0);
+    const fullMax = Math.round(base.maxHp * this.mods.hpMul * chHp) + 5 * (this.base?.S1 ?? 0);
+    const newMax = Math.max(1, Math.round(fullMax * this.pactHpMul));
     if (newMax !== this.maxHp) {
       const ratio = this.maxHp > 0 ? this.hp / this.maxHp : 1;
       this.maxHp = newMax;
-      this.hp = Math.min(this.maxHp, Math.round(this.maxHp * ratio));
+      // v1.8.0：再生和环伤能留下不足 1 点生命，切换上限不能把活人舍入成 0
+      const hp = this.maxHp * ratio;
+      this.hp = Math.min(this.maxHp, keepRatio ? hp : Math.round(hp));
     }
   }
 }

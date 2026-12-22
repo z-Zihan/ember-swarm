@@ -110,10 +110,11 @@ export class SkillSystem {
     p.shieldLeft = Math.max(0, p.shieldLeft - dt);
     p.fortifyLeft = Math.max(0, p.fortifyLeft - dt);
 
+    // v1.8.0：巫医、圣盾、血祭和击杀回血统一检查禁疗
     // 巫医：击杀叠加回血（每 20 杀 +0.2/s，封顶 2.5/s，遵守受伤停）
     if (this.spec.passiveKey === 'regenKill') {
       const regen = Math.min(2.5, Math.floor(p.totalKills / 20) * 0.2);
-      if (regen > 0 && !player.regenHeld && player.hp < player.maxHp) player.hp = Math.min(player.maxHp, player.hp + regen * dt);
+      if (regen > 0 && !player.regenHeld && player.hp < player.maxHp) player.heal(regen * dt, true);
     }
     // 行者：静止计时
     if (this.spec.passiveKey === 'steady') {
@@ -236,7 +237,7 @@ export class SkillSystem {
     }
     // 圣盾回血（持续期内共回复 35% 最大生命）
     if (p.shieldLeft > 0 && this.spec.skill.kind === 'shield') {
-      player.hp = Math.min(player.maxHp, player.hp + ((player.maxHp * 0.35) / (this.spec.skill.duration || 4)) * dt);
+      player.heal(((player.maxHp * 0.35) / (this.spec.skill.duration || 4)) * dt, true);
     }
     // 技能自身持续时间结束
     if (s.active && s.activeLeft <= 0) {
@@ -346,7 +347,7 @@ export class SkillSystem {
           damageEnemy(world, e, dmgBase, e.x - p.x, e.y - p.y, 60);
           dealt += Math.max(0, before - e.hp);
         }
-        p.hp = Math.min(p.maxHp, p.hp + dealt * 0.5);
+        p.heal(dealt * 0.5, true);
         break;
       }
       case 'chain': {
@@ -450,7 +451,7 @@ export class SkillSystem {
     switch (this.spec.passiveKey) {
       case 'killHeal':
         // 每 4 次击杀回复 1 点生命（原每次击杀 +1 在后期高达 8~10 HP/s）
-        if (ps.totalKills % 4 === 0) p.hp = Math.min(p.maxHp, p.hp + 1);
+        if (ps.totalKills % 4 === 0) p.heal(1, true);
         break;
       case 'killSpeed':
         ps.speedBoost = 2;
@@ -481,7 +482,9 @@ export class SkillSystem {
           ps.firstHitUsed = false;
         }
         if (!ps.firstHitUsed) {
+          // v1.8.0：首次挡住贴身攻击后留出脱离时间
           ps.firstHitUsed = true;
+          p.invuln = Math.max(p.invuln, 0.3);
           return 0;
         }
         break;
@@ -544,9 +547,7 @@ export class SkillSystem {
     if (this.spec.passiveKey === 'lowHpRage' && player.hp < player.maxHp * 0.35) dmg *= 1.3;
     if (this.spec.passiveKey === 'weaponDiversity') dmg *= 1 + 0.08 * world.weapons.length;
     if (this.spec.passiveKey === 'speedDemon') speed *= 1 + ps.speedStacks * 0.02;
-    if (this.spec.passiveKey === 'critChain' && this.spec.id === 'duelist') {
-      // 决斗者：暴击二连在伤害结算时处理，这里不做
-    }
+    // v1.8.0：决斗者的暴击翻倍只在伤害结算时处理
     if (ps.frenzyLeft > 0) {
       cd *= 1 - (this.spec.skill.power ?? 0.5);
       speed *= 1 + (this.spec.skill.power2 ?? 0.3);

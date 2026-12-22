@@ -66,6 +66,10 @@ export abstract class Weapon {
   readonly layer: WeaponLayer = 'over';
   level = 1;
 
+  // v1.8.0：持续型没有可清空的整轮冷却，攻击间隔、复活计时和蓄力不在此列
+  get remainingCooldown(): number | null { return null; }
+  readyNow(): void {}
+
   /** 是否为进化形态 */
   get evolved(): boolean {
     return EVOLVED_WEAPON_IDS.has(this.id);
@@ -89,4 +93,46 @@ export abstract class Weapon {
 
   /** 在世界坐标系中绘制武器自身的视觉（投射物由渲染器统一绘制） */
   draw(_ctx: CanvasRenderingContext2D, _world: World): void {}
+}
+
+// v1.8.0：只清下轮等待，已排队的连发、在途攻击与回收条件不变
+export abstract class CooldownWeapon extends Weapon {
+  protected abstract cooldown: number;
+  private retryLeft = 0;
+
+  // v1.8.0：空场等下一次索敌，没开火就不产生可重置的冷却
+  protected retryAfter(delay = 0.1): void {
+    this.retryLeft = delay;
+  }
+
+  protected advanceCooldown(dt: number): boolean {
+    this.cooldown -= dt;
+    if (this.retryLeft > 0) this.retryLeft -= dt;
+    return this.cooldown <= 0 && this.retryLeft <= 0;
+  }
+
+  // v1.8.0：倒计时累减的浮点尾差不能让已就绪的武器收到替换轴承
+  override get remainingCooldown(): number | null { return this.cooldown > 1e-9 ? this.cooldown : 0; }
+
+  override readyNow(): void {
+    if (this.remainingCooldown !== null) this.cooldown = 0;
+  }
+
+  refundCooldown(seconds: number): void {
+    this.cooldown = Math.max(0, this.cooldown - seconds);
+  }
+}
+
+// v1.8.0：发牌、卡面和实际选择共用剩余时间，同值时保留栏位靠前的武器
+export function longestCooldown(weapons: readonly Weapon[]): Weapon | undefined {
+  let best: Weapon | undefined;
+  let max = 0;
+  for (const weapon of weapons) {
+    const left = weapon.remainingCooldown;
+    if (left !== null && left > max) {
+      best = weapon;
+      max = left;
+    }
+  }
+  return best;
 }
