@@ -1,14 +1,15 @@
 import { cardBenefit } from '../systems/CardBenefit';
 import { ACT_NAMES } from '../systems/Levels';
-import { ITEM_BY_ID } from '../systems/Items';
-import { RARITY_NAME, RARITY_COLOR } from '../systems/Rewards';
+import { ORBIT_PRIME, ORBIT_STATS } from '../weapons/OrbitBlades';
+import { RARITY_NAME, RARITY_COLOR, REWARD_BY_ID } from '../systems/Rewards';
 import { clamp, easeOutCubic } from '../game/math';
 import { ASSET } from '../render/assets';
 import { PALETTE, rgba, TOKENS } from '../render/color';
-import type { Input } from '../systems/Input';
+import type { Input, PointerPoint } from '../systems/Input';
 import type { UpgradeOption } from '../systems/Upgrades';
-import { weaponOriginOf, weaponRarity } from '../weapons/registry';
-import { drawItemArt, itemIcon } from '../systems/Items';
+import { CATALOG_MAP, weaponOriginOf, weaponRarity } from '../weapons/registry';
+import { hasBeneficiary, ITEM_EFFECT_NAME, NEEDS_BY_KEY } from '../systems/ItemBenefit';
+import { drawItemArt, effectText, itemIcon, ITEM_BY_ID, type ItemEffectKey } from '../systems/Items';
 import { ITEM_KEY_PREFIX, banishUpgrade, canPin, isItemCard, markedKey, togglePin } from '../systems/Upgrades';
 import type { World } from '../game/World';
 import { drawUpgradeIcon } from './icons';
@@ -30,9 +31,10 @@ import {
   MIN_TOUCH,
   PAGE_SIDE,
   quickPickEnabled,
+  toggleQuickPick,
+  tagSize,
   TAG_H,
   TYPE,
-  wrapText,
   type Rect,
   type TextStyle,
   roundPath,
@@ -44,6 +46,11 @@ const CARD_H = 396;
 const CARD_GAP = 24;
 /** 打开后短暂屏蔽输入：覆盖卡片入场动画（~0.5s），手指从摇杆上抬起时不至于点到卡片 */
 const INPUT_DELAY = 0.6;
+// v1.8.0：角标是矩形，整次手势的两个边界点都在框内，才算没有移开。
+function stayedInside(rect: Rect, point: PointerPoint): boolean {
+  const { bounds } = point;
+  return bounds ? contains(rect, bounds.min) && contains(rect, bounds.max) : contains(rect, point);
+}
 /** 卡片依次入场的间隔 */
 const STAGGER = 0.07;
 /** 协同提示在简介中的分隔标记（与 Upgrades.withSynergyHint 约定一致） */
@@ -142,6 +149,8 @@ interface CardText {
   benefit: string;
   /** 选卡条件（部分需要、尚无适用武器以外的条件），卡面上单独成行 */
   need?: string;
+  // v1.8.0：这些副行必须完整显示，包括写在次要属性里的生效条件。
+  required: string[];
   flavor?: string;
 }
 const CARD_TEXT = new WeakMap<UpgradeOption, CardText>();
@@ -178,7 +187,7 @@ function statParts(s: string): string[] {
 }
 
 function mechanicRank(s: string): number {
-  if (/数量|弹数|弹丸数|投射物数|连发|齐射|连跳|弹射|分裂|(?:多打|额外).{0,4}[发枚个只]|[×x]\s*\d|\d+\s*[枚发]/.test(s)) return 3;
+  if (/片数|飞弹数|炮台数|随从数|圈数|投掷数|镖数|数量|弹数|弹丸数|投射物数|连发|齐射|连跳|弹射|分裂|(?:多打|额外).{0,4}[发枚个只]|[×x]\s*\d|\d+\s*[枚发]/.test(s)) return 3;
   if (/新增|解锁|获得|穿透|贯穿|追踪|爆炸|召唤|回旋|灼烧|冰缓/.test(s)) return 2;
   if (/冷却|间隔|每\s*[\d.]+\s*(?:秒|s)/i.test(s)) return 1;
   return 0;
@@ -189,40 +198,32 @@ function keyChange(parts: string[]): string {
   return parts.reduce((best, s) => !best || score(s) > score(best) ? s : best, '');
 }
 
-// 在最接近中点的标点处把一行字分成两行，两行都要放得下；分不开时原样返回（由字号收缩兜底）
-export function breakHeadline(s: string, ctx: CanvasRenderingContext2D, style: TextStyle, width: number): string[] {
-  if (measureText(ctx, s, style) <= width) return [s];
-  const cuts = [...s.matchAll(/[，、；;／/]/g)].map(m => m.index! + 1);
-  let best: string[] | undefined;
-  let bestGap = Infinity;
-  for (const c of cuts) {
-    const head = s.slice(0, c), tail = s.slice(c).trim();
-    if (!tail) continue;
-    const gap = Math.abs(head.length - tail.length);
-    if (gap < bestGap && measureText(ctx, head, style) <= width && measureText(ctx, tail, style) <= width) {
-      best = [head, tail]; bestGap = gap;
+// v1.8.0：先在自然停顿处折，再按实测宽度续行。数字、百分数尽量完整，长句不丢尾巴。
+export function breakHeadline(s: string, ctx: CanvasRenderingContext2D, style: TextStyle, width: number, natural = true): string[] {
+  const fits = (part: string) => measureText(ctx, part, style) <= width;
+  if (fits(s)) return [s];
+  const tokens = s.match(/(?:[+−×-]?\d+(?:\.\d+)?(?:%|s)?|.)[，、；。！？：）]*/gu) ?? [];
+  const lines: string[] = [];
+  let line = '';
+  for (const token of tokens) {
+    if (line && !fits(line + token)) {
+      const cut = Math.max(...[...'，、；。／/'].map(c => line.lastIndexOf(c))) + 1;
+      if (natural && cut >= line.length / 2 && fits(line.slice(cut) + token)) {
+        lines.push(line.slice(0, cut));
+        line = line.slice(cut);
+      } else {
+        lines.push(line);
+        line = '';
+      }
+    }
+    if (fits(token)) line += token;
+    else for (const ch of token) {
+      if (line && !fits(line + ch)) { lines.push(line); line = ''; }
+      line += ch;
     }
   }
-  if (best) return best;
-  // 没有可用标点：在最靠近中点的任意两个字之间切开，两行都要放得下
-  const chars = [...s];
-  for (let off = 0; off < chars.length; off++) {
-    for (const cut of [Math.floor(chars.length / 2) + off, Math.floor(chars.length / 2) - off]) {
-      if (cut <= 0 || cut >= chars.length) continue;
-      const head = chars.slice(0, cut).join(''), tail = chars.slice(cut).join('');
-      if (measureText(ctx, head, style) <= width && measureText(ctx, tail, style) <= width) return [head, tail];
-    }
-  }
-  // 两行也放不下：切成三行，每行取尽量多的字（都放不下时原样返回，交给截图和检查脚本发现）
-  const out: string[] = [];
-  let rest = chars.join('');
-  while (rest && out.length < 3) {
-    let n = chars.length;
-    while (n > 1 && measureText(ctx, [...rest].slice(0, n).join(''), style) > width) n--;
-    if (n <= 0) break;
-    out.push([...rest].slice(0, n).join('')); rest = [...rest].slice(n).join('');
-  }
-  return out.length > 1 ? out : [s];
+  if (line) lines.push(line);
+  return lines;
 }
 
 function newWeaponLine(body: string, stats: string[]): string {
@@ -249,41 +250,91 @@ function pactLine(body: string): string {
   return body;
 }
 
-function cardTextOf(opt: UpgradeOption, world: World | null): CardText {
+// v1.8.0：补给也先讲能拿到什么。时长和门槛取奖励表，票根等沿用发牌时的完整说明。
+function supplyText(opt: UpgradeOption, description: string) {
+  const reward = REWARD_BY_ID.get(opt.key.slice('reward:'.length));
+  const args = reward?.args;
+  if (reward?.op === 'tempSummon' && args) return { headline: `帮手助战 ${args[0]} 秒`, body: '不占武器格' };
+  if (reward?.op === 'healOnLow' && args) {
+    const body = `生命首次低于 ${(args[1] ?? 0) * 100}% 时触发`;
+    return { headline: `${args[0]} 秒内低血回 ${args[2]}`, body, required: [body] };
+  }
+  if (reward?.op === 'banishOne') return { headline: '下次升级可封掉 1 张卡', body: '点「封」再确认，这班不再出现' };
+  return { headline: description, body: '' };
+}
+
+// v1.8.0：手写武器本来就按属性比较，只统一环刃的叫法，并补齐不变的片数。
+function weaponParts(opt: UpgradeOption, description: string): string[] {
+  const parts = statParts(description);
+  if (opt.kind === 'evolve' && opt.icon === 'orbit_prime') {
+    const count = ORBIT_STATS.count.at(-1)!;
+    const rest = parts.filter(s => !s.includes('刃数'));
+    return [`片数 ${count} → ${count + ORBIT_PRIME.extraCount}`, `单片伤害 ${ORBIT_STATS.damage.at(-1)}`, ...rest];
+  }
+  if (opt.icon !== 'orbit') return parts;
+  if (opt.fromLevel && !parts.some(s => s.startsWith('刃数 '))) {
+    parts.unshift(`片数 ${ORBIT_STATS.count[opt.fromLevel - 1]}`);
+  }
+  return parts.map(s => s.replace(/^刃数 /, '片数 ').replace(/^伤害 /, '单片伤害 '));
+}
+
+export function cardTextOf(opt: UpgradeOption, world: World | null): CardText {
   const hit = CARD_TEXT.get(opt);
   if (hit) return hit;
   const snapshot = world ? cardBenefit(opt, world) : null;
   const t: CardText = {
-    q: qualityOf(opt), ...splitSynergy(opt.description), headline: '',
+    q: qualityOf(opt), ...splitSynergy(opt.description), headline: '', required: [],
+    need: snapshot?.inactive ? snapshot.line.split('｜')[0] : opt.needs,
     benefit: snapshot?.target ? `当前受益：${snapshot.target}` : '',
   };
   const facts = (snapshot?.changes ?? []).flatMap(statParts);
   if (opt.kind === 'pact') {
     t.headline = pactLine(t.body);
     t.body = '';
+  } else if (opt.kind === 'supply' || opt.kind === 'heal') {
+    Object.assign(t, supplyText(opt, t.body));
   } else if (opt.tag === '新武器') {
-    t.headline = newWeaponLine(t.body, facts);
-    // 新武器卡：主行保留，正文开头重复的那一句去掉
-    if (t.headline && t.body.startsWith(t.headline)) t.body = t.body.slice(t.headline.length).replace(/^[\s。．.，,·、；;]+/, '');
-  } else if (opt.kind === 'weapon' || opt.kind === 'boost' || opt.kind === 'evolve' || opt.kind === 'passive') {
-    const parts = statParts(t.body);
+    // v1.8.0：新环刃也展示一圈几片、每片多少伤害，保留原有出手方式和半径。
+    const spec = CATALOG_MAP.get(opt.icon);
+    const orbit = opt.icon === 'orbit' ? ORBIT_STATS : spec?.archetype === 'orbit' ? spec.stats : null;
+    if (orbit) {
+      t.headline = `片数 ${orbit.count[0]}，单片伤害 ${Math.round(orbit.damage[0]!)}`;
+      t.body = t.body.replace(/每圈 \d+ 片 · /, '');
+    } else {
+      t.headline = newWeaponLine(t.body, facts);
+      if (t.headline && t.body.startsWith(t.headline)) t.body = t.body.slice(t.headline.length).replace(/^[\s。．.，,·、；;]+/, '');
+    }
+  } else if (isItemCard(opt)) {
+    // v1.8.0：快照每个生效键已有一条合计。只从道具表补缺少对象的键，避免叠印「每级」和「累计」。
+    const def = ITEM_BY_ID.get(opt.key.slice(ITEM_KEY_PREFIX.length));
+    if (def) {
+      const missing = (Object.keys(def.effects) as ItemEffectKey[]).filter(k => !world || !hasBeneficiary(world, k));
+      const changes = [...facts];
+      for (const k of missing) {
+        const name = ITEM_EFFECT_NAME[k];
+        const value = effectText(k, def.effects[k]!);
+        if (facts.length && t.need?.startsWith(name)) t.need += `（${value}）`;
+        else {
+          const condition = facts.length && NEEDS_BY_KEY[k] ? `（需要：${NEEDS_BY_KEY[k]}）` : '';
+          changes.push(`${name} ${value}${condition}`);
+        }
+      }
+      t.headline = changes.shift() ?? def.desc;
+      t.required.push(...changes);
+      t.body = [...changes, def.fieldUse].filter(Boolean).join(' · ');
+      t.q.label += ` · ${actName(def.homeAct) || '通用'}`;
+      t.flavor = def.flavor;
+    }
+  } else {
+    const parts = weaponParts(opt, t.body);
     const main = keyChange(facts.length ? facts : parts);
     t.headline = main.replace(/\s*→\s*/g, ' → ');
     const details = [...new Set([...facts, ...parts])].filter(s => s !== main);
+    t.required.push(...details.filter(s => /^(片数|单片伤害) /.test(s)));
     t.body = details.join(' · ');
   }
-  if (isItemCard(opt)) {
-    const def = ITEM_BY_ID.get(opt.key.slice(ITEM_KEY_PREFIX.length));
-    if (def) {
-      t.q.label += ` · ${actName(def.homeAct) || '通用'}`;
-      if (def.fieldUse) t.body = `${def.fieldUse}${t.body}`;
-      t.flavor = def.flavor;
-    }
-  }
-  // v1.7.10 「尚无适用武器」是选卡条件，不伪装成受益对象，也不被道具风味文案挤走。
-  const need = snapshot?.inactive ? snapshot.line : opt.needs;
-  if (need && !t.body.includes(need)) t.body = [need, t.body].filter(Boolean).join(' · ');
-  if (need) t.need = need;
+  if (t.need) t.required.unshift(t.need);
+  if (t.need && !t.body.includes(t.need)) t.body = [t.need, t.body].filter(Boolean).join(' · ');
   CARD_TEXT.set(opt, t);
   return t;
 }
@@ -298,19 +349,67 @@ function splitSynergy(description: string): { body: string; synergy: string | nu
   return { body: head.slice(0, i).trim(), synergy: head.slice(i + SYNERGY_MARK.length).trim(), links };
 }
 
-/**
- * 简介「按 · 分段、每段一行」（土豆兄弟式的属性行），避免逐字换行把 0.55s→0.50s 这类数值切开；
- * 单段仍超宽时才退回逐字换行。
- */
-function wrapSegments(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, size: number): string[] {
-  const out: string[] = [];
-  for (const seg of text.split(' · ')) {
-    const s = seg.trim();
-    if (!s) continue;
-    if (measureText(ctx, s, { size }) <= maxWidth) out.push(s);
-    else out.push(...wrapText(ctx, s, maxWidth, size));
+// v1.8.0：用主行和必须读完整的属性段反算高度。菜单字号固定，每张卡只缓存最近一套尺寸。
+const CARD_LAYOUT = new WeakMap<CardText, ReturnType<typeof measureCard>>();
+
+function measureCard(ctx: CanvasRenderingContext2D, text: CardText, title: string, cw: number, ch: number, corner: boolean) {
+  const compact = cw < CARD_W - 40 || ch < CARD_H - 40;
+  const wideCard = cw >= 265 && ch < 210;
+  const pad = cw < 180 ? 8 : compact ? 12 : 16;
+  const normalTop = wideCard && ch < 145 ? 42 : corner ? 58 : compact ? 45 : 56;
+  const normalGap = compact ? 21 : 28;
+  const secondary = text.body.split(' · ').filter(s => s && !text.required.includes(s));
+  const column = (radius: number, tight = false, size = compact ? 16 : 17) => {
+    const inset = radius ? radius * 2 + 22 : 0;
+    const tw = cw - 2 * pad - inset;
+    const style = fitTextStyle(ctx, text.headline, tw, {
+      size, weight: 800, align: 'left', color: TOKENS.signal,
+    }, Math.min(size, TYPE.body));
+    const lines = breakHeadline(text.headline, ctx, style, tw, !tight);
+    const bodySize = compact ? TYPE.note : TYPE.body;
+    const wrap = (s: string) => breakHeadline(s, ctx, { size: bodySize }, tw, !tight);
+    const required = text.required.flatMap(wrap);
+    const lh = tight ? 14 : compact ? 15 : 19;
+    const lineH = style.size * (tight ? 1.12 : 1.22);
+    const bodyGap = tight ? 16 : compact ? 20 : 30;
+    const tail = required.length ? bodyGap + (required.length - 1) * lh : 0;
+    const bottom = (lines.length - 1) * lineH + tail + (tight ? 9 : 12);
+    const titleTop = tight ? corner ? 26 : 21 : normalTop;
+    const mainTop = tight ? corner ? 57 : 42 : titleTop + normalGap;
+    const free = ch - mainTop - bottom;
+    return { inset, tw, style, lines, required, wrap, bodySize, lh, lineH, bodyGap, titleTop, mainTop, free, tight };
+  };
+
+  let pr = wideCard ? ch < 135 ? 23 : 33 : 0;
+  let col = column(pr);
+  if (pr && col.free < 0) {
+    pr = 0;
+    col = column(0);
   }
-  return out;
+  // 放不下先收回圆盘和上下留白，再把标题移到角标旁。最后才缩小主行字号，保留整句。
+  if (col.free < 0) {
+    for (let size = TYPE.body; size >= 11; size -= 0.5) {
+      col = column(0, true, size);
+      if (col.free >= 0) break;
+    }
+  }
+  let shift = 0;
+  if (!wideCard && !col.tight) {
+    const room = col.free - (compact ? 64 : 88);
+    if (room >= 50) {
+      pr = Math.min(compact ? 32 : 50, Math.floor((room - 18) / 2));
+      shift = pr * 2 + (compact ? 18 : 42);
+    }
+  }
+  const { wrap, ...metrics } = col;
+  const details = secondary.map(wrap);
+  // v1.8.0：窄横屏上的长名字在封条左边排两行，保留完整名称和触区。
+  const titleW = col.tw - (corner && col.titleTop < 48 ? MIN_TOUCH + 8 - pad : 0);
+  const titleStyle = fitTextStyle(ctx, title, titleW, {
+    size: cw < 180 ? 16 : TYPE.cardTitle, weight: 800, spacing: 0.05, align: 'left', color: TOKENS.bone, shadow: true,
+  }, col.tight ? 12 : 10.5);
+  const titles = breakHeadline(title, ctx, titleStyle, titleW);
+  return { cw, ch, corner, pad, compact, wideCard, pr, shift, details, titleW, titleStyle, titles, ...metrics };
 }
 
 /**
@@ -320,13 +419,15 @@ function wrapSegments(ctx: CanvasRenderingContext2D, text: string, maxWidth: num
 export class LevelUpScreen {
   private options: UpgradeOption[] = [];
   private rects: Rect[] = [];
-  private selected = 0;
   private time = 0;
   /** 触屏设备：不画数字键帽（手机上没有 1/2/3 键） */
   private touch = false;
 
-  /** 触屏：点卡片只预选（高亮），底部具名确认键提交（Codex：避免"同一目标点一次不执行"的困惑） */
+  // v1.8.0：触摸、鼠标和外接键盘共享同一张预选卡。桌面初始聚焦第一张，触屏初始无焦点。
   private tapped: UpgradeOption | null = null;
+  private get selected(): number {
+    return this.tapped ? this.options.indexOf(this.tapped) : this.touch ? -1 : 0;
+  }
   /** 底部确认键（触屏） */
   private confirmRect: Rect | null = null;
   /** 当前世界（重掷次数 / 钉卡 / 封条都读它的 rewards） */
@@ -337,10 +438,36 @@ export class LevelUpScreen {
   /** 每张卡右上角的小按钮：钉（灰烬书签 P24）或 封（封条 U02） */
   private cornerRects: (Rect | null)[] = [];
 
+  // v1.8.0：教程和快速选卡是两项独立状态。存储被禁时，同一页面仍只提示一次。
+  private first = false;
+  private seen = false;
+  private previewRect: Rect | null = null;
+  private sealing: UpgradeOption | null = null;
+  private cancelledSealTap = false;
+
+  private firstVisit(): boolean {
+    if (this.seen) return false;
+    try { return localStorage.getItem('ember.levelUpSeen') !== '1'; }
+    catch { return true; }
+  }
+
+  private rememberVisit(): void {
+    this.seen = true;
+    try { localStorage.setItem('ember.levelUpSeen', '1'); }
+    catch { /* 仅记在当前页面，刷新后可再看提示。 */ }
+  }
+
   open(options: UpgradeOption[], world?: World | null): void {
-    this.options = options;
+    this.first = this.firstVisit();
     if (world !== undefined) this.world = world;
-    this.selected = 0;
+    this.replaceHand(options);
+  }
+
+  // v1.8.0：重掷和失效重发仍是同一次决策，保留首次提示和开关，只重置这手牌的交互。
+  replaceHand(options: UpgradeOption[]): void {
+    this.cancelledSealTap = false;
+    this.sealing = null;
+    this.options = options;
     this.time = 0;
     this.tapped = null;
   }
@@ -348,6 +475,7 @@ export class LevelUpScreen {
   // v1.8.0：连升结束就放开这一局的手牌和回调，下一次由当前对局重新发牌。
   close(): void {
     this.options = [];
+    this.sealing = null;
     this.tapped = null;
     this.onReroll = null;
     this.world = null;
@@ -367,7 +495,8 @@ export class LevelUpScreen {
 
   update(dt: number, input: Input, w: number, h: number): UpgradeOption | null {
     this.time += dt;
-    this.touch = !input.showKeyHints;
+    // v1.8.0：外接键盘的提示计时不能让触屏上的确认键突然消失。
+    this.touch = input.isTouch || !input.showKeyHints;
     this.layout(w, h);
     if (this.time < INPUT_DELAY) {
       input.consumeClick();
@@ -376,24 +505,52 @@ export class LevelUpScreen {
     const n = this.options.length;
     if (n === 0) return null;
 
+    if (this.first && !this.seen) this.rememberVisit();
+    // v1.8.0：封条只认本手、同一张卡的第二次点击。滑出、失焦、切换操作或重新发牌都撤销。
+    const armed = this.sealing && this.cornerRects[this.options.indexOf(this.sealing)];
+    const down = input.pointerDown;
+    const pointer = down ?? (input.mouseMoved ? input.mouse : null);
+    if (input.pointerCancelled) this.cancelledSealTap = false;
+    if (!armed || this.cornerMode() !== 'banish' || input.pointerCancelled
+      || input.pressedAny('ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', 'KeyR', 'Escape')) {
+      this.sealing = null;
+    } else if (pointer && !stayedInside(armed, pointer)) {
+      this.sealing = null;
+      // 触屏在抬手时才派发点击，取消和点击可能在不同帧。
+      this.cancelledSealTap = this.touch && !!down;
+    }
+
     if (input.mouseMoved && !this.touch) {
       const i = this.rects.findIndex((r) => contains(r, input.mouse));
-      if (i >= 0) this.selected = i;
+      if (i >= 0) this.tapped = this.options[i]!;
     }
-    if (input.pressedAny('ArrowLeft', 'KeyA')) this.selected = (this.selected - 1 + n) % n;
-    if (input.pressedAny('ArrowRight', 'KeyD')) this.selected = (this.selected + 1) % n;
+    const move = Number(input.pressedAny('ArrowRight', 'KeyD')) - Number(input.pressedAny('ArrowLeft', 'KeyA'));
+    if (move) this.tapped = this.options[(Math.max(0, this.selected) + move + n) % n]!;
 
     for (let i = 0; i < n; i++) {
       const keys = PICK_KEYS[i];
       if (keys && input.pressedAny(...keys)) return this.options[i] ?? null;
     }
-    if (input.pressedAny('Enter', 'Space', 'NumpadEnter')) return this.options[this.selected] ?? null;
+    if (input.pressedAny('Enter', 'Space', 'NumpadEnter')) {
+      if (this.selected >= 0) return this.options[this.selected]!;
+      this.tapped = this.options[0]!;
+      return null;
+    }
     if (input.pressedAny('KeyR') && this.canReroll()) {
       this.doReroll();
       return null;
     }
     const click = input.consumeClick();
     if (click) {
+      const pending = this.sealing;
+      const cancelPick = pending || this.cancelledSealTap;
+      this.cancelledSealTap = false;
+      this.sealing = null;
+      if (this.previewRect && contains(this.previewRect, click)) {
+        toggleQuickPick();
+        this.tapped = null;
+        return null;
+      }
       // 重掷（重签券 / 双栏账本）
       if (this.rerollRect && this.canReroll() && contains(this.rerollRect, click)) {
         this.doReroll();
@@ -404,10 +561,17 @@ export class LevelUpScreen {
       if (mode) {
         const ci = this.cornerRects.findIndex((r) => r && contains(r, click));
         if (ci >= 0) {
-          this.toggleCorner(mode, ci);
+          // v1.8.0：跨帧时提示可能已撤销，仍要核对出队的整次手势，不能把滑回当成第一次点封。
+          const hit = this.cornerRects[ci];
+          if (mode === 'banish' && input.isTouch && hit && !stayedInside(hit, click.bounds ? click : input.mouse ?? click)) return null;
+          const opt = this.options[ci];
+          if (mode === 'banish' && opt && pending !== opt) this.sealing = opt;
+          else this.toggleCorner(mode, ci);
           return null;
         }
       }
+      // v1.8.0：确认封条时点旁边只取消，不把这次点击穿透成快速选卡。
+      if (cancelPick) return null;
       // 触屏：底部确认键提交
       if (this.touch && this.confirmRect && contains(this.confirmRect, click)) {
         if (this.tapped) return this.tapped;
@@ -418,7 +582,6 @@ export class LevelUpScreen {
       const opt = this.options[i] ?? null;
       if (!opt) return null;
       if (this.touch) {
-        this.selected = i;
         // v1.7.8 快速选卡直接提交；默认只预选，由底部按钮确认。
         if (quickPickEnabled()) return opt;
         this.tapped = opt;
@@ -437,7 +600,7 @@ export class LevelUpScreen {
     if (!options.length) return;
     w.rewards.rerolls--;
     w.rewards.rerollsUsed++;
-    this.open(options, w);
+    this.replaceHand(options);
   }
 
   // v1.8.0：角标只暂选书签，确认别的卡时才占用机会。放逐同步撤销书签。
@@ -457,9 +620,57 @@ export class LevelUpScreen {
       w.baseBonus += 15 * e4;
       w.texts.add(w.player.x, w.player.y - 44, `旧物置换 +${15 * e4} 信用点`, '#ffd878', 13);
     }
+    const index = this.selected;
     this.options.splice(i, 1);
-    this.selected = Math.max(0, Math.min(this.selected, this.options.length - 1));
-    this.tapped = null;
+    this.tapped = this.touch ? null : this.options[Math.min(index, this.options.length - 1)] ?? null;
+  }
+
+  // v1.8.0：首次把暂停原因和点击后果一起写清楚，预览模式只提示确认，不承诺点卡立即生效。
+  private drawHeader(ctx: CanvasRenderingContext2D, w: number, h: number, level: number, fade: number): void {
+    const short = w > h && h < 520;
+    const left = short ? PAGE_SIDE : this.rects[0]?.x ?? PAGE_SIDE;
+    const right = w - left;
+    const top = this.rects[0]?.y ?? 110;
+    const tagY = top - (short ? 38 : 92);
+    const titleY = top - (short ? 38 : 60);
+    const tagW = drawTag(ctx, `LV ${level}`, left, tagY, { size: TYPE.note, variant: 'outline', h: TAG_H, alpha: fade });
+    const titleX = left + (short ? tagW + 10 : 0);
+    drawText(ctx, '选择强化', titleX, titleY, {
+      size: short ? 22 : 26, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: fade, shadow: true,
+    });
+    const labelX = short ? titleX + 110 : left + tagW + 10;
+    const subtitle = this.first ? '经验满了 · 已暂停 · 选 1 张' : '幸存者等级提升';
+    drawText(ctx, subtitle, labelX, short ? top - 50 : tagY, {
+      size: 13, weight: 600, align: 'left', color: TOKENS.boneDim, alpha: fade,
+    });
+    const mode = this.cornerMode();
+    const prompt = mode === 'pin' ? '钉住下次再见' : mode === 'banish'
+      ? this.sealing ? `确认封掉 ${this.sealing.title}` : '封掉后这班不再出现' : '';
+    const hint = this.previewRect ? quickPickEnabled() ? '已暂停 · 点卡立即选' : '先点选 · 再确认' : '';
+    const infoX = short ? labelX : left;
+    const infoRight = short && this.previewRect ? this.previewRect.x - 10 : right;
+    const infoY = top - 24;
+    const style: TextStyle = { size: 13, weight: 700, align: 'left', color: TOKENS.signal, alpha: fade };
+    if (hint) drawText(ctx, hint, infoX, infoY, style);
+    if (prompt) {
+      const space = infoRight - infoX - (hint ? measureText(ctx, hint, style) + 8 : 0);
+      const fit = fitTextStyle(ctx, prompt, space, style, 11);
+      drawText(ctx, prompt, hint ? infoRight : infoX, infoY, {
+        ...fit, align: hint ? 'right' : 'left', color: mode === 'banish' ? TOKENS.alarm : TOKENS.signal,
+      });
+    }
+    if (this.previewRect) {
+      drawActionButton(ctx, this.previewRect, quickPickEnabled() ? '先预览 · 关' : '先预览 · 开', quickPickEnabled() ? 'secondary' : 'primary', fade, { size: 14, spacing: 0 });
+    }
+    if (!this.touch && !short && right - left > 530) {
+      drawKeyRow(ctx, KEY_HINTS, right, titleY, { size: TYPE.note, weight: 600, align: 'right', color: TOKENS.steel, alpha: fade });
+    }
+    drawRule(ctx, left, top - 10, right - left, rgba(TOKENS.bone, 0.22), fade);
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = TOKENS.signal;
+    ctx.fillRect(left, top - 11, 80, 3);
+    ctx.restore();
   }
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number, level: number): void {
@@ -470,48 +681,14 @@ export class LevelUpScreen {
     // 底图：统一极暗底图 + 暗角
     drawScreenBackdrop(ctx, w, h, fade, ASSET.levelup);
 
-    // 标题区：角标行 → 大字 → 细线 + 琥珀短条
-    const first = this.rects[0];
-    const last = this.rects[this.rects.length - 1];
-    const left = first?.x ?? w / 2 - 200;
-    const right = last ? last.x + last.w : w / 2 + 200;
-    const top = first?.y ?? h / 2;
-    const tagY = Math.max(24, top - 94);
-    const titleY = Math.max(66, top - 52);
-    const ruleY = Math.max(92, top - 22);
-    const tw = drawTag(ctx, `LV ${level}`, left, tagY, { size: TYPE.note, variant: 'outline', h: TAG_H, alpha: fade });
-    drawText(ctx, '幸存者等级提升', left + tw + 12, tagY, {
-      size: TYPE.note,
-      weight: 600,
-      spacing: 0.24,
-      align: 'left',
-      color: TOKENS.boneDim,
-      alpha: fade,
-    });
-    drawText(ctx, '选择强化', left - 2, titleY, {
-      size: TYPE.title,
-      weight: 900,
-      spacing: 0.14,
-      align: 'left',
-      color: TOKENS.bone,
-      alpha: fade,
-      shadow: true,
-      glow: 'rgba(0,0,0,0.5)',
-      glowBlur: 18,
-    });
-    drawRule(ctx, left, ruleY, right - left, rgba(TOKENS.bone, 0.22), fade);
-    ctx.save();
-    ctx.globalAlpha = fade;
-    ctx.fillStyle = TOKENS.signal;
-    ctx.fillRect(left, ruleY - 1, 80, 3);
-    ctx.restore();
+    this.drawHeader(ctx, w, h, level, fade);
 
     this.options.forEach((opt, i) => {
       const r = this.rects[i];
       if (r) this.drawCard(ctx, opt, r, i);
     });
-    // 卡角按钮：钉 / 封（统一 4px 斜切方牌 + drawText，热区保持 44×44）
-    const mode = this.time > INPUT_DELAY ? this.cornerMode() : null;
+    // v1.8.0：按真实触区画外框，不再让按钮外的透明边缘吃掉点选。
+    const mode = this.time >= INPUT_DELAY ? this.cornerMode() : null;
     if (mode) {
       const pinnedKey = this.world && markedKey(this.world);
       this.options.forEach((opt, i) => {
@@ -519,10 +696,9 @@ export class LevelUpScreen {
         if (!hit) return;
         const on = mode === 'pin' && pinnedKey === opt.key;
         const pressed = isPressed(hit);
-        const vis: Rect = { x: hit.x + (hit.w - 30) / 2, y: hit.y + (hit.h - 30) / 2, w: 30, h: 30 };
         const variant = mode === 'banish' ? 'danger' : on ? 'primary' : 'secondary';
-        drawEmberButton(ctx, vis, variant, fade, { cut: 4, pressed });
-        drawText(ctx, mode === 'banish' ? '封' : '钉', vis.x + vis.w / 2, vis.y + vis.h / 2 + 1 + (pressed ? 1 : 0), {
+        drawEmberButton(ctx, hit, variant, fade, { cut: 4, pressed });
+        drawText(ctx, mode === 'banish' ? this.sealing === opt ? '确认' : '封' : '钉', hit.x + hit.w / 2, hit.y + hit.h / 2 + 1 + (pressed ? 1 : 0), {
           size: 13,
           weight: 800,
           align: 'center',
@@ -532,7 +708,6 @@ export class LevelUpScreen {
       });
     }
 
-    drawKeyRow(ctx, w >= 640 && !this.touch ? KEY_HINTS : [], right, top - 54, { size: TYPE.note, weight: 600, spacing: 0.2, align: 'right', color: TOKENS.steel, alpha: fade });
     // 触屏：底部具名确认键（未选卡为 disabled 哑光禁用态无亮条；选卡后切 primary 琥珀实底）
     if (this.touch && this.confirmRect) {
       const c = this.confirmRect;
@@ -554,10 +729,6 @@ export class LevelUpScreen {
       const n = this.world?.rewards.rerolls ?? 0;
       drawActionButton(ctx, r, `↻ 重掷 ${n}`, 'secondary', fade, { cut: 8, size: 14, spacing: 0.08 });
     }
-    // 封条提示
-    if (this.cornerMode() === 'banish') {
-      drawText(ctx, '封条：点一张卡右上角的「封」放逐它（这班不再出现）', w / 2, (this.rects[0]?.y ?? h / 2) - 8, { size: 12, weight: 600, spacing: 0.08, align: 'center', color: PALETTE.hp, alpha: fade });
-    }
   }
 
   private drawCard(ctx: CanvasRenderingContext2D, opt: UpgradeOption, r: Rect, i: number): void {
@@ -565,19 +736,25 @@ export class LevelUpScreen {
     if (local <= 0) return;
     const k = easeOutCubic(clamp(local / 0.35, 0, 1));
     const alpha = clamp(local / 0.2, 0, 1);
-    const active = i === this.selected && this.time >= INPUT_DELAY && !(this.touch && this.tapped === null);
+    const active = i === this.selected && this.time >= INPUT_DELAY;
     const text = cardTextOf(opt, this.world);
     const q = text.q;
     const evolve = opt.kind === 'evolve';
     // 进化卡与强化金卡共用金色描边视觉，靠角标文字（进化 / 强化）区分
     const golden = evolve || opt.kind === 'boost';
-    // 自下而上滑入；选中项再抬起一点
+    // v1.8.0：入场位移不超过卡间距，选中后保持画面与触区对齐。
     const x = Math.round(r.x);
-    const y = Math.round(r.y + (1 - k) * 28 - (active ? 8 : 0));
+    const y = Math.round(r.y + (1 - k) * 6);
     const cw = Math.round(r.w);
     const ch = Math.round(r.h);
-    const narrow = cw < CARD_W - 40 || ch < CARD_H - 40;
-    const { body, synergy, links } = text;
+    const { synergy, links } = text;
+    const corner = !!this.cornerMode();
+    let col = CARD_LAYOUT.get(text);
+    if (!col || col.cw !== cw || col.ch !== ch || col.corner !== corner) {
+      col = measureCard(ctx, text, opt.title, cw, ch, corner);
+      CARD_LAYOUT.set(text, col);
+    }
+    const { compact, pad } = col;
 
     // ── 底板：竖向渐变 + 选中时克制外发光（进化/金卡保留高一档爽感） ──
     ctx.save();
@@ -650,22 +827,79 @@ export class LevelUpScreen {
       evolve ||
       opt.kind === 'weapon' ||
       (opt.kind === 'passive' && opt.rarity !== undefined);
-    const tagW = drawTag(ctx, q.label, x + 16, y + 26, { size: TYPE.note, bg: q.color, variant: solidTag ? 'solid' : 'outline', h: TAG_H, alpha });
-    // 武器卡：出处角标后补一枚「新武器」小标（描边，不占实底）
-    if (q.extra) drawTag(ctx, q.extra, x + 16 + tagW + 6, y + 26, { size: TYPE.note, bg: q.color, variant: 'outline', h: TAG_H, alpha });
-    if (!this.touch) drawKey(ctx, String(i + 1), x + cw - 16, y + 26, { align: 'right', alpha, size: TYPE.note });
+    // v1.8.0：角标先给操作键和等级让位。先省出处，保留新武器、道具和品质。
+    const tagY = y + (col.tight ? col.titleTop : compact ? 20 : 26);
+    const tagX = x + pad + (col.tight ? measureText(ctx, opt.title, col.titleStyle) + 10 : 0);
+    const tagRight = x + cw - (corner ? 54 : pad) - (this.touch ? 0 : 26);
+    const tagSpace = tagRight - tagX;
+    const tag = { size: cw < 180 ? 11 : TYPE.note, bg: q.color, h: compact ? 19 : TAG_H, alpha };
+    const tagWidth = (label: string) => tagSize(ctx, label, tag).w;
+    const level = opt.tag.startsWith('Lv') ? opt.tag.toUpperCase() : '';
+    const lvStyle: TextStyle = { size: TYPE.note, mono: true, align: 'right', color: q.color, alpha };
+    const levelW = level ? measureText(ctx, level, lvStyle) + 6 : 0;
+    let label = q.label;
+    let extra = q.extra;
+    if (extra && tagWidth(label) + 6 + tagWidth(extra) + levelW > tagSpace) {
+      label = extra;
+      extra = undefined;
+    }
+    if (isItemCard(opt) && tagWidth(label) > tagSpace) label = label.split(' · ').slice(0, 2).join(' · ');
+    if (tagWidth(label) > tagSpace) label = label.split(' · ')[0]!;
+    const tagW = col.tight && tagWidth(label) + levelW > tagSpace ? 0
+      : drawTag(ctx, label, tagX, tagY, { ...tag, variant: solidTag ? 'solid' : 'outline' });
+    if (tagW && extra) drawTag(ctx, extra, tagX + tagW + 6, tagY, { ...tag, variant: 'outline' });
+    if (tagW && !this.touch && tagSpace >= tagW) drawKey(ctx, String(i + 1), tagRight + 26, tagY, { align: 'right', alpha, size: TYPE.note });
+    const levelOnTop = tagW && level && tagW + levelW + (extra ? tagWidth(extra) + 6 : 0) <= tagSpace;
+    if (levelOnTop) drawText(ctx, level, tagRight, tagY, lvStyle);
 
+    const { tw, titleTop, lineH, bodyGap, lh, bodySize, pr, wideCard, shift } = col;
+    const tx = x + pad + col.inset;
+    const titleY = y + titleTop + shift;
+    const cx = wideCard ? x + pad + pr + 7 : x + cw / 2;
+    const iy = wideCard ? y + ch / 2 + 11 : y + titleTop + pr;
+    if (pr) this.drawDisc(ctx, opt, cx, iy, pr, active, golden, alpha);
 
-    // ── 图标圆盘：品质色径向辉光 + 深色圆盘 + 细环 + 放大的几何图标 ──
-    // 横版卡片（手机竖排）时图标放左侧、文字放右侧；竖版卡片时图标在上方居中
-    const verticalCard = r.w > r.h * 1.25;
-    // v1.7.10 矮卡先给标题和主行留位置，不再由底部受益行数决定图标大小。
-    const portraitTitle = Math.min(narrow ? 178 : 204, ch - 58);
-    const pr = verticalCard ? (ch < 135 ? 24 : ch < 190 ? 36 : 44) : Math.min(narrow ? 40 : 50, Math.max(16, (portraitTitle - 78) / 2));
-    const iy = verticalCard ? y + ch / 2 : y + Math.min(narrow ? 104 : 122, portraitTitle - pr - 29);
-    const cx = verticalCard ? x + 18 + pr : x + cw / 2;
-    const tx = verticalCard ? x + 18 + pr * 2 + 14 : x + 18; // 文字区左边界
-    const tw = verticalCard ? x + cw - 18 - tx : cw - 36; // 文字区宽度
+    const { titleW, titleStyle, titles } = col;
+    titles.forEach((line, i) => drawText(ctx, line, tx, titles.length > 1 ? y + 17 + i * 16 : titleY, { ...titleStyle, alpha }));
+    if (!levelOnTop && level && titles.length === 1 && measureText(ctx, opt.title, titleStyle) + levelW <= titleW) {
+      drawText(ctx, level, tx + titleW, titleY, lvStyle);
+    }
+    const mainY = y + col.mainTop + shift;
+    const style = { ...col.style, alpha };
+    col.lines.forEach((line, i) => drawText(ctx, line, tx, mainY + i * lineH, style));
+    const lastY = mainY + (col.lines.length - 1) * lineH;
+    const ruleY = lastY + (compact ? 10 : 14);
+    if (!col.tight && ruleY < y + ch - 5) drawRule(ctx, tx, ruleY, tw, rgba(TOKENS.bone, 0.22), alpha);
+
+    // v1.8.0：先完整画出已预留的条件与数值。其余简介按整段取舍，不能从半个条件处截断。
+    let nextY = lastY + bodyGap;
+    const bottom = y + ch - (col.tight ? 9 : 12);
+    const bodyLine = (line: string) => {
+      drawText(ctx, line, tx, nextY, { size: bodySize, align: 'left', color: TOKENS.boneDim, alpha });
+      nextY += lh;
+    };
+    col.required.forEach(bodyLine);
+    const reserve = Number(!!text.benefit) + Number(!!(synergy || links));
+    for (const group of col.details) {
+      const important = opt.kind === 'supply' || isItemCard(opt) || opt.kind === 'evolve' || group.some(s => s.includes('→'));
+      if (nextY + (group.length - 1 + (important ? 0 : reserve)) * lh <= bottom) group.forEach(bodyLine);
+    }
+    let footY = bottom;
+    const foot = (s: string | undefined, color: string) => {
+      if (!s || footY < nextY) return;
+      const style = fitTextStyle(ctx, s, tw, { size: TYPE.note, weight: 600, align: 'left', color, alpha }, 11);
+      drawText(ctx, ellipsize(ctx, s, tw, style), tx, footY, style);
+      footY -= lh;
+    };
+    const hint = [synergy && `协同 → ${synergy}`, links && `联动 → ${links}`].filter(Boolean).join(' · ');
+    // v1.7.10 受益对象比协同提示重要，先占最下面一行
+    foot(text.benefit, TOKENS.boneDim);
+    foot(hint, TOKENS.steel);
+    if (active) foot(text.flavor, TOKENS.steel);
+  }
+
+  private drawDisc(ctx: CanvasRenderingContext2D, opt: UpgradeOption, cx: number, iy: number,
+    pr: number, active: boolean, golden: boolean, alpha: number): void {
     ctx.save();
     ctx.globalAlpha = alpha;
     const glowGrad = ctx.createRadialGradient(cx, iy, 4, cx, iy, pr * 2.2);
@@ -699,7 +933,7 @@ export class LevelUpScreen {
       ctx.fill();
     }
     if (golden) {
-      ctx.strokeStyle = rgba(q.color, 0.28 + 0.22 * Math.sin(this.time * 4));
+      ctx.strokeStyle = rgba(PALETTE.gold, 0.28 + 0.22 * Math.sin(this.time * 4));
       ctx.beginPath();
       ctx.arc(cx, iy, pr + 11, 0, Math.PI * 2);
       ctx.stroke();
@@ -712,116 +946,43 @@ export class LevelUpScreen {
       ctx.restore();
     } else if (opt.art && drawItemArt(ctx, opt.art, cx, iy, pr * 1.7, opt.color, opt.rarity ?? 1)) {
       // v1.2.0 奖励卡（消耗品 / 挑战卡 / 被动道具）：物件图 + 稀有度角标；没加载好时落到下面的线框
-    } else if (!drawIconArt(ctx, opt.icon, cx, iy, pr * 1.7)) drawUpgradeIcon(ctx, opt.icon, cx, iy, narrow ? 24 : 30, opt.color);
+    } else if (!drawIconArt(ctx, opt.icon, cx, iy, pr * 1.7)) drawUpgradeIcon(ctx, opt.icon, cx, iy, Math.min(pr, 30), opt.color);
     ctx.restore();
-
-    // ── 标题 + 等级 / 形态标签 ──
-    // v1.3 武器卡的出处角标（「烬土 · 哨站班组打的」）比原来的「稀有 II」宽，右缘伸进标题区时，标题及其下各行整体下移 10px，不让角标压住名字
-    const tagRight = x + 16 + tagW + (q.extra ? measureText(ctx, q.extra, { size: 11, weight: 800, spacing: 0.06, mono: false, align: 'left' }) + 11 + 6 : 0);
-    const wideTag = verticalCard && tagRight > tx - 4;
-    const titleY = y + (verticalCard ? (ch < 190 ? 44 : 54) : portraitTitle) + (wideTag ? 10 : 0);
-    drawText(ctx, opt.title, tx, titleY, {
-      size: TYPE.cardTitle,
-      weight: 800,
-      spacing: 0.1,
-      align: 'left',
-      color: TOKENS.bone,
-      alpha,
-      shadow: true,
-    });
-    if (opt.tag.startsWith('Lv')) {
-      drawText(ctx, opt.tag.toUpperCase(), x + cw - 18, titleY + 1, { size: TYPE.note, mono: true, align: 'right', color: q.color, alpha });
-      if (!evolve && golden) {
-        drawText(ctx, '★ 双倍强化 ★', verticalCard ? x + cw - 18 : x + cw / 2, verticalCard ? titleY - 18 : titleY - 20, { size: TYPE.note, weight: 700, spacing: 0.24, color: q.color, alpha, align: verticalCard ? 'right' : 'center' });
-      }
-    } else if (evolve) {
-      drawText(ctx, '超形态', x + cw - 18, titleY + 1, { size: TYPE.note, weight: 700, spacing: 0.2, align: 'right', color: q.color, alpha });
-      drawText(ctx, '★ 武器觉醒 ★', verticalCard ? x + cw - 18 : x + cw / 2, verticalCard ? titleY - 20 : titleY - 20, { size: TYPE.note, weight: 700, spacing: 0.24, color: q.color, alpha, align: verticalCard ? 'right' : 'center' });
-    }
-    // v1.7.10 主行紧跟名字；宽度不足先收字号，长挑战保留两端的数值，不加省略号。
-    const compact = verticalCard && ch < 190;
-    const mainY = titleY + (compact ? 22 : 28);
-    let headlineExtra = 0;
-    if (text.headline) {
-      const style = fitTextStyle(ctx, text.headline, tw, { size: compact ? 16 : 17, weight: 800, align: 'left', color: TOKENS.signal, alpha }, TYPE.body);
-      const mw = measureText(ctx, text.headline, style);
-      // 放不下就在标点处折成两行，不横向压扁、不截断
-      const lines = mw > tw ? breakHeadline(text.headline, ctx, style, tw) : [text.headline];
-      ctx.save();
-      ctx.translate(tx, mainY);
-      lines.forEach((line, i) => drawText(ctx, line, 0, i * style.size * 1.3, style));
-      ctx.restore();
-      headlineExtra = (lines.length - 1) * style.size * 1.3;
-    }
-    const ruleY = (text.headline ? mainY + (compact ? 10 : 14) : titleY + 22) + headlineExtra;
-    drawRule(ctx, tx, ruleY, tw, rgba(TOKENS.bone, 0.22), alpha);
-
-    // 副文案共用剩余高度：先列其余变化，再放提示、受益对象和风味。空底行不占位。
-    const bodySize = compact ? TYPE.note : TYPE.body;
-    const lh = compact ? 15 : 19;
-    const firstLineY = ruleY + (compact ? 10 : 16);
-    const bottom = y + ch - 12;
-    const rows = Math.max(0, Math.floor((bottom - firstLineY) / lh) + 1);
-    // v1.7.10 底部的受益对象和协同提示必须留出位置，正文最多占到它们上面一行；风味文字优先级最低，可以被挤掉
-    const reserveFoot = Math.min(rows, Number(!!text.benefit) + Number(!![synergy && `协同`, links && `联动`].filter(Boolean).length));
-    // 选卡条件（如「部分需要…」）排在正文最前，不会被说明文字挤掉；其余正文用剩下的行数
-    const needText = text.need ?? '';
-    const bodyRest = needText && body.startsWith(needText) ? body.slice(needText.length).replace(/^\s*·\s*/, '') : body;
-    const needLines = needText ? wrapSegments(ctx, needText, tw, bodySize).slice(0, rows > 0 ? Math.min(2, Math.max(1, rows - reserveFoot)) : 0) : [];
-    const lines = [
-      ...needLines,
-      ...(bodyRest ? wrapSegments(ctx, bodyRest, tw, bodySize).slice(0, Math.max(0, Math.min(5, rows - reserveFoot) - needLines.length)) : []),
-    ];
-    lines.forEach((line, li) => {
-      drawText(ctx, line, tx, firstLineY + li * lh, { size: bodySize, align: 'left', color: TOKENS.boneDim, alpha });
-    });
-    const nextY = firstLineY + lines.length * lh;
-    let footY = bottom;
-    const foot = (s: string | undefined, color: string) => {
-      if (!s || footY < nextY) return;
-      const style = fitTextStyle(ctx, s, tw, { size: TYPE.note, weight: 600, align: 'left', color, alpha }, 11);
-      drawText(ctx, ellipsize(ctx, s, tw, style), tx, footY, style);
-      footY -= lh;
-    };
-    const hint = [synergy && `协同 → ${synergy}`, links && `联动 → ${links}`].filter(Boolean).join(' · ');
-    // v1.7.10 受益对象比协同提示重要，先占最下面一行
-    foot(text.benefit, TOKENS.boneDim);
-    foot(hint, TOKENS.steel);
-    if (active) foot(text.flavor, TOKENS.steel);
   }
 
-  /**
-   * 卡片排列：宽屏横向居中；手机竖屏（w < 640）竖排全宽卡片（左右 PAGE_SIDE=14 与全站齐平）。
-   */
+  // v1.8.0：先固定底栏，再把剩余高度分给标题和卡片。矮横屏用一排，窄手机四张改用两列。
   private layout(w: number, h: number): void {
     const n = Math.max(1, this.options.length);
-    // v1.7.8 快速模式不生成确认键，绘制与命中都由 confirmRect 控制。
-    const needsConfirm = this.touch && !quickPickEnabled();
-    if (w < 640) {
-      const gap = 10;
-      const side = PAGE_SIDE;
-      const cw = w - side * 2;
-      const barY = h - 50 - 14;
-      const topMin = 114;
-      const ch = Math.max(108, Math.min(160, Math.floor((barY - topMin - 16 - gap * (n - 1)) / n)));
-      const total = ch * n + gap * (n - 1);
-      const y0 = Math.max(topMin, Math.round(topMin + (barY - 16 - topMin - total) / 2));
-      this.rects = this.options.map((_, i) => ({ x: side, y: y0 + i * (ch + gap), w: cw, h: ch }));
-      const hasReroll = this.canReroll();
-      this.confirmRect = needsConfirm ? { x: side + (hasReroll ? 104 : 0), y: barY, w: hasReroll ? cw - 104 : cw, h: 50 } : null;
-      this.rerollRect = hasReroll ? { x: side, y: barY, w: 96, h: 50 } : null;
-      this.cornerRects = this.rects.map((r) => ({ x: r.x + r.w - 48, y: r.y + 2, w: MIN_TOUCH, h: MIN_TOUCH }));
-      return;
-    }
-    const sidePad = 40;
-    const cw = Math.min(CARD_W, (w - sidePad * 2 - CARD_GAP * (n - 1)) / n);
-    const ch = Math.min(CARD_H, Math.max(260, h - 130 - 36));
-    const total = cw * n + CARD_GAP * (n - 1);
-    const x0 = (w - total) / 2;
-    const y = Math.max(124, (h - ch) / 2 + 26);
-    this.rects = this.options.map((_, i) => ({ x: x0 + i * (cw + CARD_GAP), y, w: cw, h: ch }));
-    this.confirmRect = needsConfirm ? { x: w - 280, y: h - 70, w: 260, h: 50 } : null;
-    this.rerollRect = this.canReroll() ? { x: w - 280, y: h - 132, w: 128, h: 50 } : null;
-    this.cornerRects = this.rects.map((r) => ({ x: r.x + r.w - 48, y: r.y + 4, w: MIN_TOUCH, h: MIN_TOUCH }));
+    const wide = w >= 640 || w > h;
+    const short = wide && h < 520;
+    const grid = n === 4 && !short && (wide ? w < 860 : w <= 340 || h < 690);
+    const cols = grid ? 2 : wide ? n : 1;
+    const rows = Math.ceil(n / cols);
+    const side = wide && !short ? 40 : PAGE_SIDE;
+    const gap = wide && !short ? CARD_GAP : 12;
+    const cw = Math.floor(Math.min(cols === 1 && !wide ? w : CARD_W, (w - 2 * side - gap * (cols - 1)) / cols));
+    const left = Math.floor((w - cw * cols - gap * (cols - 1)) / 2);
+    const right = w - left;
+    const confirm = this.touch && !quickPickEnabled();
+    const reroll = this.canReroll();
+    // v1.8.0：浏览器工具栏压低竖屏时也用横屏底栏高度，保留完整的触区。
+    const lowBar = h < 520;
+    const barH = lowBar ? MIN_TOUCH : 50;
+    const barY = h - barH - (lowBar ? 10 : 14);
+    const rw = wide ? 128 : 96;
+    const bw = Math.min(wide ? 260 : w, right - left - (reroll ? rw + 8 : 0));
+    this.confirmRect = confirm ? { x: right - bw, y: barY, w: bw, h: barH } : null;
+    this.rerollRect = reroll ? { x: wide ? right - rw - (confirm ? bw + 8 : 0) : left, y: barY, w: rw, h: barH } : null;
+
+    const top = short ? 70 : 110;
+    const bottom = (confirm || reroll ? barY : h - (short ? 4 : wide || grid ? 16 : 54)) - 12;
+    const maxCard = wide || grid ? CARD_H : 164;
+    const ch = Math.min(maxCard, Math.floor((bottom - top - gap * (rows - 1)) / rows));
+    const y = top + Math.floor((bottom - top - ch * rows - gap * (rows - 1)) / 2);
+    this.rects = this.options.map((_, i) => ({
+      x: left + (i % cols) * (cw + gap), y: y + Math.floor(i / cols) * (ch + gap), w: cw, h: ch,
+    }));
+    this.previewRect = this.touch && this.first ? { x: (short ? w - PAGE_SIDE : right) - 108, y: y - (short ? 59 : 82), w: 108, h: MIN_TOUCH } : null;
+    this.cornerRects = this.rects.map(r => ({ x: r.x + r.w - MIN_TOUCH - 4, y: r.y + 4, w: MIN_TOUCH, h: MIN_TOUCH }));
   }
 }

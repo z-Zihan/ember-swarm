@@ -377,7 +377,8 @@ class Game {
         // v1.8.0：卡已失效时保留本次升级和奖励，按现有条件重新发牌。
         if (picked.apply(world) === false) {
           input.clearClicks();
-          this.levelUp.open(rollUpgrades(world), world);
+          // v1.8.0：失效换牌没有提交升级，首次操作提示继续保留。
+          this.levelUp.replaceHand(rollUpgrades(world));
           break;
         }
         if (picked.kind === 'evolve') world.evolvedThisRun = true;
@@ -650,7 +651,10 @@ class Game {
   private worldSnapshot(ctx: CanvasRenderingContext2D): boolean {
     const { renderer, world } = this;
     if (!world) return false;
-    const key = `${renderer.canvas.width}x${renderer.canvas.height}`;
+    // v1.8.0：选卡中途旋转时要按新布局重画。画布像素到 beginFrame 才会更新，仍是上一帧的尺寸。
+    const key = this.fsm.state === 'levelup'
+      ? `levelup:${renderer.width}x${renderer.height}`
+      : `${renderer.canvas.width}x${renderer.canvas.height}`;
     if (!this.snapshot || this.snapshotKey !== key) {
       renderer.beginFrame(0, world.camera.x, world.camera.y, renderer.zoom);
       renderer.drawWorld(world);
