@@ -226,8 +226,9 @@ export class Spawner {
       this.trickle -= 1;
       // 满员时这一只本来就生成不了（spawnAtEdge 会直接返回），跳过种类/词缀抽取
       if (world.enemiesFull) continue;
+      // v1.8.0：关卡仅接协议加权，不带入旧模式的关卡和难度混编量
       const kind = this.level
-        ? weightedPick<EnemyKind>(levelEnemyPool(this.level, world.time))
+        ? weightedPick<EnemyKind>(levelEnemyPool(this.level, world.time, this.rangedAdd))
         : Math.random() < p.newKindShare ? pickNewKind(wave) : weightedPick<EnemyKind>(this.kindWeights(wave, p));
       // 只有零散刷怪会升级为词缀精英（成群冲锋数量大，不参与）
       const affix = Math.random() < Math.min(0.35, affixChance(world.time, DEFAULT_AFFIX_CHANCE) * (world.difficulty.eliteChanceMul ?? 1)) ? AFFIX_IDS[randInt(0, AFFIX_IDS.length - 1)] : undefined;
@@ -315,8 +316,8 @@ export class Spawner {
     const kinds = this.level ? levelEnemyPool(this.level, world.time).map((k) => k.value) : unlockedKinds(wave);
     const kind = kinds[randInt(0, kinds.length - 1)] ?? 'brute';
     const pt = this.edgePoint(world, angle, 0);
-    // 噩梦：精英突袭带预警冲锋（蓄力更长、冲得更远，躲开有反馈）
-    const def = this.eliteCharge && !ENEMY_DEFS[kind].dash ? { ...ENEMY_DEFS[kind], dash: { windup: 0.9, duration: 0.7, speedMul: 4.2, triggerRange: 420 } } : ENEMY_DEFS[kind];
+    // v1.8.0：噩梦突袭仅给没有原生冲锋的敌人一次带预警的冲锋
+    const def = this.eliteCharge && !ENEMY_DEFS[kind].dash ? { ...ENEMY_DEFS[kind], dash: { once: true, windup: 0.9, duration: 0.7, speedMul: 4.2, triggerRange: 420 } } : ENEMY_DEFS[kind];
     return world.spawnEnemy(def, pt.x, pt.y, p.hpMul, p.speedMul, affix);
   }
 
@@ -350,7 +351,7 @@ export class Spawner {
     const def = ENEMY_DEFS[kind];
     const { x, y } = this.edgePoint(world, randRange(0, TAU), 0);
     const boss = world.spawnEnemy(def, x, y, 1 + wave * 0.15, 1);
-    world.boss = boss;
+    // v1.8.0：由世界在生成时更新存活关主名单和当前目标
     // 登场横幅由 BossSystem.register 统一播（含称号与台词）
     world.bosses.register(boss, world);
     world.camera.shake(0.6);

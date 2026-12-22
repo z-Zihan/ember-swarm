@@ -50,6 +50,8 @@ export type EnemyShape = 'triangle' | 'hexagon' | 'diamond' | 'star' | 'blade' |
 
 /** 冲刺参数：不同敌人可以有不同的蓄力/冲刺节奏 */
 export interface DashProfile {
+  // v1.8.0：突袭附带的一次性冲锋，不依赖循环间隔
+  readonly once?: boolean;
   /** 蓄力时长 */
   readonly windup: number;
   /** 冲刺时长 */
@@ -911,6 +913,8 @@ export class Enemy {
   focusAt = -10;
 
   dashPhase: DashPhase = 'idle';
+  // v1.8.0：接触在移动之后判定，要区分刚蓄好力和冲完最后一步
+  dashedThisStep = false;
   dashTimer: number;
   dashDirX = 0;
   dashDirY = 0;
@@ -1082,13 +1086,14 @@ export class Enemy {
     this.burnCarry = 0;
   }
 
-  update(dt: number, targetX: number, targetY: number, knockDecay = Math.exp(-9 * dt)): void {
+  update(dt: number, targetX: number, targetY: number, knockDecay = Math.exp(-9 * dt), stopAtTarget = false): void {
     this.age += dt;
     this.flash = Math.max(0, this.flash - dt);
     this.blockFlash = Math.max(0, this.blockFlash - dt);
     const wasChill = this.chillTime > 0;
     this.chillTime = Math.max(0, this.chillTime - dt);
     if (wasChill && this.chillTime === 0) this.chillEnded = true;
+    if (this.isBoss) this.dashedThisStep = this.dashPhase === 'dash' && this.stun <= 0;
     if (this.stun > 0) { this.stun = Math.max(0, this.stun - dt); return; }
     if (this.marked > 0) this.marked = Math.max(0, this.marked - dt);
     this.snareTime = Math.max(0, this.snareTime - dt);
@@ -1155,8 +1160,16 @@ export class Enemy {
     // 锚定型（哨戒晶）：进入锚定距离后不再自主移动，原地开火（击退照常）
     if (this.def.anchor && dist < this.def.anchor.range) speed = 0;
 
-    if (this.def.dashInterval > 0 || this.dashPhase !== 'idle') {
-      const dash = this.dashProfile;
+    // v1.8.0：追到匿踪前的位置就停下，不截断已经锁定的冲锋和击退
+    const chasing = stopAtTarget && !keep && !scream && this.dashPhase === 'idle';
+    const dash = this.dashProfile;
+    if (dash.once || this.def.dashInterval > 0 || this.dashPhase !== 'idle') {
+      // v1.8.0：突袭锁定目标方向，不能被远程后撤、横移或哨戒晶锚定抵消
+      if (dash.once && this.dashPhase !== 'idle') {
+        dirX = dx / dist;
+        dirY = dy / dist;
+        speed = this.speed;
+      }
       switch (this.dashPhase) {
         case 'idle':
           this.dashTimer -= dt;
@@ -1183,7 +1196,7 @@ export class Enemy {
           this.dashTimer -= dt;
           if (this.dashTimer <= 0) {
             this.dashPhase = 'idle';
-            this.dashTimer = (this.def.dashInterval || 999) * randRange(0.8, 1.2);
+            this.dashTimer = dash.once ? Infinity : (this.def.dashInterval || 999) * randRange(0.8, 1.2);
           }
           break;
       }
@@ -1191,6 +1204,7 @@ export class Enemy {
 
     // 减速只作用于自主移动，不影响击退；Boss 阶段移速在此乘入
     speed *= this.slowMul * this.bossSpeedMul;
+    if (chasing && speed * dt > dist) speed = dist / dt;
     this.x += (dirX * speed + this.vx) * dt;
     this.y += (dirY * speed + this.vy) * dt;
     this.vx *= knockDecay;

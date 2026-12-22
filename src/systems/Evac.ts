@@ -3,7 +3,7 @@ import { distSq } from '../game/math';
 import type { World } from '../game/World';
 
 /**
- * 撤离信标（v0.6 胜利结局）：烬之母死后在尸体处部署，玩家在圈内累积坚守进度，
+ * v1.8.0：撤离信标在最后一位关主倒下时部署，玩家在圈内累积坚守进度，
  * 离圈暂停但不清零，进度满 holdTime 秒即撤离成功。只负责计时与判定，表现由 Renderer / HUD 读取。
  */
 

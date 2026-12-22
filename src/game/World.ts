@@ -1,10 +1,10 @@
-import { updateBossProps } from '../systems/BossProps';
+import { updateBossProps, updateStormGates, type BossProp } from '../systems/BossProps';
 import type { BuildPref } from '../systems/BuildPrefs';
-import { RewardState, updateRewards, pactHurtMul, rewardOnHurt, pactCooldownMul, pactSpeedMul, pactNoMagnet, bossAlive } from '../systems/Rewards';
-import { onVolley, onPickup, onChest, onChillEnd, onShieldBreak } from '../systems/PassiveHooks';
+import { REWARD_BY_ID, RewardState, updateRewards, pactHurtMul, rewardOnHurt, tryLethalBadge, pactCooldownMul, pactSpeedMul, pactNoMagnet } from '../systems/Rewards';
+import { onReturnHit, onVolley, onPickup, onChest, onChillEnd, onShieldBreak } from '../systems/PassiveHooks';
 import { LinkSystem, type LinkDef } from '../systems/Links';
 import { BOSSES } from '../systems/Bosses';
-import { BossSystem } from '../systems/BossSystem';
+import { BossSystem, LESSON_SECONDS } from '../systems/BossSystem';
 import { CHARACTER_BY_ID, DEFAULT_CHARACTER_ID, type CharacterSpec } from '../systems/Characters';
 import { SkillSystem } from '../systems/SkillSystem';
 import { Chest } from '../entities/Chest';
@@ -35,7 +35,7 @@ import { PALETTE } from '../render/color';
 import { FloatingTexts } from '../render/FloatingText';
 import { ParticleSystem } from '../render/Particles';
 import type { SoundFx } from '../systems/Audio';
-import { damageEnemy, emitShards, killEnemy, tickBurn } from '../systems/Combat';
+import { BloodMoonDrain, canHitEnemy, damageEnemy, emitShards, killEnemy, tickBurn } from '../systems/Combat';
 import { computeRunCredits, type BaseLevels, type BaseNodeId } from '../systems/BaseTree';
 import { ChapterTracker } from '../systems/Chapters';
 import { ContractTracker, rollContract, type ContractId } from '../systems/Contracts';
@@ -49,6 +49,7 @@ import { Spawner, waveParams } from '../systems/Spawner';
 import { SpatialHash } from '../systems/SpatialHash';
 import { Storm } from '../systems/Storm';
 import { activeSynergies } from '../systems/Synergies';
+import { GenericWeapon } from '../weapons/catalog/GenericWeapon';
 import { baseWeaponOf, CATALOG_MAP, weaponDefOf, type EvolutionDef } from '../weapons/registry';
 import type { Weapon, WeaponId } from '../weapons/Weapon';
 import { CONFIG, levelXpMul, startWeaponBonusLevels, startWeaponMeleeBonus } from './config';
@@ -60,6 +61,13 @@ const isDeadEntity = (x: { dead: boolean }): boolean => x.dead;
 const isLifeExpired = (x: { life: number }): boolean => x.life <= 0;
 const isTimeExpired = (x: { time: number }): boolean => x.time <= 0;
 
+// v1.8.0：界面只读快照，确认时交回同一份，旧弹窗不能操作另一局的武器
+type ArmoryWeapon = Readonly<{ id: WeaponId; name: string; level: number }>;
+export interface ArmoryOffer {
+  readonly current: ArmoryWeapon;
+  readonly next: ArmoryWeapon;
+}
+
 /** 无线电呼叫字幕（波次、Boss 等），HUD 以打字机效果逐字显示 */
 export interface Banner {
   /** 呼叫方标签，如「避难所呼叫」 */
@@ -69,10 +77,18 @@ export interface Banner {
   color: string;
   /** 可选的屏幕警报横幅文字（Boss 等重大事件） */
   warn?: string;
+  /** v1.8.0：站位指令保留到关门，最终击破和撤离指令连续播完 */
+  stage?: 'gate' | 'cleared' | 'evac';
+  // v1.8.0：首招与击破可以同屏，读完再接最近的普通消息
+  cue?: 'lesson' | 'arrival' | 'defeat' | 'order';
+  holdUntil?: number;
+  next?: Banner;
   time: number;
   duration: number;
 }
 
+// v1.8.0：击破正文的最短展示时间，不延迟另一位关主的首招
+const DEFEAT_SECONDS = 1.5;
 /** 敌人之间的分离力度 */
 const SEPARATION = 9;
 /** 玩家死亡后到进入结算前的演出时长 */
@@ -136,7 +152,7 @@ export interface PendingBlast {
 }
 
 /** 烬之母产下的卵：孵化倒计时结束后孵出余烬虫 */
-export interface Egg {
+export interface Egg extends BossProp {
   readonly x: number;
   readonly y: number;
   time: number;
@@ -144,12 +160,40 @@ export interface Egg {
   dead: boolean;
 }
 
+// v1.8.0：封条永久记录，临时失效按当前局面计算。抽选、补位和复制名单看到同一批排除项
+class UpgradeExclusions {
+  private readonly sealed = new Set<string>();
+
+  constructor(private readonly rewards: RewardState) {}
+
+  add(key: string): this { this.sealed.add(key); return this; }
+
+  has(key: string): boolean {
+    return this.sealed.has(key) || this.rewards.unavailable(key);
+  }
+
+  *[Symbol.iterator](): IterableIterator<string> {
+    yield* this.sealed;
+    for (const id of REWARD_BY_ID.keys()) {
+      const key = 'reward:' + id;
+      if (!this.sealed.has(key) && this.rewards.unavailable(key)) yield key;
+    }
+  }
+
+  get size(): number {
+    let count = 0;
+    for (const _key of this) count++;
+    return count;
+  }
+}
+
 /**
  * 一局游戏的全部运行时状态与模拟逻辑。
  * 每次开新局都创建新的 World，天然保证状态干净。
  */
 export class World {
-  readonly player = new Player();
+  // v1.8.0：每次位移落地即按当时的女爵指令记录站位，早于技能伤害和通关锁定
+  readonly player = new Player(() => this.contract.trackRing(this, this.stormGate));
   readonly enemies: Enemy[] = [];
   readonly projectiles: Projectile[] = [];
   /** 敌方投射物（荆棘炮的子弹） */
@@ -160,6 +204,8 @@ export class World {
   readonly blasts: PendingBlast[] = [];
   readonly eggs: Egg[] = [];
   readonly weapons: Weapon[] = [];
+  // v1.8.0：离场武器的待爆和分裂弹仍按原时钟结算，不占武器栏
+  private readonly inFlight: GenericWeapon[] = [];
 
   /** 本局结束时是否已停用武器（只做一次） */
   private weaponsDeactivated = false;
@@ -185,6 +231,8 @@ export class World {
   readonly storm: Storm;
   /** 本局启用的异变（只影响本局，不写存档） */
   readonly mutations: readonly MutationId[];
+  // v1.8.0：吸血额度属于本局，不随换装、道具刷新和下一次血月潮重置
+  readonly bloodMoonDrain: BloodMoonDrain | null;
   /** 本局难度修正层（异变乘区汇总，敌人生成 / 刷怪 / 烬环统一读这里） */
   /** 本局难度汇总（关卡 / 难度档 / 异变 + v1.2 道具的世界侧乘区，后者由 refreshItemMods 重新叠入） */
   difficulty;
@@ -199,7 +247,7 @@ export class World {
   /** 本局随机合约（只影响本局，不写存档） */
   readonly contract: ContractTracker;
   /**
-   * 撤离阶段（v0.6 胜利结局）：烬之母被击杀后部署信标（evac 非空）→ 坚守 → evacuated 置位，
+   * 撤离阶段：击败本关全部关主后部署信标（evac 非空）→ 坚守 → evacuated 置位，
    * 演出 outroTimer 秒后 isOver 为真，由 Game 走与死亡相同的 gameover 流转。
    */
   evac: EvacBeacon | null = null;
@@ -220,7 +268,14 @@ export class World {
   private homeLineDelay: number | null = null;
   /** v1.3 出身幕开局送出的那件本幕普通道具（名字，用于浮字提示） */
   private homeGiftName = '';
+  // v1.8.0：按出场顺序维护存活关主，血条和分火优先看最后到场的那一位
+  private readonly liveBosses: Enemy[] = [];
   boss: Enemy | null = null;
+
+  bossesAlive(): readonly Enemy[] {
+    return this.liveBosses;
+  }
+
   /** 当前视口尺寸（CSS 像素），由 Game 在每帧同步，用于刷怪距离计算 */
   viewW = 1280;
   viewH = 720;
@@ -255,7 +310,7 @@ export class World {
   buildPref: BuildPref = 'free';
   /** v1.6 区域伤害上次响命中音的时刻（见 Combat.ts 的 ZONE_SFX_GAP） */
   zoneSfxAt = -1;
-  /** 中章胜利（烬神死亡）：锁定 180 信用点，继续远征也保留 */
+  /** 第 15 关已击破烬神，成功撤离才发额外信用点 */
   midChapterWon = false;
 
   /** 低功耗模式（多子步时由 main 置真）：分离每 2 步一次、粒子只推进寿命不运动 */
@@ -271,13 +326,12 @@ export class World {
   /** 武器联动（v1.0） */
   readonly links = new LinkSystem();
   /** 升级奖励（v1.0：30 被动 + 消耗品 + 挑战） */
-  readonly rewards = new RewardState();
+  readonly rewards = new RewardState(this);
   /** 消耗品/挑战的临时状态 */
   timeStopLeft = 0;
   airdropPending: { t: number; hp: number; xp: number; shield: number } | null = null;
   banishPending = false;
-  /** 封条：本局被放逐的升级卡 key（buildPool 过滤） */
-  readonly banished = new Set<string>();
+  readonly banished = new UpgradeExclusions(this.rewards);
   /** 折角地图：焦土 */
   emberPatches: { x: number; y: number; r: number; life: number; tick: number }[] = [];
   // ── 基地节点运行时（v1.0.4；等级从 player.base 读，局内不变） ──
@@ -327,6 +381,30 @@ export class World {
   trialWeapon: { id: WeaponId; left: number } | null = null;
   /** F9 遗物军械柜 */
   armoryUsed = false;
+  private readonly openingWeaponLevel: number;
+  private pendingArmory: { weapon: Weapon; offer: ArmoryOffer } | null = null;
+
+  // v1.8.0：只在武器及等级仍与预览一致时接受选择，升级、进化或另一条途径拿到候选时作废
+  get armoryOffer(): ArmoryOffer | null {
+    const pending = this.pendingArmory;
+    if (!pending || this.ended) return null;
+    const { weapon, offer } = pending;
+    return weapon === this.weapons[0] && weapon.level === offer.current.level && !this.ownsWeaponLine(offer.next.id)
+      ? offer : null;
+  }
+
+  resolveArmory(offer: ArmoryOffer, accept: boolean): boolean {
+    if (!this.pendingArmory || this.pendingArmory.offer !== offer) return false;
+    const valid = this.armoryOffer === offer;
+    this.pendingArmory = null;
+    if (!valid || !accept) return valid;
+    const next = weaponDefOf(offer.next.id).create();
+    for (let i = 1; i < offer.next.level; i++) next.levelUp();
+    this.removeWeapon(0, next);
+    this.announce('遗物军械柜', `${offer.current.name} → ${offer.next.name}（传说）`, PALETTE.gold, 4, '换装');
+    this.particles.ring(this.player.x, this.player.y, PALETTE.gold, 200, 0.7, 6);
+    return true;
+  }
   /** v1.0.5：每把武器开火后的后坐（0~1，每帧衰减），浮游炮绘制用 */
   weaponKick: number[] = [];
 
@@ -368,7 +446,7 @@ export class World {
         this.announce('试射票', `试用 ${pick.name}（${12 + 6 * f7} 秒，不占格）`, PALETTE.gold, 3);
       }
     }
-    // F9 遗物军械柜：脚边的柜子，碰到才换
+    // F9 遗物军械柜：碰到脚边的柜子再给出候选
     if (this.base('F9') > 0) this.spawnArmory(this.player.x + 70, this.player.y);
   }
 
@@ -378,28 +456,52 @@ export class World {
     this.chests.push(c);
   }
 
+  // v1.8.0：到期、换装、进化先让旧武器释放占用和随从，已出膛的弹由世界继续推进
+  private removeWeapon(index: number, replacement?: Weapon): void {
+    const old = this.weapons[index];
+    if (!old) return;
+    old.deactivate(this);
+    if (this.trialWeapon?.id === old.id) {
+      if (replacement) this.trialWeapon.id = replacement.id;
+      else this.trialWeapon = null;
+    }
+    if (replacement) this.weapons[index] = replacement;
+    else this.weapons.splice(index, 1);
+    if (old instanceof GenericWeapon) this.registerInFlight(old);
+    this.refreshSynergies();
+  }
+
+  // v1.8.0：离场时或在途弹命中后都可能有待结算效果，同一把武器每步只推进一次
+  registerInFlight(weapon: GenericWeapon): void {
+    if (!weapon.hasInFlight || this.weapons.includes(weapon) || this.inFlight.includes(weapon)) return;
+    this.inFlight.push(weapon);
+  }
+
+  // v1.8.0：在途弹也能留下有效地面场，两个队列互斥，命中任意一个区域即可
+  hasGroundZoneAt(x: number, y: number): boolean {
+    for (const w of this.weapons) if (w instanceof GenericWeapon && w.hasGroundZoneAt(x, y)) return true;
+    for (const w of this.inFlight) if (w.hasGroundZoneAt(x, y)) return true;
+    return false;
+  }
+
   /** 试用武器到点回收 */
   private expireTrialWeapon(): void {
     const t = this.trialWeapon;
     if (!t) return;
-    this.trialWeapon = null;
     const i = this.weapons.findIndex((w) => w.id === t.id);
     if (i >= 0) {
       const name = weaponDefOf(t.id).name;
-      this.weapons.splice(i, 1);
-      this.refreshSynergies();
+      this.removeWeapon(i);
       this.announce('试射票', `${name} 试用结束`, PALETTE.steel, 2);
-    }
+    } else this.trialWeapon = null;
   }
 
   /** Boss 登场（BossSystem.register 调用）：F4 醒炉钟 / S5 遮风墙 / T8 热插拔 */
   onBossArrive(): void {
     const p = this.player;
     if (this.base('F4') > 0) {
-      const w0 = this.weapons[0];
-      const r = (w0 as unknown as { resetCooldown?: () => void } | undefined)?.resetCooldown;
-      if (typeof r === 'function') r();
-      else if (w0) (w0 as unknown as { cooldown: number }).cooldown = 0;
+      // v1.8.0：初武只走整轮冷却接口，持续型不会被写入无效字段
+      this.weapons[0]?.readyNow();
     }
     const s5 = this.base('S5');
     if (s5 > 0) {
@@ -414,8 +516,27 @@ export class World {
   }
 
   /** Boss 倒下（Combat.killEnemy 调用）：T5 维修蜂 / E1 记账 */
-  onBossKilled(kind: string): void {
-    this.bossKinds.add(kind);
+  onBossKilled(enemy: Enemy): void {
+    // v1.8.0：先补选存活关主，连锁伤害可能在同一步里击倒下一位
+    removeWhere(this.liveBosses, isDeadEntity);
+    this.boss = this.liveBosses.at(-1) ?? null;
+    this.bosses.unregister(enemy, this);
+    this.bossKinds.add(enemy.def.kind);
+    this.bossesKilled++;
+    const god = this.level.id === 'l15' && enemy.def.kind === 'embergod';
+    if (god) this.midChapterWon = true;
+
+    // v1.8.0：击破全部关主就通关；只有实际部署成功，才接着播守圈指令
+    const cleared = this.bossesKilled === this.level.bosses.length && !this.boss;
+    // v1.8.0：技能可在战斗子步前通关，机关注销后按击破落点锁定守圈人，不能等到下次移动
+    if (cleared && this.contract.id === 'ringKeeper') this.contract.update(this);
+    const deployed = cleared && this.deployEvac(enemy.x, enemy.y);
+    const line = god ? '烬神倒了，瓷宫的水闸露出来了。' : `${enemy.def.name}已击破。`;
+    // v1.8.0：同屏的登场故事已经点明剩下的关主
+    const teaching = this.banner?.cue === 'lesson' && this.banner.time < LESSON_SECONDS;
+    const next = this.boss && !teaching ? `还剩${this.boss.def.name}。` : '';
+    this.announce('幸存者回报', line + next, PALETTE.gold, deployed ? 2 : 4, cleared ? '关主已清' : undefined, deployed ? 'cleared' : undefined, 'defeat');
+
     const t5 = this.base('T5');
     if (t5 > 0) this.regenBee = { left: 4, perSec: t5 };
   }
@@ -460,7 +581,8 @@ export class World {
     if (this.autoPatch > 0 && p.hp > 0 && p.hp < p.maxHp * 0.4) {
       this.autoPatch--;
       p.heal(18);
-      this.texts.add(p.x, p.y - 40, '随身药格 +18', PALETTE.heal, 13);
+      // v1.8.0：单挑契禁止治疗时不显示已回血
+      if (!p.healBlocked) this.texts.add(p.x, p.y - 40, '随身药格 +18', PALETTE.heal, 13);
     }
     // A2 冷灰步
     const a2 = this.base('A2');
@@ -510,17 +632,17 @@ export class World {
   foldWalls: import('../systems/BossProps').FoldWall[] = [];
   tracePrints: import('../systems/BossProps').TracePrint[] = [];
   coverBoards: import('../systems/BossProps').CoverBoard[] = [];
-  exposure: { angle: number; t: number; tick: number; left: number } | null = null;
+  exposure: BossProp & { angle: number; t: number; tick: number; left: number } | null = null;
   stormGate: import('../systems/BossProps').StormGate | null = null;
   weftLines: import('../systems/BossProps').WeftLine[] = [];
-  weftHook: { line: import('../systems/BossProps').WeftLine | null; left: number; window: number } = { line: null, left: 0, window: 2.2 };
-  duty: { left: number; allow: number; walked: number; lastX: number; lastY: number } | null = null;
+  weftHook: { line: import('../systems/BossProps').WeftLine | null; left: number } = { line: null, left: 0 };
+  duty: BossProp & { left: number; allow: number; walked: number; lastX: number; lastY: number } | null = null;
   mintSeals: import('../systems/BossProps').MintSeal[] = [];
-  sealPuzzle: { order: number[]; progress: number; left: number } | null = null;
+  sealPuzzle: BossProp & { order: number[]; progress: number; left: number } | null = null;
   sealSpots: import('../systems/BossProps').SealSpot[] = [];
   jaws: import('../systems/BossProps').Jaw[] = [];
-  /** 拾迹螟：待落的脚印（游戏时钟驱动，不用 setTimeout） */
-  traceQueue: { at: number }[] = [];
+  // v1.8.0：拾迹螟待落的脚印按施法关主剩余时间取样
+  traceQueue: (BossProp & { left: number })[] = [];
   /** 最近一次触发的联动（HUD 播报用，1 帧） */
   lastLink: { def: LinkDef } | null = null;
 
@@ -533,6 +655,7 @@ export class World {
     run: { levelIndex?: number; difficultyTier?: DifficultyTier } = {},
   ) {
     this.mutations = mutations;
+    this.bloodMoonDrain = mutations.includes('bloodMoon') ? new BloodMoonDrain() : null;
     this.levelIndex = run.levelIndex ?? 0;
     this.difficultyTier = run.difficultyTier ?? 0;
     this.contract = new ContractTracker(contract);
@@ -542,6 +665,9 @@ export class World {
     this.events.configure(LEVEL_EVENT_START, LEVEL_EVENT_INTERVAL);
     this.storm = new Storm(CONFIG.storm.shrinkInterval * (this.difficulty.stormShrinkMul ?? 1));
     this.character = CHARACTER_BY_ID.get(characterId) ?? CHARACTER_BY_ID.get(DEFAULT_CHARACTER_ID)!;
+    // v1.8.0：在道具快照前将角色倍率并入拾取经验，之后刷新道具也只乘一次
+    const xp = this.character.mods.xp;
+    if (xp !== undefined) this.difficulty = applyDifficultyTier(this.difficulty, { xpGainMul: xp });
     this.skill = new SkillSystem(this.character);
     // v1.2.0 流派偏好默认 = 角色擅长流派（异变屏可改，main.startRun 会用玩家选择覆盖）
     this.buildPref = this.character.affinity;
@@ -555,10 +681,11 @@ export class World {
     // v1.6 越级出征补给：高关卡的敌人更厚，初始武器按关卡序号先升几级（环绕 / 光环开局不再 60 秒 0 击杀）
     const supply = startWeaponBonusLevels(this.levelIndex) + startWeaponMeleeBonus(this.levelIndex, this.character.startWeapon);
     for (let i = supply; i > 0; i--) this.getWeapon(this.character.startWeapon)?.levelUp();
+    // v1.8.0：只继承初武实际拿到的越级补给，不复制后续升级
+    this.openingWeaponLevel = this.weapons[0]!.level;
     // 异变「远程潮/铁雨」：把远程权重增量交给 Spawner
     this.spawner.rangedAdd = this.difficulty.rangedEnemyChanceAdd ?? 0;
-    // 关卡难度档：远程混编增量、精英预警冲锋
-    this.spawner.rangedAdd += difficultyOf(this.difficultyTier).rangedMixAdd + this.level.rangedMixAdd;
+    // v1.8.0：关卡与难度的混编增量不并入协议权重，保留原来的出怪强度
     this.spawner.eliteCharge = difficultyOf(this.difficultyTier).eliteCharge;
     this.spawner.level = this.level;
     // 关卡主推：替换章节主推（升级池只读 chapters.current）
@@ -596,16 +723,13 @@ export class World {
   }
 
   /**
-   * 本局结算信用点：(累计经验 × 0.5 × 异变倍率 + 存活秒数 + 合约奖励) × 撤离倍率，
-   * 公式见 BaseTree.computeRunCredits
+   * v1.8.0：对局部分按 BaseTree.computeRunCredits 计算，另加挑战与基地奖励。
+   * 第 15 关击破烬神并成功撤离的有效局，另加 180 及 E7 每级 80，不再乘撤离倍率。
    */
   get runCredits(): number {
     const greedy = this.character.passiveKey === 'greedy' ? 1.2 : 1;
-    // 中章胜利 +180（继续远征也保留；远征全胜撤离时 evacMul×2 覆盖）
-    // 中章胜利同样受「有效局」门槛约束（30 秒 5 杀不该白拿 180）
     const valid = this.time >= CONFIG.credits.validSeconds || this.kills >= CONFIG.credits.validKills;
-    const e7 = this.midChapterWon && !this.evacuated && valid ? 80 * this.base('E7') : 0;
-    const mid = (this.midChapterWon && !this.evacuated && valid ? 180 : 0) + e7;
+    const mid = this.midChapterWon && this.evacuated && valid ? 180 + 80 * this.base('E7') : 0;
     // 经济类节点追加（不吃倍率）：E1 不同 Boss 记账 / L7 没用重掷 / 局内追加
     const e1 = 6 * this.base('E1') * this.bossKinds.size;
     const l7 = valid && this.base('L7') > 0 && this.rewards.rerollsUsed === 0 ? 25 * this.base('L7') : 0;
@@ -704,8 +828,7 @@ export class World {
   evolveWeapon(evo: EvolutionDef): void {
     const i = this.weapons.findIndex((w) => w.id === evo.from);
     if (i < 0) return;
-    this.weapons[i] = weaponDefOf(evo.to).create();
-    this.refreshSynergies();
+    this.removeWeapon(i, weaponDefOf(evo.to).create());
     const { player } = this;
     const def = weaponDefOf(evo.to);
     this.texts.add(player.x, player.y - 30, `进化 · ${def.name}`, PALETTE.gold, 20);
@@ -733,6 +856,10 @@ export class World {
     const t6 = this.base('T6');
     if (affix && !def.isBoss && t6 > 0) { e.marked = 3 * t6; e.markBonus = 0.2; }
     this.enemies.push(e);
+    if (e.isBoss) {
+      this.liveBosses.push(e);
+      this.boss = e;
+    }
     return e;
   }
 
@@ -823,8 +950,32 @@ export class World {
     this.blasts.push({ x, y, radius, damage, color, time: delay, maxTime: delay });
   }
 
-  announce(who: string, line: string, color: string, duration: number, warn?: string): void {
-    this.banner = { who, line, color, warn, time: 0, duration };
+  announce(who: string, line: string, color: string, duration: number, warn?: string, stage?: Banner['stage'], cue?: Banner['cue']): void {
+    // v1.8.0：波次、挑战和转阶段共用这里；关门或女爵死亡会先撤掉门再播结果
+    if (this.banner?.stage === 'gate') {
+      if (this.stormGate && !stage) return;
+    } else if (this.banner?.stage && !this.evacuated) return;
+    // v1.8.0：所有普通插播共用一处优先级，不能在同一子步把首招和故事一起冲掉
+    const current = this.banner;
+    const holdUntil = cue === 'lesson' ? LESSON_SECONDS : cue === 'defeat' ? DEFEAT_SECONDS : undefined;
+    const incoming: Banner = { who, line, color, warn, time: 0, duration, stage, cue, holdUntil };
+    if (!stage && !this.evacuated && current?.holdUntil && current.time < current.holdUntil) {
+      if (!cue) {
+        current.next = incoming;
+        return;
+      }
+      // v1.8.0：技能可在登场前击破，武器和灼烧也可在登场后击破。两种顺序都让首招立即显示
+      if ((current.cue === 'defeat' && cue === 'lesson') || (current.cue === 'lesson' && cue === 'defeat')) {
+        const lesson = cue === 'lesson' ? incoming : current;
+        const report = cue === 'defeat' ? incoming : current;
+        lesson.line = report.line + lesson.line;
+        lesson.holdUntil = Math.max(LESSON_SECONDS, lesson.time + DEFEAT_SECONDS);
+        lesson.next ??= report.next;
+        this.banner = lesson;
+        return;
+      }
+    }
+    this.banner = incoming;
   }
 
   // ───────────────────────── 查询 ─────────────────────────
@@ -856,7 +1007,7 @@ export class World {
 
   /** 精确判定：存活、未虚化（虚化中的幻影不可被选中、不阻挡投射物）且与圆 (x, y, r) 相交 */
   private inReach(e: Enemy, x: number, y: number, r: number): boolean {
-    if (e.dead || e.phased) return false;
+    if (!canHitEnemy(e)) return false;
     const rr = r + e.radius;
     return distSq(x, y, e.x, e.y) <= rr * rr;
   }
@@ -1002,6 +1153,7 @@ export class World {
     range: number,
     exclude: ReadonlySet<Enemy> | undefined,
     checkReach: boolean,
+    ignore?: Enemy,
   ): Enemy | null {
     if (!checkReach) {
       const b = this.bossFocus(x, y, range, exclude);
@@ -1011,7 +1163,7 @@ export class World {
     let bestD = Infinity;
     for (const e of cand) {
       if (checkReach && !this.inReach(e, x, y, range)) continue;
-      if (exclude?.has(e)) continue;
+      if (e === ignore || exclude?.has(e)) continue;
       // v1.7.7 分火：已被别的单位锁定的敌人加距离代价，后来者转向没人打的敌人（只有一个敌人时照旧集火）
       const d = distSq(x, y, e.x, e.y) + e.focus * FOCUS_PENALTY;
       if (d < bestD) {
@@ -1043,7 +1195,7 @@ export class World {
     this.stepIndex++;
     this.camera.update(dt);
     // 连杀窗口：超时未再击杀则清零；数字弹跳量衰减
-    if (this.comboTimer > 0) {
+    if (!this.ended && this.comboTimer > 0) {
       this.comboTimer -= dt;
       if (this.comboTimer <= 0) this.combo = 0;
     }
@@ -1075,21 +1227,20 @@ export class World {
       if (!this.weaponsDeactivated) {
         this.weaponsDeactivated = true;
         for (const w of this.weapons) w.deactivate(this);
+        for (const w of this.inFlight) w.deactivate(this);
+        this.inFlight.length = 0;
         this.allies.length = 0;
         this.projectiles.length = 0;
         this.blasts.length = 0;
       }
-      // 死亡 / 撤离演出：怪物继续围上来，粒子继续飞，然后进入结算（撤离后玩家不再受伤，见 hurtPlayer）
+      // v1.8.0：死亡或撤离的子步已结算完毕，演出只推进表现，不能再触发灼烧、孵化和命中
       if (this.evacuated) this.outroTimer -= dt;
       else this.deathTimer -= dt;
-      this.rebuildGrid();
-      this.updateEnemies(dt);
-      this.updateEnemyProjectiles(dt);
-      this.updateHazards(dt);
+      // v1.8.0：停摆中的弹幕在结算演出也不再移动
+      if (this.timeStopLeft <= 0) for (const b of this.enemyProjectiles) b.update(dt);
       this.creatureFx.update(dt, this);
       this.particles.update(dt);
       this.texts.update(dt);
-      removeWhere(this.enemies, isDeadEntity);
       removeWhere(this.enemyProjectiles, isDeadEntity);
       return;
     }
@@ -1117,18 +1268,34 @@ export class World {
     // 技能 buff 的冷却/范围乘区：就地写入 mods（避免每子步 { ...player.mods } 浅拷贝 30+ 字段）
     this.player.mods.cooldownMul = this.player.baseCooldownMul * fm.cooldownMul * pactCooldownMul(this);
     this.player.mods.areaMul = this.player.baseAreaMul * fm.areaMul;
-    // 单挑契：Boss 存活期间治疗无效
-    this.player.healBlocked = this.rewards.pact?.def.op === 'pactDuel' && bossAlive(this);
     this.player.update(dt, move);
     this.skill.update(dt, this);
-    this.bosses.update(dt, this);
+    // v1.8.0：先结算已有的门，新指令从下一步才开始扣时，留足 2.4 秒
+    if (this.stormGate) updateStormGates(this, dt);
     updateRewards(dt, this);
+    // v1.8.0：含邮袋重放，敌弹与普通敌只走未停摆的时长。关主行动与技能共用慢钟，地面机关照常
+    const frozen = this.timeStopLeft >= dt - 1e-9 ? dt : this.timeStopLeft;
+    const enemyDt = dt - frozen;
+    const bossDt = dt - frozen * 0.3;
+    this.timeStopLeft = Math.max(0, this.timeStopLeft - frozen);
+    if (this.timeStopLeft < 1e-9) this.timeStopLeft = 0;
+    this.bosses.update(bossDt, this);
     updateBossProps(this, dt);
     this.updateBasePerFrame(dt);
-    if (this.timeStopLeft > 0) this.timeStopLeft = Math.max(0, this.timeStopLeft - dt);
     for (const wall of this.walls) wall.life -= dt;
     removeWhere(this.walls, isLifeExpired);
-    if (this.airdropPending) { this.airdropPending.t -= dt; if (this.airdropPending.t <= 0) { const a = this.airdropPending; this.player.hp = Math.min(this.player.maxHp, this.player.hp + a.hp); this.dropXp(this.player.x, this.player.y, a.xp); this.player.shield = Math.max(this.player.shield ?? 0, a.shield); this.airdropPending = null; this.particles.ring(this.player.x, this.player.y, PALETTE.gold, 120, 0.5, 5); } }
+    // v1.8.0：单挑契只拦截空投里的治疗，经验和盾照发
+    const airdrop = this.airdropPending;
+    if (airdrop) {
+      airdrop.t -= dt;
+      if (airdrop.t <= 0) {
+        this.player.heal(airdrop.hp, true);
+        this.dropXp(this.player.x, this.player.y, airdrop.xp);
+        this.player.shield = Math.max(this.player.shield, airdrop.shield);
+        this.airdropPending = null;
+        this.particles.ring(this.player.x, this.player.y, PALETTE.gold, 120, 0.5, 5);
+      }
+    }
     const fired = this.links.update(dt, this);
     if (fired) {
       this.lastLink = fired;
@@ -1137,7 +1304,7 @@ export class World {
     this.updateRegen(dt);
 
     this.rebuildGrid();
-    this.updateEnemies(dt);
+    this.updateEnemies(enemyDt, bossDt);
     if (this.ashLeft <= 0) {
       for (const w of this.weapons) {
         const n0 = this.projectiles.length;
@@ -1145,9 +1312,17 @@ export class World {
         // v1.0.3：开火钩子（新增弹体 = 这一轮）
         if (this.projectiles.length > n0) onVolley(this, w, n0);
       }
+      // v1.8.0：已投出的攻击保留原武器的命中效果，落地后释放队列
+      for (let i = this.inFlight.length - 1; i >= 0; i--) {
+        const w = this.inFlight[i]!;
+        const n0 = this.projectiles.length;
+        w.updateInFlight(dt, this);
+        if (this.projectiles.length > n0) onVolley(this, w, n0);
+        if (!w.hasInFlight) this.inFlight.splice(i, 1);
+      }
     }
     this.updateProjectiles(dt);
-    this.updateEnemyProjectiles(dt);
+    if (enemyDt > 0) this.updateEnemyProjectiles(enemyDt);
     this.updateHazards(dt);
     this.updateContactDamage();
     this.updatePickups(dt);
@@ -1169,7 +1344,7 @@ export class World {
   }
 
   /**
-   * 部署撤离信标（烬之母死亡时由 Combat 调用）。落点钳进烬环安全圈（内缩一个信标半径），
+   * 部署撤离信标（最后一位关主倒下时调用）。落点钳进烬环安全圈（内缩一个信标半径），
    * 保证坚守圈完整处于圈内。玩家已死亡 / 已部署过时不部署并返回 false。
    */
   deployEvac(x: number, y: number): boolean {
@@ -1177,13 +1352,6 @@ export class World {
     const pt = this.storm.clampInside({ x, y }, CONFIG.evac.radius);
     const beacon = new EvacBeacon(pt.x, pt.y, this.level ? LEVEL_EVAC_HOLD : CONFIG.evac.holdTime);
     this.evac = beacon;
-    this.announce(
-      '避难所 · 撤离频道',
-      `撤离通道已开启——走进绿色光圈，坚守 ${beacon.holdTime} 秒`,
-      EVAC_COLOR,
-      6,
-      '撤离通道已开启',
-    );
     this.particles.ring(beacon.x, beacon.y, EVAC_COLOR, beacon.radius * 2, 0.8, 6);
     this.particles.burst(beacon.x, beacon.y, EVAC_COLOR, 40, 360, { life: 0.9, size: 2.4 });
     return true;
@@ -1224,8 +1392,21 @@ export class World {
 
   private updateBanner(dt: number): void {
     if (!this.banner) return;
+    // v1.8.0：顿帧期间门不扣时，指令也只跟着门的实际倒计时走
+    if (this.banner.stage === 'gate' && this.stormGate) return;
     this.banner.time += dt;
-    if (this.banner.time >= this.banner.duration) this.banner = null;
+    // v1.8.0：只延后普通消息，首招和击破已经同屏
+    const next = this.banner.next;
+    if (next && !this.ended && this.banner.time >= (this.banner.holdUntil ?? 0)) {
+      this.banner = next;
+      return;
+    }
+    if (this.banner.time < this.banner.duration) return;
+    const stage = this.banner.stage;
+    this.banner = null;
+    if (stage === 'cleared' && this.evac && !this.ended) {
+      this.announce('避难所 · 撤离频道', `进绿圈，守满 ${this.evac.holdTime} 秒撤离`, EVAC_COLOR, 6, '撤离信标已开启', 'evac');
+    }
   }
 
   private rebuildGrid(): void {
@@ -1233,50 +1414,45 @@ export class World {
     for (const e of this.enemies) if (!e.dead) this.enemyGrid.insert(e);
   }
 
-  private updateEnemies(dt: number): void {
+  private updateEnemies(enemyDt: number, bossDt = enemyDt): void {
     const { player } = this;
     this.separateTick++;
-    // 停摆砂：普通敌完全静止（Boss 在 BossSystem 里减速 30%）
-    if (this.timeStopLeft > 0) {
-      const bossDt = dt * 0.7;
-      const bossDecay = Math.exp(-9 * bossDt);
-      // 只推进 Boss 的 update
-      for (const e of this.enemies) {
-        if (e.dead || !e.def.isBoss) continue;
-        e.update(bossDt, player.x, player.y, bossDecay);
-      }
-      return;
-    }
     // 击退衰减只依赖 dt，提到循环外只算一次 Math.exp
-    const knockDecay = Math.exp(-9 * dt);
+    const decay = Math.exp(-9 * enemyDt);
+    const bossDecay = bossDt === enemyDt ? decay : Math.exp(-9 * bossDt);
     const skipSep = this.lowPower && (this.separateTick & 1) === 1;
     const hidden = this.skill.hidden;
     const decoy = this.decoy;
     for (const e of this.enemies) {
-      if (e.dead) continue;
+      if (e.dead || (!e.isBoss && enemyDt <= 0)) continue;
+      const dt = e.isBoss ? bossDt : enemyDt;
+      const knockDecay = e.isBoss ? bossDecay : decay;
       e.chillAmp = player.mods.chillMul; // v1.2 道具：冰缓强度
-      // 匿踪（刺客技能）：敌人朝反方向追一个虚拟目标
-      if (hidden) e.update(dt, player.x - (player.x - e.x) * 0.5, player.y - (player.y - e.y) * 0.5, knockDecay);
+      // v1.8.0：匿踪时普通敌人只知道施放点，关主仍追踪本人
+      const lost = hidden && !e.def.isBoss;
+      const target = lost ? this.skill.passive.lastVisible : player;
+      if (lost) e.update(dt, target.x, target.y, knockDecay, true);
       else if (decoy && !e.def.isBoss) e.update(dt, decoy.x, decoy.y, knockDecay); // S7 纸壳替身
       else if (!player.dead && this.chaseAlly(e, dt, knockDecay)) {
         // v1.6.4：附近有炮台 / 宠物时改追它，贴身把接触伤害打在它身上（见 chaseAlly）
       } else e.update(dt, player.x, player.y, knockDecay);
 
-      // 分离：把所有重叠的邻居推开，避免怪物挤成一个点
-      if (skipSep) continue;
-      for (const o of this.enemyGrid.query(e.x, e.y, e.radius, this.scratch)) {
-        if (o === e || o.dead) continue;
-        const dx = e.x - o.x;
-        const dy = e.y - o.y;
-        const minD = e.radius + o.radius;
-        const d2 = dx * dx + dy * dy;
-        if (d2 >= minD * minD || d2 < 0.0001) continue;
-        const d = Math.sqrt(d2);
-        // 体型越大越难被推动
-        const weight = o.radius / (e.radius + o.radius);
-        const push = (minD - d) * SEPARATION * weight * dt;
-        e.x += (dx / d) * push;
-        e.y += (dy / d) * push;
+      // v1.8.0：省电只跳过分离，射击、召唤和异常状态仍逐子步结算
+      if (!skipSep && enemyDt > 0) {
+        for (const o of this.enemyGrid.query(e.x, e.y, e.radius, this.scratch)) {
+          if (o === e || o.dead) continue;
+          const dx = e.x - o.x;
+          const dy = e.y - o.y;
+          const minD = e.radius + o.radius;
+          const d2 = dx * dx + dy * dy;
+          if (d2 >= minD * minD || d2 < 0.0001) continue;
+          const d = Math.sqrt(d2);
+          // 体型越大越难被推动
+          const weight = o.radius / (e.radius + o.radius);
+          const push = (minD - d) * SEPARATION * weight * dt;
+          e.x += (dx / d) * push;
+          e.y += (dy / d) * push;
+        }
       }
 
       if (e.def.summonInterval > 0 && !player.dead) {
@@ -1300,11 +1476,11 @@ export class World {
       const ranged = e.def.ranged;
       if (ranged && !player.dead) {
         e.fireTimer -= dt;
-        if (e.fireTimer <= 0 && distSq(e.x, e.y, player.x, player.y) < ranged.fireRange * ranged.fireRange) {
+        if (e.fireTimer <= 0 && distSq(e.x, e.y, target.x, target.y) < ranged.fireRange * ranged.fireRange) {
           e.fireTimer = ranged.fireInterval;
-          const a = Math.atan2(player.y - e.y, player.x - e.x);
+          const a = Math.atan2(target.y - e.y, target.x - e.x);
           this.enemyProjectiles.push(
-            new EnemyBullet(e.x, e.y, a, ranged.shotSpeed, ranged.shotDamage, ranged.shotLife, ENEMY_SHOT_COLOR),
+            EnemyBullet.fire(e, '射击', a, ranged.shotSpeed, ranged.shotDamage, ranged.shotLife, ENEMY_SHOT_COLOR),
           );
           this.particles.burst(e.x, e.y, e.def.color, 4, 120, { life: 0.2, size: 1.5 });
           this.audio.play('spit');
@@ -1314,7 +1490,7 @@ export class World {
       if (e.def.bomb && e.fuse === 0) this.detonate(e);
       if (e.def.heal && !player.dead) this.updateHealer(e, dt);
       if (e.def.brood && !player.dead) this.updateBrood(e, e.def.brood, dt);
-      if (e.def.scream && !player.dead) this.updateScreamer(e, e.def.scream, dt);
+      if (e.def.scream && !player.dead) this.updateScreamer(e, e.def.scream, dt, target);
 
       tickBurn(this, e, dt);
       if (e.chillEnded) { e.chillEnded = false; onChillEnd(this, e); }
@@ -1365,6 +1541,16 @@ export class World {
   unregisterAlly(a: Ally): void {
     const i = this.allies.indexOf(a);
     if (i >= 0) this.allies.splice(i, 1);
+    // v1.8.0：离场时立即解除追击，避免敌人继续持有失效随从
+    for (const e of this.enemies) if (e.ally === a) e.ally = null;
+  }
+
+  // v1.8.0：整把武器离场时只扫一遍敌人，保留对其他随从的追击
+  unregisterAllies(group: readonly Ally[]): void {
+    if (group.length === 1) return this.unregisterAlly(group[0]!);
+    const gone = new Set(group);
+    removeWhere(this.allies, ally => gone.has(ally));
+    for (const e of this.enemies) if (e.ally && gone.has(e.ally)) e.ally = null;
   }
 
   /** 召唤物受击（与玩家同节奏的 0.6s 受击间隔、吃难度敌人伤害倍率）；返回 false = 这一帧没打上（间隔中或已毁） */
@@ -1460,13 +1646,13 @@ export class World {
    * 尖叫者：冷却结束且进入射程后原地蓄力，蓄满召唤一圈余烬虫。
    * 被霜牙冻住时喉咙发不出声：冷却好了也不开始蓄力；蓄力中被冻住则判定打断。
    */
-  private updateScreamer(e: Enemy, scream: ScreamProfile, dt: number): void {
+  private updateScreamer(e: Enemy, scream: ScreamProfile, dt: number, target: Vec2): void {
     e.screamTimer -= dt;
     switch (e.screamPhase) {
       case 'idle': {
         if (e.screamTimer > 0 || e.chilled) return;
         const r = scream.triggerRange;
-        if (distSq(e.x, e.y, this.player.x, this.player.y) > r * r) return;
+        if (distSq(e.x, e.y, target.x, target.y) > r * r) return;
         e.screamPhase = 'channel';
         e.screamTimer = scream.channel;
         this.audio.play('scream');
@@ -1536,7 +1722,7 @@ export class World {
       const a = offset + (i / count) * TAU;
       const x = e.x + Math.cos(a) * r;
       const y = e.y + Math.sin(a) * r;
-      this.eggs.push({ x, y, time: brood.eggTime, maxTime: brood.eggTime, dead: false });
+      this.eggs.push({ owner: e, x, y, time: brood.eggTime, maxTime: brood.eggTime, dead: false });
       this.particles.burst(x, y, e.def.color, 4, 80, { kind: 'dot', life: 0.35, size: 2, drag: 3 });
     }
     this.particles.ring(e.x, e.y, e.def.color, r * 1.6, 0.45, 3);
@@ -1549,15 +1735,8 @@ export class World {
     for (let i = 0; i < count; i++) {
       const a = offset + (i / count) * TAU;
       this.enemyProjectiles.push(
-        new EnemyBullet(
-          e.x + Math.cos(a) * e.radius * 0.8,
-          e.y + Math.sin(a) * e.radius * 0.8,
-          a,
-          brood.ringSpeed,
-          brood.ringDamage,
-          brood.ringLife,
-          BROOD_SHOT_COLOR,
-        ),
+        // v1.8.0：自行放出的弹环也要记录烬之母，保留原来的出手位置和寿命
+        EnemyBullet.fire(e, '弹环', a, brood.ringSpeed, brood.ringDamage, brood.ringLife, BROOD_SHOT_COLOR, e.radius * 0.8),
       );
     }
     this.particles.ring(e.x, e.y, BROOD_SHOT_COLOR, e.radius * 2.2, 0.4, 4);
@@ -1639,12 +1818,16 @@ export class World {
   // v1.7.11：靠穿透修饰获得的穿透，每多打一只伤害递减（第 2 只 85%，最低 35%）；回旋镖等自带的穿透不递减。
   // 结算函数做成参数只为回归检查能记录入参。
   private updateProjectiles(dt: number, applyDamage = damageEnemy): void {
-    for (const p of this.projectiles) {
+    // v1.8.0：命中时产生的追击弹从下一步开始移动，重新索敌也遵守原目标限制
+    const count = this.projectiles.length;
+    for (let i = 0; i < count; i++) {
+      const p = this.projectiles[i]!;
+      if (p.dead) continue;
       // 目标丢失后就近重新索敌
       if (p.turnRate > 0 && (!p.target || p.target.dead || p.target.phased)) {
-        p.target = this.nearestIn(this.retargetPool(), p.x, p.y, RETARGET_RANGE, p.hitSet, true);
+        p.target = this.nearestIn(this.retargetPool(), p.x, p.y, RETARGET_RANGE, p.hitSet, true, p.ignore);
       }
-      if (p.update(dt) && p.homingAssisted) this.links.homingTurn(p.weapon);
+      if (p.update(dt, this.player) && p.homingAssisted) this.links.homingTurn(p.weapon);
       if (p.dead) continue;
 
       if (this.eggs.length && this.level.id === 'l03') {
@@ -1656,7 +1839,8 @@ export class World {
         if (p.dead) continue;
       }
       for (const e of this.enemiesNear(p.x, p.y, p.radius, this.scratch)) {
-        if (p.hitSet.has(e)) continue;
+        // v1.8.0：连锁击杀后不消耗穿透，也不触发联动
+        if (e === p.ignore || p.hitSet.has(e) || !canHitEnemy(e)) continue;
         p.hitSet.add(e);
         // v1.7.13：pierceSecond（串灯）= 这颗子弹打到第二个不同的敌人，必须有穿透才可能发生。
         // lastHit（临时通电）保持原来的触发方式：不穿透的子弹命中时触发。
@@ -1665,8 +1849,10 @@ export class World {
         const dx = p.vx / p.speed, dy = p.vy / p.speed;
         // v1.7.11：hitSet 此时已包含当前敌人；首只满伤，之后逐只乘 0.85，最低保留 35%。
         const hitDamage = p.pierceFalloff ? p.damage * Math.max(0.35, 0.85 ** (p.hitSet.size - 1)) : p.damage;
-        const dealt = applyDamage(this, e, hitDamage * (p.dmgMul ?? 1), dx, dy, p.knockback, { crit: p.crit, weapon: p.weapon });
-        p.onHit?.(this, e, hitDamage, dealt, dx, dy);
+        // v1.8.0：回程沿用原有击退，真实命中才触发回程票和联动
+        const dealt = applyDamage(this, e, hitDamage * (p.dmgMul ?? 1), dx, dy, p.returning ? 40 : p.knockback, { crit: p.crit, weapon: p.weapon });
+        if (dealt > 0 && p.returning && p.boomerang) onReturnHit(this, p.boomerang.owner, p.boomerang.baseCooldown, e, p.x, p.y);
+        p.onHit?.(this, e, hitDamage, dealt, dx, dy, p);
         p.pierce--;
         if (p.target === e) p.target = null;
         if (p.pierce <= 0) {
@@ -1675,6 +1861,7 @@ export class World {
           break;
         }
       }
+      if (p.caught) p.dead = true;
     }
   }
 
@@ -1703,7 +1890,7 @@ export class World {
         }
       }
       b.dead = true;
-      if (!this.hurtPlayer(b.damage, 'bullet')) {
+      if (!this.hurtPlayer(b.damage, 'bullet', b.by)) {
         this.particles.burst(b.x, b.y, b.color, 4, 120, { life: 0.2, size: 1.5 });
       }
     }
@@ -1716,7 +1903,9 @@ export class World {
     for (const e of this.enemiesNear(player.x, player.y, player.radius, this.scratch)) {
       // v1.6.4：这一帧正在打炮台 / 宠物的敌人，不再同时伤害玩家
       if (e.allyTouch === this.time) continue;
-      if (this.hurtPlayer(e.damage, 'contact', e.def.name) && e.affix?.id === 'vampiric') {
+      // v1.8.0：冲锋仍走接触判定，只在实际冲刺时记招式
+      const by = e.dashedThisStep ? `${e.def.name} · 冲锋` : e.def.name;
+      if (this.hurtPlayer(e.damage, 'contact', by) && e.affix?.id === 'vampiric') {
         // 吸血词缀：命中玩家时回复自身 30% 最大生命
         const healed = Math.min(e.maxHp - e.hp, Math.round(e.maxHp * VAMPIRIC_HEAL_RATIO));
         e.hp += healed;
@@ -1748,24 +1937,18 @@ export class World {
     this.rewards.pickupStreak = 0;
     this.rewards.calmTime = 0;
     if (player.dead || player.invuln > 0) return false;
-    // 经过护盾 / 格挡后的有效伤害（替身工牌只在真正致死时出手）
-    let eff = amount;
-    if (player.shield > 0) {
-      eff = Math.max(0, eff - player.shield);
-      if (amount > 0) this.links.fire('shieldAbsorb', null, player.x, player.y);
-    }
-    if (player.block > 0 && eff > 0) eff = Math.max(0, eff - 6);
     const hadShield = player.shield > 0;
-    const canSaint = this.character.passiveKey === 'reviveOnce' && !this.skill.passive.reviveUsed;
-    const canWind = this.difficulty.reviveCount > 0 && !this.reviveUsed;
-    const rw = rewardOnHurt(this, eff, { bullet: source === 'bullet', skipLethal: canSaint || canWind });
-    if (rw !== null && rw <= 0) return false;
+    if (hadShield && amount > 0) this.links.fire('shieldAbsorb', null, player.x, player.y);
+    if (rewardOnHurt(this, source === 'bullet') === 0) return false;
     // 主角被动：首次受击免疫 / 闪避 / 铁壁减伤（反伤在钩子里做）
     amount = this.skill.onHurt(this, amount);
     if (amount <= 0) {
       this.texts.add(player.x, player.y - 22, '闪避', PALETTE.xp, 13);
       return false;
     }
+    // v1.8.0：骑士免伤、铁壁和护盾实际挡下的部分不应消耗工牌
+    const effective = Math.max(0, amount - player.shield - (player.block > 0 ? 6 : 0));
+    if (this.saveWithBadge(effective)) return false;
     const before = player.hp;
     const hurt = player.takeDamage(amount);
     if (hadShield && player.shield <= 0) onShieldBreak(this);
@@ -1785,30 +1968,43 @@ export class World {
       this.decoy = { x: player.x, y: player.y, left: 1 + s7 };
       this.texts.add(player.x, player.y - 44, '纸壳替身', '#d8cbb0', 13);
     }
-    if (player.dead) {
-      // S9 门内担架：每局一次致命伤改 15 生命（替身工牌已在前面优先消耗）
-      if (!this.stretcherUsed && this.base('S9') > 0) {
-        this.stretcherUsed = true;
-        player.dead = false;
-        player.hp = 15;
-        player.invuln = 2;
-        this.announce('门内担架', '抬回来一条命——剩 15 生命', PALETTE.gold, 3, '保命');
-        this.particles.ring(player.x, player.y, PALETTE.gold, 240, 0.7, 6);
-        return false;
-      }
-      // 复活：圣者被动（每局一次 50%）/ 异变 secondWind（额外 1 次）
-      if (canSaint || canWind) {
-        if (canSaint) this.skill.passive.reviveUsed = true;
-        else this.reviveUsed = true;
-        player.dead = false;
-        player.hp = Math.round(player.maxHp * 0.5);
-        player.invuln = 2;
-        this.announce('幸存者', '回光返照——你活了下来', PALETTE.gold, 3, '复活');
-        this.particles.ring(player.x, player.y, PALETTE.gold, 320, 1, 8);
-        return false;
-      }
-      this.onPlayerDeath();
+    return !player.dead || this.resolveLethal();
+  }
+
+  // v1.8.0：保留原优先级，有免费复活时留住工牌。烬环只略过无敌和减伤
+  private saveWithBadge(amount: number): boolean {
+    if (amount < this.player.hp || this.player.dead) return false;
+    if (this.character.passiveKey === 'reviveOnce' && !this.skill.passive.reviveUsed) return false;
+    if (this.difficulty.reviveCount > 0 && !this.reviveUsed) return false;
+    return tryLethalBadge(this, amount);
+  }
+
+  private resolveLethal(): boolean {
+    const { player } = this;
+    const canSaint = this.character.passiveKey === 'reviveOnce' && !this.skill.passive.reviveUsed;
+    const canWind = this.difficulty.reviveCount > 0 && !this.reviveUsed;
+    // S9 门内担架：每局一次致命伤改 15 生命（替身工牌已在前面优先消耗）
+    if (!this.stretcherUsed && this.base('S9') > 0) {
+      this.stretcherUsed = true;
+      player.dead = false;
+      player.hp = 15;
+      player.invuln = 2;
+      this.announce('门内担架', '抬回来一条命——剩 15 生命', PALETTE.gold, 3, '保命');
+      this.particles.ring(player.x, player.y, PALETTE.gold, 240, 0.7, 6);
+      return false;
     }
+    // 复活：圣者被动（每局一次 50%）/ 异变 secondWind（额外 1 次）
+    if (canSaint || canWind) {
+      if (canSaint) this.skill.passive.reviveUsed = true;
+      else this.reviveUsed = true;
+      player.dead = false;
+      player.hp = Math.round(player.maxHp * 0.5);
+      player.invuln = 2;
+      this.announce('幸存者', '回光返照——你活了下来', PALETTE.gold, 3, '复活');
+      this.particles.ring(player.x, player.y, PALETTE.gold, 320, 1, 8);
+      return false;
+    }
+    this.onPlayerDeath();
     return true;
   }
 
@@ -1827,6 +2023,7 @@ export class World {
     const { player } = this;
     if (this.evacuated) return;
     amount = amount * (this.difficulty.stormDamageMul ?? 1);
+    if (this.saveWithBadge(amount)) return;
     const dealt = player.takeTrueDamage(amount);
     if (dealt <= 0) return;
     this.lastHurt = { kind: 'storm', by: '' };
@@ -1834,7 +2031,7 @@ export class World {
     this.camera.shake(0.12);
     this.particles.burst(player.x, player.y, PALETTE.burn, 8, 180, { kind: 'dot', life: 0.45, size: 2, drag: 2 });
     this.texts.add(player.x, player.y - 22, `-${Math.round(dealt * 10) / 10}`, PALETTE.burn, 14);
-    if (player.dead) this.onPlayerDeath();
+    if (player.dead) this.resolveLethal();
   }
 
   private onPlayerDeath(): void {
@@ -1895,19 +2092,17 @@ export class World {
       const r = player.radius + c.radius;
       if (distSq(c.x, c.y, player.x, player.y) > r * r) continue;
       c.dead = true;
-      // F9 遗物军械柜：用随机传说武器替换初武（每局一次）
+      // v1.8.0：每局只抽一次。触碰不销毁初武，放弃也不重抽
       if (c.armory) {
-        if (this.armoryUsed) continue;
+        const weapon = this.weapons[0];
+        if (this.armoryUsed || this.ended || !weapon || this.trialWeapon?.id === weapon.id) continue;
         this.armoryUsed = true;
-        const cand = [...CATALOG_MAP.values()].filter((x) => x.rarity === 'legendary' && x.id !== this.weapons[0]?.id && !this.ownsWeaponLine(x.id as WeaponId));
+        const cand = [...CATALOG_MAP.values()].filter(x => x.rarity === 'legendary' && !this.ownsWeaponLine(x.id));
         const pick = cand[Math.floor(Math.random() * cand.length)];
         if (pick) {
-          const old = this.weapons[0] ? weaponDefOf(this.weapons[0].id).name : '';
-          if (this.weapons[0]) this.weapons.splice(0, 1);
-          this.weapons.unshift(weaponDefOf(pick.id as WeaponId).create());
-          this.refreshSynergies();
-          this.announce('遗物军械柜', `${old} → ${pick.name}（传说）`, PALETTE.gold, 4, '换装');
-          this.particles.ring(this.player.x, this.player.y, PALETTE.gold, 200, 0.7, 6);
+          const current = Object.freeze({ id: weapon.id, name: weaponDefOf(weapon.id).name, level: weapon.level });
+          const next = Object.freeze({ id: pick.id, name: pick.name, level: this.openingWeaponLevel });
+          this.pendingArmory = { weapon, offer: Object.freeze({ current, next }) };
         }
         continue;
       }

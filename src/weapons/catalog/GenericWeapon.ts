@@ -16,9 +16,9 @@
  * 修饰（modifiers）：burn / chill / knock / pierce / lifesteal / execute / slowzone / web
  */
 import type { World } from '../../game/World';
-import { chillEnemy } from '../../systems/PassiveHooks';
+import { chillEnemy, onNovaEnd } from '../../systems/PassiveHooks';
 import { randRange, removeWhere } from '../../game/math';
-import { damageEnemy, applyBurn } from '../../systems/Combat';
+import { canHitEnemy, damageEnemy, applyBurn } from '../../systems/Combat';
 import type { Enemy } from '../../entities/Enemy';
 import { Projectile } from '../../entities/Projectile';
 import { bulletColorOf, resolveBulletLook, type BulletVisual } from '../../render/bulletLook';
@@ -26,7 +26,7 @@ import { drawEffectCone, drawEffectGlow, drawEffectSolid } from '../../render/ef
 import type { Ally } from '../../game/Ally';
 import { drawGlow } from '../../render/glow';
 import { drawSummonSprite } from '../../render/summonSprites';
-import { MAX_WEAPON_LEVEL, Weapon, type StatLabel, type WeaponId } from '../Weapon';
+import { MAX_WEAPON_LEVEL, CooldownWeapon, type StatLabel, type WeaponId } from '../Weapon';
 import { describeWeaponUpgrade, type WeaponOrigin } from './describe';
 
 export type Archetype =
@@ -121,9 +121,10 @@ const isExpiredLife = (x: { life: number }): boolean => x.life <= 0;
 const isMinionGone = (m: Minion): boolean => m.life <= 0 || (m.kind === 'turret' && !m.alive);
 
 /** 通用武器实现 */
-export class GenericWeapon extends Weapon {
+export class GenericWeapon extends CooldownWeapon {
   override readonly id: WeaponId;
-  private cooldown = 0;
+  // v1.8.0：整轮等待可由替换轴承和醒炉钟清空
+  protected override cooldown = 0;
   /** v1.7.7 分火：本武器当前登记占用的目标（见 pickTarget） */
   private aimTarget: Enemy | null = null;
   private queued = 0;
@@ -157,12 +158,10 @@ export class GenericWeapon extends Weapon {
   private readonly bolts: { x1: number; y1: number; x2: number; y2: number; t: number }[] = [];
   /** 区域（zone 原型落在地上的圈，自己管理生命周期以便绘制） */
   private readonly zones: { x: number; y: number; r: number; life: number; max: number }[] = [];
-  private readonly pulses: { x: number; y: number; r: number; max: number; t: number }[] = [];
+  private readonly pulses: { x: number; y: number; r: number; max: number; t: number; targets: number; baseCooldown: number }[] = [];
   private readonly splinters: { x: number; y: number; vx: number; vy: number; life: number; dmg: number }[] = [];
   /** 抛掷物待爆队列（lob） */
   private readonly pendingBlast: { x: number; y: number; r: number; dmg: number; t: number; knock: number }[] = [];
-  /** 回旋镖回程队列（boomerang） */
-  private readonly returns: { x: number; y: number; t: number; dmg: number }[] = [];
 
   constructor(readonly spec: WeaponSpec) {
     super();
@@ -176,39 +175,60 @@ export class GenericWeapon extends Weapon {
     this.modSlowzone = mods.includes('slowzone');
     this.modWeb = mods.includes('web');
     this.modPierce = mods.includes('pierce');
-    this.boundOnHit = (world, e, baseDmg, dealt, dx, dy) =>
+    this.boundOnHit = (world, e, baseDmg, dealt, dx, dy) => {
       this.hit(world, e, 0, dx, dy, this.spec.knock ?? 60, baseDmg, false, dealt);
+      // v1.8.0：炮台退场后，已发出的弹仍可能在击杀时新建减速区
+      if (e.dead) world.registerInFlight(this);
+    };
   }
 
   override deactivate(world: World): void {
-    for (const m of this.minions) world?.unregisterAlly(m);
+    // v1.8.0：先释放武器及随从的分火占用，再清掉武器内部的持续效果
+    if (this.aimTarget) world.releaseFocus?.(this, this.aimTarget);
+    this.aimTarget = null;
+    for (const m of this.minions) this.dismissMinion(world, m);
+    if (this.minions.length) world.unregisterAllies?.(this.minions);
     this.minions.length = 0;
     this.zones.length = 0;
     this.pulses.length = 0;
     this.bolts.length = 0;
-    this.splinters.length = 0;
-    this.pendingBlast.length = 0;
-    this.returns.length = 0;
     this.queued = 0;
+    // v1.8.0：离场时只留下已投出的攻击，整局结束则全部清空
+    if (world.ended) {
+      this.splinters.length = 0;
+      this.pendingBlast.length = 0;
+    }
+  }
+
+  // v1.8.0：常驻攻击不重置。炮台仅在还有空位时可提前部署
+  override get remainingCooldown(): number | null {
+    switch (this.arch) {
+      case 'orbit': case 'aura': case 'beam': case 'summon': return null;
+      case 'turret':
+        if (this.minions.length >= levelValue(this.spec.stats.count, this.level)) return null;
+    }
+    return super.remainingCooldown;
   }
 
   get arch(): Archetype {
     return this.spec.archetype;
   }
 
-  override update(dt: number, world: World): void {
-    const p = world.player;
-    const s = this.spec;
-    const st = s.stats;
-    const lv = this.level;
-    const dmg = levelValue(st.damage, lv);
-    const cd = levelValue(st.cooldown, lv) * p.mods.cooldownMul;
-    const cnt = levelValue(st.count, lv);
-    const range = levelValue(st.range, lv);
-    const area = levelValue(st.area, lv) * (s.archetype === 'zone' || s.archetype === 'lob' ? p.mods.zoneAreaMul : s.archetype === 'orbit' || s.archetype === 'nova' || s.archetype === 'aura' ? p.mods.meleeAreaMul : 1); // v1.2 道具：区域 / 近战范围
-    const dur = levelValue(st.duration, lv);
-    const knock = s.knock ?? 60;
+  // v1.8.0：逆光布只认仍有效的地面场，沿用严格小于半径的站位判定
+  hasGroundZoneAt(x: number, y: number): boolean {
+    for (const z of this.zones) {
+      if (z.life > 0 && Math.hypot(z.x - x, z.y - y) < z.r) return true;
+    }
+    return false;
+  }
 
+  // v1.8.0：武器离场后只推进已发出的攻击，不再索敌、开火或登记随从
+  get hasInFlight(): boolean {
+    return this.pendingBlast.length + this.splinters.length + this.zones.length > 0;
+  }
+
+  updateInFlight(dt: number, world: World, dmg = levelValue(this.spec.stats.damage, this.level)): void {
+    const s = this.spec;
     // 抛掷物待爆：到点范围伤害
     for (const b of this.pendingBlast) {
       b.t -= dt;
@@ -219,34 +239,6 @@ export class GenericWeapon extends Weapon {
       }
     }
     if (this.pendingBlast.length > 0) removeWhere(this.pendingBlast, isDoneQueue);
-    // 回旋镖回程：从最远点朝玩家飞回（高穿透）
-    for (const r of this.returns) {
-      r.t -= dt;
-      if (r.t <= 0 && r.t > -50) {
-        world.projectiles.push(
-          new Projectile({
-            x: r.x,
-            y: r.y,
-            angle: Math.atan2(p.y - r.y, p.x - r.x),
-            speed: s.speed ?? 420,
-            damage: r.dmg,
-            radius: s.radius ?? 8,
-            life: 2,
-            pierce: 99,
-            turnRate: 14,
-            color: s.color,
-            knockback: 40,
-            target: null,
-            visual: this.bulletVisual(),
-            scale: this.bulletScale(),
-            onHit: this.boundOnHit,
-            weapon: this.id,
-          }),
-        );
-        r.t = -99;
-      }
-    }
-    if (this.returns.length > 0) removeWhere(this.returns, isDoneQueue);
     // 视觉衰减
     if (this.bolts.length > 0) {
       for (const b of this.bolts) b.t -= dt;
@@ -269,7 +261,11 @@ export class GenericWeapon extends Weapon {
       removeWhere(this.zones, isExpiredLife);
     }
     if (this.pulses.length > 0) {
-      for (const pu of this.pulses) pu.t -= dt;
+      // v1.8.0：目录脉冲瞬时命中，波纹结束才发返还，后续重叠波各算各的
+      for (const pu of this.pulses) {
+        pu.t -= dt;
+        if (pu.t <= 0) onNovaEnd(world, this, pu.baseCooldown, pu.targets);
+      }
       removeWhere(this.pulses, isExpiredT);
     }
     // 分裂弹
@@ -286,6 +282,22 @@ export class GenericWeapon extends Weapon {
       }
       removeWhere(this.splinters, isExpiredLife);
     }
+  }
+
+  override update(dt: number, world: World): void {
+    const p = world.player;
+    const s = this.spec;
+    const st = s.stats;
+    const lv = this.level;
+    const dmg = levelValue(st.damage, lv);
+    const cd = levelValue(st.cooldown, lv) * p.mods.cooldownMul;
+    const cnt = levelValue(st.count, lv);
+    const range = levelValue(st.range, lv);
+    const area = levelValue(st.area, lv) * (s.archetype === 'zone' || s.archetype === 'lob' ? p.mods.zoneAreaMul : s.archetype === 'orbit' || s.archetype === 'nova' || s.archetype === 'aura' ? p.mods.meleeAreaMul : 1); // v1.2 道具：区域 / 近战范围
+    const dur = levelValue(st.duration, lv);
+    const knock = s.knock ?? 60;
+
+    this.updateInFlight(dt, world, dmg);
     // 召唤物（v1.0.8：索敌缓存 0.25s；带 sprite 的画精灵图；炮台原地射击）
     // v1.2.0：索敌半径 300 → SUMMON_TARGET_RANGE，攻击带小范围溅射（流派标志手感）
     if (this.minions.length > 0) {
@@ -385,10 +397,15 @@ export class GenericWeapon extends Weapon {
       // 炮台被摧毁即移除，并重新走一遍完整的放置冷却（一次性阵地：碎了不能马上补）；阵亡的宠物留在名单里等复活
       let turretLost = false;
       for (const m of this.minions) if (m.kind === 'turret' && !m.alive) turretLost = true;
-      if (turretLost) this.cooldown = Math.max(this.cooldown, levelValue(s.stats.cooldown, this.level) * p.mods.cooldownMul);
+      if (turretLost) {
+        // v1.8.0：空位已出现，换成真正的部署冷却，重置后不再等上次的满位检查
+        this.retryAfter(0);
+        this.cooldown = Math.max(this.cooldown, cd);
+      }
       for (let i = this.minions.length - 1; i >= 0; i--) {
         const gone = this.minions[i];
         if (gone && isMinionGone(gone)) {
+          this.dismissMinion(world, gone);
           world.unregisterAlly?.(gone);
           this.minions.splice(i, 1);
         }
@@ -412,8 +429,8 @@ export class GenericWeapon extends Weapon {
       const cdMul = Math.max(0.25, p.mods.cooldownMul);
       this.angle += dt * ((s.speed ?? 3) / cdMul);
       const hitCd = 0.35 * cdMul;
-      const r = area;
       for (let i = 0; i < cnt; i++) {
+        const r = this.orbitRadius(i, area);
         const a = this.angle + (i / cnt) * Math.PI * 2;
         const ox = p.x + Math.cos(a) * r;
         const oy = p.y + Math.sin(a) * r;
@@ -461,7 +478,8 @@ export class GenericWeapon extends Weapon {
       return;
     }
 
-    this.cooldown -= dt;
+    // v1.8.0：索敌和等空位不计入整轮冷却
+    const ready = this.advanceCooldown(dt);
     // 直线弹连发队列
     if (s.archetype === 'bolt' && this.queued > 0) {
       this.volleyTimer -= dt;
@@ -476,13 +494,14 @@ export class GenericWeapon extends Weapon {
         this.fireBolt(world, this.angle + fan + randRange(-0.02, 0.02), dmg, range, knock, slot, n);
       }
     }
-    if (this.cooldown > 0) return;
+    // v1.8.0：重置时先打完已经排好的连发，不能覆盖余弹
+    if (!ready || this.queued > 0) return;
 
     switch (s.archetype) {
       case 'bolt': {
         const t = this.pickTarget(world, p.x, p.y, range);
         if (!t) {
-          this.cooldown = 0.1;
+          this.retryAfter();
           return;
         }
         this.angle = Math.atan2(t.y - p.y, t.x - p.x);
@@ -495,13 +514,14 @@ export class GenericWeapon extends Weapon {
       case 'missile': {
         const targets = world.nearestEnemies(p.x, p.y, range, cnt, this.scratch);
         if (targets.length === 0) {
-          this.cooldown = 0.1;
+          this.retryAfter();
           return;
         }
+        const onHit = this.missileHit(range);
         // 目标不足 cnt 时复用锁定已有目标（如单挑 Boss 时多发集火）
         for (let i = 0; i < cnt; i++) {
           const t = targets[i % targets.length];
-          if (t) this.fireMissile(world, t, dmg, knock, i, cnt);
+          if (t) this.fireMissile(world, t, dmg, knock, i, cnt, onHit);
         }
         this.cooldown = cd;
         break;
@@ -517,18 +537,22 @@ export class GenericWeapon extends Weapon {
       }
       case 'nova': {
         const hit = world.enemiesNear(p.x, p.y, area, this.scratch);
+        // v1.8.0：范围查询按实体去重，跳过前一击连锁带走的目标，不能按波纹消退时的存活数算
+        let targets = 0;
         for (const e of hit) {
-          this.hit(world, e, dmg, e.x - p.x, e.y - p.y, knock * 1.6, dmg);
+          if (!canHitEnemy(e)) continue;
+          if (this.hit(world, e, dmg, e.x - p.x, e.y - p.y, knock * 1.6, dmg) <= 0) continue;
+          targets++;
           if (this.modChill) chillEnemy(world, e, 1, e.chillMul);
         }
-        this.pulses.push({ x: p.x, y: p.y, r: area, max: area, t: 0.35 });
+        this.pulses.push({ x: p.x, y: p.y, r: area, max: area, t: 0.35, targets, baseCooldown: levelValue(st.cooldown, lv) });
         this.cooldown = cd;
         break;
       }
       case 'chain': {
         const first = this.pickTarget(world, p.x, p.y, range);
         if (!first) {
-          this.cooldown = 0.1;
+          this.retryAfter();
           return;
         }
         let cur: Enemy | null = first;
@@ -567,7 +591,7 @@ export class GenericWeapon extends Weapon {
         const castRange = Math.max(range, 260);
         const targets = world.nearestEnemies(p.x, p.y, castRange, cnt, this.scratch);
         if (targets.length === 0) {
-          this.cooldown = 0.1;
+          this.retryAfter();
           return;
         }
         for (const t of targets) this.fireLob(t.x, t.y, dmg, area, knock, dur);
@@ -575,14 +599,9 @@ export class GenericWeapon extends Weapon {
         break;
       }
       case 'boomerang': {
-        this.fireBoomerang(world, p.facing, dmg, range, knock);
-        if (cnt > 1) {
-          const fa = Math.atan2(p.facing.y, p.facing.x);
-          for (let i = 1; i < cnt; i++) {
-            const a = fa + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.45;
-            this.fireBoomerang(world, { x: Math.cos(a), y: Math.sin(a) }, dmg, range, knock);
-          }
-        }
+        // v1.8.0：开火时对准射程内的敌人，边退边打也能打到追兵
+        const base = this.aimBoomerang(world, range, cnt);
+        for (let i = 0; i < cnt; i++) this.fireBoomerang(world, base + this.fanOffset(i), dmg, range, knock);
         this.cooldown = cd;
         break;
       }
@@ -615,7 +634,7 @@ export class GenericWeapon extends Weapon {
         if (cnt <= 0) break;
         const mine = this.minions.filter((m) => m.kind === 'turret');
         if (mine.length >= cnt) {
-          this.cooldown = 0.5;
+          this.retryAfter(0.5);
           break;
         }
         const used = new Set(mine.map((m) => m.slot ?? 0));
@@ -663,6 +682,11 @@ export class GenericWeapon extends Weapon {
   private bulletVisual(): BulletVisual {
     if (!this.bulletVisualCache) this.bulletVisualCache = resolveBulletLook(this.spec.color, this.spec.archetype, this.spec.modifiers, undefined, this.spec.id);
     return this.bulletVisualCache;
+  }
+
+  private dismissMinion(world: World, m: Minion): void {
+    this.setMinionTarget(world, m, null);
+    m.alive = false;
   }
 
   /** v1.7.7 分火：随从 / 炮台换目标时登记占用，让后选的去找没人打的敌人 */
@@ -721,7 +745,7 @@ export class GenericWeapon extends Weapon {
   }
 
   /** 统一命中结算：伤害 + 修饰（直接读预计算标志，零闭包） */
-  private hit(world: World, e: Enemy, dmg: number, dx: number, dy: number, knock: number, baseDmg: number, fractional = false, dealt = 0): void {
+  private hit(world: World, e: Enemy, dmg: number, dx: number, dy: number, knock: number, baseDmg: number, fractional = false, dealt = 0): number {
     const len = Math.hypot(dx, dy) || 1;
     if (dmg > 0) dealt = damageEnemy(world, e, dmg, dx / len, dy / len, knock, { weapon: this.id, fractional });
     const wasChill = e.chillTime > 0;
@@ -745,7 +769,8 @@ export class GenericWeapon extends Weapon {
     if (this.modLifesteal) {
       // v1.2.0（CC 试玩）：弹体路径的 dmg=0（伤害已由 World 结算），吸血要按实际结算伤害 dealt 算
       const heal = dealt * (this.spec.lifesteal ?? 0.05);
-      world.player.hp = Math.min(world.player.maxHp, world.player.hp + heal);
+      // v1.8.0：武器自带吸血也受单挑契约束
+      world.player.heal(heal, true);
     }
     if (this.modExecute && !e.dead && e.hp > 0 && e.hp < e.maxHp * (this.spec.executeAt ?? 0.15) && !e.def.isBoss) {
       damageEnemy(world, e, e.hp + 1, dx / len, dy / len, 0);
@@ -763,6 +788,7 @@ export class GenericWeapon extends Weapon {
       e.snareTime = Math.max(e.snareTime, 0.6);
       e.snareMul = Math.min(e.snareMul, 0.5);
     }
+    return dealt;
   }
 
   /** 第 slot 发（共 n 发）在枪口左右错开的距离：相邻两发并排、不重叠；发数多时整体不超过约 48px */
@@ -799,7 +825,37 @@ export class GenericWeapon extends Weapon {
     );
   }
 
-  private fireMissile(world: World, target: Enemy, dmg: number, knock: number, slot = 0, n = 1): void {
+  // v1.8.0：石片环固定一片护身，画面与命中共用轨道，范围加成仍作用于外圈
+  private orbitRadius(slot: number, outer: number): number {
+    return this.id === 'g_orbit_01' && slot === 0 ? 55 : outer;
+  }
+
+  // v1.8.0：陨星锤和星陨纸鹤每轮共用一次裂弹，命中顺序可能与发射顺序不同
+  private missileHit(range: number): NonNullable<Projectile['onHit']> {
+    if (this.id !== 'g_missile_12' && this.id !== 'g_missile_41') return this.boundOnHit;
+    let split = false;
+    return (world, e, baseDmg, dealt, dx, dy, shot) => {
+      this.boundOnHit(world, e, baseDmg, dealt, dx, dy, shot);
+      if (split || dealt <= 0) return;
+      split = true;
+      for (let i = 0; i < 2; i++) {
+        const target = i === 0 && canHitEnemy(e) ? e : this.nearestExcept(world, shot.x, shot.y, range, shot.hitSet);
+        const angle = target ? Math.atan2(target.y - shot.y, target.x - shot.x) : Math.atan2(dy, dx);
+        // 沿用出膛时的尺寸、速度与整轮强化，不复制命中回调或再触发开火奖励
+        const child = new Projectile({
+          x: shot.x, y: shot.y, angle, speed: shot.speed, radius: shot.radius, life: 2.2,
+          damage: shot.damage / 2, pierce: 0, knockback: 0, turnRate: this.spec.turnRate ?? 6,
+          color: shot.color, target, visual: shot.visual, scale: shot.scale, weapon: shot.weapon,
+        }, true);
+        if (i === 1) child.ignore = e;
+        child.crit = shot.crit;
+        child.dmgMul = shot.dmgMul;
+        world.projectiles.push(child);
+      }
+    };
+  }
+
+  private fireMissile(world: World, target: Enemy, dmg: number, knock: number, slot: number, n: number, onHit: Projectile['onHit']): void {
     const p = world.player;
     const a = Math.atan2(target.y - p.y, target.x - p.x) + randRange(-0.04, 0.04);
     // v1.6.13：多发导弹同样左右错开，不打成一股
@@ -823,7 +879,7 @@ export class GenericWeapon extends Weapon {
         target,
         visual: this.bulletVisual(),
         scale: this.bulletScale(),
-        onHit: this.boundOnHit,
+        onHit,
         weapon: this.id,
       }),
     );
@@ -836,18 +892,54 @@ export class GenericWeapon extends Weapon {
     this.pendingBlast.push({ x: tx, y: ty, r: area, dmg, t: flight, knock });
   }
 
-  private fireBoomerang(world: World, dir: { x: number; y: number }, dmg: number, range: number, knock: number): void {
+  // v1.8.0：瞄准和实射共用原来的扇形角度
+  private fanOffset(i: number): number {
+    return (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.45;
+  }
+
+  // v1.8.0：只在开火时看最近八个合法目标，优先关主，其余选能扫到更多近敌的方向
+  private aimBoomerang(world: World, range: number, count: number): number {
     const p = world.player;
-    // 回旋镖用追踪弹近似：先飞出去再折返——用两段弹体（去程 + 回程延迟）太复杂，这里用高 pierce 直线弹 + 视觉摆动
+    const targets = world.nearestEnemies(p.x, p.y, range, 8, this.scratch);
+    let angle = Math.atan2(p.facing.y, p.facing.x);
+    let best = 0;
+    for (const target of targets) {
+      const base = Math.atan2(target.y - p.y, target.x - p.x);
+      if (target.isBoss || targets.length === 1) return base;
+      // 一只虫在多条射线上也只记一次，距离近的权重更高
+      let covered = 0, score = 0;
+      for (let i = 0; i < count; i++) {
+        const a = base + this.fanOffset(i);
+        const ux = Math.cos(a), uy = Math.sin(a);
+        for (let j = 0; j < targets.length; j++) {
+          const e = targets[j];
+          if (!e || (covered & (1 << j))) continue;
+          const dx = e.x - p.x, dy = e.y - p.y;
+          const radius = e.radius + (this.spec.radius ?? 8);
+          if (dx * ux + dy * uy < 0 || Math.abs(dx * uy - dy * ux) > radius) continue;
+          covered |= 1 << j;
+          score += 1 / (radius + Math.hypot(dx, dy));
+        }
+      }
+      if (score > best) { best = score; angle = base; }
+    }
+    return angle;
+  }
+
+  private fireBoomerang(world: World, angle: number, dmg: number, range: number, knock: number): void {
+    const p = world.player;
+    // v1.8.0：同一发飞到端点再返回，不再排队生成第二发
     const speed = this.spec.speed ?? 420;
     const proj = new Projectile({
       x: p.x,
       y: p.y,
-      angle: Math.atan2(dir.y, dir.x),
+      angle,
       speed,
       damage: dmg,
       radius: this.spec.radius ?? 8,
-      life: (range * 2) / speed,
+      // v1.8.0：去程只飞一倍射程，按出手时加成后的弹速计算
+      life: range / (speed * p.mods.projSpeedMul),
+      boomerang: { owner: this, range, baseCooldown: levelValue(this.spec.stats.cooldown, this.level) },
       pierce: 99,
       turnRate: 0,
       color: this.spec.color,
@@ -859,8 +951,6 @@ export class GenericWeapon extends Weapon {
       weapon: this.id,
     });
     world.projectiles.push(proj);
-    // 回程：去程结束时从最远点反向飞回
-    this.returns.push({ x: p.x + dir.x * range, y: p.y + dir.y * range, t: range / speed, dmg });
   }
 
   override draw(ctx: CanvasRenderingContext2D, world: World): void {
@@ -935,8 +1025,9 @@ export class GenericWeapon extends Weapon {
     }
     // 环绕物
     if (s.archetype === 'orbit' && this.orbs > 0) {
-      const r = levelValue(s.stats.area, this.level) * p.mods.meleeAreaMul;
+      const outer = levelValue(s.stats.area, this.level) * p.mods.meleeAreaMul;
       for (let i = 0; i < this.orbs; i++) {
+        const r = this.orbitRadius(i, outer);
         const a = this.angle + (i / this.orbs) * Math.PI * 2;
         const ox = p.x + Math.cos(a) * r;
         const oy = p.y + Math.sin(a) * r;

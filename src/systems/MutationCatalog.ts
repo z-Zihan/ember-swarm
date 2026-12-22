@@ -90,7 +90,8 @@ const FX: Readonly<Record<string, { label: string; fmt: (v: number) => string; b
   reviveCount: { label: '复活次数', fmt: (v) => `${v > 0 ? '+' : ''}${v} 次`, bad: (v) => v < 0 },
   nightVisionLoss: { label: '视野', fmt: () => '收缩', bad: (v) => v > 0 },
   hordeIntervalMul: { label: '波次间隔', fmt: pct, bad: (v) => v < 1 },
-  rangedEnemyChanceAdd: { label: '远程敌人比例', fmt: add, bad: (v) => v > 0 },
+  // v1.8.0：只提高已登场的远程种类在零散增援中的相对权重
+  rangedEnemyChanceAdd: { label: '远程增援权重', fmt: add, bad: (v) => v > 0 },
 };
 
 /** 把一个异变的效果拆成「代价」（让这局更难的）与「换来」（对玩家有利的），供卡片直接显示 */
@@ -106,7 +107,9 @@ export function mutationTradeoff(id: string): { cost: string[]; gain: string[] }
       // 中性值不显示：倍率类的中性是 1，增量类的中性是 0
       const neutral = /Mul$/.test(key) ? 1 : 0;
       if (!Number.isFinite(v) || v === neutral) continue;
-      const text = `${fx.label} ${fx.fmt(v)}`.replace('+-', '-');
+      // v1.8.0：选择页从收益项取字，血月的上限不能只写在目录里，也不能套给嗜血
+      const cap = id === 'bloodMoon' && key === 'playerLifestealAdd' ? ' 每秒限2点' : '';
+      const text = `${fx.label} ${fx.fmt(v)}${cap}`.replace('+-', '-');
       (fx.bad(v) ? cost : gain).push(text);
     }
   }
@@ -135,7 +138,7 @@ export const MUTATION_CATALOG: readonly MutationSpec[] = [
   { id: 'swarmMind', name: '蜂群意志', desc: '敌人受击退 -50%', color: C_ENEMY, tier: 'normal', effects: { enemyKnockResistAdd: 0.5 } },
   { id: 'regenerating', name: '再生潮', desc: '敌人每秒回复 1% 生命', color: C_GREEN, tier: 'normal', effects: { enemyRegenAdd: 0.01 } },
   { id: 'frenzy', name: '狂乱', desc: '敌人移速 +15%、伤害 +20%', color: C_BLOOD, tier: 'hard', effects: { enemySpeedMul: 1.15, enemyDamageMul: 1.2 } },
-  { id: 'rangedHorde', name: '远程潮', desc: '远程敌人出现概率 +30%', color: C_ENEMY, tier: 'normal', effects: { rangedEnemyChanceAdd: 0.3 } },
+  { id: 'rangedHorde', name: '远程潮', desc: '已登场的远程增援权重 +30%', color: C_ENEMY, tier: 'normal', effects: { rangedEnemyChanceAdd: 0.3 } },
 
   // ───────── 敌方：坦度/伤害 ─────────
   { id: 'armoredHorde', name: '厚甲尸群', desc: '敌人生命 +35%', color: C_TANK, tier: 'normal', effects: { enemyHpMul: 1.35 } },
@@ -183,8 +186,9 @@ export const MUTATION_CATALOG: readonly MutationSpec[] = [
 
   // ───────── 组合型（高难度） ─────────
   { id: 'apocalypse', name: '末日', desc: '敌人生命 +40%、伤害 +30%、移速 +15%', color: C_DARK, tier: 'hard', effects: { enemyHpMul: 1.4, enemyDamageMul: 1.3, enemySpeedMul: 1.15 } },
-  { id: 'ironRain', name: '铁雨', desc: '远程敌人 +40%、伤害 +25%', color: C_ENEMY, tier: 'hard', effects: { rangedEnemyChanceAdd: 0.4, enemyDamageMul: 1.25 } },
-  { id: 'bloodMoon', name: '血月', desc: '吸血 +5%，敌人再生 +2%', color: C_BLOOD, tier: 'hard', effects: { playerLifestealAdd: 0.05, enemyRegenAdd: 0.02 } },
+  { id: 'ironRain', name: '铁雨', desc: '已登场的远程增援权重 +40%，敌人伤害 +25%', color: C_ENEMY, tier: 'hard', effects: { rangedEnemyChanceAdd: 0.4, enemyDamageMul: 1.25 } },
+  // v1.8.0：只限制血月额外提供的回血
+  { id: 'bloodMoon', name: '血月', desc: '吸血 +5%（每秒最多回 2 点），敌人再生 +2%', color: C_BLOOD, tier: 'hard', effects: { playerLifestealAdd: 0.05, enemyRegenAdd: 0.02 } },
   { id: 'famine', name: '饥荒', desc: '拾取 -40%、宝箱 -40%', color: C_ECON, tier: 'hard', effects: { playerPickupMul: 0.6, chestChanceMul: 0.6 } },
   { id: 'hunters', name: '猎手', desc: '精英概率 ×3、Boss 生命 +30%', color: TOKENS.alarm, tier: 'hard', effects: { eliteChanceMul: 3, bossHpMul: 1.3 } },
   { id: 'glassFortress', name: '玻璃堡垒', desc: '伤害 +30%，最大生命 -30%', color: C_PLAYER, tier: 'hard', effects: { playerDamageMul: 1.3, playerHpMul: 0.7 } },

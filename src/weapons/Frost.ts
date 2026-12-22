@@ -5,7 +5,7 @@ import { rgba } from '../render/color';
 import { drawGlow } from '../render/glow';
 import { damageEnemy } from '../systems/Combat';
 import { chillEnemy } from '../systems/PassiveHooks';
-import { Weapon, type StatLabel, type StatTable } from './Weapon';
+import { CooldownWeapon, type StatLabel, type StatTable } from './Weapon';
 
 type FrostStat = 'damage' | 'count' | 'pierce' | 'cooldown';
 
@@ -54,9 +54,10 @@ interface Spike {
 const isSpikeDead = (s: Spike): boolean => s.life <= 0;
 
 /** 霜牙：发射直线穿透冰锥，命中造成伤害并施加减速 */
-export class Frost extends Weapon {
+export class Frost extends CooldownWeapon {
   override readonly id = 'frost' as const;
-  private cooldown = 0.5;
+  // v1.8.0：整轮等待可由替换轴承和醒炉钟清空
+  protected override cooldown = 0.5;
   private readonly spikes: Spike[] = [];
   private readonly scratch: Enemy[] = [];
 

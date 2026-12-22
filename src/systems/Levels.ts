@@ -3,7 +3,7 @@
  *
  * 结构：
  *  - 25 关 = 5 幕 × 5 关，每关 3 分钟：关主 Boss 在 bossTimes 到场（普通关 1:45；幕终关 1:00 副将 + 2:00 关主），
- *    关主倒地部署撤离信标，坚守 10 秒即通关；通关解锁下一关；
+ *    v1.8.0：击败全部关主即通关并解锁下一关，守信标累计 10 秒另得撤离加成；
  *  - 每关固定地图、规则修正（mods：冲锋加速 / 远程混编 / 厚甲 / 精英频发 / 刷怪加速 …）、敌人池（含登场秒数）、
  *    Boss、主推流派（只影响升级池主推，不限制选择）；关卡序号自带成长（敌人血量每关 +6%、伤害 +5%）；
  *  - 每关 3 档难度（普通 / 困难 / 噩梦）：数值走 MutationModifiers（和异变协议叠加），
@@ -12,7 +12,7 @@
  *    通关 N 档解锁 N+1 档，通关普通解锁下一关。
  */
 
-import type { EnemyKind } from '../entities/Enemy';
+import { ENEMY_DEFS, type EnemyKind } from '../entities/Enemy';
 import type { WeaponId } from '../weapons/Weapon';
 import type { PassiveId } from './Passives';
 import type { BuildPref } from './BuildPrefs';
@@ -150,7 +150,8 @@ const STORY: Readonly<Record<string, LevelStory>> = {
   l16: { brief: '泵站不回话，灯油压不到外线。', bossLine: '仲裁者守着泵，走一步都要收税。', clearLine: '泵重新转了，灯油送到外面一段。' },
   l17: { brief: '管道一路是爆点，虫贴着管子下蛋。', bossLine: '折脊兽卡在管道里，把路折成死弯。', clearLine: '管道的爆点清了，油能流过去。' },
   l18: { brief: '市场的大钟倒了，暗处全是眼睛。', bossLine: '雷冠没死在烬土，退到市场抢线。', clearLine: '市场的灯接上了，这一段有油。' },
-  l19: { brief: '集市的虫不散，血腥味引来更多。', bossLine: '血侯在集市开席，按脚步收血。', clearLine: '集市散了，送油的班组敢过去了。' },
+  // v1.8.0：血侯自己回血，按脚程收税的是仲裁者
+  l19: { brief: '集市的虫不散，血腥味引来更多。', bossLine: '血侯在集市开席，自己就能回血。', clearLine: '集市散了，送油的班组敢过去了。' },
   l20: { brief: '炉心熄着，四段线都分不到灯油。', bossLine: '百叶圣甲守门，秤腹仲裁者坐炉心。', clearLine: '炉心点着了，外面四段都有油了。' },
   // ── 五 环城：铰冠帝蠊坐在总闸上；合上总闸，整条环线一起亮 ──
   l21: { brief: '税关层层设卡，回执送不进内城。', bossLine: '女爵守税关，要你交了票才放行。', clearLine: '税关放行了，回执往总闸送去。' },
@@ -171,11 +172,13 @@ const LEVEL_ROWS: readonly Omit<LevelDef, 'story' | 'tip'>[] = [
     openingScouts: { times: [0, 3, 7], size: 6 },
     rule: '焰魄会追人，别直线跑', enemies: [{ kind: 'wisp', from: 30, weight: 0.5 }], bosses: [6], bossTimes: [105], mods: {}, rangedMixAdd: 0,
     weapons: ['flamethrower', 'nova'], passives: ['power'] },
+  // v1.8.0：按实际入池和零散刷怪倍率提示
   { id: 'l02', act: 0, name: '焰魄小径', sub: '焰魄成群飘来', biome: 1, color: '#ffb454', pref: 'ranged',
-    rule: '焰魄密度翻倍 + 远程混编 20%', enemies: [{ kind: 'wisp', from: 0, weight: 1.2 }, { kind: 'leaper', from: 40, weight: 0.5 }], bosses: [2], bossTimes: [105], mods: { enemySpawnMul: 1.1 }, rangedMixAdd: 0.2,
+    rule: '开场就有焰魄，零散虫群 +10%', enemies: [{ kind: 'wisp', from: 0, weight: 1.2 }, { kind: 'leaper', from: 40, weight: 0.5 }], bosses: [2], bossTimes: [105], mods: { enemySpawnMul: 1.1 }, rangedMixAdd: 0.2,
     weapons: ['arc', 'missile'], passives: ['power', 'cooldown'] },
+  // v1.8.0：减轻前期冲锋密度，保留关主前的两只教学冲锋
   { id: 'l03', act: 0, name: '裂角坡', sub: '裂角兽蓄力冲锋', biome: 1, color: '#ff9a5c', pref: 'melee',
-    rule: '全部敌人移速 +8%', enemies: [{ kind: 'leaper', from: 20, weight: 0.6 }, { kind: 'charger', from: 45, weight: 0.9 }], bosses: [1], bossTimes: [105], mods: { enemySpeedMul: 1.08 }, rangedMixAdd: 0,
+    rule: '全部敌人移速 +8%', enemies: [{ kind: 'leaper', from: 20, weight: 0.6 }, { kind: 'charger', from: 55, weight: 0.45 }], bosses: [1], bossTimes: [105], mods: { enemySpeedMul: 1.08 }, rangedMixAdd: 0,
     weapons: ['nova', 'thorns'], passives: ['armor', 'power'] },
   { id: 'l04', act: 0, name: '自爆谷', sub: '自爆蛹贴脸引爆', biome: 1, color: '#ffcf6a', pref: 'element',
     rule: '刷怪 +10%', enemies: [{ kind: 'bomber', from: 20, weight: 1 }, { kind: 'splitter', from: 45, weight: 0.8 }], bosses: [5], bossTimes: [105], mods: { enemySpawnMul: 1.1 }, rangedMixAdd: 0,
@@ -216,14 +219,16 @@ const LEVEL_ROWS: readonly Omit<LevelDef, 'story' | 'tip'>[] = [
     rule: '1:00 封瓷祭主、2:00 烬神；信用点 +20%', enemies: [{ kind: 'slime', from: 25, weight: 0.6 }, { kind: 'shieldbearer', from: 40, weight: 0.6 }, { kind: 'screamer', from: 50, weight: 0.5 }], bosses: [14, 7], bossTimes: [60, 120], mods: { creditMul: 1.2 }, rangedMixAdd: 0.1,
     weapons: ['missile', 'frost'], passives: ['power', 'cooldown'] },
   // ── 第 4 幕 · 炉火 ──
+  // v1.8.0：提示自爆与冲锋的入池时刻
   { id: 'l16', act: 3, name: '焦糖泵站', sub: '自爆蛹开路', biome: 5, color: '#ff8a3c', pref: 'engineer',
-    rule: '远程混编 +15%', enemies: [{ kind: 'bomber', from: 25, weight: 0.9 }, { kind: 'brute', from: 40, weight: 0.8 }, { kind: 'charger', from: 60, weight: 0.7 }], bosses: [13], bossTimes: [105], mods: {}, rangedMixAdd: 0.15,
+    rule: '25 秒起有自爆蛹，1 分钟起有裂角兽', enemies: [{ kind: 'bomber', from: 25, weight: 0.9 }, { kind: 'brute', from: 40, weight: 0.8 }, { kind: 'charger', from: 60, weight: 0.7 }], bosses: [13], bossTimes: [105], mods: {}, rangedMixAdd: 0.15,
     weapons: ['grenade', 'flamethrower'], passives: ['armor', 'power'] },
   { id: 'l17', act: 3, name: '熔渣管道', sub: '一路爆点', biome: 5, color: '#ff6a2c', pref: 'melee',
     rule: '敌人伤害 +12%', enemies: [{ kind: 'charger', from: 25, weight: 0.9 }, { kind: 'bomber', from: 35, weight: 0.8 }, { kind: 'screamer', from: 50, weight: 0.5 }], bosses: [8], bossTimes: [105], mods: { enemyDamageMul: 1.12 }, rangedMixAdd: 0,
     weapons: ['nova', 'thorns'], passives: ['armor', 'regen'] },
+  // v1.8.0：让织网和虚化期间的哨戒火力稀一些
   { id: 'l18', act: 3, name: '倒钟市场', sub: '阴影里的伏击', biome: 6, color: '#c0a070', pref: 'ranged',
-    rule: '精英出现率 ×1.6', enemies: [{ kind: 'phantom', from: 25, weight: 0.9 }, { kind: 'weaver', from: 35, weight: 0.7 }, { kind: 'sentry', from: 45, weight: 0.6 }], bosses: [2], bossTimes: [105], mods: { eliteChanceMul: 1.6 }, rangedMixAdd: 0.1,
+    rule: '精英出现率 ×1.6', enemies: [{ kind: 'phantom', from: 25, weight: 0.9 }, { kind: 'weaver', from: 35, weight: 0.7 }, { kind: 'sentry', from: 45, weight: 0.3 }], bosses: [2], bossTimes: [105], mods: { eliteChanceMul: 1.6 }, rangedMixAdd: 0.1,
     weapons: ['missile', 'arc'], passives: ['cooldown', 'power'] },
   { id: 'l19', act: 3, name: '血月集市', sub: '虫群不散', biome: 6, color: '#b06060', pref: 'summon',
     rule: '刷怪 +20%', enemies: [{ kind: 'screamer', from: 30, weight: 0.7 }, { kind: 'healer', from: 45, weight: 0.6 }, { kind: 'wisp', from: 0, weight: 0.8 }, { kind: 'brute', from: 50, weight: 0.5 }], bosses: [4], bossTimes: [105], mods: { enemySpawnMul: 1.2 }, rangedMixAdd: 0,
@@ -232,8 +237,9 @@ const LEVEL_ROWS: readonly Omit<LevelDef, 'story' | 'tip'>[] = [
     rule: '1:00 百叶圣甲、2:00 秤腹仲裁者；敌人血量 +25%', enemies: [{ kind: 'brute', from: 30, weight: 0.8 }, { kind: 'shieldbearer', from: 45, weight: 0.7 }, { kind: 'bomber', from: 55, weight: 0.6 }, { kind: 'healer', from: 60, weight: 0.5 }], bosses: [10, 13], bossTimes: [60, 120], mods: { enemyHpMul: 1.25 }, rangedMixAdd: 0.1,
     weapons: ['frost', 'grenade'], passives: ['power', 'armor'] },
   // ── 第 5 幕 · 环城 ──
+  // v1.8.0：给玩家留出绕到射手身边的时间
   { id: 'l21', act: 4, name: '外环税关', sub: '层层设防', biome: 7, color: '#8a9098', pref: 'engineer',
-    rule: '远程混编 +35%', enemies: [{ kind: 'sentry', from: 30, weight: 0.55 }, { kind: 'spitter', from: 35, weight: 0.6 }, { kind: 'shieldbearer', from: 50, weight: 0.6 }], bosses: [11], bossTimes: [105], mods: {}, rangedMixAdd: 0.35,
+    rule: '远程混编 +35%', enemies: [{ kind: 'sentry', from: 30, weight: 0.55 }, { kind: 'spitter', from: 35, weight: 0.6 }, { kind: 'shieldbearer', from: 65, weight: 0.6 }], bosses: [11], bossTimes: [105], mods: {}, rangedMixAdd: 0.35,
     weapons: ['grenade', 'orbit'], passives: ['armor', 'cooldown'] },
   { id: 'l22', act: 4, name: '税关吊桥', sub: '高速包抄', biome: 7, color: '#7a8088', pref: 'summon',
     rule: '全部敌人移速 +10%', enemies: [{ kind: 'weaver', from: 25, weight: 0.8 }, { kind: 'phantom', from: 35, weight: 0.9 }, { kind: 'charger', from: 50, weight: 0.8 }], bosses: [12], bossTimes: [105], mods: { enemySpeedMul: 1.1 }, rangedMixAdd: 0,
@@ -255,7 +261,8 @@ const LEVEL_ROWS: readonly Omit<LevelDef, 'story' | 'tip'>[] = [
 const OPENING_TIPS: Readonly<Record<string, string>> = {
   // v1.7.8：焰魄从第 30 秒起才进入敌人池。
   l01: '开局先打小虫，攒经验升级',
-  l02: '焰魄密、还有远程虫——别站着不动，边走边打',
+  // v1.8.0：用一行讲清分裂，避免窄屏末字换行压住署名
+  l02: '焰魄会裂成三只小虫，边打边走',
   l03: '裂角兽冲之前会蓄力——看到它蓄力就往侧面让开',
   l04: '自爆蛹贴脸就炸——远程点掉，别让它们靠近',
   l05: '1:00 出现雷冠、2:00 烬王；熔壳兽甲厚——伤害优先',
@@ -269,7 +276,8 @@ const OPENING_TIPS: Readonly<Record<string, string>> = {
   l13: '敌人整体更快——保持移动，别被围住',
   l14: '虫海量——范围伤害优先，别被围死',
   l15: '1:00 出现封瓷祭主、2:00 烬神；信用点 +20%——撑住就是赚',
-  l16: '自爆蛹开路——保持距离，别让爆炸连成一片',
+  // v1.8.0：只提示本关实际出现的两种威胁
+  l16: '远离自爆蛹，裂角兽蓄力就侧移',
   l17: '一路上都是爆点，虫也打得更疼——别在原地停留',
   l18: '精英虫明显更多——精英带词缀，别一次引太多',
   l19: '虫群不散——先打妨愈虫，不然它们会互相奶回来',
@@ -296,10 +304,15 @@ export const LEVEL_EVAC_HOLD = 10;
 export const LEVEL_EVENT_START = 60;
 export const LEVEL_EVENT_INTERVAL = 60;
 
-export function levelEnemyPool(level: LevelDef, seconds: number): readonly { value: EnemyKind; weight: number }[] {
+export function levelEnemyPool(level: LevelDef, seconds: number, rangedAdd = 0): readonly { value: EnemyKind; weight: number }[] {
   // 提高 swarmer 基础权重（1 → 1.5），保证各关始终有稳定可清小怪与经验供给，避免后期高血/远程怪占比过高引发升不动级死锁
   const out: { value: EnemyKind; weight: number }[] = [{ value: 'swarmer', weight: 1.5 }];
-  for (const e of level.enemies) if (seconds >= e.from && e.kind !== 'swarmer') out.push({ value: e.kind, weight: e.weight });
+  // v1.8.0：先按教学时刻开放，再给会发射敌弹的种类加权。妨愈虫等保持距离的敌人不算
+  for (const e of level.enemies) {
+    if (seconds < e.from || e.kind === 'swarmer') continue;
+    const weight = ENEMY_DEFS[e.kind].ranged ? e.weight * (1 + rangedAdd) : e.weight;
+    out.push({ value: e.kind, weight });
+  }
   return out;
 }
 

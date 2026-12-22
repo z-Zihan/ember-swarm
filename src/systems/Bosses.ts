@@ -117,7 +117,8 @@ name: '冰骸',
     title: '冻住的巨人',
     def: ENEMY_DEFS.icegiant,
     intro: '温度骤降——冰骸苏醒',
-    phaseLines: ['冰骸：地面结冰', '冰骸：碎冰'],
+    // v1.8.0：命中才减速，脚下不会留下冰区
+    phaseLines: ['先离开重击圈，挨砸会走慢', '冰骸：碎冰'],
     phases: [
       { hpAbove: 0.6, cycle: 8, timeline: [{ at: 1, move: { kind: 'slam', radius: 200, damage: 24, slow: 0.6 } }, { at: 4.5, move: { kind: 'ring', count: 12, speed: 140, damage: 14, offset: 0.25 } }] },
       { hpAbove: 0.3, cycle: 7, timeline: [{ at: 0.5, move: { kind: 'slam', radius: 240, damage: 26, slow: 0.5 } }, { at: 3, move: { kind: 'summon', count: 6, kinds: ['slime'], spread: 140 } }, { at: 5, move: { kind: 'ring', count: 18, speed: 160, damage: 14, offset: 0.1 } }] },
@@ -132,7 +133,8 @@ name: '血侯',
     title: '饮血的贵族',
     def: ENEMY_DEFS.bloodlord,
     intro: '血腥味——血侯在找你',
-    phaseLines: ['血侯：渴了', '血侯：血宴'],
+    // v1.8.0：回血按时间触发
+    phaseLines: ['血侯会自己回血，拉开再集火', '血侯：血宴'],
     phases: [
       { hpAbove: 0.6, cycle: 8, timeline: [{ at: 1, move: { kind: 'pull', radius: 260, strength: 0.5 } }, { at: 3, move: { kind: 'aimed', count: 6, speed: 240, damage: 16, spread: 0.3 } }, { at: 6, move: { kind: 'heal', ratio: 0.02 } }] },
       { hpAbove: 0.3, cycle: 7, timeline: [{ at: 0.5, move: { kind: 'pull', radius: 300, strength: 0.6 } }, { at: 2.5, move: { kind: 'dash', windup: 0.4, duration: 0.5, speedMul: 4.2 } }, { at: 5, move: { kind: 'heal', ratio: 0.025 } }] },
@@ -147,7 +149,8 @@ name: '骸甲',
     title: '走动的堡垒',
     def: ENEMY_DEFS.bonefort,
     intro: '沉重的脚步——骸甲来了',
-    phaseLines: ['骸甲：盾兵列阵', '骸甲：碎甲暴怒'],
+    // v1.8.0：援军来自当前关卡，并不一定是盾兵
+    phaseLines: ['援军到了，留神重击圈', '骸甲：碎甲暴怒'],
     phases: [
       { hpAbove: 0.6, cycle: 9, timeline: [{ at: 1, move: { kind: 'summon', count: 4, kinds: ['shieldbearer'], spread: 100 } }, { at: 4, move: { kind: 'slam', radius: 220, damage: 28 } }] },
       { hpAbove: 0.3, cycle: 8, timeline: [{ at: 0.5, move: { kind: 'summon', count: 6, kinds: ['shieldbearer', 'brute'], spread: 140 } }, { at: 3, move: { kind: 'dash', windup: 0.7, duration: 0.6, speedMul: 3.6 } }, { at: 6, move: { kind: 'slam', radius: 260, damage: 30 } }] },
@@ -177,7 +180,8 @@ name: '烬神',
     title: '虫群的意志',
     def: ENEMY_DEFS.embergod,
     intro: '灯快亮了——烬神趴在主线上',
-    phaseLines: ['烬神：第一阶段', '烬神：终焉'],
+    // v1.8.0：进入第二阶段才有拉拽和火雨
+    phaseLines: ['拉拽后走出落点圈躲雨', '小心连发弹环和冲锋'],
     phases: [
       { hpAbove: 0.66, cycle: 8, timeline: [{ at: 0.5, move: { kind: 'storm', rings: 3, interval: 0.6, count: 16, speed: 170, damage: 16 } }, { at: 4, move: { kind: 'summon', count: 8, kinds: ['brute', 'shieldbearer'], spread: 160 } }, { at: 6, move: { kind: 'dash', windup: 0.5, duration: 0.5, speedMul: 4 } }] },
       { hpAbove: 0.33, cycle: 7, timeline: [{ at: 0, move: { kind: 'pull', radius: 320, strength: 0.6 } }, { at: 1.5, move: { kind: 'ring', count: 20, speed: 200, damage: 18 } }, { at: 3.5, move: { kind: 'rain', count: 14, radius: 360, damage: 20, delay: 0.7 } }, { at: 5.5, move: { kind: 'heal', ratio: 0.02 } }] },
@@ -188,7 +192,8 @@ name: '烬神',
   {
     kind: 'foldbeast', name: '折脊兽', faction: '铁甲', title: '活地籍', def: ENEMY_DEFS.foldbeast,
     intro: '地面在动——它把地图折起来',
-    phaseLines: ['折脊兽：墙变厚了', '折脊兽：三面合围'],
+    // v1.8.0：墙线随机摆放，不一定围住玩家
+    phaseLines: ['墙要升起来了，先离开墙线', '三面墙要升起来了'],
     phases: [
       { hpAbove: 0.65, cycle: 10, timeline: [{ at: 0, move: { kind: 'fold', count: 2, thickness: 24, life: 3 } }, { at: 5, move: { kind: 'fold', count: 2, thickness: 24, life: 3 } }] },
       { hpAbove: 0.3, cycle: 10, timeline: [{ at: 0, move: { kind: 'fold', count: 2, thickness: 28, life: 3 } }, { at: 5, move: { kind: 'fold', count: 3, thickness: 20, life: 3 } }] },
@@ -258,7 +263,8 @@ name: '烬神',
   {
     kind: 'jawemperor', name: '铰冠帝蠊', faction: '环闸', title: '落幕剪', def: ENEMY_DEFS.jawemperor,
     intro: '剪颚张开了',
-    phaseLines: ['帝蠊：剪更快了', '帝蠊：三连剪'],
+    // v1.8.0：缩短的是间隔，闭合速度不变
+    phaseLines: ['帝蠊收颚的间隔短了', '帝蠊：三连剪'],
     phases: [
       { hpAbove: 0.65, cycle: 10, timeline: [{ at: 0, move: { kind: 'jaw', spread: 70, len: 98, axis: 0 } }, { at: 5, move: { kind: 'jaw', spread: 70, len: 98, axis: 90 } }] },
       { hpAbove: 0.3, cycle: 9, timeline: [{ at: 0, move: { kind: 'jaw', spread: 85, len: 106, axis: 45 } }, { at: 4.5, move: { kind: 'jaw', spread: 70, len: 110, axis: 135 } }] },

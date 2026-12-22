@@ -5,15 +5,13 @@ import {
   VOLATILE_RADIUS,
   type Enemy,
 } from '../entities/Enemy';
+import { MUTATION_CATALOG_BY_ID } from './MutationCatalog';
 import type { World } from '../game/World';
 import { onEnemyKilled } from './PassiveHooks';
-import { endPact } from './Rewards';
-import { pactDamageMul } from './Rewards';
+import { endPact, pactDamageMul } from './Rewards';
 import type { WeaponId } from '../weapons/Weapon';
 import { AFFINITY_DAMAGE_MUL, isAffinityWeapon } from './BuildPrefs';
 import { mix, PALETTE, TOKENS } from '../render/color';
-import { EVAC_COLOR } from './Evac';
-import { LEVEL_EVAC_HOLD } from './Levels';
 
 /**
  * 战斗结算：所有对敌人造成伤害的入口都走这里，
@@ -70,14 +68,42 @@ function shieldBlocks(world: World, enemy: Enemy, dirX: number, dirY: number): b
   return (ax * Math.cos(enemy.angle) + ay * Math.sin(enemy.angle)) / len > Math.cos(shield.halfArc);
 }
 
+// v1.8.0：血月只限制协议那一份。按模拟时间保留最近一秒的实回量，群攻同一刻只记一笔
+export class BloodMoonDrain {
+  readonly rate = MUTATION_CATALOG_BY_ID.get('bloodMoon')!.effects.playerLifestealAdd!;
+  private readonly heals: { at: number; hp: number }[] = [];
+  private used = 0;
+
+  apply(world: World, dealt: number): void {
+    const now = world.time;
+    while (this.heals.length && this.heals[0]!.at <= now - 1 + 1e-9) {
+      this.used -= this.heals.shift()!.hp;
+    }
+    if (this.used >= 2 || world.player.hp >= world.player.maxHp) return;
+    const hp = world.player.heal(Math.min(2 - this.used, dealt * this.rate), true);
+    if (hp <= 0) return;
+    this.used += hp;
+    const last = this.heals[this.heals.length - 1];
+    if (last?.at === now) last.hp += hp;
+    else this.heals.push({ at: now, hp });
+  }
+}
+
 /** 命中和灼烧共用扣血入口：只按实际扣掉的生命值吸血。 */
 function deductHealth(world: World, enemy: Enemy, dmg: number): number {
   const hpBefore = enemy.hp;
   enemy.hp = Math.max(0, hpBefore - dmg);
   const dealt = hpBefore - enemy.hp;
-  const steal = (world.player.character?.id === 'vampire' ? 0.04 : 0) + (world.player.mods.lifestealAdd ?? 0);
-  if (steal > 0) world.player.hp = Math.min(world.player.maxHp, world.player.hp + dealt * steal);
+  const steal = (world.player.character?.id === 'vampire' ? 0.04 : 0) + (world.player.mods.lifestealAdd ?? 0) - (world.bloodMoonDrain?.rate ?? 0);
+  // v1.8.0：直击与灼烧吸血同样受单挑契约束
+  if (steal > 0) world.player.heal(dealt * steal, true);
+  world.bloodMoonDrain?.apply(world, dealt);
   return dealt;
+}
+
+// v1.8.0：范围查询后可能先有碎瓷等连锁击杀，结算每一击前按当前状态复核
+export function canHitEnemy(enemy: Enemy): boolean {
+  return !(enemy.dead || enemy.hp <= 0 || enemy.phased);
 }
 
 /** 对敌人造成伤害。dirX/dirY 为击退方向（单位向量），返回实扣生命。 */
@@ -91,14 +117,14 @@ export function damageEnemy(
   opts?: { crit?: boolean; weapon?: WeaponId; fractional?: boolean },
 ): number {
   // 虚化中的幻影免疫一切伤害
-  if (enemy.dead || enemy.phased) return 0;
+  if (!canHitEnemy(enemy)) return 0;
   const blocked = shieldBlocks(world, enemy, dirX, dirY);
   const mul = (blocked && enemy.def.shield ? enemy.def.shield.mul : 1) * armorMul(enemy);
   // v1.2.0 角色擅长流派：造成伤害的武器属于角色 affinity 时 ×1.1（召唤物/炮台/光环/区域的伤害都带武器 id，同样生效）
   const affinityMul = opts?.weapon && isAffinityWeapon(world.character.affinity, opts.weapon) ? AFFINITY_DAMAGE_MUL : 1;
   // 主角专属：对特定敌人伤害修正 + 被动的伤害乘区（由 World.update 每子步算一次写入 cachedFrameMods）
   const skillMul = world.skill ? world.skill.damageMulAgainst(enemy, world) * world.skill.cachedFrameMods.damageMul : 1;
-  let dmg = baseDamage * affinityMul * world.player.mods.damageMul * mul * skillMul * pactDamageMul(world) * world.baseOpeningDamageMul;
+  let dmg = baseDamage * affinityMul * world.player.mods.damageMul * mul * skillMul * pactDamageMul(world, enemy) * world.baseOpeningDamageMul;
   // 标记粉：首次命中 +50%
   if ((enemy as Enemy & { marked?: number }).marked) { dmg *= 1 + ((enemy as Enemy & { markBonus?: number }).markBonus ?? 0.5); (enemy as Enemy & { marked?: number }).marked = 0; }
   // 蜂蜡保险 P03：每场 Boss 首次受伤封顶为 4
@@ -113,7 +139,7 @@ export function damageEnemy(
   const crit = (world.player.character?.mods.crit ?? 0) + (world.player.mods.critAdd ?? 0);
   if (opts?.crit || (crit > 0 && Math.random() < crit)) {
     dmg *= 1.6 * (world.player.mods.critDamageMul ?? 1); // v1.2 道具：暴击伤害
-    // 决斗者：暴击时 20% 概率再打一次
+    // v1.8.0：决斗者暴击时有两成机会伤害再翻倍，仍算一次命中
     if (world.character.passiveKey === 'critChain' && world.character.id === 'duelist' && Math.random() < 0.2) {
       dmg *= 2;
     }
@@ -199,7 +225,7 @@ export function tickBurn(world: World, enemy: Enemy, dt: number): void {
   const step = Math.min(dt, enemy.burnTime);
   enemy.burnTime -= dt;
   // 虚化期间灼烧照常计时但不结算伤害
-  if (!enemy.phased) enemy.burnCarry += enemy.burnDps * world.player.mods.damageMul * (world.player.mods.burnMul ?? 1) * armorMul(enemy) * step * (world.rewards.owned.has('P14') ? 1.4 : 1);
+  if (!enemy.phased) enemy.burnCarry += enemy.burnDps * pactDamageMul(world, enemy, true) * world.player.mods.damageMul * (world.player.mods.burnMul ?? 1) * armorMul(enemy) * step * (world.rewards.owned.has('P14') ? 1.4 : 1);
   enemy.burnTick -= dt;
   if (enemy.burnTick <= 0 || enemy.burnTime <= 0) {
     enemy.burnTick = BURN_TICK;
@@ -219,19 +245,17 @@ export function tickBurn(world: World, enemy: Enemy, dt: number): void {
 
 /** 击杀敌人。dropLoot=false 时不掉经验/宝箱（如自爆蛹自爆） */
 export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
-  if (world.skill) world.skill.onKill(world, enemy);
+  // v1.8.0：雷役电弧和碎瓷会同步触发下一次击杀，先锁定死亡再发放任何奖励
+  if (enemy.dead) return;
+  enemy.dead = true;
+  enemy.clearBurn();
+  enemy.fuse = -1;
   if (enemy.def.isBoss) {
-    world.bossesKilled++;
-    // v1.1.0 关卡模式：本关第 3 个 Boss（15:00 的通关 Boss）倒地即通关——部署撤离信标，坚守成功结算「通关」
-    if (world.level && world.bossesKilled >= world.level.bosses.length) {
-      world.deployEvac(enemy.x, enemy.y);
-      world.announce('避难所 · 撤离频道', `${enemy.def.name} 已歼灭 · ${world.level.name} 已肃清——坚守信标 ${LEVEL_EVAC_HOLD} 秒完成通关`, EVAC_COLOR, 6, '关卡肃清');
-    }
-    // 单挑契：任何 Boss 倒下即兑现（+80 信用点）；精英掉落钩子（烫手纪念币 / 开裂瓷釉）
-    if (world.rewards.pact?.def.op === 'pactDuel') endPact(world, true);
-    onEnemyKilled(world, enemy, true);
-    world.onBossKilled(enemy.def.kind); // T5 维修蜂 / E1 记账
+    world.onBossKilled(enemy);
+    // v1.8.0：只认签下的关主，不受血条切换及连锁击破顺序影响
+    if (world.rewards.pact?.target === enemy) endPact(world, true);
   }
+  world.skill.onKill(world, enemy);
   // L6 换色油：每局第一次击败精英掉幸运币（+45 信用点，不吃倍率；300 的进价约 7 局回本）
   if (!enemy.def.isBoss && (enemy.def.kind === 'elite' || enemy.affix) && !world.firstEliteKilled && world.base('L6') > 0) {
     world.firstEliteKilled = true;
@@ -241,11 +265,7 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
   // 红线账本：挑战期间每 15 杀记 12 信用点
   const rs = world.rewards;
   if (rs.pact?.def.op === 'pactRedLine') { rs.pactKills++; if (rs.pactKills % (rs.pact.def.args[2] ?? 15) === 0 && rs.pactCredits < (rs.pact.def.args[4] ?? 120)) rs.pactCredits += rs.pact.def.args[3] ?? 12; }
-  if (rs.pact?.def.op === 'pactOverdrive' || rs.pact?.def.op === 'pactDuel') rs.pactKills++;
-  if (enemy.dead) return;
-  enemy.dead = true;
-  enemy.clearBurn();
-  enemy.fuse = -1;
+  if (rs.pact?.def.op === 'pactOverdrive') rs.pactKills++;
   if (!dropLoot) {
     // 自爆不算击杀，也不掉落，表现由调用方负责
     return;
@@ -253,7 +273,7 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
   world.kills++;
   world.registerKill();
   // 烫手纪念币 P13 / 开裂瓷釉 P18
-  onEnemyKilled(world, enemy, enemy.def.kind === 'elite' || !!enemy.affix);
+  onEnemyKilled(world, enemy, enemy.isBoss || enemy.def.kind === 'elite' || !!enemy.affix);
   // 合约「精英猎手」：普通精英与任意词缀精英都计入
   if (enemy.def.kind === 'elite' || enemy.affix) world.eliteKills++;
 
@@ -297,8 +317,6 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
       world.hitstop = Math.max(world.hitstop, 0.25);
       world.particles.burst(x, y, PALETTE.gold, 60, 600, { life: 1.2, size: 3 });
       world.particles.ring(x, y, PALETTE.gold, 420, 0.9, 8);
-      world.announce('幸存者回报', '烬王已陨落。虫群……仍未停息。', PALETTE.gold, 4.5);
-      if (world.boss === enemy) world.boss = null;
       break;
     case 'broodmother':
     case 'emberbrood':
@@ -306,32 +324,18 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
       world.particles.burst(x, y, PALETTE.gold, 70, 650, { life: 1.3, size: 3 });
       world.particles.burst(x, y, def.color, 40, 420, { kind: 'shard', life: 1, size: 4, drag: 2.5 });
       world.particles.ring(x, y, PALETTE.gold, 480, 1, 8);
-      world.announce('幸存者回报', `${def.name}倒下了，巢穴的心跳……停了。`, PALETTE.gold, 4.5);
-      if (world.boss === enemy) world.boss = null;
       break;
     case 'embergod':
-      // v1.0：烬神死亡 = 中章胜利（锁定 180 信用点）；外环远征继续，铰冠帝蠊死亡才撤离
       world.hitstop = Math.max(world.hitstop, 0.4);
       world.particles.burst(x, y, PALETTE.gold, 90, 700, { life: 1.5, size: 3 });
       world.particles.ring(x, y, PALETTE.gold, 560, 1, 10);
-      world.midChapterWon = true;
-      world.announce('幸存者回报', '烬神陨落。外环还有八位——继续吗？', PALETTE.gold, 5);
-      if (world.boss === enemy) world.boss = null;
       break;
     case 'jawemperor':
-      // 远征终 Boss：撤离
       world.hitstop = Math.max(world.hitstop, 0.4);
       world.particles.burst(x, y, PALETTE.gold, 100, 760, { life: 1.6, size: 3 });
-      if (!world.deployEvac(x, y)) world.announce('幸存者回报', '远征结束。', PALETTE.gold, 4.5);
-      if (world.boss === enemy) world.boss = null;
       break;
     default:
-      // 其它 Boss（雷冠/冰骸/血侯/骸甲）：统一播报
-      if (enemy.def.isBoss) {
-        world.hitstop = Math.max(world.hitstop, 0.25);
-        world.announce('幸存者回报', `${def.name}已被击破。虫群仍在逼近……`, PALETTE.gold, 4);
-        if (world.boss === enemy) world.boss = null;
-      }
+      if (enemy.def.isBoss) world.hitstop = Math.max(world.hitstop, 0.25);
       break;
   }
 }

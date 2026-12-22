@@ -2,9 +2,9 @@ import type { Enemy } from '../entities/Enemy';
 import { levelValue, removeWhere, TAU } from '../game/math';
 import type { World } from '../game/World';
 import { rgba } from '../render/color';
-import { damageEnemy } from '../systems/Combat';
-import { refundOnSoloNova } from '../systems/PassiveHooks';
-import { Weapon, type StatLabel, type StatTable, type WeaponLayer } from './Weapon';
+import { canHitEnemy, damageEnemy } from '../systems/Combat';
+import { onNovaEnd } from '../systems/PassiveHooks';
+import { CooldownWeapon, type StatLabel, type StatTable, type WeaponLayer } from './Weapon';
 
 type NovaStat = 'damage' | 'radius' | 'cooldown';
 
@@ -44,10 +44,11 @@ interface Shockwave {
 }
 
 /** 烬灭新星：周期性以玩家为中心释放扩散冲击波，造成伤害并强力击退 */
-export class Nova extends Weapon {
+export class Nova extends CooldownWeapon {
   override readonly id = 'nova' as const;
   override readonly layer: WeaponLayer = 'under';
-  private cooldown = 1;
+  // v1.8.0：整轮等待可由替换轴承和醒炉钟清空
+  protected override cooldown = 1;
   /** A3 回响洞：脉冲计数 */
   private pulseCount = 0;
   private readonly waves: Shockwave[] = [];
@@ -90,18 +91,18 @@ export class Nova extends Weapon {
       if (w.r < w.maxR) {
         w.r = Math.min(w.maxR, w.r + EXPAND_SPEED * dt);
         for (const e of world.enemiesNear(w.x, w.y, w.r, this.scratch)) {
-          if (w.hit.has(e)) continue;
-          w.hit.add(e);
+          // v1.8.0：连锁先击杀的目标不占脉冲命中数
+          if (w.hit.has(e) || !canHitEnemy(e)) continue;
           const dx = e.x - w.x;
           const dy = e.y - w.y;
           const d = Math.hypot(dx, dy) || 1;
-          damageEnemy(world, e, w.damage, dx / d, dy / d, KNOCKBACK, { weapon: this.id });
+          if (damageEnemy(world, e, w.damage, dx / d, dy / d, KNOCKBACK, { weapon: this.id }) > 0) w.hit.add(e);
         }
       } else {
         if (!w.counted) {
           w.counted = true;
-          // 脉搏校准器 P26：恰好命中一个敌人返还 25% 冷却
-          if (w.hit.size === 1) refundOnSoloNova(world, this, levelValue(NOVA_STATS.cooldown, this.level));
+          // v1.8.0：手写和目录脉冲共用独立目标计数
+          onNovaEnd(world, this, levelValue(NOVA_STATS.cooldown, this.level), w.hit.size);
         }
         w.fade -= dt;
       }

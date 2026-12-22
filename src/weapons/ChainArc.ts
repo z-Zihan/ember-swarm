@@ -4,7 +4,7 @@ import type { World } from '../game/World';
 import { rgba } from '../render/color';
 import { drawGlow } from '../render/glow';
 import { damageEnemy } from '../systems/Combat';
-import { Weapon, type StatLabel, type StatTable } from './Weapon';
+import { CooldownWeapon, type StatLabel, type StatTable } from './Weapon';
 
 type ArcStat = 'damage' | 'jumps' | 'cooldown';
 
@@ -39,9 +39,10 @@ interface Bolt {
 }
 
 /** 震荡电弧：命中最近的敌人后，向附近未命中的敌人连续跳跃 */
-export class ChainArc extends Weapon {
+export class ChainArc extends CooldownWeapon {
   override readonly id = 'arc' as const;
-  private cooldown = 0.6;
+  // v1.8.0：整轮等待可由替换轴承和醒炉钟清空
+  protected override cooldown = 0.6;
   private readonly bolts: Bolt[] = [];
   /** 本次链条已命中的敌人，保证同一条链不会重复结算 */
   private readonly chained = new Set<Enemy>();
@@ -54,12 +55,12 @@ export class ChainArc extends Weapon {
     for (const b of this.bolts) b.life -= dt;
     removeWhere(this.bolts, (b) => b.life <= 0);
 
-    this.cooldown -= dt;
-    if (this.cooldown > 0) return;
+    // v1.8.0：空场只等待索敌
+    if (!this.advanceCooldown(dt)) return;
     const player = world.player;
     let target = world.findNearestEnemy(player.x, player.y, RANGE);
     if (!target) {
-      this.cooldown = 0.1; // 没有目标时短间隔重试
+      this.retryAfter(); // 没有目标时短间隔重试
       return;
     }
     this.cooldown = levelValue(ARC_STATS.cooldown, this.level) * player.mods.cooldownMul;

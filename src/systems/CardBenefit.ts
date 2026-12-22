@@ -1,7 +1,8 @@
+import { longestCooldown } from '../weapons/Weapon';
 import type { World } from '../game/World';
 import type { UpgradeOption } from './Upgrades';
 import { ITEM_ADD_KEYS, ITEM_BY_ID, effectText, itemBonuses, type ItemEffectKey } from './Items';
-import { effectTargets, emitsProjectile, ITEM_EFFECT_NAME, NEEDS_BY_KEY, itemPrimaryKey, weaponArch } from './ItemBenefit';
+import { benefitsFromSleeve, effectTargets, emitsProjectile, ITEM_EFFECT_NAME, NEEDS_BY_KEY, itemPrimaryKey, refundTargets, weaponArch } from './ItemBenefit';
 import { computeModifiers, PASSIVE_IDS, type PassiveId } from './Passives';
 import { CATALOG_MAP, EVOLUTIONS, weaponDefOf } from '../weapons/registry';
 
@@ -82,7 +83,6 @@ export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
     return benefit;
   }
   const shots = w.weapons.filter(emitsProjectile);
-  const matches = (id: string) => w.weapons.filter(x => x.id === id);
   const id = o.icon as PassiveId;
   if (o.key === `passive:${id}` && PASSIVE_IDS.includes(id)) {
     // 只比较该被动自己的加成，不把临时技能或异变乘区算成卡牌的功劳。
@@ -105,8 +105,9 @@ export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
     return { ...benefit, changes: [change] };
   }
   switch (o.key) {
-    case 'reward:P01': return forWeapons(matches('boomerang'), '回程镖');
-    case 'reward:P26': return forWeapons(matches('nova'), '脉冲武器');
+    // v1.8.0：显示本局受益的手写和目录武器
+    case 'reward:P01': return forWeapons(refundTargets(w, o.key), '回程镖');
+    case 'reward:P26': return forWeapons(refundTargets(w, o.key), '脉冲武器');
     case 'reward:P28': return forWeapons(w.weapons.filter(x => ['orbit','orbit_prime'].includes(x.id)), '护身环刃');
     case 'reward:P11': {
       const targets = [...new Set([...effectTargets(w, 'burnMul'), ...effectTargets(w, 'chillMul')])];
@@ -119,13 +120,19 @@ export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
       return targets.length ? yes(targets) : no(burn ? '灼烧来源' : '冰缓来源');
     }
     case 'reward:P04': return forWeapons(w.ownedWeaponCount === 1 ? shots : [], '单持的射击武器');
-    case 'reward:P16': case 'reward:P17': return forWeapons(shots, '射击武器');
+    case 'reward:P16': return forWeapons(shots, '射击武器');
+    // v1.8.0：回旋镖仍吃三脚底座的增伤，袖标只列能飞得更远的武器
+    case 'reward:P17': return forWeapons(w.weapons.filter(benefitsFromSleeve), '可延长弹体寿命的武器');
     case 'reward:P13': case 'reward:U11': return forWeapons(shots.filter(x => x === w.weapons[0]), '能射击的主武器');
     case 'reward:P30': return forWeapons(shots.filter(x => x.level >= 5 && (!w.rewards.primeWeapon || w.rewards.primeWeapon === x.id)), '满级射击武器');
     case 'reward:P21': return w.character.skill.kind === 'summon' ? yes([w.character.skill.name]) : w.skill.passive.minions.length ? yes(['临时僚机']) : no('技能僚机');
     case 'reward:P10': case 'reward:P25': return yes([w.character.skill.name]);
     case 'reward:U01': return yes([hero], `重掷 ${w.rewards.rerolls} → ${w.rewards.rerolls + 2}`);
-    case 'reward:U07': return forWeapons(w.weapons.filter(x => 'resetCooldown' in x), '可重置的武器');
+    // v1.8.0：卡上只标出本次真正重置的武器
+    case 'reward:U07': {
+      const best = longestCooldown(w.weapons);
+      return best ? yes([best.id]) : no('可重置的武器');
+    }
     default: return yes([hero]);
   }
 }

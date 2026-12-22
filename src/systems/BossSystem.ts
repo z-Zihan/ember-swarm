@@ -6,16 +6,26 @@
  */
 import { ENEMY_DEFS, type Enemy, type EnemyKind } from '../entities/Enemy';
 import { EnemyBullet } from '../entities/EnemyBullet';
-import type { World } from '../game/World';
-import { randRange, removeWhere, TAU } from '../game/math';
+import type { Banner, World } from '../game/World';
+import { CONFIG } from '../game/config';
+import { distSq, randRange, removeWhere, TAU } from '../game/math';
 import { PALETTE } from '../render/color';
 import { BOSSES, BOSS_BY_KIND, type BossMove, type BossPhase, type BossSpec } from './Bosses';
 import type { LevelDef } from './Levels';
-import { disposeEncounter } from './BossProps';
+import { disposeEncounter, type WeftLine } from './BossProps';
+
+// v1.8.0：与画面上的大字显示时长一致，正文有时间打完并停留
+export const LESSON_SECONDS = 3.4;
 
 interface Runtime {
   readonly boss: Enemy;
   readonly spec: BossSpec;
+  // v1.8.0：按实体保留登场字幕，开局即施法时让指令和故事同时可见
+  intro: Banner | null;
+  pendingPhase?: Banner;
+  // v1.8.0：当前线扣的临时指令和已经展示过的教学分开记
+  weftLesson?: { line: WeftLine; notice: Banner; story: Banner | null };
+  weftTaught: boolean;
   phaseIndex: number;
   /** 时间轴内已触发的 at 集合（本周期） */
   fired: Set<number>;
@@ -46,20 +56,37 @@ export function bossStoryLine(spec: BossSpec, level: LevelDef | null): string {
   return /[。！？]$/.test(half) ? half : `${half}。`;
 }
 
+// v1.8.0：首招预告占用原有的登场大字，正文保留故事。线扣等到首次挂上线再说
+function firstMoveHint(kind: EnemyKind, level: string): string | undefined {
+  switch (kind) {
+    case 'broodmother': if (level === 'l03') return '踩掉脚边的卵'; break;
+    case 'bonefort': if (level === 'l10') return '援军到，离开重击圈'; break;
+    case 'louverbeetle': if (level === 'l10') return '灯亮时站到板影里'; break;
+    case 'keyduchess': if (level === 'l11') return '靠近女爵，分清内外圈'; break;
+    case 'scalearbiter': if (level === 'l16' || level === 'l25') return '少走，踩税印清零'; break;
+    case 'jawemperor': if (level === 'l25') return '守住轴心或跑出颚尖'; break;
+  }
+  return undefined;
+}
+
 export class BossSystem {
   private readonly runtimes = new Map<Enemy, Runtime>();
   /** 当前 Boss 的阶段（供 HUD 画阶段点） */
   readonly phaseOf = new Map<Enemy, number>();
 
+  // v1.8.0：死亡当步立即停掉该关主的时间轴和机关，不等下一帧全场清理
+  unregister(boss: Enemy, world: World): void {
+    disposeEncounter(world, boss);
+    // v1.8.0：只撤回这位关主的教学和待播阶段提示，保留另一位的首招与挑战结果
+    const rt = this.runtimes.get(boss);
+    const intro = rt?.intro;
+    if (intro && world.banner === intro && intro.cue === 'lesson') world.banner = null;
+    if (rt?.pendingPhase && world.banner?.next === rt.pendingPhase) world.banner.next = undefined;
+    this.runtimes.delete(boss);
+    this.phaseOf.delete(boss);
+  }
+
   update(dt: number, world: World): void {
-    // 清理已死 Boss
-    for (const e of this.runtimes.keys()) {
-      if (e.dead || e.hp <= 0) {
-        disposeEncounter(world);
-        this.runtimes.delete(e);
-        this.phaseOf.delete(e);
-      }
-    }
     for (const rt of this.runtimes.values()) this.tick(rt, dt, world);
   }
 
@@ -71,17 +98,57 @@ export class BossSystem {
     // 同 kind 多个 Boss 时按名字匹配
     const spec = list?.find((b) => b.def.name === boss.def.name) ?? list?.[0];
     if (!spec) return;
-    this.runtimes.set(boss, { boss, spec, phaseIndex: 0, fired: new Set(), cycleT: 0, rain: [], stormQueue: [], phaseShift: 0 });
     this.phaseOf.set(boss, 0);
     // 登场演出：横幅 + 震屏 + 短暂定格
     // v1.3：小字一行写「名字 · 派系 · 头衔」，正文播这一关的 story.bossLine（它是谁、为什么在这）；
     // 幕终关两位关主：先到的那位用前半句，后到的用后半句
-    world.announce(`${spec.name} · ${spec.faction} · ${spec.title}`, bossStoryLine(spec, world.spawner.level), PALETTE.boss, 5.5, `${spec.name} 降临`);
+    const hint = firstMoveHint(spec.kind, world.level.id);
+    // v1.8.0：首印与挂扣在稍后的机关子步才知道内容，先保留它们的登场故事
+    const lesson = hint || (world.level.id === 'l15' && spec.kind === 'sealpriest')
+      || (world.level.id === 'l12' && spec.kind === 'weaverwidow');
+    const previous = world.banner;
+    world.announce(`${spec.name} · ${spec.faction} · ${spec.title}`, bossStoryLine(spec, world.spawner.level),
+      PALETTE.boss, 5.5, hint ?? `${spec.name} 降临`, undefined, lesson ? 'lesson' : 'arrival');
+    const intro = world.banner === previous ? null : world.banner;
+    this.runtimes.set(boss, {
+      boss, spec, intro, weftTaught: false, phaseIndex: 0, fired: new Set(), cycleT: 0,
+      rain: [], stormQueue: [], phaseShift: 0,
+    });
     world.camera.shake(0.8);
+  }
+
+  // v1.8.0：解扣、超时和断线判断后才发出指令。被关门等拦下时，下步仍可重试
+  onWeftHook(line: WeftLine, world: World): void {
+    const rt = this.runtimes.get(line.owner);
+    if (!rt || rt.weftLesson || rt.weftTaught || world.level.id !== 'l12' || world.ended) return;
+    const previous = world.banner;
+    const story = previous === rt.intro ? rt.intro : null;
+    world.announce(rt.spec.name, story?.line ?? '跑到亮起来的那一头就能解扣。', PALETTE.gold, 3, '快去碰白线头', undefined, 'lesson');
+    if (world.banner && world.banner !== previous) rt.weftLesson = { line, notice: world.banner, story };
+  }
+
+  // v1.8.0：只收掉对应线扣的那条指令，原故事按已经过的时间续播
+  onWeftRelease(line: WeftLine, world: World): void {
+    const rt = this.runtimes.get(line.owner);
+    const lesson = rt?.weftLesson;
+    if (!rt || !lesson || lesson.line !== line) return;
+    rt.weftLesson = undefined;
+    const { notice, story } = lesson;
+    // v1.8.0：初始大字透明，解扣当帧也可能连跑多个子步。横幅实际走过一帧上限才算展示过，含顿帧
+    rt.weftTaught = notice.time > CONFIG.maxFrameTime;
+    if (world.banner !== notice) return;
+    if (story && story.time + notice.time < story.duration && !line.owner.dead) {
+      story.time += notice.time;
+      story.warn = undefined;
+      story.next = notice.next ?? story.next;
+      world.banner = story;
+    } else world.banner = notice.next ?? null;
   }
 
   private tick(rt: Runtime, dt: number, world: World): void {
     const { boss, spec } = rt;
+    // v1.8.0：祭主本来就不移动，解印僵直期间还要暂停施法，避免转阶段立即重开印阵
+    if (boss.stun > 0) return;
     const p = world.player;
     // 阶段切换
     const ratio = Math.max(0, boss.hp) / boss.maxHp;
@@ -103,8 +170,14 @@ export class BossSystem {
       rt.fired.clear();
       rt.cycleT = 0;
       rt.phaseShift = 0.6;
-      const line = spec.phaseLines[Math.min(idx - 1, spec.phaseLines.length - 1)];
-      if (line) world.announce(spec.name, line, spec.def.color, 3.5, 'Boss 变化');
+      // v1.8.0：第十二关第一次挂线才教找线头，别在末段重复。第二十二关保留原提醒
+      const line = spec.kind === 'weaverwidow' && world.level.id === 'l12' && idx === 2
+        ? '解扣的时间更短了' : spec.phaseLines[Math.min(idx - 1, spec.phaseLines.length - 1)];
+      if (line) {
+        const previous = world.banner?.next;
+        world.announce(spec.name, line, spec.def.color, 3.5, 'Boss 变化');
+        if (world.banner?.next !== previous) rt.pendingPhase = world.banner?.next;
+      }
       world.camera.shake(0.5);
     }
     const phase = spec.phases[rt.phaseIndex];
@@ -116,6 +189,8 @@ export class BossSystem {
     // 阶段移速：Enemy.speedMul 是构造期只读，用 bossSpeedMul 字段（Enemy 上新增）
     boss.bossSpeedMul = phase.speedMul ?? 1;
 
+    // v1.8.0：仅推进本关主已排队的取样，施法当帧不提前扣下一枚的间隔
+    for (const q of world.traceQueue) if (q.owner === boss) q.left -= dt;
     // 时间轴
     rt.cycleT += dt;
     if (rt.cycleT >= phase.cycle) {
@@ -136,7 +211,9 @@ export class BossSystem {
         const dx = p.x - r.x;
         const dy = p.y - r.y;
         if (Math.hypot(dx, dy) < r.r + p.radius) {
-          world.hurtPlayer(r.dmg, 'blast');
+          // v1.8.0：同样的落点判定，雷冠落电雨，焰蛹与烬神落火雨
+          const move = r.kind === 'slam' ? '重击' : spec.kind === 'thorncrown' ? '电雨' : '火雨';
+          world.hurtPlayer(r.dmg, 'blast', `${spec.name} · ${move}`);
           if (r.slow !== undefined && r.slow < 1) {
             p.slamSlowTime = 1.5;
             p.slamSlowMul = r.slow;
@@ -153,7 +230,7 @@ export class BossSystem {
     for (const q of rt.stormQueue) {
       q.t -= dt;
       if (q.t <= 0) {
-        this.ring(boss, world, q.count, q.speed, q.dmg, 0);
+        this.ring(boss, world, q.count, q.speed, q.dmg, 0, '连发弹环');
         q.t = 99;
       }
     }
@@ -189,7 +266,7 @@ export class BossSystem {
         const base = Math.atan2(p.y - boss.y, p.x - boss.x);
         for (let i = 0; i < move.count; i++) {
           const a = base + (i - (move.count - 1) / 2) * move.spread;
-          this.bullet(world, boss.x, boss.y, a, move.speed, move.damage, spec.def.color);
+          world.enemyProjectiles.push(EnemyBullet.fire(boss, '扇射', a, move.speed, move.damage, 3.5, spec.def.color));
         }
         break;
       }
@@ -203,7 +280,7 @@ export class BossSystem {
         for (let i = 0; i < move.count; i++) {
           const a = randRange(0, TAU);
           const d = randRange(40, 140);
-          world.eggs.push({ x: boss.x + Math.cos(a) * d, y: boss.y + Math.sin(a) * d, time: move.hatch, maxTime: move.hatch, dead: false });
+          world.eggs.push({ owner: boss, x: boss.x + Math.cos(a) * d, y: boss.y + Math.sin(a) * d, time: move.hatch, maxTime: move.hatch, dead: false });
         }
         break;
       }
@@ -240,8 +317,8 @@ export class BossSystem {
         const len = Math.hypot(dx, dy);
         if (len < r && len > 1) {
           const pull = (r - len) * move.strength * 0.5;
-          p.x += (dx / len) * pull;
-          p.y += (dy / len) * pull;
+          // v1.8.0：被血侯或烬神拉出烬环也要立即记录站位
+          p.moveBy((dx / len) * pull, (dy / len) * pull);
         }
         break;
       }
@@ -261,63 +338,86 @@ export class BossSystem {
           const cx = p.x + randRange(-80, 80);
           const cy = p.y + randRange(-80, 80);
           const half = randRange(70, 120);
-          world.foldWalls.push({ x1: cx - Math.cos(ang) * half, y1: cy - Math.sin(ang) * half, x2: cx + Math.cos(ang) * half, y2: cy + Math.sin(ang) * half, state: 0, t: 0, thickness: move.thickness, life: 1.1 + 0.3 + move.life });
+          world.foldWalls.push({ owner: boss, x1: cx - Math.cos(ang) * half, y1: cy - Math.sin(ang) * half, x2: cx + Math.cos(ang) * half, y2: cy + Math.sin(ang) * half, state: 0, t: 0, thickness: move.thickness, life: 1.1 + 0.3 + move.life });
         }
         world.camera.shake(0.2);
         break;
       }
       case 'trace': {
         // 脚印：从现在起每 interval 秒取一次玩家位置，共 count 枚
-        for (let i = 0; i < move.count; i++) world.traceQueue.push({ at: world.time + i * move.interval });
+        for (let i = 0; i < move.count; i++) world.traceQueue.push({ owner: boss, left: i * move.interval });
         break;
       }
       case 'cover': {
         // 遮光板：以 Boss 为中心环形放几块；第一块是救命板（不可破坏）
-        world.coverBoards.length = 0;
+        removeWhere(world.coverBoards, (prop) => prop.owner === boss);
         for (let i = 0; i < move.count; i++) {
           const a = (i / move.count) * TAU + randRange(-0.2, 0.2);
           const d = randRange(90, 160);
-          world.coverBoards.push({ x: boss.x + Math.cos(a) * d, y: boss.y + Math.sin(a) * d, w: 38, h: 14, hp: move.hp, unbreakable: i === 0, broken: false });
+          world.coverBoards.push({ owner: boss, x: boss.x + Math.cos(a) * d, y: boss.y + Math.sin(a) * d, w: 38, h: 14, hp: move.hp, unbreakable: i === 0, broken: false });
         }
         break;
       }
       case 'light': {
         // 定向曝光：1.5s 预警后每 0.75s 灼烧不在影内者
-        world.exposure = { angle: (move.angle * Math.PI) / 180, t: 0, tick: 0, left: 1.5 + move.duration };
-        world.announce('百叶圣甲', '灯亮——站到板影里', PALETTE.gold, 1.5);
+        world.exposure = { owner: boss, angle: (move.angle * Math.PI) / 180, t: 0, tick: 0, left: 1.5 + move.duration };
+        // v1.8.0：车场登场时已讲过板影，后续仍保留实际光照预警
+        if (world.level.id !== 'l10') world.announce('百叶圣甲', '灯亮——站到板影里', PALETTE.gold, 1.5);
         break;
       }
       case 'gate': {
-        // 烬环门：标目标侧，2.4s 后关账
-        world.stormGate = { angle: (move.centerAngle * Math.PI) / 180, width: move.width, side: move.side, t: 2.4, closed: false };
-        world.announce('环钥女爵', move.side === 0 ? '回到环内' : '走到环外', PALETTE.gold, 2);
+        // v1.8.0：女爵在屏外出生，玩家靠近后才发指令，转阶段也不抢占上一轮的时间
+        const outerRadius = 250;
+        if (world.stormGate || distSq(p.x, p.y, boss.x, boss.y) > outerRadius ** 2) break;
+        world.stormGate = {
+          owner: boss, innerRadius: outerRadius / 2, outerRadius, side: move.side, t: 2.4,
+          angle: (move.centerAngle * Math.PI) / 180, width: move.width,
+        };
+        // v1.8.0：近身开门时指令优先，与同帧的登场提示合并
+        const intro = world.level.id === 'l11' && rt.intro === world.banner && rt.intro?.time === 0 ? rt.intro : null;
+        const instruction = move.side === 0 ? '靠近女爵，回到内圈' : '退到女爵身边的外圈';
+        if (intro) {
+          // 不重新播一次大字，故事让到署名行，站位指令仍给足开门时长
+          intro.who = `环钥女爵 · ${intro.line}`;
+          intro.line = instruction;
+          intro.color = PALETTE.gold;
+          intro.stage = 'gate';
+          intro.cue = undefined;
+          intro.holdUntil = undefined;
+          intro.next = undefined;
+          intro.time = 0;
+          intro.duration = world.stormGate.t;
+          rt.intro = null;
+        } else world.announce('环钥女爵', instruction, PALETTE.gold, world.stormGate.t, undefined, 'gate');
         break;
       }
       case 'weft': {
         // 线：玩家周围生成短线段；window = 解扣时限（按阶段收紧）
-        world.weftHook.window = move.window ?? 2.2;
         for (let i = 0; i < move.count; i++) {
           const a = randRange(0, TAU);
           const cx = p.x + randRange(-60, 60);
           const cy = p.y + randRange(-60, 60);
           const half = randRange(40, 100);
-          world.weftLines.push({ x1: cx - Math.cos(a) * half, y1: cy - Math.sin(a) * half, x2: cx + Math.cos(a) * half, y2: cy + Math.sin(a) * half, life: move.life, hooked: false, freeEnd: 0 });
+          world.weftLines.push({ owner: boss, window: move.window ?? 2.2, x1: cx - Math.cos(a) * half, y1: cy - Math.sin(a) * half, x2: cx + Math.cos(a) * half, y2: cy + Math.sin(a) * half, life: move.life, hooked: false, freeEnd: 0 });
         }
         break;
       }
       case 'mint': {
         // 税印：玩家周围放可清零的印
-        world.mintSeals.length = 0;
+        removeWhere(world.mintSeals, (prop) => prop.owner === boss);
         for (let i = 0; i < move.count; i++) {
           const a = randRange(0, TAU);
-          world.mintSeals.push({ x: p.x + Math.cos(a) * randRange(80, 160), y: p.y + Math.sin(a) * randRange(80, 160), used: false });
+          world.mintSeals.push({ owner: boss, x: p.x + Math.cos(a) * randRange(80, 160), y: p.y + Math.sin(a) * randRange(80, 160), used: false });
         }
         break;
       }
       case 'duty': {
         // 计税：接下来 seconds 秒累计移动距离，超过 allow 结算伤害
-        world.duty = { left: move.seconds, allow: move.allow, walked: 0, lastX: p.x, lastY: p.y };
-        world.announce('仲裁者', `${move.seconds} 秒内少走`, PALETTE.hp, 1.5);
+        world.duty = { owner: boss, left: move.seconds, allow: move.allow, walked: 0, lastX: p.x, lastY: p.y };
+        // v1.8.0：首招已讲过清零，后续只报本轮时限，不盖掉登场故事
+        if (world.level.id === 'l16' || world.level.id === 'l25') {
+          world.texts.add(p.x, p.y - 44, `步税 · ${move.seconds} 秒内少走`, PALETTE.hp, 14);
+        } else world.announce('仲裁者', `${move.seconds} 秒内少走`, PALETTE.hp, 1.5);
         break;
       }
       case 'seal': {
@@ -325,33 +425,34 @@ export class BossSystem {
         const glyphs = [0, 1, 2].sort(() => Math.random() - 0.5);
         const order: number[] = [];
         for (let i = 0; i < move.length; i++) order.push(glyphs[i % 3] ?? 0);
-        world.sealSpots.length = 0;
+        removeWhere(world.sealSpots, (prop) => prop.owner === boss);
         for (let g = 0; g < 3; g++) {
           const a = (g / 3) * TAU + randRange(-0.3, 0.3);
           const d = randRange(36, 72);
-          world.sealSpots.push({ x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d, glyph: g, on: false });
+          world.sealSpots.push({ owner: boss, x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d, glyph: g, on: false });
         }
-        world.sealPuzzle = { order, progress: 0, left: move.seconds };
-        world.announce('祭主', `踩印顺序：${order.map((g) => ['点', '杠', '叉'][g]).join(' → ')}`, PALETTE.gold, 3);
+        world.sealPuzzle = { owner: boss, order, progress: 0, left: move.seconds };
+        // v1.8.0：瓷宫首道印和登场同帧，顺序放在大字里，后续只更新本轮顺序
+        const sequence = order.map(g => ['点', '杠', '叉'][g]).join(' → ');
+        if (world.level.id === 'l15' && rt.intro && world.banner === rt.intro && rt.intro.time < LESSON_SECONDS) {
+          rt.intro.warn = `踩印顺序 ${sequence}`;
+        } else world.announce('祭主', `踩印顺序：${sequence}`, PALETTE.gold, 3, undefined, undefined, 'order');
         break;
       }
       case 'jaw': {
         // 剪颚：以玩家当前位置为轴心，预警后闭合
-        world.jaws.push({ cx: p.x, cy: p.y, axis: (move.axis * Math.PI) / 180, spread: (move.spread * Math.PI) / 180, spread0: (move.spread * Math.PI) / 180, len: move.len, state: 0, t: 0, hit: false });
+        world.jaws.push({ owner: boss, cx: p.x, cy: p.y, axis: (move.axis * Math.PI) / 180, spread: (move.spread * Math.PI) / 180, spread0: (move.spread * Math.PI) / 180, len: move.len, state: 0, t: 0, hit: false });
         break;
       }
     }
   }
 
-  private ring(boss: Enemy, world: World, count: number, speed: number, dmg: number, offset: number): void {
+  // v1.8.0：时间轴和实体弹环统一由弹丸记录来处
+  private ring(boss: Enemy, world: World, count: number, speed: number, dmg: number, offset: number, move: '弹环' | '连发弹环' = '弹环'): void {
     for (let i = 0; i < count; i++) {
       const a = (i / count) * TAU + offset;
-      this.bullet(world, boss.x, boss.y, a, speed, dmg, boss.def.color);
+      world.enemyProjectiles.push(EnemyBullet.fire(boss, move, a, speed, dmg, 3.5, boss.def.color));
     }
-  }
-
-  private bullet(world: World, x: number, y: number, angle: number, speed: number, dmg: number, color: string): void {
-    world.enemyProjectiles.push(new EnemyBullet(x, y, angle, speed, dmg, 3.5, color));
   }
 
   /** 待落的雨点（Renderer 画预警圈） */
