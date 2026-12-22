@@ -2,27 +2,30 @@
  * 本地存档（最佳记录）。
  * 目前使用 localStorage，后续接入 Steam Cloud 时只需替换这里的读写实现。
  *
- * 版本说明（存储键保持不变，旧档可直接读入）：
+ * 版本说明（主备沿用原键）：
  * - v1：bestTime / bestKills / runs（无 version 字段）
  * - v2：新增 version 与 evolutions（历史上解锁过的进化武器 id）
  * - v3：新增 credits（跨局信用点）与 base（基地改装树各节点等级）；v2 档缺失时默认 0
  * - v3（v0.6 追加，版本号不变）：新增 evacs（撤离成功次数）；旧档缺失 / 非法时回落 0
- * 读档时对每个字段做容错，未知/非法的武器 id 会被映射或丢弃，绝不抛错。
+ * - v4：困难和噩梦奖励、背包退款。v1.7.13 仍可读写同一份进度。
  */
 import { CONFIG } from './config';
 import { BASE_NODE_IDS, baseNodeMaxLevel, baseNodePrice, basePrereqMet, emptyBaseLevels, type BaseLevels, type BaseNodeId } from '../systems/BaseTree';
 import { WEAPON_DEFS } from '../weapons/registry';
 import { EVOLVED_WEAPON_IDS, type WeaponId } from '../weapons/Weapon';
-import { achievementReward, checkAchievements, type AchievementId, type AchievementStats } from '../systems/Achievements';
+import { LEVELS } from '../systems/Levels';
+import { ACHIEVEMENT_BY_ID, achievementReward, checkAchievements, type AchievementId, type AchievementStats } from '../systems/Achievements';
 
+// v1.8.0：共用主备。旧页保存会把 version 写回 3、丢弃陌生顶层字段，因此不增加顶层字段。
+// 背包按实际等级退款并降至一级。难度奖随角色表保留。旧页累计收入不含保底与成就，无法事后补算。
 const STORAGE_KEY = 'ember-swarm.records.v1';
-const SAVE_VERSION = 3;
+const SAVE_VERSION = 4;
 /** 导出文件格式版本 */
-const EXPORT_VERSION = 10;
+const EXPORT_VERSION = 11;
 
 /**
  * 旧 / 别名武器 id → 现行 id。
- * 改名或合并武器时在此登记，读档时自动迁移；映射为 null 表示该 id 已废弃、直接丢弃。
+ * 改名或合并武器时在此登记，读档时自动替换；映射为 null 表示该 id 已废弃、直接丢弃。
  */
 const LEGACY_WEAPON_IDS: Readonly<Record<string, WeaponId | null>> = {};
 
@@ -48,9 +51,9 @@ export interface Records {
   totalKills: number;
   /** 累计击败 Boss（跨局） */
   totalBosses: number;
-  /** 累计获得的信用点（跨局，不含成就奖励） */
+  /** 累计获得的信用点（跨局，含保底和成就奖励） */
   totalCredits: number;
-  /** 每个角色完成的局数 */
+  /** 每个角色完成的局数，另保留每关难度奖的领取记录 */
   charRuns: Record<string, number>;
   /** v1.1.0 关卡进度：关卡 id → 已通关的最高难度档（0/缺省 = 未通关，1 普通 / 2 困难 / 3 噩梦） */
   levelProgress: Record<string, number>;
@@ -60,6 +63,34 @@ function empty(): Records {
   return { version: SAVE_VERSION, bestTime: 0, bestKills: 0, runs: 0, evolutions: [], credits: 0, base: emptyBaseLevels(), evacs: 0, achievements: {}, totalKills: 0, totalBosses: 0, totalCredits: 0, charRuns: {}, levelProgress: {} };
 }
 
+// v1.8.0：本机主备先检查核心字段类型，旧档缺少的可选统计按原规则补齐。
+const BACKUP_KEY = STORAGE_KEY + '.bak';
+const PRE_IMPORT_KEY = STORAGE_KEY + '.pre-import';
+const levelIds = new Set(LEVELS.map((level) => level.id));
+const nodeIds = new Set<string>(BASE_NODE_IDS);
+const counters = ['bestKills', 'runs', 'credits', 'evacs', 'totalKills', 'totalBosses', 'totalCredits'] as const;
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+// v1.8.0：计数达到存档上限后封顶，后续局数、通关和导出仍可正常保存。
+const MAX_COUNT = 999_999_999_999;
+const add = (value: number, delta: number): number => Math.min(MAX_COUNT, value + delta);
+const count = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= MAX_COUNT;
+
+// v1.8.0：旧版读角色表保留 1～32 位字母、数字、横线或下划线组成的键和正整数值。
+// 每档单独记 1（钱包不足）或 2（已结清）。键不属于角色，值低于旧版十局成就门槛。
+// 不放入成就表或关卡表，以免旧版预览多算成就或通关数。
+const awardKey = (id: string, tier: number): string => `tier_${id}_${tier}`;
+const awardKeys = new Set(LEVELS.flatMap(({ id }) => [awardKey(id, 1), awardKey(id, 2)]));
+
+// v1.8.0：沿用旧版键名规则。逐项过滤，目录更替不影响整份进度。文件在规整前另验原值。
+const validId = (id: string) => /^[a-zA-Z0-9_-]{1,32}$/.test(id);
+const nonnegative = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+const positiveInt = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0;
+function validDay(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value))
+    && new Date(value).toISOString().slice(0, 10) === value;
+}
+
+// v1.8.0：与 v1.7.13 共用相同的转换顺序，单个值规整失败不能导致整份进度回退。
 /** 非负有限数；非法值回落 0 */
 function readCount(raw: unknown): number {
   const v = Number(raw);
@@ -89,100 +120,6 @@ function readIdMap(raw: unknown): Record<string, number> {
   return out;
 }
 
-const BACKUP_KEY = 'ember-swarm.records.v1.bak';
-const CORRUPT_KEY = 'ember-swarm.records.v1.corrupt';
-/** 读档时发现主备都坏：先把原始字符串留在这里，下一次 persist 时存到 .corrupt（不丢数据） */
-let pendingCorrupt: string | null = null;
-
-/** 已知字段名（"合法但空"的 {} 没有任何字段 → 视为损坏，回落备份） */
-const RECORD_FIELDS = ['bestTime', 'bestKills', 'runs', 'evolutions', 'credits', 'base', 'evacs'] as const;
-
-/** 把一段存档文本规整为记录；缺失/空对象/解析失败/非对象 → null */
-function parseRecords(raw: string | null): Records | null {
-  if (!raw) return null;
-  let data: unknown;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-  const d = data as Record<string, unknown>;
-  if (!RECORD_FIELDS.some((k) => k in d)) return null;
-  return loadFrom(d);
-}
-
-/** 写入存档：双写（主 + 备份），任一成功即可；返回是否写成功（结算页据此提示"未保存"） */
-function persist(records: Records): boolean {
-  const json = JSON.stringify(records);
-  let ok = false;
-  // 主备双坏后恢复：覆盖前把原始数据留档，人工可找回
-  if (pendingCorrupt) {
-    try {
-      localStorage.setItem(CORRUPT_KEY, pendingCorrupt);
-    } catch {
-      // 忽略
-    }
-    pendingCorrupt = null;
-  }
-  try {
-    localStorage.setItem(STORAGE_KEY, json);
-    ok = true;
-  } catch {
-    // 忽略
-  }
-  try {
-    localStorage.setItem(BACKUP_KEY, json);
-    ok = true;
-  } catch {
-    // 忽略
-  }
-  return ok;
-}
-
-/** 把任意值规整为现行武器 id；无法识别时返回 null */
-export function normalizeWeaponId(raw: unknown): WeaponId | null {
-  if (typeof raw !== 'string') return null;
-  if (Object.prototype.hasOwnProperty.call(LEGACY_WEAPON_IDS, raw)) return LEGACY_WEAPON_IDS[raw] ?? null;
-  return Object.prototype.hasOwnProperty.call(WEAPON_DEFS, raw) ? (raw as WeaponId) : null;
-}
-
-/** 读取进化列表：只保留合法的进化 id，去重 */
-function readEvolutions(raw: unknown): WeaponId[] {
-  if (!Array.isArray(raw)) return [];
-  const out: WeaponId[] = [];
-  for (const item of raw) {
-    const id = normalizeWeaponId(item);
-    if (id && EVOLVED_WEAPON_IDS.has(id) && !out.includes(id)) out.push(id);
-  }
-  return out;
-}
-
-export function loadRecords(): Records {
-  let main: string | null = null;
-  let bak: string | null = null;
-  try {
-    main = localStorage.getItem(STORAGE_KEY);
-  } catch {
-    main = null;
-  }
-  try {
-    bak = localStorage.getItem(BACKUP_KEY);
-  } catch {
-    bak = null;
-  }
-  // v1.0：主档损坏 / 缺失 / 空对象都回落备份（玩家反馈"打了几把信用点没留"）
-  const a = parseRecords(main);
-  if (a) return a;
-  const b = parseRecords(bak);
-  if (b) return b;
-  // 主备都没救：有原始数据才留档（全新安装两者都为空不算损坏）
-  if (main || bak) {
-    pendingCorrupt = JSON.stringify({ savedAt: new Date().toISOString(), main, bak });
-  }
-  return empty();
-}
-
 function loadFrom(data: Partial<Record<keyof Records, unknown>>): Records {
   return {
     version: SAVE_VERSION,
@@ -203,10 +140,272 @@ function loadFrom(data: Partial<Record<keyof Records, unknown>>): Records {
   };
 }
 
+// v1.8.0：文件和写入前的记录仍严格验原值。本机旧档另按旧版规则读取。
+function validFields(d: Record<string, unknown>, source: 'file' | 'historical' | 'normalized'): boolean {
+  const version = d.version === undefined ? 1 : d.version;
+  if (!count(version) || version < 1 || version > SAVE_VERSION) return false;
+  const legacy = version < SAVE_VERSION;
+  // v1.8.0：旧记录允许缺少后加的字段，残片不能压过完整副本。
+  if (legacy) {
+    if (!count(d.runs)) return false;
+    const stats = 'bestTime' in d && 'bestKills' in d;
+    if (version === 1 && !stats && !count(d.credits)) return false;
+    if (version === 2 && (!Array.isArray(d.evolutions) || (!stats && !readEvolutions(d.evolutions).length))) return false;
+    if (version === 3) {
+      if (!count(d.credits)) return false;
+      // v1.8.0：只有局数和余额无法辨认旧档。缺统计时仍可抢救已有基地或关卡进度。
+      if (!stats && ![d.base, d.levelProgress].some((map) => isObject(map) && Object.values(map).some((v) => count(v) && v > 0))) return false;
+    }
+  } else if (Object.keys(empty()).some((key) => !(key in d))) return false;
+  if ('bestTime' in d && (!nonnegative(d.bestTime) || d.bestTime >= 1e12)) return false;
+  for (const key of counters) {
+    if (key === 'bestKills' && source === 'normalized' && nonnegative(d[key]) && d[key] <= MAX_COUNT) continue;
+    if (key in d && !count(d[key])) return false;
+  }
+  if ('daily' in d && !(source === 'normalized' ? typeof d.daily === 'string' : validDay(d.daily))) return false;
+  if ('evolutions' in d && (!Array.isArray(d.evolutions) || d.evolutions.some((id) => typeof id !== 'string'))) return false;
+  if ('base' in d && !isObject(d.base)) return false;
+  if (isObject(d.base)) {
+    for (const [id, lv] of Object.entries(d.base)) {
+      if (!nodeIds.has(id) || !count(lv)) return false;
+      const max = legacy && id === 'slots' ? CONFIG.base.slots.prices.length : baseNodeMaxLevel(id as BaseNodeId);
+      if (lv > max) return false;
+    }
+    const base = { ...emptyBaseLevels(), ...d.base };
+    if (source !== 'normalized' && BASE_NODE_IDS.some((id) => base[id] > 0 && !basePrereqMet(id, base))) return false;
+  }
+  for (const key of ['achievements', 'charRuns', 'levelProgress'] as const) {
+    if (!(key in d)) continue;
+    const map = d[key];
+    if (!isObject(map)) return false;
+    for (const [id, value] of Object.entries(map)) {
+      if (!validId(id)) return false;
+      if (!positiveInt(value) && (key === 'achievements' || value !== 0)) return false;
+      if (key === 'charRuns' && awardKeys.has(id) && value !== 1 && value !== 2) return false;
+      if (source === 'file' && key === 'levelProgress' && levelIds.has(id) && value > 3) return false;
+    }
+  }
+  return true;
+}
+
+// v1.8.0：读完旧字段再套用现行档位上限和背包退款。零档仍是未通关。
+function upgrade(raw: Record<string, unknown>, r: Records): Records {
+  for (const [id, tier] of Object.entries(r.levelProgress)) r.levelProgress[id] = Math.min(3, tier);
+  const slots = Math.min(CONFIG.base.slots.prices.length, Math.floor(readCount(isObject(raw.base) ? raw.base.slots : 0)));
+  if (slots > r.base.slots) {
+    const refund = CONFIG.base.slots.prices.slice(r.base.slots, slots).reduce((sum, price) => sum + price, 0);
+    r.credits = add(r.credits, refund);
+  }
+  if (raw.version !== SAVE_VERSION) {
+    for (const [id, progress] of Object.entries(r.levelProgress)) {
+      // v1.8.0：历史进度每关只补最高档一次，低档同时结清。
+      if (!levelIds.has(id) || progress < 2) continue;
+      const tier = progress >= 3 ? 2 : 1;
+      const key = awardKey(id, tier);
+      if (Object.hasOwn(r.charRuns, key)) continue;
+      if (tier === 2) r.charRuns[awardKey(id, 1)] ??= 2;
+      const bonus = tier === 2 ? 300 : 150;
+      // 钱包装不下时只保留重打资格。旧版写回后也不能提前补发。
+      if (MAX_COUNT - r.credits < bonus) {
+        r.charRuns[key] = 1;
+        continue;
+      }
+      r.charRuns[key] = 2;
+      r.credits = add(r.credits, bonus);
+      r.totalCredits = add(r.totalCredits, bonus);
+    }
+  }
+  return r;
+}
+
+// v1.8.0：旧文件的残片检查只用于导入，不参与本机主备选择。
+function readFileRecords(raw: unknown, source: 'file' | 'historical' = 'file'): Records | null {
+  if (!isObject(raw) || !validFields(raw, source)) return null;
+  const r = loadFrom(raw);
+  if (raw.version !== SAVE_VERSION && sameRecord(r, empty()) && !('bestTime' in raw && 'bestKills' in raw)) return null;
+  return writableMaps(upgrade(raw, r));
+}
+
+// v1.8.0：旧页结算没有上限。只救完整 v3 的安全整数溢出，仍须通过全部字段检查。
+// 文件按封顶前的原值验摘要。本机读取仍按主档优先。
+function boundedLegacy(raw: unknown): Records | null {
+  if (!isObject(raw) || raw.version !== 3 || !isObject(raw.charRuns) || Object.keys(empty()).some((key) => !(key in raw))) return null;
+  const cap = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) ? Math.min(MAX_COUNT, v) : v;
+  const bounded: Record<string, unknown> = { ...raw };
+  for (const key of counters) bounded[key] = cap(raw[key]);
+  return readFileRecords(bounded, 'historical');
+}
+
+// v1.8.0：保留旧版对记录的识别规则。仅五个容器类型不对时优先读另一份。
+const RECORD_FIELDS = ['bestTime', 'bestKills', 'runs', 'evolutions', 'credits', 'base', 'evacs'] as const;
+const mapFields = ['base', 'levelProgress', 'achievements', 'charRuns'] as const;
+
+// v1.8.0：遮住 toString 的对象或过深的数组会让数值转换抛错。只在出错时逐项处理旧版实际读取的数值。
+function loadLocalFields(raw: Record<string, unknown>): Records {
+  try { return loadFrom(raw); }
+  catch (error) {
+    if (!(error instanceof TypeError || error instanceof RangeError)) throw error;
+  }
+  function recoverCounts(data: Record<string, unknown>, keys: readonly string[]): void {
+    for (const key of keys) {
+      const value = data[key];
+      if (!value || typeof value !== 'object') continue;
+      try { data[key] = readCount(value); }
+      catch { data[key] = 0; }
+    }
+  }
+  recoverCounts(raw, ['bestTime', ...counters]);
+  for (const field of mapFields) {
+    const map = raw[field];
+    if (isObject(map)) recoverCounts(map, field === 'base' ? BASE_NODE_IDS : Object.keys(map).filter(validId));
+  }
+  return loadFrom(raw);
+}
+
+function parseRecords(data: unknown, recover = false) {
+  if (!isObject(data) || !RECORD_FIELDS.some((key) => key in data)) return null;
+  if (typeof data.version === 'number' && Number.isInteger(data.version) && data.version > SAVE_VERSION) return null;
+  const raw = { ...data };
+  for (const field of mapFields) {
+    if (!(field in raw) || isObject(raw[field])) continue;
+    if (!recover) return null;
+    delete raw[field];
+  }
+  if ('evolutions' in raw && !Array.isArray(raw.evolutions) && !recover) return null;
+  const r = loadLocalFields(raw);
+  // v1.8.0：首奖也由旧版角色表读取。只补回被丢弃的已有凭据，不改变副本选择。
+  // 保守补出的结清状态及取整前不准确的凭据不能用来证明刚写入成功或重新领奖。
+  const unverified: string[] = [];
+  if (isObject(raw.charRuns)) for (const [id, item] of Object.entries(raw.charRuns)) {
+    if (!awardKeys.has(id)) continue;
+    if (!Object.hasOwn(r.charRuns, id)) r.charRuns[id] = 2;
+    const value = readCount(item);
+    if (value !== 1 && value !== 2) unverified.push(id);
+  }
+  return { records: upgrade(raw, r), unverified };
+}
+
+function readLocal(keepCorrupt = true, verify = false) {
+  let readable = true;
+  const future: Record<string, string> = {};
+  function read(key: string) {
+    let raw: string | null;
+    try { raw = localStorage.getItem(key); }
+    catch { readable = false; return { raw: null, data: null }; }
+    let data: unknown;
+    // v1.8.0：沿用旧版的普通解析，避免递归回调因无关字段过深而误判整档损坏。
+    try { data = raw === null ? null : JSON.parse(raw); }
+    catch { data = null; }
+    // v1.8.0：保留已有的版本校验。不能把新版本原件当成坏档覆盖。
+    if (raw && isObject(data) && typeof data.version === 'number' && Number.isInteger(data.version) && data.version > SAVE_VERSION) {
+      future[key] = raw;
+    }
+    return { raw, data };
+  }
+  const main = read(STORAGE_KEY);
+  const bak = read(BACKUP_KEY);
+  const records = parseRecords(main.data) ?? parseRecords(bak.data);
+  const newer = Object.keys(future).length ? future : null;
+  // v1.8.0：验收时留存受损凭据的原文，普通读档仍以所选副本为准。
+  const damagedAward = verify && !!records?.unverified.length;
+  if (keepCorrupt && readable && (!records || damagedAward) && !newer && (main.raw !== null || bak.raw !== null)) {
+    try {
+      localStorage.setItem(STORAGE_KEY + '.corrupt', JSON.stringify({ main: main.raw, bak: bak.raw }));
+    } catch { readable = false; }
+  }
+  // v1.8.0：只在主备均未通过检查时按原顺序抢救。抢救结果不能充当写后读回成功的证据。
+  const current = records ?? parseRecords(main.data, true) ?? parseRecords(bak.data, true);
+  return { records: current?.records ?? empty(), unverified: current?.unverified ?? [], found: !!records, readable, future: newer };
+}
+
+export function loadRecords(): Records {
+  return readLocal().records;
+}
+
+// v1.8.0：菜单收到存储通知时只刷新画面，避免在另一页写入期间留存中间状态。
+export function peekRecords(): Records {
+  return readLocal(false).records;
+}
+
+export function hasFutureSave(): boolean {
+  return !!readLocal(false).future;
+}
+
+// v1.8.0：缺省和零档描述同一进度。导出、保存、回退和预览按照相同的关卡内容比较。
+function clearedLevels(progress: Records['levelProgress']): Records['levelProgress'] {
+  return Object.fromEntries(Object.entries(progress).filter(([, tier]) => tier > 0));
+}
+
+function sameRecord(a: Records, b: Records): boolean {
+  return canonicalV2({ ...a, levelProgress: clearedLevels(a.levelProgress) })
+    === canonicalV2({ ...b, levelProgress: clearedLevels(b.levelProgress) });
+}
+
+function sameProgress(a: Records, b: Records): boolean {
+  const before = clearedLevels(a.levelProgress);
+  const after = clearedLevels(b.levelProgress);
+  return a.runs === b.runs && a.credits === b.credits
+    && Object.keys(before).length === Object.keys(after).length
+    && Object.entries(before).every(([id, tier]) => after[id] === tier);
+}
+
+// v1.8.0：写出时才套用计数上限。零局、零档省略，保留已解锁的成就和已结清的凭据。
+function writableMaps(records: Records, unverified: readonly string[] = []): Records {
+  const achievements = { ...records.achievements };
+  const charRuns = { ...records.charRuns };
+  for (const id of Object.keys(achievements)) if (achievements[id] === 0) achievements[id] = 1;
+  for (const id of unverified) charRuns[id] = 2;
+  for (const [id, n] of Object.entries(charRuns)) {
+    if (n === 0) delete charRuns[id];
+    else charRuns[id] = Math.min(MAX_COUNT, n);
+  }
+  const out = { ...records, achievements, charRuns, levelProgress: clearedLevels(records.levelProgress) };
+  for (const key of counters) out[key] = Math.min(MAX_COUNT, out[key]);
+  out.bestTime = Math.min(MAX_COUNT, out.bestTime);
+  return out;
+}
+
+// v1.8.0：沿用 v1.7.13 的同步双写。失败的那份原样保留，主备可能不一致，之后仍优先读有效主档。
+// 不回滚也不删除。多个标签页或新旧版本共用这两个键，读回只能确认当时的结果，不能保证并发一致性。
+function persist(records: Records): { status: 'confirmed' | 'uncertain' | 'failed'; actual: Records | null } {
+  if (!validFields({ ...records }, 'normalized')) return { status: 'failed', actual: null };
+  const json = JSON.stringify(records);
+  let wrote = false;
+  for (const key of [STORAGE_KEY, BACKUP_KEY]) {
+    try {
+      localStorage.setItem(key, json);
+      wrote = true;
+    } catch { /* 另一份仍要独立尝试 */ }
+  }
+  if (!wrote) return { status: 'failed', actual: null };
+  // v1.8.0：四条写入路径统一验收整份规整后的记录。只要写成过一份，就不能再次累计本局。
+  const after = readLocal(true, true);
+  const actual = after.readable && after.found && !after.unverified.length && !after.future ? after.records : null;
+  return { status: actual && sameRecord(actual, records) ? 'confirmed' : 'uncertain', actual };
+}
+
+/** 把任意值规整为现行武器 id；无法识别时返回 null */
+export function normalizeWeaponId(raw: unknown): WeaponId | null {
+  if (typeof raw !== 'string') return null;
+  if (Object.prototype.hasOwnProperty.call(LEGACY_WEAPON_IDS, raw)) return LEGACY_WEAPON_IDS[raw] ?? null;
+  return Object.prototype.hasOwnProperty.call(WEAPON_DEFS, raw) ? (raw as WeaponId) : null;
+}
+
+/** 读取进化列表：只保留合法的进化 id，去重 */
+function readEvolutions(raw: unknown): WeaponId[] {
+  if (!Array.isArray(raw)) return [];
+  const out: WeaponId[] = [];
+  for (const item of raw) {
+    const id = normalizeWeaponId(item);
+    if (id && EVOLVED_WEAPON_IDS.has(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
 /** 某角色完成局数 +1 */
 function addCharRun(prev: Record<string, number>, id: string | undefined): Record<string, number> {
   if (!id) return { ...prev };
-  return { ...prev, [id]: (prev[id] ?? 0) + 1 };
+  return { ...prev, [id]: add(prev[id] ?? 0, 1) };
 }
 
 /** 本地日期（YYYY-MM-DD） */
@@ -215,7 +414,26 @@ function todayKey(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+// v1.8.0：保留本局统计，重试不再使用上一次算出的累计量和余额。
+type RunStats = Partial<AchievementStats> & { levelClear?: { levelId: string; tier: number } };
+interface RunInput {
+  time: number;
+  kills: number;
+  weaponIds: readonly WeaponId[];
+  credits: number;
+  evacuated: boolean;
+  bossesKilled: number;
+  run: RunStats;
+}
+
 export interface RunSubmitResult {
+  input: RunInput;
+  // v1.8.0：开局进度只用于结算和重试时的回退检查，不写入存档。
+  opening: Records;
+  status: 'confirmed' | 'failed' | 'regressed' | 'future' | 'unreadable' | 'uncertain';
+  firstClear: boolean;
+  tierBonus: number;
+  tierDeferred: boolean;
   records: Records;
   newBestTime: boolean;
   newBestKills: boolean;
@@ -233,23 +451,14 @@ export interface RunSubmitResult {
   bossesKilled: number;
   /** 入场余额（结算页三行用） */
   balanceBefore: number;
-  /** 写盘是否成功（失败时结算页显示"未保存，请勿清除数据"） */
+  /** 是否已按启动时的路径读回本次结果 */
   saved: boolean;
   /** v1.0.8：本局新解锁的成就（按达成顺序）及其信用点奖励 */
   newAchievements: AchievementId[];
   achievementCredits: number;
 }
 
-/**
- * v1.0.8：成就判定 + 发奖（结算与基地购买共用）。就地修改 records，返回新解锁的 id 与奖励。
- * 时间戳是领奖凭证：同一次写入里完成「检查 → 记时间 → 加信用点 → 保存」。
- */
-/** 通关记录：只升不降 */
-function applyLevelClear(prev: Record<string, number>, clear?: { levelId: string; tier: number }): Record<string, number> {
-  if (!clear) return prev;
-  return { ...prev, [clear.levelId]: Math.max(prev[clear.levelId] ?? 0, clear.tier + 1) };
-}
-
+// v1.8.0：结算与购买都按钱包实收累计，成就本身带来的收入也可能触发下一档。
 function grantAchievements(records: Records, run: Partial<AchievementStats>): { ids: AchievementId[]; credits: number } {
   const baseLevels = BASE_NODE_IDS.reduce((a, id) => a + (records.base[id] ?? 0), 0);
   const stats: AchievementStats = {
@@ -260,13 +469,32 @@ function grantAchievements(records: Records, run: Partial<AchievementStats>): { 
     // 基地、累计量、历史解锁一律取本次结算的 records，不被局内快照覆盖（Codex）
     totalKills: records.totalKills, totalBosses: records.totalBosses, totalCreditsEarned: records.totalCredits,
     runs: records.runs, charRuns: records.charRuns, baseLevels, baseMaxed: BASE_NODE_IDS.every((id) => (records.base[id] ?? 0) >= baseNodeMaxLevel(id)),
-    evacs: records.evacs, evolutions: records.evolutions.length,
+    evacs: records.evacs, evolutions: records.evolutions.length, levelProgress: records.levelProgress,
   };
-  const ids = checkAchievements(stats, new Set(Object.keys(records.achievements)));
-  const credits = achievementReward(ids);
-  for (const id of ids) records.achievements[id] = Date.now();
-  if (credits > 0) records.credits += credits;
-  return { ids, credits };
+  const before = records.credits;
+  const ids: AchievementId[] = [];
+  for (;;) {
+    const next = checkAchievements({ ...stats, totalCreditsEarned: records.totalCredits }, new Set(Object.keys(records.achievements)));
+    if (!next.length) break;
+    for (const id of next) records.achievements[id] = Date.now();
+    const reward = achievementReward(next);
+    const received = Math.min(reward, MAX_COUNT - records.credits);
+    records.credits += received;
+    records.totalCredits = add(records.totalCredits, received);
+    ids.push(...next);
+  }
+  return { ids, credits: records.credits - before };
+}
+
+// v1.8.0：逐关、逐项核对永久进度。消费会减少余额，成就时间也不表示解锁数量。
+function regressed(start: Records, current: Records): boolean {
+  return current.runs < start.runs
+    || current.totalKills < start.totalKills
+    || current.totalBosses < start.totalBosses
+    || current.evacs < start.evacs
+    || Object.entries(clearedLevels(start.levelProgress)).some(([id, tier]) => !Object.hasOwn(current.levelProgress, id) || (current.levelProgress[id] ?? 0) < tier)
+    || Object.keys(start.achievements).some((id) => !Object.hasOwn(current.achievements, id))
+    || BASE_NODE_IDS.some((id) => current.base[id] < start.base[id]);
 }
 
 /**
@@ -282,79 +510,137 @@ export function submitRun(
   evacuated = false,
   bossesKilled = 0,
   /** v1.0.8：成就判定用的本局统计（缺省时只判定跨局类成就） */
-  run: Partial<AchievementStats> & { levelClear?: { levelId: string; tier: number } } = {},
+  run: RunStats = {},
+  opening?: Records,
 ): RunSubmitResult {
-  const prev = loadRecords();
-  const bossBonus = Math.floor(readCount(bossesKilled)) * CONFIG.credits.perBoss;
+  const input = { time, kills, weaponIds: [...weaponIds], credits, evacuated, bossesKilled,
+    run: { ...run, levelClear: run.levelClear && { ...run.levelClear } } };
+  return settleRun(input, opening);
+}
+
+// v1.8.0：初次提交与重试都从读档开始，保留原开局基准。读取异常时不在空档或落后副本上结算。
+function settleRun(input: RunInput, opening?: Records): RunSubmitResult {
+  const { time, kills, weaponIds, credits, evacuated, bossesKilled, run } = input;
+  const local = readLocal();
+  if (!local.readable) {
+    const records = opening ?? empty();
+    return { input, opening: records, status: 'unreadable', saved: false, records,
+      firstClear: false, tierBonus: 0, tierDeferred: false, newAchievements: [], achievementCredits: 0,
+      newBestTime: false, newBestKills: false, creditsGained: 0, credits: 0, bossBonus: 0, daily: 0,
+      earned: 0, guarantee: 0, bossesKilled, balanceBefore: records.credits };
+  }
+  // v1.8.0：先规整再结算，让画面、导出和双写使用同一份结果。
+  const prev = writableMaps(local.records, local.unverified);
+  const today = todayKey();
+  const levelProgress = { ...prev.levelProgress };
+  const charRuns = addCharRun(prev.charRuns, run.characterId);
+  let firstClear = false;
+  let tierBonus = 0;
+  let tierDeferred = false;
+  // v1.8.0：按结算顺序分配剩余空间，所有来源只显示实际入账的部分。
+  let room = MAX_COUNT - prev.credits;
+  const receive = (amount: number): number => {
+    const received = Math.min(room, amount);
+    room -= received;
+    return received;
+  };
+  const runCredits = receive(Math.max(0, Math.floor(credits)));
+  const bossBonus = receive(bossesKilled * CONFIG.credits.perBoss);
   const valid = time >= CONFIG.credits.validSeconds || kills >= CONFIG.credits.validKills;
   const floor = valid ? CONFIG.credits.guaranteeRun : CONFIG.credits.guaranteeShort;
-  // E8 周转金：每天第一场有效结算 +100（按本地日期，一天一次）
-  const today = todayKey();
-  const daily = valid && (prev.base.E8 ?? 0) > 0 && prev.daily !== today ? 100 : 0;
-  const runCredits = Math.floor(readCount(credits));
-  const earned = runCredits + bossBonus + daily;
-  const gained = Math.max(floor, earned);
-  const guarantee = gained - earned;
+  const daily = receive(valid && (prev.base.E8 ?? 0) > 0 && (prev.daily ?? '') < today ? 100 : 0);
+  const guarantee = receive(Math.max(0, floor - runCredits - bossBonus - daily));
+  const clear = run.levelClear;
+  const level = clear && LEVELS.find((candidate) => candidate.id === clear.levelId);
+  if (clear && level && bossesKilled >= level.bosses.length && Number.isInteger(clear.tier) && clear.tier >= 0 && clear.tier <= 2) {
+    const { levelId, tier } = clear;
+    const old = levelProgress[levelId] ?? 0;
+    firstClear = old === 0;
+    levelProgress[levelId] = Math.max(old, tier + 1);
+    const key = awardKey(levelId, tier);
+    if (tier > 0 && charRuns[key] !== 2) {
+      const bonus = tier === 1 ? 150 : 300;
+      if (room >= bonus) {
+        tierBonus = receive(bonus);
+        charRuns[key] = 2;
+      } else {
+        charRuns[key] = 1;
+        tierDeferred = true;
+      }
+    }
+  }
+  const earned = runCredits + bossBonus + daily + tierBonus;
+  const gained = earned + guarantee;
   const records: Records = {
     version: SAVE_VERSION,
     ...(daily > 0 ? { daily: today } : prev.daily ? { daily: prev.daily } : {}),
     bestTime: Math.max(prev.bestTime, time),
     bestKills: Math.max(prev.bestKills, kills),
-    runs: prev.runs + 1,
+    runs: add(prev.runs, 1),
     evolutions: readEvolutions([...prev.evolutions, ...weaponIds]),
     credits: prev.credits + gained,
     base: prev.base,
-    evacs: prev.evacs + (evacuated ? 1 : 0),
+    evacs: add(prev.evacs, evacuated ? 1 : 0),
     achievements: { ...prev.achievements },
-    totalKills: prev.totalKills + Math.floor(readCount(kills)),
-    totalBosses: prev.totalBosses + Math.floor(readCount(bossesKilled)),
-    totalCredits: prev.totalCredits + earned,
-    charRuns: addCharRun(prev.charRuns, run.characterId),
-    levelProgress: applyLevelClear(prev.levelProgress, run.levelClear),
+    totalKills: add(prev.totalKills, kills),
+    totalBosses: add(prev.totalBosses, bossesKilled),
+    totalCredits: add(prev.totalCredits, gained),
+    charRuns,
+    levelProgress,
   };
   // 成就：用「本局结束后的累计值」判定，达成的立即发信用点
-  const { ids: newIds, credits: achievementCredits } = grantAchievements(records, { time, evacuated, bossesKilled: Math.floor(readCount(bossesKilled)), ...run });
-  const saved = persist(records);
+  const { ids: newIds, credits: achievementCredits } = grantAchievements(records, { ...run, time, kills, evacuated, bossesKilled });
+  const status = local.future ? 'future' : opening && regressed(opening, local.records) ? 'regressed' : persist(records).status;
   return {
-    newAchievements: newIds,
-    achievementCredits,
-    records,
+    input, opening: opening ?? prev, status, saved: status === 'confirmed',
+    firstClear, tierBonus, tierDeferred, records,
+    newAchievements: newIds, achievementCredits,
     newBestTime: time > prev.bestTime,
     newBestKills: kills > prev.bestKills,
-    creditsGained: gained,
-    credits: runCredits,
-    bossBonus,
-    daily,
-    earned,
-    guarantee,
-    bossesKilled: Math.floor(readCount(bossesKilled)),
-    balanceBefore: prev.credits,
-    saved,
+    creditsGained: gained, credits: runCredits, bossBonus, daily, earned, guarantee,
+    bossesKilled, balanceBefore: prev.credits,
   };
 }
 
-/** 基地节点升级：成功返回更新后的记录；已满级或信用点不足返回 null（存档不变） */
-export function purchaseBaseNode(id: BaseNodeId): Records | null {
-  const prev = loadRecords();
-  const lv = prev.base[id];
-  const price = baseNodePrice(id, lv);
-  // 前置未满足 / 已满级 / 信用点不足：存档不变
-  if (price === null || prev.credits < price || !basePrereqMet(id, prev.base)) return null;
-  const records: Records = { ...prev, credits: prev.credits - price, base: { ...prev.base, [id]: lv + 1 } };
-  // v1.0.8：基地成就（首次改装 / 筑巢 / 堡垒）在购买时判定；写盘失败返回 null（原来忽略 persist 结果）
-  const { credits } = grantAchievements(records, {});
-  void credits;
-  return persist(records) ? records : null;
+// v1.8.0：已有一份写成但未核实时只可导出。重试读不到时，保留此前可供导出的完整结果。
+export function retrySave(result: RunSubmitResult): void {
+  if (result.saved || result.status === 'uncertain') return;
+  const next = settleRun(result.input, result.opening);
+  if (next.status === 'unreadable' && result.status !== 'unreadable') result.status = 'failed';
+  else Object.assign(result, next);
 }
 
-// ───────────────────────── v1.0 导出 / 导入（跨域名迁移、换手机） ─────────────────────────
+// v1.8.0：基地核对期间只读。主备读取异常或没有可用记录时不能重新开放购买。
+export function readBaseRecords(): Records | null {
+  const local = readLocal(false);
+  return local.readable && local.found && !local.future ? local.records : null;
+}
+
+// v1.8.0：普通拒绝返回 null。无法确认读写结果或画面报价已过期时，统一返回 undefined，先核对再买。
+export function purchaseBaseNode(id: BaseNodeId, quotedLevel?: number): Records | null | undefined {
+  const local = readLocal();
+  if (local.future || !local.readable) return undefined;
+  // v1.8.0：购买也会判成就，沿用结算的零值处理。
+  const prev = writableMaps(local.records, local.unverified);
+  const lv = prev.base[id];
+  if (quotedLevel !== undefined && quotedLevel !== lv) return undefined;
+  const price = baseNodePrice(id, lv);
+  if (price === null || prev.credits < price || !basePrereqMet(id, prev.base)) return null;
+  const records = { ...prev, credits: prev.credits - price,
+    achievements: { ...prev.achievements }, base: { ...prev.base, [id]: lv + 1 } };
+  grantAchievements(records, {});
+  const { status, actual } = persist(records);
+  if (status === 'confirmed') return actual;
+  return undefined;
+}
+
+// ───────────────────────── v1.0 导出 / 导入（换网址、换手机） ─────────────────────────
 
 /** 导出文件结构：摘要 = 各字段规范化拼接的 SHA-256（防文件损坏，不是反作弊） */
 export interface ExportFile {
   app: 'ember-swarm';
   version: typeof EXPORT_VERSION;
   exportedAt: string;
-  profileId: string;
   records: Records;
   digest: string;
 }
@@ -370,94 +656,137 @@ function canonicalV1(r: Records): string {
 }
 
 /** v2 导出摘要（v1.0.8 起）：在 v1 基础上追加成就 / 累计统计 / 角色局数，键排序保证稳定 */
-function canonical(r: Records): string {
+function canonicalV2(r: Records, withLevels = true): string {
   const ids = Object.keys(r.achievements).sort();
   const ach = ids.map((k) => `${k}=${Math.floor(r.achievements[k] ?? 0)}`).join(',');
   const chars = Object.keys(r.charRuns).sort().map((k) => `${k}=${Math.floor(r.charRuns[k] ?? 0)}`).join(',');
   const lv = Object.keys(r.levelProgress).sort().map((k) => `${k}=${Math.floor(r.levelProgress[k] ?? 0)}`).join(',');
-  return `${canonicalV1(r)}|${r.daily ?? ''}|${r.totalKills}|${r.totalBosses}|${r.totalCredits}|${ach}|${chars}|${lv}`;
+  return `${canonicalV1(r)}|${r.daily ?? ''}|${r.totalKills}|${r.totalBosses}|${r.totalCredits}|${ach}|${chars}${withLevels ? '|' + lv : ''}`;
 }
 
-/** 导出为 JSON 文本（调用方负责触发下载 / 分享） */
-export async function exportSave(): Promise<ExportFile> {
-  const records = loadRecords();
-  let profileId = '';
-  try {
-    profileId = localStorage.getItem('ember-swarm.profile') ?? '';
-    if (!profileId) {
-      profileId = crypto.randomUUID();
-      localStorage.setItem('ember-swarm.profile', profileId);
-    }
-  } catch {
-    profileId = 'local';
-  }
-  return { app: 'ember-swarm', version: EXPORT_VERSION, exportedAt: new Date().toISOString(), profileId, records, digest: await sha256(canonical(records)) };
+// v1.8.0：旧版验摘要前把版本号写成 3。文件使用双方共有的第三版字段，仍用第十一版文件标明已结算。
+export async function exportSave(current?: Records): Promise<ExportFile> {
+  const { records: source, unverified } = current ? { records: current, unverified: [] } : readLocal();
+  // v1.8.0：本机兼容旧版小数和日期字符串，文件仍只接受整数击杀和有效日期。
+  const records = { ...writableMaps(source, unverified), version: 3 };
+  records.bestKills = Math.floor(records.bestKills);
+  if (!validDay(records.daily)) delete records.daily;
+  return { app: 'ember-swarm', version: EXPORT_VERSION, exportedAt: new Date().toISOString(), records, digest: await sha256(canonicalV2(records)) };
 }
 
-export type ImportResult =
-  | { ok: true; records: Records; before: number; after: number; same: boolean; diff: { levels: [number, number]; achievements: [number, number]; credits: [number, number]; runs: [number, number] } }
+export type ImportPreview = {
+  ok: true;
+  records: Records;
+  current: Records;
+  future: boolean;
+  same: boolean;
+  before: number;
+  after: number;
+  diff: { levels: [number, number]; achievements: [number, number]; credits: [number, number]; runs: [number, number] };
+};
+export type ImportResult = ImportPreview
   | { ok: false; reason: 'too_large' | 'bad_json' | 'bad_format' | 'bad_digest' | 'bad_values' };
 
-/** 导入：限 5MB、校验格式/摘要/数值；返回本机与来档余额供 UI 确认（确认后再调 applyImport） */
-export async function importSave(text: string): Promise<ImportResult> {
-  if (text.length > 5 * 1024 * 1024) return { ok: false, reason: 'too_large' };
-  let file: ExportFile;
-  try {
-    file = JSON.parse(text) as ExportFile;
-  } catch {
-    return { ok: false, reason: 'bad_json' };
-  }
-  if (!file || file.app !== 'ember-swarm' || typeof file.records !== 'object' || file.records === null) return { ok: false, reason: 'bad_format' };
-  const r = file.records;
-  const rec = loadFrom(r);
-  // 数值合法性
-  if (![rec.bestTime, rec.bestKills, rec.runs, rec.credits, rec.evacs].every((v) => Number.isFinite(v) && v >= 0 && v < 1e12)) return { ok: false, reason: 'bad_values' };
-  // 摘要（有则校验；旧档无摘要放行）。v1.0.8 之前的导出用 v1 摘要算法：先按新算法验，不过再按旧算法验，
-  // 这样玩家换机时只有旧文件也能导入（Codex 评审建议）
-  if (file.digest) {
-    const d = await sha256(canonical(rec));
-    const dOld = await sha256(canonicalV1(rec));
-    if (d !== file.digest && dOld !== file.digest) return { ok: false, reason: 'bad_digest' };
-    // 只有 v1 摘要匹配 = 旧格式导出：v1 摘要不覆盖成就/累计量/角色局数，这些字段不能信（Codex）
-    if (d !== file.digest) {
-      rec.achievements = {};
-      rec.charRuns = {};
-      rec.levelProgress = {};
-      rec.totalKills = 0;
-      rec.totalBosses = 0;
-      rec.totalCredits = 0;
-    }
-  }
-  const current = loadRecords();
-  const before = current.credits;
-  // 「是否同一份进度」比较整份记录，不能只看余额（两台设备都是 0 信用点但关卡进度不同的情况很常见）
-  const same = JSON.stringify(rec) === JSON.stringify(current);
-  // 恢复前给玩家看的差异：本机 vs 来档（关卡进度 / 成就数 / 信用点 / 局数）
-  const clearedOf = (r: Records): number => Object.values(r.levelProgress ?? {}).filter((v) => (v ?? 0) >= 1).length;
-  const achOf = (r: Records): number => Object.keys(r.achievements ?? {}).length;
-  const diff = {
-    levels: [clearedOf(current), clearedOf(rec)] as [number, number],
-    achievements: [achOf(current), achOf(rec)] as [number, number],
-    credits: [current.credits, rec.credits] as [number, number],
-    runs: [current.runs, rec.runs] as [number, number],
+function preview(records: Records, future = false, current = loadRecords()): ImportPreview {
+  const cleared = (r: Records): number => Object.values(r.levelProgress).filter((v) => v > 0).length;
+  return { ok: true, records, current, future, before: current.credits, after: records.credits,
+    same: !future && sameRecord(records, current),
+    diff: {
+      levels: [cleared(current), cleared(records)],
+      achievements: [Object.keys(current.achievements).length, Object.keys(records.achievements).length],
+      credits: [current.credits, records.credits], runs: [current.runs, records.runs],
+    },
   };
-  return { ok: true, records: rec, before, after: rec.credits, same, diff };
 }
 
-/** 应用导入：自动备份当前档到 .pre-import，再写入 */
-export function applyImport(records: Records): boolean {
-  const cur = loadRecords();
-  try {
-    localStorage.setItem('ember-swarm.records.v1.pre-import', JSON.stringify(cur));
-  } catch {
-    // 忽略
+// v1.8.0：先看字节数再读文件，避免大文件占满内存。
+const MAX_BYTES = 5 * 1024 * 1024;
+export async function readImportFile(file: File): Promise<ImportResult> {
+  if (file.size > MAX_BYTES) return { ok: false, reason: 'too_large' };
+  return importSave(await file.text());
+}
+
+export async function importSave(text: string): Promise<ImportResult> {
+  if (text.length > MAX_BYTES || new TextEncoder().encode(text).length > MAX_BYTES) return { ok: false, reason: 'too_large' };
+  let file: unknown;
+  try { file = JSON.parse(text); }
+  catch { return { ok: false, reason: 'bad_json' }; }
+  if (!isObject(file) || file.app !== 'ember-swarm' || !isObject(file.records)) return { ok: false, reason: 'bad_format' };
+  const raw = file.records;
+  const format = file.version === undefined ? 1 : file.version;
+  const version = raw.version === undefined ? 1 : raw.version;
+  if (!count(format) || !format || !count(version) || !version || !Object.keys(raw).length) return { ok: false, reason: 'bad_format' };
+  if (format > EXPORT_VERSION || version > SAVE_VERSION) {
+    // 未知版本仅展示认识的统计，不按旧规则退款或导入。
+    const info = empty();
+    for (const key of counters) if (count(raw[key])) info[key] = raw[key];
+    if (isObject(raw.levelProgress)) for (const [id, v] of Object.entries(raw.levelProgress)) {
+      if (levelIds.has(id) && count(v)) info.levelProgress[id] = v;
+    }
+    if (isObject(raw.achievements)) for (const id of Object.keys(raw.achievements)) {
+      if (ACHIEVEMENT_BY_ID.has(id)) info.achievements[id] = 1;
+    }
+    return preview(info, true);
   }
-  return persist({ ...records, version: SAVE_VERSION });
+  // v1.8.0：格式一没有完整摘要，预览前拒绝会被悄悄丢弃的零项和未知进化。
+  if (format === 1) {
+    for (const map of [raw.charRuns, raw.levelProgress]) {
+      if (isObject(map) && Object.values(map).includes(0)) return { ok: false, reason: 'bad_values' };
+    }
+    if (Array.isArray(raw.evolutions) && raw.evolutions.some((item) => !readEvolutions([item]).length)) {
+      return { ok: false, reason: 'bad_values' };
+    }
+  }
+  // 旧导出按当时已有的核心字段验收，允许缺失后来才有的字段。
+  if (version >= 2 && !Array.isArray(raw.evolutions)) return { ok: false, reason: 'bad_values' };
+  if (version >= 3 && !isObject(raw.base)) return { ok: false, reason: 'bad_values' };
+  // v1.8.0：允许旧客户端误写的第四档先参与原始摘要核验，仅带关卡的旧摘要通过后可规整。
+  const historical = version === 3 && format === 10 && typeof file.digest === 'string';
+  // v1.8.0：本版导出已包含退款与补奖。兼容先前版本号为 4 的文件，按文件原版本号验摘要。
+  const compatible = format === EXPORT_VERSION && version === 3;
+  const rec = readFileRecords(compatible ? { ...raw, version: SAVE_VERSION } : raw, historical ? 'historical' : 'file')
+    ?? (historical ? boundedLegacy(raw) : null);
+  if (!rec || (format === EXPORT_VERSION && !compatible && version !== SAVE_VERSION)) return { ok: false, reason: 'bad_values' };
+  if (version === SAVE_VERSION || format >= 10 || 'digest' in file) {
+    if (typeof file.digest !== 'string') return { ok: false, reason: 'bad_digest' };
+    if (version === SAVE_VERSION || compatible) {
+      if (file.digest !== await sha256(canonicalV2({ ...rec, version }))) return { ok: false, reason: 'bad_digest' };
+    } else {
+      // v1.8.0：按原始版本、原始背包和余额验旧摘要，避免退款改变验算结果。
+      // v1.0.0 的基地只有三项，v1.0.8 的摘要尚无关卡字段。按文件当年的键集合验算。
+      const old = { ...empty(), ...raw, version } as Records;
+      if (file.digest !== await sha256(canonicalV2(old, 'levelProgress' in raw))) {
+        if (Object.values(old.levelProgress).some((tier) => tier > 3) || file.digest !== await sha256(canonicalV1(old))) return { ok: false, reason: 'bad_digest' };
+        // v1.8.0：当年的摘要未含 daily，保留已验证的合法日期，避免当天再次发放周转金。
+        const legacy = readFileRecords({ version, ...(old.daily ? { daily: old.daily } : {}), bestTime: old.bestTime, bestKills: old.bestKills, runs: old.runs,
+          credits: old.credits, evacs: old.evacs, evolutions: old.evolutions, base: old.base });
+        return legacy ? preview(legacy) : { ok: false, reason: 'bad_values' };
+      }
+    }
+  }
+  return preview(rec);
+}
+
+// v1.8.0：预览过期时先重看差额。导入前备份须能原样读回，替换后再核对整份进度。
+export function applyImport(pending: ImportPreview): 'confirmed' | 'failed' | 'backup' | 'future' | ImportPreview {
+  if (pending.future) return 'failed';
+  const local = readLocal();
+  if (local.future) return 'future';
+  if (!local.readable) return 'backup';
+  if (!sameProgress(pending.current, local.records)) return preview(pending.records, false, local.records);
+  const before = JSON.stringify(local.records);
+  try {
+    localStorage.setItem(PRE_IMPORT_KEY, before);
+    if (localStorage.getItem(PRE_IMPORT_KEY) !== before) return 'backup';
+  } catch { return 'backup'; }
+  return persist(pending.records).status === 'confirmed' ? 'confirmed' : 'failed';
 }
 
 /** 下载导出文件（浏览器） */
-export async function downloadSave(): Promise<void> {
-  const file = await exportSave();
+export async function downloadSave(records?: Records): Promise<void> {
+  // v1.8.0：旧客户端不重编码未知结构。仓库导出保留键名及每份未来记录的完整原文。
+  const raw = records ? null : readLocal(false).future;
+  const file = raw ?? await exportSave(records);
   const blob = new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -477,7 +806,9 @@ export function pickAndImportSave(onResult: (r: ImportResult) => void): void {
   input.onchange = async () => {
     const f = input.files?.[0];
     if (!f) return;
-    onResult(await importSave(await f.text()));
+    try {
+      onResult(await readImportFile(f));
+    } catch { onResult({ ok: false, reason: 'bad_format' }); }
   };
   input.click();
 }

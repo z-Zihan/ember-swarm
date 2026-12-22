@@ -34,7 +34,8 @@ import {
  * 基地改装屏动作：尝试升级某节点 / 返回标题。
  * 前置未满足时不发出 buy（屏内直接给出「需要 X n 级」反馈）；买不买得起由 Game 调存档判定后回调 confirm / deny。
  */
-export type BaseAction = { kind: 'buy'; id: BaseNodeId } | { kind: 'back' };
+// v1.8.0：核对时只传节点。购买还需核实画面上的等级，避免按旧报价买到下一档。
+export type BaseAction = { kind: 'buy'; id: BaseNodeId; level: number } | { kind: 'refresh'; id: BaseNodeId } | { kind: 'back' };
 
 /** 打开后短暂屏蔽输入，避免标题画面的 Enter 连按直接购买 */
 const INPUT_DELAY = 0.25;
@@ -85,6 +86,16 @@ export class BaseScreen {
     this.tabScroll = 0;
     if (branch) this.branch = branch;
     this.feedback = {};
+    this.recordsCache = null;
+  }
+
+  // v1.8.0：购买未确认时，所有节点先用于核对。新画面绘制前清掉旧报价。
+  private needsCheck = false;
+  get awaitingCheck(): boolean { return this.needsCheck; }
+  refreshed(): void {
+    this.needsCheck = false;
+    this.recordsCache = null;
+    this.feedback = {};
   }
 
   /** 升级成功反馈 */
@@ -93,8 +104,13 @@ export class BaseScreen {
   }
 
   /** 信用点不足 / 已满级反馈 */
-  deny(id: BaseNodeId): void {
-    this.feedback[id] = { t: FEEDBACK_TIME, ok: false };
+  deny(id: BaseNodeId, needsCheck = false): void {
+    // v1.8.0：画面显示能买，实际却被拒绝时，也先核实最新余额和等级。
+    const seen = this.recordsCache;
+    const price = seen && baseNodePrice(id, seen.base[id]);
+    this.needsCheck = needsCheck || !!seen && price !== null && seen.credits >= price;
+    const reason = this.needsCheck ? '购买未确认，点一下核对' : undefined;
+    this.feedback[id] = { t: FEEDBACK_TIME, ok: false, reason };
   }
 
   private nodes() {
@@ -198,17 +214,19 @@ export class BaseScreen {
 
   /** 发起购买：前置不满足时屏内直接反馈，不打到存档 */
   private tryBuy(id: BaseNodeId): BaseAction | null {
-    const lv = this.recordsCache?.base[id] ?? 0;
+    if (!this.recordsCache) return null;
+    if (this.needsCheck) return { kind: 'refresh', id };
+    const lv = this.recordsCache.base[id];
     if (baseNodePrice(id, lv) === null) {
       this.feedback[id] = { t: FEEDBACK_TIME, ok: false };
       return null;
     }
-    const missing = basePrereqMissing(id, this.recordsCache?.base ?? ({} as never));
+    const missing = basePrereqMissing(id, this.recordsCache.base);
     if (missing.length > 0) {
       this.feedback[id] = { t: FEEDBACK_TIME, ok: false, reason: `需要 ${missing.join('、')}` };
       return null;
     }
-    return { kind: 'buy', id };
+    return { kind: 'buy', id, level: lv };
   }
 
   /** draw 时缓存的记录（tryBuy 判前置用） */
@@ -303,7 +321,10 @@ export class BaseScreen {
     }
 
     const label = { size: 12, weight: 500, spacing: 0.16, align: 'right', color: rgba(TOKENS.bone, 0.78), alpha: fade } as const;
-    if (!this.touch) {
+    if (this.needsCheck) {
+      const hint = this.touch ? '点按改装核对存档 · 不扣信用点' : '按 Enter 核对存档 · 不扣信用点';
+      drawText(ctx, hint, w / 2, h - 13, { ...label, align: 'center' });
+    } else if (!this.touch) {
       const { cx, cy, cw, ch } = this.panelRect;
       drawKeyRow(ctx, KEY_HINTS, cx + cw - 20, cy + ch - 18, label);
     } else {
@@ -347,13 +368,13 @@ export class BaseScreen {
 
     if (!this.short) {
       const goal = baseGoalStatus(records);
-      const sub = goal ? goal.text : '效果从下一局开始 · 前两次购买就能改变操作习惯';
+      const sub = this.needsCheck ? '购买未确认 · 点任一改装核对余额和等级' : goal ? goal.text : '效果从下一局开始 · 前两次购买就能改变操作习惯';
       drawText(ctx, sub, left, titleY + 24, fitTextStyle(ctx, sub, right - left, {
         size: TYPE.note,
         mono: true,
         spacing: 0.04,
         align: 'left',
-        color: goal ? (goal.ready ? TOKENS.signal : TOKENS.bone) : TOKENS.steel,
+        color: this.needsCheck ? TOKENS.alarm : goal ? (goal.ready ? TOKENS.signal : TOKENS.bone) : TOKENS.steel,
         alpha: fade,
       }, 10.5));
     }
@@ -417,7 +438,10 @@ export class BaseScreen {
 
     // 先画右侧状态并记录宽度，确保左侧标题与刻度绝不撞右列
     let rightW = 0;
-    if (locked) {
+    if (this.needsCheck) {
+      const opts = { size: TYPE.note, align: 'right' as const, bg: TOKENS.alarm, variant: 'outline' as const, h: TAG_H, alpha };
+      rightW = drawTag(ctx, '核对存档', rx, row1, opts);
+    } else if (locked) {
       const lockText = missing.join(' ');
       const opts = { size: TYPE.note, align: 'right' as const, bg: TOKENS.steel, variant: 'outline' as const, h: TAG_H, icon: 'lock' as const, alpha };
       rightW = tagSize(ctx, lockText, opts).w;

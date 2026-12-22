@@ -139,7 +139,8 @@ export function bigChestHealRatioAt(lv: number): number {
 /** 指定扩容背包等级下的被动栏位数 */
 export function passiveSlotsAt(lv: number): number {
   const s = CONFIG.base.slots;
-  return s.baseSlots + s.step * lv;
+  // v1.8.0：只有七种被动，旧档的高等级也只开第七格。
+  return s.baseSlots + s.step * Math.min(1, lv);
 }
 
 const newById = new Map(NEW_BASE_NODES.map((n) => [n.id, n]));
@@ -148,7 +149,7 @@ export const BASE_NODE_DEFS: Readonly<Record<BaseNodeId, BaseNodeDef>> = Object.
   BASE_NODE_IDS.map((id) => {
     const color = BASE_BRANCHES.find((b) => b.id === OLD_BRANCH[id as keyof typeof OLD_BRANCH])?.color ?? '#d2622a';
     if (id === 'damage') return [id, { id, name: '淬火核心', summary: '旧火 · 全部武器伤害', color, branch: 'F', max: CONFIG.base.damage.prices.length, effect: (lv) => `全部武器伤害 +${pct(CONFIG.base.damage.step * lv)}`, prereq: [] }];
-    if (id === 'slots') return [id, { id, name: '扩容背包', summary: '旧包 · 被动栏位', color, branch: 'T', max: CONFIG.base.slots.prices.length, effect: (lv) => `被动栏位 ${passiveSlotsAt(lv)} 格`, prereq: [] }];
+    if (id === 'slots') return [id, { id, name: '扩容背包', summary: '旧包 · 开第七格被动', color, branch: 'T', max: 1, effect: (lv) => `被动栏位 ${passiveSlotsAt(lv)} 格`, prereq: [] }];
     if (id === 'chest') return [id, { id, name: '开箱技巧', summary: '旧箱 · 宝箱收益', color, branch: 'L', max: CONFIG.base.chest.prices.length, effect: (lv) => `宝箱回血 ${pct(chestHealRatioAt(lv))} 最大生命`, prereq: [] }];
     const n = newById.get(id) as NewNode;
     return [id, { id, name: n.name, summary: BASE_BRANCHES.find((b) => b.id === n.branch)?.sub ?? '', color, branch: n.branch, max: n.max, effect: n.effect, prereq: (n.prereq ?? []).map(([p, lv]) => [p as BaseNodeId, lv ?? 1] as const) }];
@@ -196,12 +197,15 @@ export function baseGoalStatus(records: { credits: number; base: Record<string, 
 }
 
 export function baseNodeMaxLevel(id: BaseNodeId): number {
+  // v1.8.0：满改判定与商店同用一级上限，旧价表保留给退款。
+  if (id === 'slots') return 1;
   const prices = (CONFIG.base as Record<string, { prices: readonly number[] } | undefined>)[id];
   return prices ? prices.prices.length : (newById.get(id)?.max ?? 0);
 }
 
 /** 从 lv 升到 lv+1 的价格；已满级返回 null */
 export function baseNodePrice(id: BaseNodeId, lv: number): number | null {
+  if (id === 'slots' && lv >= 1) return null;
   const prices = (CONFIG.base as Record<string, { prices: readonly number[] } | undefined>)[id];
   if (prices) return prices.prices[lv] ?? null;
   const n = newById.get(id);

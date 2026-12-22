@@ -186,7 +186,7 @@ export class TitleScreen {
     return null;
   }
 
-  draw(ctx: CanvasRenderingContext2D, w: number, h: number, records: Records): void {
+  draw(ctx: CanvasRenderingContext2D, w: number, h: number, records: Records, futureSave = false): void {
     const L = this.layout(w, h);
     // 入场：黑边先滑入，文字随后淡入
     const intro = clamp((this.time - 0.15) / 0.8, 0, 1);
@@ -234,7 +234,9 @@ export class TitleScreen {
     ctx.fillRect(L.left, L.premiseY - 24, 72, 3);
     ctx.restore();
     // v1.7.8：首局说明两条出发路径的区别，操作提示仍放在注脚。
-    const premise = records.runs === 0 ? '守住信号。直接出发不带异变，选关时可自选。' : '虫巢一关一关打出去。守住信号，肃清五片巢群。';
+    // v1.8.0：当前版本无法保存时，出发前就提示去仓库保留原件。
+    const premise = futureSave ? '新版存档只读，请更新游戏。仓库可导出原文。'
+      : records.runs === 0 ? '守住信号。直接出发不带异变，选关时可自选。' : '虫巢一关一关打出去。守住信号，肃清五片巢群。';
     drawText(ctx, premise, L.left, L.premiseY, {
       size: clamp(w * 0.0155, 15, 20),
       weight: 500,
@@ -248,7 +250,7 @@ export class TitleScreen {
     this.drawMenu(ctx, w, L, intro);
 
     // 右上角（黑边下方）：持有信用点
-    const creditText = records.credits.toLocaleString('en-US');
+    const creditText = futureSave ? '—' : records.credits.toLocaleString('en-US');
     const cs = { size: 13, weight: 700, mono: true, align: 'right', color: TOKENS.signal, alpha: intro } as const;
     const cr = w < 640 ? w - PAGE_SIDE : w - Math.max(24, w * 0.045);
     const cy = L.bars + 18;

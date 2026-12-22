@@ -999,6 +999,52 @@ function paintScreamerHead(g: CanvasRenderingContext2D, color: string, r: number
   g.fill();
 }
 
+// v1.8.0：用亮边甲壳、六足和前颚标明关主本体，蓄力和冲锋时按锁定方向画箭头。
+function drawArmoredBoss(ctx: CanvasRenderingContext2D, e: Enemy): void {
+  const r = e.def.radius;
+  const charging = e.dashPhase !== 'idle';
+  ctx.rotate(charging && (e.dashDirX || e.dashDirY) ? Math.atan2(e.dashDirY, e.dashDirX) : e.angle);
+  ctx.scale(r, r);
+  ctx.strokeStyle = charging ? '#ff7040' : '#ffda83';
+  ctx.lineWidth = 0.09;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    for (let i = -1; i <= 1; i++) {
+      ctx.moveTo(i * 0.45, side * 0.55);
+      ctx.lineTo(i * 0.75, side * 0.95);
+      ctx.lineTo(i * 0.8 - 0.23, side * 1.16);
+    }
+    ctx.moveTo(0.7, side * 0.38);
+    ctx.lineTo(1.17, side * 0.44);
+    ctx.lineTo(1.3, side * 0.14);
+    ctx.stroke();
+  }
+  ctx.fillStyle = e.flash > 0 ? '#fff1cc' : e.def.color;
+  ctx.beginPath();
+  ctx.arc(0, 0, 1, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#351719';
+  ctx.beginPath();
+  ctx.ellipse(0.48, 0, 0.42, 0.64, 0, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = '#ffb34a';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(0.62, side * 0.27, 0.13, 0, TAU);
+    ctx.fill();
+  }
+  if (charging) {
+    ctx.beginPath();
+    ctx.moveTo(1.36, -0.5);
+    ctx.lineTo(1.94, 0);
+    ctx.lineTo(1.36, 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+}
+
 /**
  * 按种类分发到专用造型；调用方已设置好出生淡入的 globalAlpha。
  * 带 visualVariant 的敌人先画光环，再整体按变体倍率放大。
@@ -1026,6 +1072,17 @@ export function drawCreature(ctx: CanvasRenderingContext2D, e: Enemy): void {
     return;
   }
   switch (e.def.kind) {
+    // v1.8.0：没有专用画法的关主也要能看清碰撞范围和冲锋方向。
+    case 'foldbeast':
+    case 'tracemoth':
+    case 'louverbeetle':
+    case 'keyduchess':
+    case 'weaverwidow':
+    case 'scalearbiter':
+    case 'sealpriest':
+    case 'jawemperor':
+      drawArmoredBoss(ctx, e);
+      break;
     case 'swarmer':
       ctx.rotate(e.angle);
       drawSwarmer(ctx, e);
