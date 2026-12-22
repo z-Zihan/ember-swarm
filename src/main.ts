@@ -110,7 +110,11 @@ class Game {
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new Renderer(canvas);
     this.input = new Input(canvas);
-    this.fsm.onChange(() => this.input.clearClicks());
+    this.fsm.onChange((from) => {
+      this.input.clearClicks();
+      // v1.8.0：连升仍留在选卡页，离开时才清掉旧手牌和重掷回调。
+      if (from === 'levelup') this.levelUp.close();
+    });
     this.input.onFirstGesture(() => {
       this.audio.unlock();
       // v1.7.11：首次手势后申请持久存储；结果仅供排查，不参与存档读写。
@@ -370,7 +374,12 @@ class Game {
         world.camera.update(dt);
         const picked = this.levelUp.update(dt, input, w, h);
         if (!picked) break;
-        picked.apply(world);
+        // v1.8.0：卡已失效时保留本次升级和奖励，按现有条件重新发牌。
+        if (picked.apply(world) === false) {
+          input.clearClicks();
+          this.levelUp.open(rollUpgrades(world), world);
+          break;
+        }
         if (picked.kind === 'evolve') world.evolvedThisRun = true;
         world.player.pendingLevelUps--;
         world.levelUpCount++;

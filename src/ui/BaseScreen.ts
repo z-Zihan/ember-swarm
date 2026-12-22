@@ -465,7 +465,9 @@ export class BaseScreen {
     const es = { size: 12, align: 'left' as const, color: locked ? TOKENS.muted : TOKENS.boneDim, alpha };
     const availW = r.w - (compact ? 24 : 32) - (showStar ? 26 : 0);
     let text: string;
-    if (price === null) text = def.effect(lv);
+    // v1.8.0：旧梦匣按升级次数生效，同次重掷仍有第四张。
+    if (def.id === 'A7') text = '每局首次升级四选一，重掷仍有四张';
+    else if (price === null) text = def.effect(lv);
     else if (lv === 0) text = def.effect(1);
     else text = `${def.effect(lv)} → ${def.effect(lv + 1)}`;
     // 行高够时显示两行；被截断时在末尾补省略号，不再把触发条件硬切掉

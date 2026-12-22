@@ -9,7 +9,7 @@ import type { Input } from '../systems/Input';
 import type { UpgradeOption } from '../systems/Upgrades';
 import { weaponOriginOf, weaponRarity } from '../weapons/registry';
 import { drawItemArt, itemIcon } from '../systems/Items';
-import { ITEM_KEY_PREFIX, isItemCard } from '../systems/Upgrades';
+import { ITEM_KEY_PREFIX, banishUpgrade, canPin, isItemCard, markedKey, togglePin } from '../systems/Upgrades';
 import type { World } from '../game/World';
 import { drawUpgradeIcon } from './icons';
 import { drawIconArt } from './iconArt';
@@ -345,12 +345,20 @@ export class LevelUpScreen {
     this.tapped = null;
   }
 
+  // v1.8.0：连升结束就放开这一局的手牌和回调，下一次由当前对局重新发牌。
+  close(): void {
+    this.options = [];
+    this.tapped = null;
+    this.onReroll = null;
+    this.world = null;
+  }
+
   /** 当前是「钉卡」还是「放逐」模式（两者互斥） */
   private cornerMode(): 'pin' | 'banish' | null {
     const w = this.world;
     if (!w) return null;
     if (w.banishPending && this.options.length > 1) return 'banish';
-    if (w.rewards.owned.has('P24') && w.boss && (w.rewards.pinnedFrom !== w.boss || w.rewards.pinned)) return 'pin';
+    if (canPin(w)) return 'pin';
     return null;
   }
   private canReroll(): boolean {
@@ -380,7 +388,10 @@ export class LevelUpScreen {
       if (keys && input.pressedAny(...keys)) return this.options[i] ?? null;
     }
     if (input.pressedAny('Enter', 'Space', 'NumpadEnter')) return this.options[this.selected] ?? null;
-    if (input.pressedAny('KeyR') && this.canReroll()) return this.doReroll() ? null : this.options[this.selected] ?? null;
+    if (input.pressedAny('KeyR') && this.canReroll()) {
+      this.doReroll();
+      return null;
+    }
     const click = input.consumeClick();
     if (click) {
       // 重掷（重签券 / 双栏账本）
@@ -418,33 +429,27 @@ export class LevelUpScreen {
     return null;
   }
 
-  /** 重掷：消耗 1 次，换一轮选项；返回是否成功 */
-  private doReroll(): boolean {
+  // v1.8.0：拿到新候选才扣重掷次数，失败时保留原手牌和预选。
+  private doReroll(): void {
     const w = this.world;
-    if (!w || w.rewards.rerolls <= 0 || !this.onReroll) return false;
+    if (!w || w.ended || w.rewards.rerolls <= 0 || !this.onReroll) return;
+    const options = this.onReroll();
+    if (!options.length) return;
     w.rewards.rerolls--;
     w.rewards.rerollsUsed++;
-    this.open(this.onReroll(), w);
-    return true;
+    this.open(options, w);
   }
 
-  /** 卡角按钮：钉住（下次必出）/ 放逐（本局不再出，并从本轮移除） */
+  // v1.8.0：角标只暂选书签，确认别的卡时才占用机会。放逐同步撤销书签。
   private toggleCorner(mode: 'pin' | 'banish', i: number): void {
     const w = this.world;
     const opt = this.options[i];
-    if (!w || !opt) return;
+    if (!w || !opt || this.cornerMode() !== mode) return;
     if (mode === 'pin') {
-      if (w.rewards.pinned?.key === opt.key) {
-        w.rewards.pinned = null;
-        w.rewards.pinnedFrom = null;
-        return;
-      }
-      w.rewards.pinned = opt;
-      w.rewards.pinnedFrom = w.boss;
+      togglePin(w, opt.key);
       return;
     }
-    w.banished.add(opt.key);
-    w.banishPending = false;
+    if (!banishUpgrade(w, opt.key)) return;
     // E4 旧物置换：每局第一次放逐返信用点（不吃倍率）
     w.banishCount++;
     const e4 = w.base('E4');
@@ -508,7 +513,7 @@ export class LevelUpScreen {
     // 卡角按钮：钉 / 封（统一 4px 斜切方牌 + drawText，热区保持 44×44）
     const mode = this.time > INPUT_DELAY ? this.cornerMode() : null;
     if (mode) {
-      const pinnedKey = this.world?.rewards.pinned?.key ?? null;
+      const pinnedKey = this.world && markedKey(this.world);
       this.options.forEach((opt, i) => {
         const hit = this.cornerRects[i];
         if (!hit) return;

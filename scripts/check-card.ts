@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { effectFamily, itemOption, passiveOption, rollUpgrades, settleHand, type UpgradeOption } from '../src/systems/Upgrades';
+import { effectFamily, itemOption, passiveOption, rollUpgrades, settleHand, togglePin, type UpgradeOption } from '../src/systems/Upgrades';
 import { cardBenefit } from '../src/systems/CardBenefit';
 import { ITEM_BY_ID, ITEM_DEFS } from '../src/systems/Items';
 import { ALL_WEAPON_IDS, weaponDefOf } from '../src/weapons/registry';
@@ -74,19 +74,34 @@ for (const suffix of ['长柄','挡肩','饲块','短簧']) {
 }
 for (const [id, use] of [['g_missile_01','锁得远'],['g_missile_02','拐弯'],['g_orbit_01','外沿'],['g_orbit_02','贴身']]) assert.ok(weaponDefOf(id).summary.includes(use));
 
-// 固定随机序列，逐手检查最终交到界面的卡，而非只检查候选表。
+// v1.8.0：每手实际选卡，核对出牌统计只在提交时更新，下一手沿用真实的持有物和保底进度。
+const audio = new Proxy({}, { get: () => () => {} }) as unknown as ConstructorParameters<typeof GameWorld>[0];
 let seed = 737, hands = 0;
 const random = Math.random;
 try {
   Math.random = () => ((seed = (Math.imul(seed,1664525) + 1013904223) >>> 0) / 2**32);
   for (let i = 0; i < CHARACTERS.length; i++) {
-    const run = shift([CHARACTERS[i]!.startWeapon],i);
+    const run = new GameWorld(audio, [], undefined, undefined, CHARACTERS[i]!.id, {levelIndex: (i % 5) * 5});
+    const stats = () => [run.newWeaponOffers, run.itemOffers, run.lastItemOfferAt, run.startUpOfferHand, run.heldItemOfferHand];
     for (let j = 0; j < 20; j++) {
-      run.levelUpCount = j;
+      run.player.addXp(run.player.xpToNext - run.player.xp);
+      const before = stats();
       const cards = rollUpgrades(run);
+      assert.deepEqual(stats(), before);
       assert.equal(cards.length,3);
       assert.equal(new Set(cards.map(effectFamily)).size,3, cards.map(o=>o.key).join('、'));
       assert.ok(cards.every(o=>!cardBenefit(o,run).inactive), cards.map(o=>o.key).join('、'));
+      const offered = cards.filter(o => o.key.startsWith('item:'));
+      assert.equal(cards[j % 3]!.apply(run), true);
+      assert.deepEqual(stats(), [
+        before[0]! + Number(cards.some(o => o.tag === '新武器')),
+        before[1]! + Number(offered.length > 0),
+        offered.length ? j : before[2],
+        cards.some(o => o.key === 'weapon:' + run.character.startWeapon && o.fromLevel !== undefined) ? j : before[3],
+        offered.some(o => o.tag !== '新道具') ? j : before[4],
+      ]);
+      run.levelUpCount++;
+      run.player.pendingLevelUps--;
       hands++;
     }
   }
@@ -97,37 +112,58 @@ try {
     run.buildPref = 'free';
   };
   Math.random = () => 0;
+  // v1.8.0：在上一手实际钉选再提交，保留这组测试预设的出牌统计。
+  const carry = (run: World, wanted: string) => {
+    const {newWeaponOffers, itemOffers, lastItemOfferAt, startUpOfferHand} = run;
+    run.rewards.owned.add('P24');
+    run.boss = {dead: false} as NonNullable<World['boss']>;
+    run.levelUpCount--;
+    restrict(run,[wanted,'reward:U01']);
+    const previous = rollUpgrades(run);
+    assert.ok(previous.some(o => o.key === wanted));
+    togglePin(run, wanted);
+    assert.equal(previous.find(o => o.key === 'reward:U01')!.apply(run), true);
+    run.levelUpCount++;
+    run.banished.clear();
+    Object.assign(run,{newWeaponOffers, itemOffers, lastItemOfferAt, startUpOfferHand});
+  };
   const collision = shift(['g_missile_01']);
   collision.levelUpCount = 3; collision.newWeaponOffers = 0;
-  collision.rewards.pinned = {...weapon('g_missile_01'),tag:'Lv 1 → 2'};
+  carry(collision, 'weapon:g_missile_01');
   restrict(collision,['weapon:g_missile_01','weapon:g_missile_02','weapon:g_orbit_01','reward:U01']);
   const final = rollUpgrades(collision);
   assert.deepEqual(final.map(o=>[o.slot,o.key]), [['A','weapon:g_orbit_01'],['B','weapon:g_missile_01'],['C','reward:U01']]);
-  assert.equal(collision.newWeaponOffers,1); assert.equal(collision.itemOffers,1);
+  assert.equal(collision.newWeaponOffers,0);
   Object.assign(collision,{addWeapon(id: string){collision.weapons.push(weaponDefOf(id).create());},ownsWeaponLine:(id:string)=>!!collision.getWeapon(id)});
   final[0]!.apply(collision);
+  assert.equal(collision.newWeaponOffers,1); assert.equal(collision.itemOffers,1);
   collision.levelUpCount++; collision.banished.add('weapon:g_missile_02');
   const follow = rollUpgrades(collision).find(o=>o.key==='weapon:g_orbit_01')!;
   assert.notEqual(follow.tag,'新武器'); follow.apply(collision);
   assert.equal(collision.getWeapon('g_orbit_01')?.level,2); assert.equal(collision.newWeaponOffers,1);
 
-  const ticket = shift(); ticket.rewards.guaranteeHighNext = true;
-  ticket.rewards.pinned = item('i109');
-  restrict(ticket,['weapon:missile','weapon:orbit','reward:U15','reward:U01']);
+  const ticket = shift(['missile'], 3); carry(ticket, 'item:i109'); ticket.rewards.guaranteeHighNext = true;
+  restrict(ticket,['weapon:missile','weapon:orbit','reward:U15','reward:U01','item:i109']);
   const ticketHand = rollUpgrades(ticket);
   assert.deepEqual(ticketHand.map(o=>[o.slot,o.key]),[['A','weapon:orbit'],['B','item:i109'],['C','reward:U15']]);
-  assert.equal(ticket.rewards.guaranteeHighNext,false); assert.equal(ticket.rewards.pinned,null);
+  assert.equal(ticket.rewards.guaranteeHighNext,true);
+  Object.assign(ticket,{addItem: () => true});
+  assert.equal(ticketHand[1]!.apply(ticket),true);
+  assert.equal(ticket.rewards.guaranteeHighNext,false);
   assert.equal(ticket.itemOffers,2); assert.equal(ticket.newWeaponOffers,2); assert.equal(ticket.lastItemOfferAt,4);
-  ticket.rewards.guaranteeHighNext = true; ticket.banished.add('reward:U15');
+  ticket.levelUpCount++; ticket.rewards.guaranteeHighNext = true; ticket.banished.add('reward:U15');
   assert.ok(rollUpgrades(ticket).every(o=>(o.rarity ?? 1)<4)); assert.equal(ticket.rewards.guaranteeHighNext,true);
 
   const sparse = shift();
   restrict(sparse,['reward:U01','reward:U15','reward:U02']);
   assert.deepEqual(rollUpgrades(sparse).map(o=>o.slot), ['A','B','C']);
-  const tight = shift(); tight.rewards.guaranteeHighNext=true; tight.rewards.pinned=passiveOption('armor',0);
-  restrict(tight,['weapon:orbit','item:i215','reward:U15']);
+  const tight = shift(); carry(tight,'passive:armor'); tight.rewards.guaranteeHighNext=true;
+  restrict(tight,['weapon:orbit','item:i215','reward:U15','passive:armor']);
   const rare = rollUpgrades(tight);
   assert.deepEqual(rare.map(o=>[o.slot,o.key]),[['A','weapon:orbit'],['B','passive:armor'],['C','reward:U15']]);
+  assert.equal(tight.rewards.guaranteeHighNext,true);
+  Object.assign(tight.player,{upgradePassive: () => true});
+  assert.equal(rare[1]!.apply(tight),true);
   assert.equal(tight.rewards.guaranteeHighNext,false);
   const evo = shift(); while (!evo.weapons[0]!.isMaxed) evo.weapons[0]!.levelUp();
   evo.player.passiveLevels.power = 3; evo.rewards.extraOption = 1; evo.challengeBoostRemaining = 1;
@@ -136,6 +172,9 @@ try {
   assert.deepEqual(four.map(o=>o.slot),['A','B','C','C']);
   assert.deepEqual(four.map(o=>o.kind),['evolve','boost','weapon','weapon']);
   assert.equal(four[0]?.key,'evolve:missile_prime'); assert.equal(four[1]?.key,'passive:magnet');
+  assert.equal(evo.rewards.extraOption,1); assert.equal(evo.challengeBoostRemaining,1);
+  Object.assign(evo,{evolveWeapon: () => {}});
+  assert.equal(four[0]!.apply(evo),true);
   assert.equal(evo.rewards.extraOption,0); assert.equal(evo.challengeBoostRemaining,0);
 
   const named = {...weapon('g_missile_01'),tag:'Lv 1 → 2',slot:'B' as const};

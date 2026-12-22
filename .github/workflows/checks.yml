@@ -36,3 +36,5 @@ jobs:
           done
           exit 1
       - run: npx tsx scripts/balance-report.ts
+      # v1.8.0：升级规则回归
+      - run: node_modules/.bin/tsx scripts/regress-levelup.ts
