@@ -11,7 +11,7 @@ import type { PendingBlast, Puddle, World } from '../game/World';
 import { EVAC_COLOR, type EvacBeacon } from '../systems/Evac';
 import { BLOOD_MOON_COLOR, CRATE_RADIUS, type SupplyCrate } from '../systems/Events';
 import type { Storm } from '../systems/Storm';
-import { Background, BIOMES, biomeIndexAt } from './Background';
+import { Background, biomeIndexAt } from './Background';
 import { mix, PALETTE, rgba, TOKENS, UI_FONT } from './color';
 import { drawCreature, drawEgg, drawPlayerFigure } from './creatures';
 import { drawGlow } from './glow';
@@ -347,12 +347,17 @@ export class Renderer {
     this.background.resize(this.width, this.height);
   }
 
-  /** 帧开始：重置变换并绘制背景底色与网格 */
-  beginFrame(dt: number, camX: number, camY: number, zoom = 1): void {
+  // v1.8.0：复用结算快照时也要同步画布尺寸。
+  syncResolution(): void {
     if (this.resolutionDirty) {
       this.applyCanvasResolution();
       this.resolutionDirty = false;
     }
+  }
+
+  /** 帧开始：重置变换并绘制背景底色与网格 */
+  beginFrame(dt: number, camX: number, camY: number, zoom = 1): void {
+    this.syncResolution();
     this.time += dt;
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -391,11 +396,11 @@ export class Renderer {
     // v1.0.5 章节地面（按模拟钟切换，切章时播报）+ 世界坐标网格
     // v1.1.0：关卡模式整局用关卡地图（不随时间切章）
     const biome = world.spawner.level ? world.level.biome : biomeIndexAt(world.time);
+    // v1.8.0：章节广播由章节切换逻辑处理，绘制时不改写开局公告。
     if (biome !== this.lastBiome) {
-      if (this.lastBiome >= 0 && !world.ended) world.announce('章节', `进入 ${BIOMES[biome]?.name ?? ''}`, PALETTE.steel, 3);
       this.lastBiome = biome;
+      this.background.setBiome(biome);
     }
-    this.background.setBiome(biome);
     this.background.drawBiome(ctx, this.viewL, this.viewT, this.viewR, this.viewB);
     // perfLevel 2 跳过世界地面网格，减轻低端机填充压力
     if (this.perfLevel < 2) this.background.drawGridWorld(ctx, this.viewL, this.viewT, this.viewR, this.viewB);
@@ -933,6 +938,11 @@ export class Renderer {
 
   private ashForm = false;
   private lastBiome = -1;
+
+  resetBiome(): void {
+    this.lastBiome = -1;
+    this.background.reset();
+  }
 
   /** v1.0.5：装备的武器以小型浮游炮环绕主角，开火时后坐——每把武器都有自己的模型 */
   private drawWeaponDrones(world: World): void {

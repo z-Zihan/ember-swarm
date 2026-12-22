@@ -36,3 +36,9 @@ jobs:
           done
           exit 1
       - run: npx tsx scripts/balance-report.ts
+      # v1.8.0：存档故障、跨页流程及离线更新回归。
+      - run: node_modules/.bin/tsx scripts/regress-save.ts
+      - run: node_modules/.bin/tsx scripts/regress-flow.ts
+      - run: node_modules/.bin/tsx scripts/regress-sw.ts
+      # v1.8.0：固定种子的旧档逐字段对照与零档锁关。
+      - run: node_modules/.bin/tsx scripts/regress-save-legacy.ts

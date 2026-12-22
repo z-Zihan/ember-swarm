@@ -43,6 +43,14 @@ const MIN_ROW_H = 70;
 const PAD = PAGE_SIDE;
 const PER_ACT = 5;
 
+// v1.8.0：所有输入和真正开局前都用同一判定，关卡预览不代表能出发。
+export function canStart(progress: Record<string, number>, index: number, tier: number): boolean {
+  const level = LEVELS[index];
+  const previous = LEVELS[index - 1];
+  return !!level && Number.isInteger(index) && (index === 0 || (!!previous && (progress[previous.id] ?? 0) >= 1))
+    && Number.isInteger(tier) && tier >= 0 && tier <= 2 && (progress[level.id] ?? 0) >= tier;
+}
+
 export class LevelScreen {
   private time = 0;
   private selected = 0;
@@ -58,15 +66,22 @@ export class LevelScreen {
 
   open(current: number, progress: Record<string, number>): void {
     this.scroll = 0;
-    this.selected = clamp(current, 0, LEVELS.length - 1);
     this.progress = progress;
-    this.act = Math.floor(this.selected / PER_ACT);
-    // 已通关的最高档默认选下一档（没通则普通）
-    this.tier = Math.min(2, progress[LEVELS[this.selected]?.id ?? ''] ?? 0) as DifficultyTier;
+    this.selectLevel(current);
     this.time = 0;
   }
 
-  /** 第 i 关是否解锁（第 1 关永远解锁；之后要通关上一关） */
+  private selectLevel(index: number): void {
+    this.selected = clamp(index, 0, LEVELS.length - 1);
+    this.act = Math.floor(this.selected / PER_ACT);
+    this.tier = Math.min(2, this.progress[LEVELS[this.selected]?.id ?? ''] ?? 0) as DifficultyTier;
+  }
+
+  private start(): LevelAction | null {
+    if (!canStart(this.progress, this.selected, this.tier)) return null;
+    return { kind: 'start', level: this.selected, tier: this.tier };
+  }
+
   /** 锁定关右侧的解锁条件：上一关通关（普通 / 困难 / 噩梦三档星数） */
   private lockCondition(idx: number): string {
     const prev = LEVELS[idx - 1];
@@ -77,14 +92,11 @@ export class LevelScreen {
   }
 
   private unlocked(i: number): boolean {
-    if (i === 0) return true;
-    const prev = LEVELS[i - 1];
-    return !!prev && (this.progress[prev.id] ?? 0) >= 1;
+    return canStart(this.progress, i, 0);
   }
 
   private tierUnlocked(i: number, t: DifficultyTier): boolean {
-    const cleared = this.progress[LEVELS[i]?.id ?? ''] ?? 0;
-    return t === 0 || cleared >= t;
+    return canStart(this.progress, i, t);
   }
 
   private setAct(a: number): void {
@@ -93,8 +105,7 @@ export class LevelScreen {
     // 幕内默认选中：该幕第一关，或该幕里已解锁的最后一关
     let pick = first;
     for (let i = first; i < first + PER_ACT; i++) if (this.unlocked(i)) pick = i;
-    this.selected = pick;
-    this.tier = Math.min(2, this.progress[LEVELS[pick]?.id ?? ''] ?? 0) as DifficultyTier;
+    this.selectLevel(pick);
   }
 
   update(dt: number, input: Input, w: number, h: number): LevelAction | null {
@@ -107,14 +118,14 @@ export class LevelScreen {
     if (input.pressedAny('Escape', 'Backspace')) return 'back';
     const prior = this.selected;
     const within = this.selected % PER_ACT;
-    if (input.pressedAny('ArrowDown', 'KeyS') && within < PER_ACT - 1) this.selected += 1;
-    if (input.pressedAny('ArrowUp', 'KeyW') && within > 0) this.selected -= 1;
+    if (input.pressedAny('ArrowDown', 'KeyS') && within < PER_ACT - 1) this.selectLevel(this.selected + 1);
+    if (input.pressedAny('ArrowUp', 'KeyW') && within > 0) this.selectLevel(this.selected - 1);
     if (input.pressedAny('ArrowRight', 'KeyD') && this.tierUnlocked(this.selected, (this.tier + 1) as DifficultyTier)) this.tier = (this.tier + 1) as DifficultyTier;
     if (input.pressedAny('ArrowLeft', 'KeyA') && this.tier > 0) this.tier = (this.tier - 1) as DifficultyTier;
     if (input.pressedAny('Tab', 'PageDown')) this.setAct(this.act + 1);
     if (input.pressedAny('PageUp')) this.setAct(this.act - 1);
     // 键盘可以把光标移到未解锁的关卡上预览，但 Enter/空格不能出发
-    if (input.pressedAny('Enter', 'Space', 'NumpadEnter') && this.unlocked(this.selected)) return { kind: 'start', level: this.selected, tier: this.tier };
+    if (input.pressedAny('Enter', 'Space', 'NumpadEnter')) return this.start();
 
     if (this.maxScroll > 0) {
       if (input.mouse.y >= this.listTop && input.mouse.y <= this.listBottom) this.scroll += input.wheelY - input.dragDY;
@@ -126,23 +137,21 @@ export class LevelScreen {
     if (!click) return null;
     if (this.backRect && contains(this.backRect, click)) return 'back';
     if (this.baseRect && contains(this.baseRect, click)) return { kind: 'base' };
-    if (this.startRect && contains(this.startRect, click)) return { kind: 'start', level: this.selected, tier: this.tier };
+    if (this.startRect && contains(this.startRect, click)) return this.start();
     for (let i = 0; i < this.tierRects.length; i++) {
       const r = this.tierRects[i];
       if (r && contains(r, click) && this.tierUnlocked(this.selected, i as DifficultyTier)) this.tier = i as DifficultyTier;
     }
     for (let i = 0; i < this.actRects.length; i++) {
       const r = this.actRects[i];
-      if (r && contains(r, click) && this.unlocked(i * PER_ACT)) this.setAct(i);
+      if (r && contains(r, click)) this.setAct(i);
     }
     if (click.y < this.listTop || click.y > this.listBottom) return null;
     for (let i = 0; i < this.rows.length; i++) {
       const r = this.rows[i];
       if (!r || !contains(r, click)) continue;
       const idx = this.act * PER_ACT + i;
-      if (!this.unlocked(idx)) return null;
-      this.selected = idx;
-      this.tier = Math.min(2, this.progress[LEVELS[idx]?.id ?? ''] ?? 0) as DifficultyTier;
+      this.selectLevel(idx);
       return null;
     }
     return null;
@@ -440,8 +449,9 @@ export class LevelScreen {
     );
 
     if (this.startRect) {
-      const label = `选人出征 · ${this.selected + 1}. ${lv?.name ?? ''} · ${d.name}`;
-      drawActionButton(ctx, this.startRect, label, 'primary', fade, { cut: 12, arrow: true, size: 15, spacing: 0.12 });
+      const enabled = canStart(this.progress, this.selected, this.tier);
+      const label = !enabled ? this.lockCondition(this.selected) : `选人出征 · ${this.selected + 1}. ${lv?.name ?? ''} · ${d.name}`;
+      drawActionButton(ctx, this.startRect, label, enabled ? 'primary' : 'disabled', fade, { cut: 12, arrow: enabled, size: enabled ? 15 : 13, spacing: 0.12 });
     }
     if (this.baseRect) {
       drawActionButton(ctx, this.baseRect, '改装基地（花信用点）', 'secondary', fade, { cut: 10, size: 14, spacing: 0.1 });

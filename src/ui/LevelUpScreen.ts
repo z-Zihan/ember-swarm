@@ -337,6 +337,18 @@ export class LevelUpScreen {
   /** 每张卡右上角的小按钮：钉（灰烬书签 P24）或 封（封条 U02） */
   private cornerRects: (Rect | null)[] = [];
 
+  // v1.8.0：退出选卡时释放本局的回调、世界和卡对象。
+  reset(): void {
+    this.onReroll = null;
+    this.world = null;
+    this.options = [];
+    this.tapped = null;
+    this.rects = [];
+    this.cornerRects = [];
+    this.confirmRect = this.rerollRect = null;
+    this.selected = this.time = 0;
+  }
+
   open(options: UpgradeOption[], world?: World | null): void {
     this.options = options;
     if (world !== undefined) this.world = world;

@@ -1,7 +1,7 @@
 import { resultExit } from '../game/StateMachine';
 import { clamp, easeOutCubic, formatTime } from '../game/math';
 import { ACHIEVEMENT_BY_ID } from '../systems/Achievements';
-import type { RunSubmitResult } from '../game/save';
+import { downloadSave, retrySave, type RunSubmitResult } from '../game/save';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/heroSprites';
 import type { Input } from '../systems/Input';
@@ -20,6 +20,7 @@ import {
   fitTextStyle,
   measureText,
   MenuList,
+  type MenuItem,
   shortScale,
   TAG_H,
   TYPE,
@@ -27,6 +28,7 @@ import {
   roundPath,
 } from './widgets';
 
+type RecoveryAction = 'save' | 'export' | 'leave';
 export type GameOverAction = 'retry' | 'menu' | 'base';
 
 /** 一局的结算数据 */
@@ -124,6 +126,14 @@ function drawCreditLine(ctx: CanvasRenderingContext2D, text: string, x: number, 
 
 /** 结算界面（v0.9.3 重做）：评级为主视觉 + 三块数据卡 + 信用点入账 + 异变/合约标签 + 按钮 */
 export class GameOverScreen {
+  // v1.8.0：根据能否安全重试、是否已算出可导出的结果决定操作，触摸和键盘共用。
+  private recovery = new MenuList<RecoveryAction>([]);
+  private recoveryExtra = false;
+  get records(): RunSubmitResult['records'] | undefined { return this.summary?.submit.records; }
+
+  private busy = false;
+  private notice = '';
+  private discardUntil = 0;
   private readonly menu = new MenuList<GameOverAction>([
     { label: '再来一局 · 重抽合约', action: 'retry', hint: 'Enter', variant: 'primary' },
     { label: '返回标题', action: 'menu', variant: 'secondary' },
@@ -145,14 +155,27 @@ export class GameOverScreen {
 
   open(summary: RunSummary): void {
     this.summary = summary;
+    this.notice = '';
+    this.discardUntil = 0;
     this.menu.setLabel('menu', resultExit(summary.levelCleared).label);
     this.menu.selected = 0;
     this.time = 0;
     this.creditsShown = 0;
-    this.creditProgress = this.creditProgressLine(summary.submit);
-    this.creditSourceLine = creditSources(summary.submit);
+    this.refreshResult(summary.submit);
+  }
+
+  private refreshResult(sub: RunSubmitResult): void {
+    const items: MenuItem<RecoveryAction>[] = [];
+    if (sub.status !== 'uncertain') items.push({ label: '重试保存', action: 'save', variant: 'primary' });
+    if (sub.status !== 'unreadable') items.push({ label: '导出本局', action: 'export', variant: items.length ? 'secondary' : 'primary' });
+    items.push({ label: '放弃保存并返回标题', action: 'leave', variant: 'danger' });
+    this.recovery = new MenuList(items);
+    this.recoveryExtra = !sub.saved && items.length === 3;
+    this.creditProgress = this.creditProgressLine(sub);
+    this.creditSourceLine = sub.status === 'unreadable' ? '读不到存档，暂时无法结算' : creditSources(sub);
     this.showBackupNote = false;
-    if (summary.firstClear) {
+    if (this.summary) this.summary.firstClear = sub.firstClear;
+    if (sub.firstClear) {
       try {
         this.showBackupNote = localStorage.getItem('ember-swarm.backup.exported') !== '1';
       } catch {
@@ -167,7 +190,7 @@ export class GameOverScreen {
 
   update(dt: number, input: Input, w: number, h: number): GameOverAction | null {
     this.time += dt;
-    this.menu.showHints = input.showKeyHints;
+    this.recovery.showHints = this.menu.showHints = input.showKeyHints;
     const k = this.scaleFor(w, h);
     this.k = k;
     const { ix, iw, menuY } = this.layout(w / k, h / k);
@@ -175,6 +198,32 @@ export class GameOverScreen {
     // 淡入期间不响应，避免死亡瞬间的按键直接触发重开
     if (this.time < 0.35) {
       input.consumeClick();
+      return null;
+    }
+    const sub = this.summary?.submit;
+    if (sub && !sub.saved) {
+      this.recovery.layout(ix + iw / 2, menuY, iw, this.menuH, MENU_GAP);
+      this.recovery.setLabel('leave', this.time < this.discardUntil ? '确认放弃本局进度' : '放弃保存并返回标题');
+      if (this.busy) { input.consumeClick(); return null; }
+      const choice = this.recovery.updateScaled(input, k);
+      if (choice === 'leave') {
+        if (this.time < this.discardUntil) return 'menu';
+        this.discardUntil = this.time + 3;
+      } else if (choice) {
+        this.discardUntil = 0;
+        this.notice = '';
+        if (choice === 'save') {
+          // v1.8.0：重算后余额、奖励来源、首通提醒和可用操作都可能改变。
+          retrySave(sub);
+          this.refreshResult(sub);
+          if (sub.status === 'failed') this.notice = '仍未保存，请先导出本局';
+        } else {
+          this.busy = true;
+          void downloadSave(sub.records).then(() => {
+            this.notice = '已请求下载，请检查备份文件';
+          }).catch(() => { this.notice = '导出失败，请重试'; }).finally(() => { this.busy = false; });
+        }
+      }
       return null;
     }
     const action = k === 1 ? this.menu.update(input) : this.menu.updateScaled(input, k);
@@ -200,6 +249,9 @@ export class GameOverScreen {
   /** v1.7.8：用入账后的余额对照目标下一级价格；没有有效目标就保留余额对照 */
   private creditProgressLine(sub: RunSubmitResult): string {
     const rec = sub.records;
+    // v1.8.0：读回未确认时，内存余额还不能在基地消费。
+    if (sub.status === 'unreadable') return '本局统计已保留，请重试保存';
+    if (!sub.saved) return `本局备份余额 ${rec.credits.toLocaleString('en-US')}`;
     const g = baseGoalStatus(rec);
     if (g) {
       const price = baseNodePrice(g.id, rec.base[g.id] ?? 0);
@@ -225,7 +277,8 @@ export class GameOverScreen {
     const achH = (this.summary?.submit.newAchievements.length ?? 0) > 0 ? 26 : 0;
     // 竖屏：标题区 + 数据卡 + 信用点 + 新成就 + 合约/异变 + 注脚 + 按钮 2×50+10 + 边距
     const cause = this.summary && this.summary.lastHurt && !(this.summary.evacuated || this.summary.levelCleared) ? 44 : 0;
-    const backupH = this.showBackupNote ? BACKUP_NOTE_H : 0;
+    const extra = (this.summary?.submit.tierBonus || this.summary?.submit.tierDeferred ? 20 : 0) + (this.summary?.submit.saved ? 0 : 20) + (this.recoveryExtra ? this.menuH + MENU_GAP : 0);
+    const backupH = (this.showBackupNote ? BACKUP_NOTE_H : 0) + extra;
     if (portrait) return PAD + 130 + backupH + 24 + 88 + CREDIT_ROW_H + 14 + achH + 64 + 18 + cause + 14 + (50 * 2 + MENU_GAP) + PAD;
     // 横屏 / 桌面
     return PAD + 122 + backupH + 24 + 82 + CREDIT_ROW_H + 14 + achH + 54 + 18 + cause + 14 + (48 * 2 + MENU_GAP) + PAD;
@@ -238,7 +291,7 @@ export class GameOverScreen {
     const cx = Math.round((w - cw) / 2);
     const cy = Math.round(Math.max(12, (h - cardH) / 2));
     const mh = this.menuH;
-    return { cx, cy, cw, ix: cx + PAD, iw: cw - PAD * 2, menuY: cy + cardH - PAD - (mh * 2 + MENU_GAP) };
+    return { cx, cy, cw, ix: cx + PAD, iw: cw - PAD * 2, menuY: cy + cardH - PAD - (mh * 2 + MENU_GAP) - (this.recoveryExtra ? mh + MENU_GAP : 0) };
   }
 
   private drawCard(ctx: CanvasRenderingContext2D, w: number, h: number, fade: number): void {
@@ -350,8 +403,8 @@ export class GameOverScreen {
       const back = s.evacuated === true || s.levelCleared === true;
       chip(back ? (s.evacuated && !s.levelCleared ? '✓ 撤离成功' : '✓ 活着回来') : '✗ 本班失守', back);
       chip(`关主 ${s.submit.bossesKilled}/${s.bossesTotal ?? s.submit.bossesKilled}`, s.submit.bossesKilled > 0);
-      // 第三枚写真实状态：通关且不是最后一关 = 下一关已解锁；通关最后一关；没通关
-      const nextChip = s.levelCleared ? (s.lastLevel ? '已是最后一关' : '下一关已解锁') : '本关未通关';
+      // v1.8.0：读回未确认时不提前承诺解锁。
+      const nextChip = s.levelCleared && !s.submit.saved ? '通关待确认' : s.levelCleared ? (s.lastLevel ? '已是最后一关' : '下一关已解锁') : '本关未通关';
       chip(nextChip, !!s.levelCleared);
     }
     if (s.levelCleared && s.clearLine) {
@@ -402,7 +455,9 @@ export class GameOverScreen {
       const target = s.submit.creditsGained + s.submit.achievementCredits;
       const roll = clamp((t - 0.6) / 0.9, 0, 1);
       this.creditsShown = Math.round(target * easeOutCubic(roll));
-      const rowH = CREDIT_ROW_H;
+      // v1.8.0：高难度首次击破奖励独占一行，按实际发放金额显示。
+      const extra = s.submit.tierBonus || s.submit.tierDeferred ? 20 : 0;
+      const rowH = CREDIT_ROW_H + extra;
       ctx.save();
       ctx.globalAlpha = a * 0.9;
       roundPath(ctx, ix, y, iw, rowH, 10);
@@ -418,14 +473,17 @@ export class GameOverScreen {
       drawText(ctx, '本局共得', ix + 40, y + 21, labelStyle);
       const numX = ix + 40 + measureText(ctx, '本局共得', labelStyle) + 8;
       const numStyle: TextStyle = { size: portrait ? 24 : 28, weight: 900, mono: true, align: 'left', color: TOKENS.signal, alpha: a };
-      drawCreditLine(ctx, this.creditsShown.toLocaleString('en-US'), numX, y + 21, ix + iw - 16 - numX, numStyle);
+      drawCreditLine(ctx, s.submit.status === 'unreadable' ? '待结算' : this.creditsShown.toLocaleString('en-US'), numX, y + 21, ix + iw - 16 - numX, numStyle);
 
       const sub = s.submit;
       const lineW = iw - 30;
       const sourceStyle: TextStyle = { size: TYPE.note, weight: 500, spacing: 0.06, align: 'left', color: TOKENS.signal, alpha: a * 0.92 };
       drawCreditLine(ctx, this.creditSourceLine, ix + 14, y + 46, lineW, sourceStyle);
-      drawCreditLine(ctx, this.creditProgress, ix + 14, y + 66, lineW, { size: 13, weight: 600, align: 'left', color: TOKENS.bone, alpha: a });
-      if (!sub.saved) drawTag(ctx, '未保存 · 勿清除数据', ix + iw - 14, y - 12, { size: TYPE.note, bg: TOKENS.alarm, color: TOKENS.ink, h: TAG_H, align: 'right', alpha: 1 });
+      if (sub.tierBonus) drawCreditLine(ctx, `${s.difficultyTier === 2 ? '噩梦' : '困难'}首次击破全部关主 +${sub.tierBonus}`, ix + 14, y + 66, lineW, sourceStyle);
+      // v1.8.0：未能一次装下的难度奖仍可领取，不列入本局实收。
+      if (sub.tierDeferred) drawCreditLine(ctx, '钱包放不下难度奖，腾出空位再过本档可领', ix + 14, y + 66, lineW, sourceStyle);
+      drawCreditLine(ctx, this.creditProgress, ix + 14, y + 66 + extra, lineW, { size: 13, weight: 600, align: 'left', color: TOKENS.bone, alpha: a });
+
       y += rowH + 14;
       if (sub.newAchievements.length > 0) {
         const names = sub.newAchievements.slice(0, 3).map((id) => ACHIEVEMENT_BY_ID.get(id)?.name ?? id);
@@ -481,7 +539,11 @@ export class GameOverScreen {
 
     // ── 注脚：历史最佳 ──
     const rec = s.submit.records;
-    const bestText = `历史最佳 ${formatTime(rec.bestTime)} · ${rec.bestKills} 击杀 · 共 ${rec.runs} 局`;
+    // v1.8.0：内存中的结果刷新后会丢，导出或重试后的反馈也不能遮住这条提醒。
+    const warning = s.submit.status === 'uncertain' ? '保存未确认，建议先导出本局'
+      : s.submit.status === 'future' ? '存档版本较新，本局未保存，请更新游戏'
+      : s.submit.status === 'regressed' ? '存档与开局时不一致，本局结果已保留' : '本局未保存，结果暂时留在本页';
+    const bestText = !s.submit.saved ? this.notice || warning : `历史最佳 ${formatTime(rec.bestTime)} · ${rec.bestKills} 击杀 · 共 ${rec.runs} 局`;
     const bestStyle = fitTextStyle(ctx, bestText, iw, {
       size: TYPE.note,
       mono: true,
@@ -490,8 +552,15 @@ export class GameOverScreen {
       color: TOKENS.steel,
       alpha: fade * 0.92,
     }, 10.5);
-    drawText(ctx, ellipsize(ctx, bestText, iw, bestStyle), ix, y, bestStyle);
+    drawText(ctx, ellipsize(ctx, bestText, iw, bestStyle), ix, y, s.submit.saved ? bestStyle : { ...bestStyle, color: PALETTE.hp });
     y += 20;
+    if (!s.submit.saved) {
+      const reminder = s.submit.status === 'uncertain' ? '请重新打开游戏查看存档'
+        : s.submit.status === 'unreadable' ? '刷新会丢失本局，请先重试，不要刷新页面'
+        : '刷新会丢失本局，请先重试或导出，不要刷新页面';
+      drawText(ctx, reminder, ix, y, fitTextStyle(ctx, reminder, iw, { ...bestStyle, color: PALETTE.hp }, 10.5));
+      y += 20;
+    }
 
     // ── 死因 + 下一局能执行的一条建议（只陈述已记录的事实，不猜；没有来源记录时整块不画，与计高一致） ──
     if (!won && s.lastHurt) {
@@ -509,7 +578,8 @@ export class GameOverScreen {
     }
 
     // ── 按钮 ──
-    this.menu.layout(ix + iw / 2, menuY, iw, this.menuH, MENU_GAP);
-    this.menu.draw(ctx, this.time, fade, this.k);
+    const buttons = s.submit.saved ? this.menu : this.recovery;
+    buttons.layout(ix + iw / 2, menuY, iw, this.menuH, MENU_GAP);
+    buttons.draw(ctx, this.time, fade, this.k);
   }
 }

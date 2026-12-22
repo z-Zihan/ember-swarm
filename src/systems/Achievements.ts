@@ -4,7 +4,7 @@
  * 设计约束（手机竖屏）：
  *  - 成就只在结算时检测（不逐帧扫），避免局内开销；
  *  - 少数「局内即时」成就（首次 Boss 击杀 / 首次进化）通过 world.onEvent 在达成瞬间触发 toast；
- *  - 存档字段 `achievements: Record<id, 解锁时间戳>`，旧档缺失视为空（不迁移、不报错）。
+ *  - 存档字段 `achievements: Record<id, 解锁时间戳>`，旧档缺失视为空。
  */
 
 import { CHARACTERS } from './Characters';
@@ -113,11 +113,11 @@ export function checkAchievements(stats: AchievementStats, unlocked: ReadonlySet
   ok('kills100', stats.totalKills >= 100);
   ok('kills1000', stats.totalKills >= 1000);
   ok('kills10000', stats.totalKills >= 10000);
-  // 适配 3 分钟关卡：保留原成就 id（兼容旧档），改为按第 1/3/5 幕通关判定
-  const lp = stats.levelProgress ?? {};
-  ok('survive10', (lp.l05 ?? 0) >= 1 || stats.time >= 600);
-  ok('survive15', (lp.l15 ?? 0) >= 1 || stats.time >= 900);
-  ok('survive20', (lp.l25 ?? 0) >= 1 || stats.time >= 1200);
+  // v1.8.0：仅旧生存统计可按时间核算；新结算始终传入关卡进度，空表也算。
+  const lp = stats.levelProgress;
+  ok('survive10', lp ? (lp.l05 ?? 0) >= 1 : stats.time >= 600);
+  ok('survive15', lp ? (lp.l15 ?? 0) >= 1 : stats.time >= 900);
+  ok('survive20', lp ? (lp.l25 ?? 0) >= 1 : stats.time >= 1200);
   ok('firstEvac', stats.evacuated || stats.evacs >= 1);
   ok('firstBoss', stats.totalBosses >= 1);
   ok('bosses5', stats.totalBosses >= 5);
@@ -125,8 +125,8 @@ export function checkAchievements(stats: AchievementStats, unlocked: ReadonlySet
   ok('firstEvolution', stats.evolvedThisRun || stats.evolutions >= 1);
   ok('maxWeapon', stats.maxedWeapons >= 1);
   ok('sixWeapons', stats.weaponCount >= 4);
-  ok('oneChar', Math.max(0, ...Object.values(stats.charRuns)) >= 10);
-  // 只认角色目录里的 id（Codex：未知 id 不能当进度）
+  // v1.8.0：角色表也保留每关难度奖励的领取情况，两项成就都只查角色目录。
+  ok('oneChar', CHARACTERS.some((c) => (stats.charRuns[c.id] ?? 0) >= 10));
   ok('allChars', CHARACTERS.filter((c) => (stats.charRuns[c.id] ?? 0) >= 1).length >= CHARACTERS.length);
   ok('firstBase', stats.baseLevels >= 1);
   ok('baseHalf', stats.baseLevels >= 27);

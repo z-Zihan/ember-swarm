@@ -1,14 +1,14 @@
 // v1.7.8：先接管启动期图片预载，再初始化渲染器和各个页面模块。
 import { afterTitleFrame, allowScreenImages, beginTitleBackdrop } from './render/startupImages';
 import { CharacterScreen } from './ui/CharacterScreen';
-import { LevelScreen } from './ui/LevelScreen';
+import { canStart, LevelScreen } from './ui/LevelScreen';
 import { baseTreeCheck } from './systems/BaseTree';
 import { CHARACTER_BY_ID } from './systems/Characters';
 import { SaveScreen } from './ui/SaveScreen';
 import { DEFAULT_CHARACTER_ID } from './systems/Characters';
 import { CONFIG } from './game/config';
-import { loadRecords, purchaseBaseNode, submitRun, type Records } from './game/save';
-import { requestPersistentStorage } from './game/storageGuard';
+import { hasFutureSave, loadRecords, peekRecords, purchaseBaseNode, readBaseRecords, submitRun, type Records } from './game/save';
+import { requestPersistentStorage, requestWorker } from './game/storageGuard';
 import { GAME_TRANSITIONS, StateMachine, type GameState } from './game/StateMachine';
 import { World } from './game/World';
 import { Renderer } from './render/Renderer';
@@ -34,7 +34,7 @@ import { LevelUpScreen } from './ui/LevelUpScreen';
 import { MutationScreen } from './ui/MutationScreen';
 import { PauseMenu } from './ui/PauseMenu';
 import { TitleScreen } from './ui/TitleScreen';
-import { drawTag, drawText, setKeyHintsDeviceTouch, setKeyHintsVisible, setPointerDown, TAG_H } from './ui/widgets';
+import { MenuList, dimScreen, drawTag, drawText, setKeyHintsDeviceTouch, setKeyHintsVisible, setPointerDown, TAG_H } from './ui/widgets';
 import { TOKENS } from './render/color';
 
 /** 地址带 ?debug 时才在暂停页显示帧率（玩家平时不该看到调试信息） */
@@ -84,6 +84,8 @@ class Game {
   /** 本局合约：进异变屏时随机（异变屏同屏展示），「再来一局」重新随机；只存在内存，不写存档 */
   private runContract: ContractId = rollContract();
   private records: Records = loadRecords();
+  // v1.8.0：开局前提示新版存档只读，绘制时不反复读取本机存储。
+  private futureSave = hasFutureSave();
   private menuCamX = 0;
   private menuCamY = 0;
 
@@ -122,10 +124,22 @@ class Game {
         }
       });
     });
+    window.addEventListener('storage', (e) => {
+      if (e.key && !e.key.startsWith('ember-swarm.records.')) return;
+      // v1.8.0：对局中的 records 保留开局进度，结算页由游戏实例保留本局结果。
+      this.futureSave = hasFutureSave();
+      if (this.world) return;
+      if (this.fsm.state === 'base' && this.base.awaitingCheck) {
+        this.refreshBase();
+        return;
+      }
+      this.records = peekRecords();
+      if (this.fsm.state === 'level') this.levelScreen.open(this.runLevel, this.records.levelProgress);
+    });
     canvas.focus();
     // 开发环境暴露实例，便于在浏览器控制台 / 自动化里复现问题（生产构建不含）
     if (import.meta.env.DEV) (window as unknown as { __ember?: Game }).__ember = this;
-    // 线上更新自动刷新：页面从后台回到前台时比对 index.html 引用的脚本名，变了就 reload（避免手机浏览器一直用旧包）
+    // v1.8.0：仅生产包启用离线入口和版本检查。
     if (!import.meta.env.DEV) this.watchForUpdates();
 
     document.addEventListener('visibilitychange', () => {
@@ -140,7 +154,7 @@ class Game {
     });
 
     // v1.7.11：从当前部署目录注册离线缓存，不阻塞游戏启动。
-    if ((location.protocol === 'http:' || location.protocol === 'https:') && 'serviceWorker' in navigator) {
+    if (!import.meta.env.DEV && (location.protocol === 'http:' || location.protocol === 'https:') && 'serviceWorker' in navigator) {
       void (async () => {
         try {
           await navigator.serviceWorker.register(new URL('sw.js', document.baseURI));
@@ -158,28 +172,75 @@ class Game {
     });
   }
 
-  /** 回到前台时拉一次 index.html（no-cache），发现引用的 JS 文件名变了就整页刷新 */
+  // v1.8.0：检查不改入口，切回前台只记下待更新版本，回标题才让玩家决定。
+  private pendingVersion = '';
+  private applyingUpdate = false;
+  private updateToken = '';
+  private updateError = '';
+  private readonly updateMenu = new MenuList([
+    { label: '更新并重新打开', action: 'apply', variant: 'primary' },
+    { label: '稍后再说', action: 'later', variant: 'secondary' },
+  ]);
+
   private watchForUpdates(): void {
-    const currentScript = document.querySelector('script[type="module"][src]')?.getAttribute('src') ?? '';
+    const current = [...document.querySelectorAll<HTMLScriptElement>('script[type="module"][src]')].map((s) => s.src).join('\n');
     let checking = false;
     const check = async (): Promise<void> => {
-      if (checking || document.visibilityState !== 'visible') return;
+      if (!current || checking || this.applyingUpdate || document.visibilityState !== 'visible') return;
       checking = true;
       try {
-        const html = await (await fetch('./index.html', { cache: 'no-store' })).text();
-        const next = html.match(/assets\/[A-Za-z0-9_-]+\.js/)?.[0];
-        if (next && currentScript && !currentScript.includes(next)) window.location.reload();
-      } catch {
-        // 离线 / 网络失败：静默，下次回前台再试
-      } finally {
-        checking = false;
-      }
+        const version = await requestWorker({ type: 'check' });
+        if (typeof version === 'string' && version && version !== current) {
+          this.pendingVersion = version;
+          this.updateMenu.selected = 1;
+        }
+      } catch { /* 下次回到前台再试 */ }
+      finally { checking = false; }
     };
     document.addEventListener('visibilitychange', check);
-    // v1.7.8：首次打开刚取过入口 HTML；只有从往返缓存恢复时才需在 pageshow 补查。
-    window.addEventListener('pageshow', (e) => {
-      if (e.persisted) void check();
-    });
+    window.addEventListener('pageshow', (e) => { if (e.persisted) void check(); });
+    if (navigator.serviceWorker?.controller) void check();
+  }
+
+  private updatePrompt(w: number, h: number): void {
+    this.updateMenu.layout(w / 2, h / 2 - 28, Math.min(w - 64, 320), 48, 10);
+    this.updateMenu.showHints = this.input.showKeyHints;
+    if (this.applyingUpdate && !this.updateToken) { this.input.consumeClick(); return; }
+    const choice = this.updateMenu.update(this.input);
+    if (choice === 'later' || this.input.pressedAny('Escape')) {
+      this.pendingVersion = '';
+      this.updateToken = '';
+      this.applyingUpdate = false;
+      this.updateError = '';
+    } else if (choice === 'apply' && !this.applyingUpdate) {
+      void this.applyUpdate();
+    }
+  }
+
+  // v1.8.0：下载完成后由仍停留在标题的页面确认切换。超时或选择稍后，旧请求即失效。
+  private async applyUpdate(): Promise<void> {
+    const token = this.updateToken = crypto.randomUUID();
+    const version = this.pendingVersion;
+    const expires = Date.now() + 15000;
+    this.applyingUpdate = true;
+    const ready = await requestWorker({ type: 'prepare', version, token, expires }).catch(() => false);
+    if (this.updateToken !== token) return;
+    this.updateToken = '';
+    if (ready === true && Date.now() < expires && this.fsm.state === 'menu' && this.pendingVersion === version) {
+      const ok = await requestWorker({ type: 'commit', token }).catch(() => undefined);
+      if (ok === true && this.fsm.state === 'menu') {
+        window.location.reload();
+        return;
+      }
+      // v1.8.0：入口替换已经发出但回执丢失时，无法断定更新失败。
+      if (ok === undefined || ok === null) {
+        this.applyingUpdate = false;
+        this.updateError = '暂未收到更新结果，仍可使用当前版本';
+        return;
+      }
+    }
+    this.applyingUpdate = false;
+    this.updateError = '更新没完成，仍可使用当前版本';
   }
 
   private readonly frame = (now: number): void => {
@@ -225,6 +286,10 @@ class Game {
 
     switch (this.fsm.state) {
       case 'menu': {
+        if (this.pendingVersion) {
+          this.updatePrompt(w, h);
+          break;
+        }
         this.menuCamX += MENU_DRIFT.x * dt;
         this.menuCamY += MENU_DRIFT.y * dt;
         this.title.heroId = this.runCharacter;
@@ -307,14 +372,19 @@ class Game {
           this.fsm.go(this.baseReturn);
           break;
         }
-        // 价格与余额以存档为准：成功则刷新内存中的记录
-        const next = purchaseBaseNode(action.id);
+        // v1.8.0：购买未确认后下一次操作只刷新报价，不能直接扣下一等级的钱。
+        if (action.kind === 'refresh') {
+          if (!this.refreshBase()) this.base.deny(action.id, true);
+          break;
+        }
+        // v1.8.0：未确认时保留玩家看到的余额和等级，不把未核实的扣款显示为成功。
+        const next = purchaseBaseNode(action.id, action.level);
         if (next) {
           this.records = next;
           this.base.confirm(action.id);
           this.audio.play('levelup');
         } else {
-          this.base.deny(action.id);
+          this.base.deny(action.id, next === undefined);
           this.audio.play('hurt');
         }
         break;
@@ -370,6 +440,7 @@ class Game {
         world.camera.update(dt);
         const picked = this.levelUp.update(dt, input, w, h);
         if (!picked) break;
+        this.levelUp.reset();
         picked.apply(world);
         if (picked.kind === 'evolve') world.evolvedThisRun = true;
         world.player.pendingLevelUps--;
@@ -399,6 +470,7 @@ class Game {
         // 一次拾取连升多级时，继续抽下一轮
         if (world.player.pendingLevelUps > 0) {
           input.clearClicks();
+          this.levelUp.onReroll = () => rollUpgrades(world);
           this.levelUp.open(rollUpgrades(world), world);
         } else this.fsm.go('playing');
         break;
@@ -425,6 +497,8 @@ class Game {
 
       case 'gameover': {
         const action = this.gameOver.update(dt, input, w, h);
+        // v1.8.0：重试会基于最新进度重新结算，游戏实例同步保留更新后的结果。
+        if (this.gameOver.records) this.records = this.gameOver.records;
         if (action === 'retry') {
           // 再来一局：沿用异变，合约重新随机
           this.runContract = rollContract();
@@ -460,10 +534,20 @@ class Game {
     this.simMs += (performance.now() - t0 - this.simMs) * PERF_SMOOTH;
   }
 
+  // v1.8.0：再次操作、重进基地和存储通知都要读到可核实的记录，刷新后才能恢复购买。
+  private refreshBase(): boolean {
+    const actual = readBaseRecords();
+    if (!actual) return false;
+    this.records = actual;
+    this.base.refreshed();
+    return true;
+  }
+
   private openBase(): void {
     if (this.fsm.state !== 'level') this.baseReturn = 'menu';
     // 进入前重读存档，保证与 localStorage 一致（多标签页等情况）
-    this.records = loadRecords();
+    if (this.base.awaitingCheck) this.refreshBase();
+    else this.records = loadRecords();
     this.base.open();
     this.audio.play('select');
     this.fsm.go('base');
@@ -476,6 +560,7 @@ class Game {
   }
 
   private openLevel(): void {
+    this.records = loadRecords();
     this.levelScreen.open(this.runLevel, this.records.levelProgress ?? {});
     this.audio.play('select');
     this.fsm.go('level');
@@ -523,6 +608,16 @@ class Game {
   runTier: DifficultyTier = 0;
 
   private startRun(): void {
+    // v1.8.0：导入或别页替换进度后，标题快捷出发和重开也要重新验锁。
+    this.records = loadRecords();
+    if (!canStart(this.records.levelProgress, this.runLevel, this.runTier)) {
+      this.runLevel = this.runTier = 0;
+      if (this.world) this.leaveRun('menu');
+      else if (this.fsm.state !== 'menu') this.fsm.go('menu');
+      this.openLevel();
+      return;
+    }
+    this.levelUp.reset();
     // v1.7.8：本关专用图已直接请求；通用图仍等标题就绪后分批预载，不阻塞开局。
     afterTitleFrame(COMBAT_PRELOADS);
     // 切局释放上一局的白剪影与武器着色离屏画布，防止 iOS Safari 显存阶梯上涨
@@ -541,7 +636,7 @@ class Game {
     this.applyPerfLevel(0);
     this.hud.reset();
     // 新开一局：章节背景从第 1 章直接显示，不要从上一局的章节交叉淡入
-    this.renderer.background.reset();
+    this.renderer.resetBiome();
     this.audio.play('select');
     this.fsm.go('playing');
   }
@@ -556,23 +651,19 @@ class Game {
   }
 
   private endRun(world: World): void {
+    this.levelUp.reset();
     // v1.0.8：成就统计（武器数不含 F7 试用武器；满级数同样排除）
     const owned = world.weapons.filter((wpn) => !(world.trialWeapon && world.weapons.length > 1 && wpn.id === world.trialWeapon.id));
     const levelCleared = world.bossesKilled >= world.level.bosses.length;
     const levelClear = levelCleared ? { levelId: world.level.id, tier: world.difficultyTier } : undefined;
-    const prevProgress = this.records.levelProgress ?? {};
-    // v1.7.12：用提交前的本关进度判断首通，重打或提高难度不算首通。
-    const firstClear = levelCleared && (prevProgress[world.level.id] ?? 0) === 0;
-    const nextProgress = levelClear
-      ? { ...prevProgress, [levelClear.levelId]: Math.max(prevProgress[levelClear.levelId] ?? 0, levelClear.tier + 1) }
-      : prevProgress;
     const submit = submitRun(
       world.time, world.kills, world.weapons.map((wpn) => wpn.id), world.runCredits, world.evacuated, world.bossesKilled,
       { weaponCount: owned.length, maxedWeapons: owned.filter((wpn) => wpn.isMaxed).length, evolvedThisRun: world.evolvedThisRun, damageTaken: world.damageTaken, characterId: this.runCharacter,
-        clearedThisRun: levelCleared || world.evacuated, levelProgress: nextProgress,
+        clearedThisRun: levelCleared || world.evacuated,
         // v1.1.0 通关：打掉本关全部 Boss
-        levelClear },
+        levelClear }, this.records,
     );
+    // v1.8.0：保留本局统计和结算结果，读不到存档时暂不计算进度。
     this.records = submit.records;
     this.gameOver.open({
       time: world.time,
@@ -583,7 +674,7 @@ class Game {
       creditMul: world.creditMul,
       evacuated: world.evacuated,
       levelCleared,
-      firstClear,
+      firstClear: submit.firstClear,
       levelName: world.level?.name,
       clearLine: world.level?.story?.clearLine,
       evacMul: world.evacMul,
@@ -622,6 +713,7 @@ class Game {
       this.menuCamX = this.world.camera.x;
       this.menuCamY = this.world.camera.y;
     }
+    this.levelUp.reset();
     this.world = null;
     clearBossWhiteCache();
     clearEnemyWhiteCache();
@@ -629,7 +721,11 @@ class Game {
     clearWeaponTintCache();
     clearEffectTintCache();
     if (next === 'base') this.openBase();
-    else this.fsm.go('menu');
+    else {
+      // v1.8.0：放弃保存后，标题只显示仍可读回的实际进度。
+      this.records = loadRecords();
+      this.fsm.go('menu');
+    }
   }
 
   // ───────────────────────── 绘制 ─────────────────────────
@@ -641,6 +737,8 @@ class Game {
   private worldSnapshot(ctx: CanvasRenderingContext2D): boolean {
     const { renderer, world } = this;
     if (!world) return false;
+    // v1.8.0：转屏后先更新画布分辨率，再判定能否复用冻结底图。
+    renderer.syncResolution();
     const key = `${renderer.canvas.width}x${renderer.canvas.height}`;
     if (!this.snapshot || this.snapshotKey !== key) {
       renderer.beginFrame(0, world.camera.x, world.camera.y, renderer.zoom);
@@ -688,7 +786,7 @@ class Game {
         // 基地改装页淡入完成后底图完全不透明，标题页就不必再画
         if (state === 'base' && this.base.settled) this.base.draw(ctx, w, h, this.records);
         else {
-          this.title.draw(ctx, w, h, this.records);
+          this.title.draw(ctx, w, h, this.records, this.futureSave);
           if (state === 'menu') afterTitleFrame(COMBAT_PRELOADS);
           if (state === 'base') this.base.draw(ctx, w, h, this.records);
         }
@@ -723,6 +821,12 @@ class Game {
       else if (state === 'gameover') this.gameOver.draw(ctx, w, h);
     }
 
+    if (state === 'menu' && this.pendingVersion) {
+      dimScreen(ctx, w, h, 0.88);
+      const prompt = this.applyingUpdate ? '正在准备更新…' : this.updateError || '有新版本，要现在更新吗？';
+      drawText(ctx, prompt, w / 2, h / 2 - 62, { size: 17, weight: 700, align: 'center', color: TOKENS.bone });
+      this.updateMenu.draw(ctx, this.fsm.timeInState, 1);
+    }
     if (this.audio.muted) {
       drawTag(ctx, '静音', w - 18, h - 20, { size: 11, bg: TOKENS.steel, variant: 'outline', h: TAG_H, align: 'right' });
     }

@@ -1,9 +1,9 @@
 /**
- * 仓库屏（v1.0.8）：两个标签页 —— 「存档」导出/导入 + 档案码；「成就」24 个成就的解锁进度。
+ * 仓库屏（v1.0.8）：两个标签页 —— 「存档」导出/导入；「成就」24 个成就的解锁进度。
  * 成就列表可滚动（手机竖屏一屏放不下 24 条），触屏拖动 / 鼠标滚轮。
  */
 import { clamp, easeOutCubic } from '../game/math';
-import { applyImport, downloadSave, loadRecords, pickAndImportSave, type ImportResult, type Records } from '../game/save';
+import { applyImport, downloadSave, hasFutureSave, loadRecords, pickAndImportSave, type ImportResult, type Records } from '../game/save';
 import { ACHIEVEMENTS, ACHIEVEMENT_GROUP_NAMES, achievementProgressOf, type AchievementDef } from '../systems/Achievements';
 import type { Input } from '../systems/Input';
 import {
@@ -41,12 +41,13 @@ export class SaveScreen {
   private tabRects: Rect[] = [];
   private exportRect: Rect | null = null;
   private importRect: Rect | null = null;
+  // v1.8.0：旧客户端只能导出本机新版存档原文。
+  private futureLocal = false;
   /** 导入预览：等用户确认（只存 ok 的分支） */
   private pending: Extract<ImportResult, { ok: true }> | null = null;
   private confirmRect: Rect | null = null;
   private cancelRect: Rect | null = null;
   private message: { text: string; color: string; until: number } | null = null;
-  private profileId = '';
   /** 存档快照缓存：仅在 open() 与导入成功时读一次 localStorage，消除 60Hz 同步读盘与 JSON.parse */
   private cachedRecords: Records | null = null;
   private cachedUnlockedCount = 0;
@@ -55,7 +56,7 @@ export class SaveScreen {
   private rows: Rect[] = [];
   private listTop = 0;
   private nextCardH = 0;
-  /** 恢复确认框里的说明段这次是否画得下（layout 算，draw 用） */
+  /** 导入确认框里的说明段这次是否画得下（layout 算，draw 用） */
   private noteShown = false;
   /** 未解锁里「离完成最近」的一项：有进度的优先（比例最高），其次按目录顺序 */
   private nextAchievement(rec: Records): { a: (typeof ACHIEVEMENTS)[number]; cur: number; max: number } | null {
@@ -81,6 +82,7 @@ export class SaveScreen {
   private refreshRecords(): Records {
     const rec = loadRecords();
     this.cachedRecords = rec;
+    this.futureLocal = hasFutureSave();
     let count = 0;
     for (const a of ACHIEVEMENTS) if (rec.achievements[a.id]) count++;
     this.cachedUnlockedCount = count;
@@ -94,23 +96,29 @@ export class SaveScreen {
     this.message = null;
     this.scroll = 0;
     this.refreshRecords();
-    try {
-      this.profileId = localStorage.getItem('ember-swarm.profile') ?? '';
-    } catch {
-      this.profileId = '';
-    }
-    if (!this.profileId) {
-      this.profileId = crypto.randomUUID();
-      try {
-        localStorage.setItem('ember-swarm.profile', this.profileId);
-      } catch {
-        // 忽略
-      }
-    }
   }
 
   private say(text: string, color: string): void {
     this.message = { text, color, until: this.time + 4 };
+  }
+
+  // v1.8.0：只有导入前备份和新进度都通过读回核对，才显示成功。
+  private confirmImport(): void {
+    if (!this.pending || this.pending.future) return;
+    const status = applyImport(this.pending);
+    if (typeof status !== 'string') {
+      this.pending = status;
+      this.refreshRecords();
+      this.say('本机进度有变化，请重新确认差额', PALETTE.hp);
+    } else if (status === 'backup') {
+      this.say('没能保留本机进度，请先导出备份', PALETTE.hp);
+    } else {
+      this.pending = null;
+      const rec = this.refreshRecords();
+      if (status === 'future') this.say('本机存档版本较新，请更新游戏', PALETTE.hp);
+      else if (status === 'failed') this.say('未能核对导入结果，请重新检查进度', PALETTE.hp);
+      else this.say(`已导入 · 可用 ${rec.credits}`, TOKENS.signal);
+    }
   }
 
   update(dt: number, input: Input, w: number, h: number): SaveAction | null {
@@ -137,10 +145,7 @@ export class SaveScreen {
     if (this.tab === 'achievements') return null;
     if (this.pending) {
       if (hit(this.confirmRect)) {
-        applyImport(this.pending.records);
-        this.refreshRecords();
-        this.say(`已导入 · 可用 ${this.pending.records.credits}`, TOKENS.signal);
-        this.pending = null;
+        this.confirmImport();
       } else if (hit(this.cancelRect)) {
         this.pending = null;
         this.say('已取消', TOKENS.steel);
@@ -156,7 +161,8 @@ export class SaveScreen {
         }
         this.say('已导出备份文件，请妥善保存', TOKENS.signal);
       }).catch(() => this.say('导出失败', PALETTE.hp));
-    } else if (hit(this.importRect)) {
+    } else if (!this.futureLocal && hit(this.importRect)) {
+      this.message = null;
       pickAndImportSave((r) => {
         if (r.ok) {
           if (r.same) {
@@ -180,20 +186,19 @@ export class SaveScreen {
     // 顶栏（返回 8..52，标题 74）下方起面板，避免贴死
     const top = 102;
     // 存档页的内容到换机提示就结束了：面板高度随内容（至少 330），不再空到屏幕底；成就页是长列表，仍占满
-    const ph = this.tab === 'save' && !this.pending ? Math.max(340, Math.min(h - top - 16, 178 + 50 + 16 + 76 + PAD)) : Math.max(280, h - top - 16);
+    const ph = this.tab === 'save' && !this.pending ? 340 : Math.max(280, h - top - 16);
     this.panel = { x: (w - pw) / 2, y: top, w: pw, h: ph };
     const p = this.panel;
     this.backRect = backRectFor(w);
     const bw = (pw - PAD * 2 - 12) / 2;
-    // 导出 / 导入按钮：在「档案」行下方留足空隙，不盖住档案码与换机提示
-    const btnY = p.y + 178;
+    const btnY = p.y + 158;
     this.exportRect = { x: p.x + PAD, y: btnY, w: bw, h: 50 };
     this.importRect = { x: p.x + PAD + bw + 12, y: btnY, w: bw, h: 50 };
-    // 有恢复确认框时：按钮排在差异行和说明之后（矮屏放不下说明就只排差异行）；平时保持原位
+    // v1.8.0：导入确认按钮排在差异行和说明之后，矮屏只排差异行。
     let confirmY = Math.min(p.y + 306, p.y + p.h - 66);
     this.noteShown = false;
     if (this.pending) {
-      const noteTop = p.y + 136 + 56 + 72 + 14;
+      const noteTop = p.y + (h < 510 ? 68 : 136) + 56 + 72 + 14;
       const noteH = 54;
       this.noteShown = noteTop + noteH + 10 <= p.y + p.h - 66;
       confirmY = Math.min(noteTop + (this.noteShown ? noteH + 10 : 8), p.y + p.h - 66);
@@ -279,51 +284,55 @@ export class SaveScreen {
     // 提示浮条
     if (this.message && this.time < this.message.until) {
       const a = Math.min(1, (this.message.until - this.time) / 0.4);
+      const toastY = h < 510 ? p.y + 36 : this.pending ? Math.min(h - 38, p.y + p.h - 35) : Math.min(h - 38, p.y + p.h + 26);
       const tw = measureText(ctx, this.message.text, { size: 13, weight: 600, spacing: 0.08 }) + 24;
       ctx.save();
       ctx.globalAlpha = a * 0.94;
-      roundPath(ctx, p.x + (p.w - tw) / 2, p.y + p.h - 50, tw, 30, 8);
+      roundPath(ctx, p.x + (p.w - tw) / 2, toastY - 15, tw, 30, 8);
       ctx.fillStyle = '#1a1f24';
       ctx.fill();
       ctx.strokeStyle = rgba(this.message.color, 0.55);
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.restore();
-      drawText(ctx, this.message.text, p.x + p.w / 2, p.y + p.h - 35, { size: 13, weight: 600, spacing: 0.08, align: 'center', color: this.message.color, alpha: a });
+      drawText(ctx, this.message.text, p.x + p.w / 2, toastY, { size: 13, weight: 600, spacing: 0.08, align: 'center', color: this.message.color, alpha: a });
     }
   }
 
   private drawSave(ctx: CanvasRenderingContext2D, rec: Records, fade: number): void {
     const p = this.panel;
-    let y = p.y + 76;
-    drawText(ctx, '信用点', p.x + PAD, y, { size: TYPE.note, weight: 600, spacing: 0.22, align: 'left', color: TOKENS.steel, alpha: fade });
-    drawText(ctx, rec.credits.toLocaleString('en-US'), p.x + PAD, y + 34, { size: 32, weight: 900, mono: true, spacing: 0.02, align: 'left', color: TOKENS.signal, alpha: fade });
-    drawText(ctx, `共 ${rec.runs} 局 · 撤离 ${rec.evacs} 次`, p.x + p.w - PAD, y + 22, { size: TYPE.note, mono: true, align: 'right', color: TOKENS.boneDim, alpha: fade });
-    y += 58;
-    drawRule(ctx, p.x + PAD, y, p.w - PAD * 2, rgba(TOKENS.bone, 0.16), fade);
-    y += 18;
-    const short = this.profileId ? this.profileId.slice(0, 8).toUpperCase() : '—';
-    const idText = `档案 ${short}`;
-    const hint = '换网址 / 换手机：旧站导出，新站导入';
-    const idW = measureText(ctx, idText, { size: TYPE.note, mono: true, spacing: 0.08 });
-    drawText(ctx, idText, p.x + PAD, y, { size: TYPE.note, mono: true, spacing: 0.08, align: 'left', color: TOKENS.steel, alpha: fade });
-    drawText(ctx, hint, p.x + p.w - PAD, y, fitTextStyle(ctx, hint, p.w - PAD * 2 - idW - 12, { size: TYPE.note, align: 'right', color: TOKENS.boneDim, alpha: fade }, 10.5));
-
+    const y = p.y + 76;
+    // v1.8.0：横屏预览让出高度给差额和确认键。
+    const compact = this.panel.h < 390 && !!this.pending;
+    if (this.futureLocal && !this.pending) {
+      drawText(ctx, '本机存档版本较新，请更新游戏', p.x + PAD, y + 30, { size: 16, weight: 700, align: 'left', color: PALETTE.hp, alpha: fade });
+    } else if (!compact) {
+      drawText(ctx, '信用点', p.x + PAD, y, { size: TYPE.note, weight: 600, spacing: 0.22, align: 'left', color: TOKENS.steel, alpha: fade });
+      // v1.8.0：局数放在标签行，钱包独占下一行。十二位余额带分隔符也要完整显示。
+      const width = p.w - PAD * 2;
+      const stats = `共 ${rec.runs} 局 · 撤离 ${rec.evacs} 次`;
+      const balance = rec.credits.toLocaleString('en-US');
+      drawText(ctx, stats, p.x + p.w - PAD, y, fitTextStyle(ctx, stats, width - 58,
+        { size: TYPE.note, mono: true, align: 'right', color: TOKENS.boneDim, alpha: fade }, 10));
+      drawText(ctx, balance, p.x + PAD, y + 34, fitTextStyle(ctx, balance, width,
+        { size: 32, weight: 900, mono: true, spacing: 0.02, align: 'left', color: TOKENS.signal, alpha: fade }, 20));
+      drawRule(ctx, p.x + PAD, y + 58, width, rgba(TOKENS.bone, 0.16), fade);
+    }
     const er = this.exportRect;
     const ir = this.importRect;
     if (er && ir && !this.pending) {
-      drawActionButton(ctx, er, '导出备份', 'primary', fade, { cut: 10, size: 14, spacing: 0.1 });
-      drawActionButton(ctx, ir, '恢复备份', 'secondary', fade, { cut: 10, size: 14, spacing: 0.1 });
-      const lines = wrapText(ctx, '存档保存在本机浏览器里，按网址隔离。换了网址或手机，信用点不会自动跟过来——先在旧网址导出，再到新网址导入。', p.w - PAD * 2, TYPE.body);
+      drawActionButton(ctx, er, this.futureLocal ? '导出存档原文' : '导出备份', 'primary', fade, { cut: 10, size: 14, spacing: 0.1 });
+      drawActionButton(ctx, ir, this.futureLocal ? '请更新游戏' : '恢复备份', this.futureLocal ? 'disabled' : 'secondary', fade, { cut: 10, size: 14, spacing: 0.1 });
+      const lines = wrapText(ctx, this.futureLocal ? '本机存档版本较新，当前游戏无法读取和保存进度。请先更新游戏。' : '存档保存在本机浏览器里，按网址隔离。换了网址或手机，信用点不会自动跟过来——先在旧网址导出，再到新网址导入。', p.w - PAD * 2, TYPE.body);
       lines.slice(0, 4).forEach((line, i) => drawText(ctx, line, p.x + PAD, er.y + er.h + 20 + i * 19, { size: TYPE.body, align: 'left', color: TOKENS.boneDim, alpha: fade }));
     }
     if (this.pending) {
       const r = this.pending;
-      const boxTop = p.y + 136;
-      const boxH = Math.max(220, (this.confirmRect ? this.confirmRect.y + this.confirmRect.h + 14 - boxTop : 240));
+      const boxTop = p.y + (compact ? 68 : 136);
+      const boxH = Math.max(200, (this.confirmRect ? this.confirmRect.y + this.confirmRect.h + 14 - boxTop : 240));
       drawPanel(ctx, { x: p.x + PAD - 6, y: boxTop, w: p.w - PAD * 2 + 12, h: boxH }, TOKENS.alarm, fade, 0.96);
       drawText(ctx, '本机 → 备份', p.x + p.w - PAD, boxTop + 28, { size: 11, weight: 600, spacing: 0.08, align: 'right', color: TOKENS.steel, alpha: fade });
-      drawText(ctx, '确认覆盖本机存档？', p.x + PAD, boxTop + 28, { size: TYPE.cardTitle, weight: 800, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: fade });
+      drawText(ctx, r.future ? '新版存档，仅供预览' : '确认覆盖本机存档？', p.x + PAD, boxTop + 28, { size: TYPE.cardTitle, weight: 800, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: fade });
       // 差异表：本机 → 来档，四项分开写，让玩家知道恢复后会失去什么
       const rows: [string, number, number][] = [
         ['通关关卡', r.diff.levels[0], r.diff.levels[1]],
@@ -335,21 +344,24 @@ export class SaveScreen {
       for (const [label, a, b] of rows) {
         const changed = a !== b;
         drawText(ctx, label, p.x + PAD, ry, { size: 12, align: 'left', color: TOKENS.steel, alpha: fade });
-        drawText(ctx, `${a.toLocaleString('en-US')}  →  ${b.toLocaleString('en-US')}`, p.x + PAD + 72, ry, { size: 13, weight: 700, mono: true, align: 'left', color: changed ? (b < a ? PALETTE.hp : TOKENS.signal) : TOKENS.boneDim, alpha: fade });
+        // v1.8.0：导入双方的余额、局数都可能有十二位，差额也按剩余宽度排版。
+        const diff = `${a.toLocaleString('en-US')}  →  ${b.toLocaleString('en-US')}`;
+        drawText(ctx, diff, p.x + PAD + 60, ry, fitTextStyle(ctx, diff, p.w - PAD * 2 - 60,
+          { size: 13, weight: 700, mono: true, align: 'left', color: changed ? (b < a ? PALETTE.hp : TOKENS.signal) : TOKENS.boneDim, alpha: fade }, 10.5));
         ry += 18;
       }
       const allEqual = rows.every(([, a, b]) => a === b);
       const sameNote = allEqual && !r.same ? '四项数量相同，但两份存档的内容并不完全一样。' : allEqual ? '四项数量都相同。' : '';
       drawText(ctx, sameNote, p.x + PAD, ry + 2, { size: TYPE.note, mono: false, align: 'left', color: TOKENS.signal, alpha: fade });
-      if (this.noteShown) {
-        const lines = wrapText(ctx, '将替换本机档案（不是相加）。导入前会自动备份当前档到「导入前备份」。', p.w - PAD * 2, 12);
+      if (this.noteShown && !r.future) {
+        const lines = wrapText(ctx, '导入会替换本机进度。想留一份当前进度，请先取消，再点「导出备份」。', p.w - PAD * 2, 12);
         lines.slice(0, 3).forEach((line, i) => drawText(ctx, line, p.x + PAD, boxTop + 56 + 72 + 18 + 14 + i * 18, { size: 12, align: 'left', color: TOKENS.boneDim, alpha: fade }));
       }
       const cr = this.confirmRect;
       const xr = this.cancelRect;
       if (cr && xr) {
         // 破坏性覆盖操作：使用警报红 danger 变体明确警示
-        drawActionButton(ctx, cr, '替换并导入', 'danger', fade, { cut: 10, size: 14, spacing: 0.1 });
+        drawActionButton(ctx, cr, r.future ? '请更新游戏' : '替换并导入', r.future ? 'disabled' : 'danger', fade, { cut: 10, size: 14, spacing: 0.1 });
         drawActionButton(ctx, xr, '取消', 'secondary', fade, { cut: 10, size: 14, spacing: 0.1 });
       }
     }
