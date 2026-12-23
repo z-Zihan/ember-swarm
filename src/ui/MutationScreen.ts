@@ -1,3 +1,4 @@
+import { contractGoal, fieldText } from './reviewCopy';
 import { clamp } from '../game/math';
 import { CONFIG } from '../game/config';
 import { ASSET } from '../render/assets';
@@ -242,7 +243,7 @@ export class MutationScreen {
     ctx.clip();
     if (!this.offer.length) {
       drawPanel(ctx, view, null, fade, 0.8);
-      drawText(ctx, '本班没有异变，直接出发即可', w / 2, view.y + view.h / 2, { size: 15, weight: 700, color: TOKENS.bone, alpha: fade });
+      drawText(ctx, '本局没有异变，直接出发即可', w / 2, view.y + view.h / 2, { size: 15, weight: 700, color: TOKENS.bone, alpha: fade });
     }
     this.offer.forEach((id, i) => {
       const r = this.rects[i];
@@ -264,30 +265,30 @@ export class MutationScreen {
     if (!this.contract) return;
     const def = CONTRACT_DEFS[this.contract];
     if (narrow && this.compactContract) {
-      const text = `${def.name} · ${def.description}`;
+      const text = `${def.name} · ${contractGoal(def)}`;
       const y = this.button.y + this.button.h + 10;
       drawText(ctx, text, w / 2, y, fitTextStyle(ctx, text, w - 20, { size: 12, color: TOKENS.bone, alpha }, 10.5));
-      drawText(ctx, `本班合约 · 达成信用点 +${CONFIG.contract.bonus}`, w / 2, y + 15, { size: 12, color: TOKENS.signal, alpha });
+      drawText(ctx, `本局合约 · 达成信用点 +${CONFIG.contract.bonus}`, w / 2, y + 15, { size: 12, color: TOKENS.signal, alpha });
       return;
     }
     const y = this.button.y + this.button.h + (narrow ? 14 : 17);
     const size = narrow ? TYPE.note : 12;
-    const tagW = measureText(ctx, '本班合约', { size: TYPE.note, weight: 800, spacing: 0.06 }) + 12;
+    const tagW = measureText(ctx, '本局合约', { size: TYPE.note, weight: 800, spacing: 0.06 }) + 12;
     const style = { size, weight: 500, spacing: 0, align: 'left', color: TOKENS.bone, alpha } as const;
-    const text = narrow ? `${def.name} · ${def.description}` : `${def.name} · ${def.description} · 达成信用点 +${CONFIG.contract.bonus}`;
+    const text = narrow ? `${def.name} · ${contractGoal(def)}` : `${def.name} · ${contractGoal(def)} · 达成信用点 +${CONFIG.contract.bonus}`;
     const maxTextW = w - PAGE_SIDE * 2 - tagW - 10;
     const lines = narrow ? wrapText(ctx, text, maxTextW - 12, size, 500).slice(0, 2) : [text];
     if (narrow) {
       const total = Math.min(w - PAGE_SIDE * 2, tagW + 10 + Math.max(...lines.map((l) => measureText(ctx, l, style))));
       const x0 = w / 2 - total / 2;
-      drawTag(ctx, '本班合约', x0, y, { size: TYPE.note, bg: TOKENS.signal, variant: 'outline', h: TAG_H, alpha });
+      drawTag(ctx, '本局合约', x0, y, { size: TYPE.note, bg: TOKENS.signal, variant: 'outline', h: TAG_H, alpha });
       lines.forEach((l, i) => drawText(ctx, l, x0 + tagW + 10, y + i * 15, style));
       drawText(ctx, `达成信用点 +${CONFIG.contract.bonus}`, x0 + tagW + 10, y + lines.length * 15, { ...style, color: TOKENS.signal });
       return;
     }
     const total = tagW + 10 + measureText(ctx, text, style);
     const x0 = w / 2 - total / 2;
-    drawTag(ctx, '本班合约', x0, y, { size: TYPE.note, bg: TOKENS.signal, variant: 'outline', h: TAG_H, alpha });
+    drawTag(ctx, '本局合约', x0, y, { size: TYPE.note, bg: TOKENS.signal, variant: 'outline', h: TAG_H, alpha });
     drawText(ctx, text, x0 + tagW + 10, y, style);
   }
 
@@ -466,7 +467,7 @@ export class MutationScreen {
       ctx.restore();
     }
     const titleY = narrow ? y + (small ? 19 : 49) : y + 192;
-    drawText(ctx, def.name, tx, titleY, {
+    drawText(ctx, fieldText(def.name), tx, titleY, {
       size: small ? 16 : TYPE.cardTitle,
       weight: 800,
       spacing: 0.1,
@@ -482,7 +483,8 @@ export class MutationScreen {
     const lh = small ? 14 : narrow ? 15 : 18;
     const trade = mutationTradeoff(id);
     const bonus = mutationCreditBonus(id);
-    const costText = trade.cost.length ? trade.cost.join('、') : '没有额外代价';
+    // v1.8.0：黑潮镜头拉近，边缘变暗，实际能看见的范围变小。
+    const costText = id === 'darkNight' ? '看得更近，四周变暗' : trade.cost.length ? trade.cost.join('、') : '没有额外代价';
     const gainText = [...trade.gain, `信用点 +${Math.round(bonus * 100)}%`].join('、');
     const maxLines = 4;
     const rows = [

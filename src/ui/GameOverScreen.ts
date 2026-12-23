@@ -1,3 +1,4 @@
+import { fieldText } from './reviewCopy';
 import { resultExit } from '../game/StateMachine';
 import { clamp, easeOutCubic, formatTime } from '../game/math';
 import { ACHIEVEMENT_BY_ID } from '../systems/Achievements';
@@ -158,9 +159,9 @@ export class GameOverScreen {
     // v1.8.0：一局的名称只在打开时拼好，账目行只在可用宽度改变时重排。
     this.creditProgress = this.creditProgressLine(summary.submit);
     this.accountLines = undefined;
-    this.mutationLine = '异变 · ' + (summary.mutations.map(id => mutationDefOf(id).name).join(' · ') || '无');
+    this.mutationLine = '异变 · ' + (summary.mutations.map(id => fieldText(mutationDefOf(id).name)).join(' · ') || '无');
     this.badges = summary.submit.newAchievements.slice(0, 3);
-    this.badgeNames = this.badges.map(id => id === 'firstEvolution' ? '武器进化' : ACHIEVEMENT_BY_ID.get(id)?.name ?? id).join(' · ');
+    this.badgeNames = this.badges.map(id => ACHIEVEMENT_BY_ID.get(id)?.name ?? id).join(' · ');
     this.weapons = (summary.weapons ?? []).map(w =>
       `${weaponDefOf(w.id).name} ${w.level} 级${w.trial ? ' 试用' : ''}`);
     this.showBackupNote = false;

@@ -17,8 +17,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # v1.8.0：Vite 要求 Node ^20.19.0 或 >=22.12.0，门禁沿用 22 系列。
+          node-version: '>=22.12.0 <23'
           cache: npm
+      - run: node -v
       - run: npm ci
       - run: npm run typecheck
       - run: npx tsx scripts/check-card.ts
@@ -49,3 +51,5 @@ jobs:
       - run: node_modules/.bin/tsx scripts/regress-dark-night.ts
       # v1.8.0：标题、选关、选角、基地与异变
       - run: node_modules/.bin/tsx scripts/regress-preparation.ts
+      # v1.8.0：减闪、暂停道具、快捷键、成就、用词与出发边界
+      - run: node_modules/.bin/tsx scripts/regress-settings.ts

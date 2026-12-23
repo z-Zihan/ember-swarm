@@ -44,11 +44,17 @@ for (const [w,h] of short) {
 }
 
 // v1.8.0：窄窗口的长开场白会换成多行，给正文、脚环与右下技能留位。
+// v1.8.0：五条旧开场白在播出前改口，逐关核对替换后的整句，仍须完整放进原底板。
+const openings: Record<string,string> = {
+  l04:'自爆蛹靠近就炸，边退边让武器打', l14:'虫挤成片了，带能打一大片的武器',
+  l19:'找绿光的源头，妨愈虫在给别的虫回血', l23:'先找绿光，妨愈虫在给别的虫回血，再打远程',
+  l24:'虫一拨接一拨，往空地走',
+};
 check('各关开局长句',()=>{
   for (const [i,level] of LEVELS.entries()) {
     const world=run(i), hud=new HUD();
-    const line='信号已接通。'+level.tip+'。';
-    world.announce('避难所呼叫',line,'#fff',5);
+    const line='信号已接通。'+(openings[level.id] ?? level.tip)+'。';
+    world.announce('避难所呼叫','信号已接通。'+level.tip+'。','#fff',5);
     world.banner!.time=3;
     world.player.y=-32;
     for (const w of [320,375,420,568]) {
@@ -240,7 +246,8 @@ for (const w of [568,480,375,320]) check('出圈接挑战 '+w,()=>{
     for (const dy of [0,-32,32,96]) {
       world.player.y=-1700+dy;
       paint(new HUD(),world,w,320);
-      const r=panel(),line=world.banner!.line;
+      // v1.8.0：挑战仍使用规则表原值，进入广播后和卡面统一称关主。
+      const r=panel(),line=world.banner!.line.replaceAll(' Boss 战','关主战').replaceAll('Boss','关主');
       const body=labels.filter(l=>l.alpha===1 && area(l,r)>0);
       assert.ok(body.map(l=>l.text).join('').includes(line),line);
       const blocks=protectedAreas(w,320,dy);
@@ -380,7 +387,7 @@ function verifyNavigation(hud: InstanceType<typeof HUD>,world: ReturnType<typeof
   blocks[0]!.x+=Math.round(cam.offsetX);
   blocks[0]!.y+=Math.round(cam.offsetY);
   const body=labels.filter(l=>l.alpha===1 && area(l,r)>0);
-  assert.ok(body.map(l=>l.text).join('').includes(world.banner!.line),'单挑契全文');
+  assert.ok(body.map(l=>l.text).join('').includes(world.banner!.line.replaceAll(' Boss 战','关主战').replaceAll('Boss','关主')),'单挑契全文');
   separate(w,h,[r,...body],blocks,'单挑契');
   blocks.push(r,...body);
   if (joy) blocks.push({x:joy.x-17,y:joy.y-17,w:34,h:34});

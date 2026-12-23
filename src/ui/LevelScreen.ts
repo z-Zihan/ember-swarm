@@ -241,7 +241,7 @@ export class LevelScreen {
     drawPageHeader(ctx, w, {
       title: h < 390 ? '' : '选择关卡',
       tag: { text: '战役', color: TOKENS.signal },
-      eyebrow: w < 390 ? `每关 3 分钟 · 已过 ${done}/25` : `25 关 · 每关 3 分钟 · 已通关 ${done}/25`,
+      eyebrow: w < 360 ? `约 3 分钟 · 已过 ${done}/25` : w < 390 ? `每关约 3 分钟 · 已过 ${done}/25` : `25 关 · 每关约 3 分钟 · 已通关 ${done}/25`,
       backRect: this.backRect ?? backRectFor(w),
       left: PAD,
       right: w - PAD,
@@ -396,7 +396,7 @@ export class LevelScreen {
       // 第 3 行（高足够时画规则行；极矮屏优先保底行清晰不压线）
       const supply = startWeaponBonusLevels(idx);
       const ruleText = open
-        ? lv.rule + (supply > 0 ? ` · 补给：初武 +${supply} 级` : idx >= 6 ? ' · 补给：贴身初武 +1 级' : '')
+        ? lv.rule + (supply > 0 ? ` · 补给：初始武器 +${supply} 级` : idx >= 6 ? ' · 补给：贴身初始武器 +1 级' : '')
         : '通关上一关解锁';
       const ruleStyle = fitTextStyle(ctx, ruleText, textRight - tx, { size: TYPE.note, align: 'left', color: open ? TOKENS.steel : TOKENS.muted, alpha: fade }, 10.5);
       const by = ry + r.h - 13;
@@ -407,7 +407,8 @@ export class LevelScreen {
 
       // 底行：推荐流派描边标 + 时长/Boss 数
       let bx = tx;
-      if (pref) {
+      // v1.8.0：首关先交代关主和守圈，空间不够时推荐流派让位。
+      if (pref && (idx !== 0 || textRight - bx >= 275)) {
         bx += drawTag(ctx, `推荐 · ${pref.name}`, tx, by, {
           size: TYPE.note,
           bg: open ? pref.color : TOKENS.muted,
@@ -416,7 +417,8 @@ export class LevelScreen {
           alpha: fade,
         }) + 8;
       }
-      const dur = open ? `3:00 · ${lv.bosses.length} Boss` : '未解锁';
+      const dur = !open ? '未解锁' : idx === 0 ? '1:45 关主来 · 击倒后守圈'
+        : lv.bosses.length === 2 ? '关主 2 位（含副将）' : '关主 1 位';
       drawText(
         ctx,
         dur,

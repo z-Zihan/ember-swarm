@@ -1,3 +1,4 @@
+import { reducedMotion, stormSignal } from './render/motion';
 // v1.7.8：先接管启动期图片预载，再初始化渲染器和各个页面模块。
 import { afterTitleFrame, allowScreenImages, beginTitleBackdrop } from './render/startupImages';
 import { CharacterScreen } from './ui/CharacterScreen';
@@ -53,7 +54,7 @@ function drawBattle(renderer: Renderer, world: World, dt: number): void {
   renderer.drawWorld(world);
   renderer.drawAtmosphere(true);
   renderer.drawBloodMoon(world.events.bloodMoonIntensity);
-  renderer.drawStormEdge(world.storm.warn);
+  renderer.drawStormEdge(stormSignal(world));
 }
 
 /**
@@ -285,6 +286,9 @@ class Game {
           this.runLevel = choice.level;
           this.runTier = choice.tier;
           this.prepareDeparture(firstRun);
+        } else if (action === 'mute') {
+          // v1.8.0：和暂停页、M 键共用同一音频实例。
+          if (!this.audio.toggleMute()) this.audio.play('select');
         } else if (action === 'level') this.openLevel();
         else if (action === 'base') this.openBase();
         else if (action === 'character') this.openCharacter();
@@ -727,7 +731,8 @@ class Game {
     const { renderer, world } = this;
     if (!world) return false;
     // v1.8.0：三种冻结底图都按本帧的逻辑尺寸与镜头重画，画布物理尺寸要到 beginFrame 才更新。
-    const key = `${this.fsm.state}:${renderer.width}x${renderer.height}@${world.viewZoom}`;
+    // v1.8.0：暂停中切换减闪也要重新拍底图。
+    const key = `${reducedMotion}:${this.fsm.state}:${renderer.width}x${renderer.height}@${world.viewZoom}`;
     if (!this.snapshot || this.snapshotKey !== key) {
       drawBattle(renderer, world, 0);
       if (typeof document === 'undefined') return false;
@@ -770,6 +775,7 @@ class Game {
         // 基地改装页淡入完成后底图完全不透明，标题页就不必再画
         if (state === 'base' && this.base.settled) this.base.draw(ctx, w, h, this.records);
         else {
+          this.title.muted = this.audio.muted;
           this.title.draw(ctx, w, h, this.records);
           if (state === 'menu') afterTitleFrame(COMBAT_PRELOADS);
           if (state === 'base') this.base.draw(ctx, w, h, this.records);
@@ -801,8 +807,8 @@ class Game {
       else if (state === 'gameover') this.gameOver.draw(ctx, w, h);
     }
 
-    // v1.8.0：结算的底键占满窄屏右下角，静音角标在本页让位。
-    if (this.audio.muted && state !== 'gameover') {
+    // v1.8.0：标题与暂停页由喇叭显示状态，其他菜单给右下角按钮让位。
+    if (this.audio.muted && state === 'playing' && !this.input.isTouch) {
       drawTag(ctx, '静音', w - 18, h - 20, { size: 11, bg: TOKENS.steel, variant: 'outline', h: TAG_H, align: 'right' });
     }
     if (this.showDebug) this.drawDebug(ctx);

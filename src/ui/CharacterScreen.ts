@@ -1,3 +1,4 @@
+import { fieldText } from './reviewCopy';
 /**
  * 主角选择屏（v0.9）：20 个主角的网格 + 详情卡。
  * 手机：上方 4 列网格（竖屏）/ 10 列（横屏），下方详情；桌面：左侧网格 + 右侧详情。
@@ -152,7 +153,7 @@ export class CharacterScreen {
     const full = this.contentH;
     const bh = 50;
     const btnY = portrait ? h - bh - 14 : 0;
-    // 竖屏给详情卡和本班建议留足空间，其余归网格滚动；窄屏上「本班建议 / 出身」会折成两行，要留更高
+    // 竖屏给详情卡和本局建议留足空间，其余归网格滚动；窄屏上「本局建议 / 出身」会折成两行，要留更高
     const detailMin = w < 380 ? 340 : 275;
     this.gridH = portrait
       ? Math.min(full, Math.max(cell + 10, Math.min(Math.round(h * 0.54) - top, btnY - top - 12 - detailMin - 10)))
@@ -367,7 +368,8 @@ export class CharacterScreen {
     // 名字 + 称号
     drawText(ctx, c.name, x, y, { size: TYPE.cardTitle, weight: 900, spacing: 0.1, align: 'left', color: TOKENS.bone, alpha: fade });
     const nw = measureText(ctx, c.name, { size: TYPE.cardTitle, weight: 900, spacing: 0.1 });
-    drawText(ctx, c.title, x + nw + 12, y + 1, { size: TYPE.note, weight: 500, spacing: 0.16, align: 'left', color: c.color, alpha: fade });
+    // v1.8.0：保留主角名，称号和出身用班组口吻。
+    drawText(ctx, c.title === '灵魂的搬运工' ? '背药箱的巡渠人' : c.title, x + nw + 12, y + 1, { size: TYPE.note, weight: 500, spacing: 0.16, align: 'left', color: c.color, alpha: fade });
     y += lh + 7;
     const lv = this.level;
     const home = ACT_INFO[c.homeAct];
@@ -386,11 +388,11 @@ export class CharacterScreen {
       wrapped(lv.name, tripStyle, 1);
       wrapped(route, tripStyle, 1);
     } else wrapped(trip, tripStyle, 1);
-    tagRow('本班建议', lv.color, shiftAdvice(c, lv, boss?.name ?? '关主'), TOKENS.bone, 3);
+    tagRow('本局建议', lv.color, shiftAdvice(c, lv, boss?.name ?? '关主'), TOKENS.bone, 3);
     // 初始武器
     // v1.6 越级出征补给：高关卡初始武器先升几级，在这里写明
     const supply = startWeaponBonusLevels(Math.max(0, LEVELS.indexOf(lv))) + startWeaponMeleeBonus(Math.max(0, LEVELS.indexOf(lv)), c.startWeapon);
-    tagRow('初始武器', TOKENS.bone, weaponDefOf(c.startWeapon).name + (supply > 0 ? ` · 本班补给：开局 +${supply} 级` : ''), lv.color, 1);
+    tagRow('初始武器', TOKENS.bone, weaponDefOf(c.startWeapon).name + (supply > 0 ? ` · 本局补给：开局 +${supply} 级` : ''), lv.color, 1);
     // 擅长流派
     const pref = BUILD_PREF_BY_ID.get(c.affinity);
     if (pref) {
@@ -398,10 +400,10 @@ export class CharacterScreen {
       tagRow('擅长', pref.color, `${pref.name}${extra}`, pref.color, 2);
     }
     // 被动
-    tagRow('被动', TOKENS.steel, c.passive, TOKENS.bone, 2);
+    tagRow('天赋', TOKENS.steel, fieldText(c.passive), TOKENS.bone, 2);
     // 技能
     if (!compact) skill();
-    wrapped(c.skill.desc, dim, 2);
+    wrapped(fieldText(c.skill.desc), dim, 2);
     // 属性
     if (line('属性', x, { size: TYPE.note, weight: 600, spacing: 0.24, align: 'left', color: TOKENS.steel, alpha: fade })) {
       y += lh;
@@ -421,7 +423,7 @@ export class CharacterScreen {
     if (this.storyOpen) {
       bottom = r.y + r.h - 6;
       tagRow(`出身 · ${home?.name ?? ''}`, home?.color ?? TOKENS.steel, c.homeLine, TOKENS.bone, 3);
-      wrapped(c.desc, dim, 4);
+      wrapped(fieldText(c.desc).replace('闪现让她永远抓不住。', '她一闪身，虫就扑空了。'), dim, 4);
       this.storyRect.h = end - this.storyRect.y;
     }
   }

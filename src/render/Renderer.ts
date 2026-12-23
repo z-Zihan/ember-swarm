@@ -1,3 +1,4 @@
+import { reducedMotion } from './motion';
 import type { Chest } from '../entities/Chest';
 import { drawWeaponModel, weaponModelOf } from './weaponSprites';
 import { drawHeroSprite, heroFrameFor, heroSpriteReady } from './heroSprites';
@@ -629,6 +630,11 @@ export class Renderer {
    */
   drawBloodMoon(intensity: number): void {
     if (intensity <= 0) return;
+    // v1.8.0：血月、出圈只留常亮细线，事件名、倒计时和距离由界面照常给出。
+    if (reducedMotion) {
+      this.drawAlertEdge();
+      return;
+    }
     const ctx = this.ctx;
     const w = this.width;
     const h = this.height;
@@ -652,6 +658,11 @@ export class Renderer {
   /** 玩家在烬环外：屏幕边缘警报红脉动（与血月潮同样的缓存渐变 + globalAlpha 手法） */
   drawStormEdge(intensity: number): void {
     if (intensity <= 0) return;
+    // v1.8.0：血月、出圈只留常亮细线，事件名、倒计时和距离由界面照常给出。
+    if (reducedMotion) {
+      this.drawAlertEdge();
+      return;
+    }
     const ctx = this.ctx;
     const w = this.width;
     const h = this.height;
@@ -703,7 +714,7 @@ export class Renderer {
     if (Math.abs(camD - R) > reach) return;
     const t = this.time;
     const hot = storm.shrinking ? 1 : 0;
-    const flicker = 0.8 + 0.2 * Math.sin(t * 3.1) + 0.25 * hot * Math.abs(Math.sin(t * 9));
+    const flicker = reducedMotion ? 1 : 0.8 + 0.2 * Math.sin(t * 3.1) + 0.25 * hot * Math.abs(Math.sin(t * 9));
     ctx.globalCompositeOperation = 'lighter';
     ctx.strokeStyle = rgba(STORM_RING_COLOR, 0.12 * flicker);
     ctx.lineWidth = 34;
@@ -735,7 +746,7 @@ export class Renderer {
     for (const w of world.foldWalls) {
       ctx.save();
       if (w.state === 0) {
-        ctx.globalAlpha = 0.3 + 0.3 * Math.abs(Math.sin(w.t * 8));
+        ctx.globalAlpha = reducedMotion ? 0.5 : 0.3 + 0.3 * Math.abs(Math.sin(w.t * 8));
         ctx.strokeStyle = PALETTE.hp;
         ctx.lineWidth = 2;
         ctx.setLineDash([10, 8]);
@@ -837,14 +848,14 @@ export class Renderer {
     if (g) {
       const R = world.storm.radius;
       ctx.save();
-      ctx.globalAlpha = 0.6 + 0.3 * Math.abs(Math.sin(g.t * 6));
+      ctx.globalAlpha = reducedMotion ? 0.8 : 0.6 + 0.3 * Math.abs(Math.sin(g.t * 6));
       ctx.strokeStyle = PALETTE.gold;
       ctx.lineWidth = 10;
       ctx.beginPath();
       ctx.arc(0, 0, R, g.angle - g.width / 2, g.angle + g.width / 2);
       ctx.stroke();
       // 目标侧整片着色（判定只看内/外，不按扇区；画扇区会误导玩家挤到门里）
-      ctx.globalAlpha = 0.16 + 0.08 * Math.abs(Math.sin(g.t * 6));
+      ctx.globalAlpha = reducedMotion ? 0.2 : 0.16 + 0.08 * Math.abs(Math.sin(g.t * 6));
       ctx.fillStyle = PALETTE.gold;
       ctx.beginPath();
       if (g.side === 0) ctx.arc(0, 0, R, 0, TAU);
@@ -909,7 +920,7 @@ export class Renderer {
       if (l.hooked) {
         const ex = l.freeEnd === 0 ? l.x1 : l.x2;
         const ey = l.freeEnd === 0 ? l.y1 : l.y2;
-        ctx.globalAlpha = 0.6 + 0.4 * Math.abs(Math.sin(world.time * 8));
+        ctx.globalAlpha = reducedMotion ? 0.8 : 0.6 + 0.4 * Math.abs(Math.sin(world.time * 8));
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
         ctx.arc(ex, ey, 8, 0, TAU);
@@ -922,7 +933,7 @@ export class Renderer {
       if (!this.visible(j.cx, j.cy, j.len + 20)) continue;
       ctx.save();
       const warn = j.state === 0;
-      ctx.globalAlpha = warn ? 0.3 + 0.3 * Math.abs(Math.sin(j.t * 8)) : 0.85;
+      ctx.globalAlpha = warn ? reducedMotion ? 0.5 : 0.3 + 0.3 * Math.abs(Math.sin(j.t * 8)) : 0.85;
       ctx.strokeStyle = warn ? PALETTE.hp : '#f0ece0';
       ctx.lineWidth = 10;
       ctx.lineCap = 'round';
@@ -1073,12 +1084,33 @@ export class Renderer {
     ctx.restore();
   }
 
+  private drawAlertEdge(): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.strokeStyle = PALETTE.hp;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, this.width - 2, this.height - 2);
+    ctx.restore();
+  }
+
+  // v1.8.0：沿碰撞轮廓短描边，不画白色剪影，不改受击时间、停顿和伤害飘字。
+  private hitOutline(x: number, y: number, radius: number, color: string): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, radius + 2, 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   private drawPlayer(p: Player): void {
     const ctx = this.ctx;
     const t = this.time;
 
     // 无敌帧闪烁；灰身（A8）期间整体半透明
-    const blink = p.invuln > 0 && Math.floor(p.invuln * 20) % 2 === 0;
+    const blink = !reducedMotion && p.invuln > 0 && Math.floor(p.invuln * 20) % 2 === 0;
     const ash = this.ashForm;
     ctx.globalAlpha = ash ? 0.3 : blink ? 0.35 : 1;
 
@@ -1116,11 +1148,12 @@ export class Renderer {
       ctx.ellipse(p.x, p.y + 10, 10, 3.5, 0, 0, TAU);
       ctx.fill();
       ctx.restore();
-      drawHeroSprite(ctx, heroId, p.x, p.y - 5 + bob, 48, heroFrameFor(Math.atan2(p.facing.y, p.facing.x)), p.flash > 0 ? 0.6 : 0);
+      drawHeroSprite(ctx, heroId, p.x, p.y - 5 + bob, 48, heroFrameFor(Math.atan2(p.facing.y, p.facing.x)), !reducedMotion && p.flash > 0 ? 0.6 : 0);
     } else {
       // 本体：兜帽斗篷剪影（含核心呼吸灯）
       drawPlayerFigure(ctx, p, t);
     }
+    if (reducedMotion && p.flash > 0) this.hitOutline(p.x, p.y, p.radius, PALETTE.hp);
 
     // 朝向指示（烬火喷射等武器依赖朝向，保留为淡色小箭头）
     const a = Math.atan2(p.facing.y, p.facing.x);
@@ -1146,10 +1179,10 @@ export class Renderer {
     // perfLevel >= 1 跳过普通无状态小怪的底辉光，精英/Boss/灼烧/预警怪始终保留
     const important = e.isBoss || !!e.affix || def.kind === 'elite' || telegraph || e.burning;
     if (this.perfLevel === 0 || important) {
-      const glowBoost = telegraph ? 1 + Math.sin(e.age * 40) * 0.5 : e.burning ? 0.6 : 0.35;
+      const glowBoost = telegraph ? reducedMotion ? 1 : 1 + Math.sin(e.age * 40) * 0.5 : e.burning ? 0.6 : 0.35;
       drawGlow(ctx, def.color, e.x, e.y, r * (e.isBoss ? 3 : 2.4), glowBoost * alpha);
     }
-    if (e.burning) drawGlow(ctx, PALETTE.burn, e.x, e.y - r * 0.3, r * 1.8, (0.45 + Math.sin(e.age * 25) * 0.15) * alpha);
+    if (e.burning) drawGlow(ctx, PALETTE.burn, e.x, e.y - r * 0.3, r * 1.8, (reducedMotion ? 0.45 : 0.45 + Math.sin(e.age * 25) * 0.15) * alpha);
     // 霜牙减速冷光并入统一 lighter 遍，不再在 drawEnemy 里逐怪切换混合模式
     if (e.chilled) {
       const k = Math.min(1, e.chillTime / 0.4);
@@ -1189,6 +1222,7 @@ export class Renderer {
     if (e.screamPhase === 'channel') this.drawScreamTell(e, alpha);
 
     drawCreature(ctx, e);
+    if (reducedMotion && (e.flash > 0 || e.blockFlash > 0)) this.hitOutline(e.x, e.y, r, PALETTE.gold);
 
     // 霜牙减速：半透明霜壳（冷光已合并至 drawEnemyGlow 统一 lighter 遍）
     if (e.chilled) {
@@ -1229,7 +1263,7 @@ export class Renderer {
     const ctx = this.ctx;
     const charge = e.screamCharge;
     const R = scream.ringRadius * charge;
-    const blink = 0.75 + 0.25 * Math.sin(e.age * (14 + charge * 26));
+    const blink = reducedMotion ? 1 : 0.75 + 0.25 * Math.sin(e.age * (14 + charge * 26));
 
     ctx.fillStyle = rgba(SCREAM_COLOR, 0.1 * blink);
     ctx.beginPath();
@@ -1405,7 +1439,7 @@ export class Renderer {
       for (let i = 1; i <= 4; i++) {
         const k = i / 4;
         const jitter = Math.sin(p.age * 40 + i * 3.3) * r * 0.9 * k;
-        ctx.globalAlpha = (1 - k) * (0.5 + 0.5 * Math.abs(Math.sin(p.age * 30 + i)));
+        ctx.globalAlpha = (1 - k) * (reducedMotion ? 0.65 : 0.5 + 0.5 * Math.abs(Math.sin(p.age * 30 + i)));
         ctx.fillStyle = i % 2 === 0 ? '#fff4d6' : v.color;
         const sx = p.x - ux * len * k - uy * jitter;
         const sy = p.y - uy * len * k + ux * jitter;
@@ -1434,7 +1468,7 @@ export class Renderer {
   /** 敌方子弹：酸绿光晕 + 白芯，无拖尾，与玩家投射物区分 */
   private drawEnemyBullet(b: EnemyBullet): void {
     const ctx = this.ctx;
-    const pulse = 1 + Math.sin(b.age * 20) * 0.15;
+    const pulse = reducedMotion ? 1 : 1 + Math.sin(b.age * 20) * 0.15;
     // v1.6.3：外圈换成生成的光球贴图（按弹体颜色着色）；没加载好时回退纯色光晕
     if (!drawEffectGlow(ctx, 'ebullet', b.color, b.x, b.y, b.radius * 3.2 * pulse)) {
       drawGlow(ctx, b.color, b.x, b.y, b.radius * 3.2 * pulse, 0.9);
@@ -1711,7 +1745,7 @@ export class Renderer {
   private drawBlastWarning(b: PendingBlast): void {
     const ctx = this.ctx;
     const progress = 1 - b.time / b.maxTime;
-    const blink = Math.sin(this.time * (20 + progress * 30)) > 0;
+    const blink = !reducedMotion && Math.sin(this.time * (20 + progress * 30)) > 0;
     ctx.globalCompositeOperation = 'lighter';
     drawGlow(ctx, b.color, b.x, b.y, b.radius * (0.5 + progress * 0.6), (blink ? 0.8 : 0.45) * progress);
     ctx.globalCompositeOperation = 'source-over';
@@ -1821,7 +1855,7 @@ export class Renderer {
       ctx.beginPath();
       ctx.ellipse(c.x, c.y, r, r * 0.55, 0, 0, TAU);
       ctx.fill();
-      ctx.strokeStyle = rgba(gold, 0.5 + 0.4 * Math.abs(Math.sin(c.warn * 14)));
+      ctx.strokeStyle = rgba(gold, reducedMotion ? 0.7 : 0.5 + 0.4 * Math.abs(Math.sin(c.warn * 14)));
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.ellipse(c.x, c.y, CRATE_RADIUS * 2.2, CRATE_RADIUS * 1.2, 0, 0, TAU);

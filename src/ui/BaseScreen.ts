@@ -1,3 +1,4 @@
+import { fieldText } from './reviewCopy';
 import { clamp, easeOutCubic } from '../game/math';
 import { loadRecords, purchaseBaseNode, type Records } from '../game/save';
 import { ACHIEVEMENT_BY_ID, achievementReward, checkAchievements } from '../systems/Achievements';
@@ -353,7 +354,7 @@ export class BaseScreen {
       this.tabRects,
       BASE_BRANCHES.map((b, i) => ({
         label: b.name,
-        sub: !this.narrow && !this.short ? b.sub : undefined,
+        sub: !this.narrow && !this.short ? b.sub.replace('初武', '主武器') : undefined,
         active: b.id === this.branch,
         accent: b.color,
         hovered: this.hoverTab === i,
@@ -413,7 +414,7 @@ export class BaseScreen {
     drawPageHeader(ctx, w, {
       title: '基地改装',
       // v1.8.0：切分支时始终保留用途，购买回执和目标提示另占一行。
-      eyebrow: BASE_BRANCHES.find(b => b.id === this.branch)?.sub,
+      eyebrow: BASE_BRANCHES.find(b => b.id === this.branch)?.sub.replace('初武', '主武器'),
       topRight: { text: '信用点', mono: false, color: TOKENS.steel },
       backRect: back,
       titleY,
@@ -511,7 +512,9 @@ export class BaseScreen {
     const text = def.id === 'A7' ? '每局首次升级四选一，重掷仍有四张'
       : lv === 0 ? def.effect(1) : lv === def.max ? def.effect(lv) : `${def.effect(lv)} → ${def.effect(lv + 1)}`;
     // 标点可能随上一行多带一个字。
-    return wrapText(ctx, text, width - 68 - 12 - 12, 12);
+    // v1.8.0：这些改装跟随第一格，换装后也适用。
+    const effect = fieldText(text).replaceAll('初武（武器栏第一把）', '初武').replaceAll('初武', '主武器（第一格）').replace('升到 V', '升到满级');
+    return wrapText(ctx, effect, width - 68 - 12 - 12, 12);
   }
 
   private placeRows(ctx?: CanvasRenderingContext2D): void {

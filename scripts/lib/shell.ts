@@ -24,6 +24,8 @@ Object.assign(globalThis, {
   document: { getElementById: () => canvas, addEventListener() {}, createElement: () => new Canvas() },
 });
 const loader = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } });
+// v1.8.0：直接创建对局的检查也要能像标题出发一样放行贴图。
+export const { allowScreenImages } = await loader.ssrLoadModule('/src/render/startupImages.ts') as typeof import('../../src/render/startupImages');
 try {
   await loader.ssrLoadModule('/src/main.ts');
 } finally {

@@ -227,7 +227,8 @@ export function itemOption(def: ItemDef, lv: number, needs = ''): UpgradeOption 
     color: def.color,
     icon: `${ITEM_KEY_PREFIX}${def.id}` as UpgradeIcon,
     rarity: def.rarity,
-    needs: needs || undefined,
+    // v1.8.0：从选项到条件行保持同一个名称。
+    needs: needs.replaceAll('炮塔', '炮台') || undefined,
     apply: (w) => w.addItem(def.id),
   };
 }
@@ -438,14 +439,14 @@ export function availableEvolutions(world: World): EvolutionDef[] {
 }
 
 function evolveOption(evo: EvolutionDef): UpgradeOption {
-  const from = weaponDefOf(evo.from);
+  // v1.8.0：进化角标说明类别，正文给新能力。
   const to = weaponDefOf(evo.to);
   return {
     key: `evolve:${evo.to}`,
     kind: 'evolve',
     title: to.name,
     tag: '进化',
-    description: `${from.name}觉醒为超形态：${to.summary}`,
+    description: to.summary,
     color: to.color,
     icon: evo.to,
     apply: (w) => w.evolveWeapon(evo),
@@ -1156,7 +1157,22 @@ export function rewardArtOf(r: RewardDef): string {
 }
 
 /** 奖励 → 升级卡 */
-function rewardOption(r: RewardDef, slot: 'A' | 'B' | 'C'): UpgradeOption {
+// v1.8.0：按实际结算时机写卡片，参数沿用奖励表。
+function rewardText(r: RewardDef): string {
+  const [count, value] = r.args;
+  switch (r.id) {
+    case 'P06': return `没挨打连捡 ${count} 颗经验石，第 ${count} 颗多给 ${value} 经验`;
+    case 'P09': return '每捡 5 颗经验石，试着再吸来附近 1 颗';
+    case 'P13': return `精英掉一枚，${count} 秒内捡起，主武器（第一格）下一轮全部暴击`;
+    case 'P30': return `记下第一把开火的满级武器。它每打 ${count} 轮，补射 1 轮，伤害减半`;
+    case 'U02': return '下次升级可封 1 张卡，本局不再抽到它';
+    case 'U11': return `主武器（第一格）接下来 ${count} 轮各补射一轮，伤害为 ${Math.round(value! * 100)}%`;
+    case 'U15': return '下次升级，惊喜位保底史诗，重掷也保留。';
+    default: return r.copy;
+  }
+}
+
+export function rewardOption(r: RewardDef, slot: 'A' | 'B' | 'C'): UpgradeOption {
   const kind: UpgradeKind = r.kind === 'passive' ? 'passive' : r.kind === 'supply' ? 'supply' : 'pact';
   return {
     key: `reward:${r.id}`,
@@ -1164,7 +1180,7 @@ function rewardOption(r: RewardDef, slot: 'A' | 'B' | 'C'): UpgradeOption {
     title: r.name,
     tag: r.kind === 'pact' ? '挑战 · 有代价' : RARITY_NAME[r.rarity],
     // v1.8.0：票根按升级次数兑现，重掷仍能保留。
-    description: r.id === 'U15' ? '下次升级，惊喜位保底史诗，重掷也保留。' : r.copy,
+    description: rewardText(r),
     color: RARITY_COLOR[r.rarity],
     icon: 'supply',
     art: rewardArtOf(r),

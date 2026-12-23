@@ -4,7 +4,7 @@ import { ASSET, drawCover, loadImage } from '../render/assets';
 import { rgba, TOKENS } from '../render/color';
 import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/heroSprites';
 import { BASE_NODE_IDS, baseNodePrice, basePrereqMet } from '../systems/BaseTree';
-import { drawCreditIcon } from './icons';
+import { drawCreditIcon, drawSpeakerIcon } from './icons';
 import type { Input } from '../systems/Input';
 import {
   contains,
@@ -26,7 +26,7 @@ import {
   type TextStyle,
 } from './widgets';
 
-export type TitleAction = 'start' | 'level' | 'character' | 'save' | 'base';
+export type TitleAction = 'start' | 'level' | 'character' | 'save' | 'base' | 'mute';
 
 /** 版本角标 */
 const VERSION = `v${__APP_VERSION__}`;
@@ -35,10 +35,10 @@ const CONTROLS: readonly [string, string][] = [
   ['WASD / 方向键', '移动'],
   ['触屏左半屏拖动', '移动（手机 / 平板）'],
   ['自动', '武器会自动攻击附近的敌人'],
-  ['1 / 2 / 3 或 点击', '升级时选择强化'],
+  ['1 / 2 / 3 / 4', '升级时按卡片序号选'],
   ['Q / 空格', '技能亮了就按'],
   ['B', '标题画面进入关卡选择'],
-  ['ESC', '暂停 / 继续'],
+  ['Esc', '暂停 / 继续'],
   ['M', '静音开关'],
   ['F3', '显示性能信息'],
 ];
@@ -57,19 +57,19 @@ const TOUCH_CONTROLS: readonly [string, string][] = [
   ['自动', '武器会自动攻击附近的敌人'],
   ['点按卡片', '升级时选择强化'],
   ['右下技能', '亮了就按'],
-  ['右上角按钮', '暂停'],
+  ['点右上暂停', '点「继续游戏」回来'],
 ];
 
 /** 右下角操作速览（参考 .m-legend），每行若干 [键帽..., 说明] */
 const LEGEND: readonly (readonly [readonly string[], string])[][] = [
   [
     [['W', 'A', 'S', 'D'], '移动'],
-    [['1', '2', '3'], '选择强化'],
+    [['1', '2', '3', '4'], '选择强化'],
   ],
   [
     [['Esc'], '暂停'],
     [['M'], '静音'],
-    [['F3'], '性能'],
+    [['Q / 空格'], '技能'],
   ],
 ];
 
@@ -123,10 +123,13 @@ export class TitleScreen {
     { x: 0, y: 0, w: 0, h: 0 },
     { x: 0, y: 0, w: 0, h: 0 },
   ];
+  // v1.8.0：静音和改装、余额优先固定在顶行，窄矮屏的装饰性版号给控件让位。
+  muted = false;
+  private muteRect: Rect = { x: 0, y: 0, w: MIN_TOUCH, h: MIN_TOUCH };
   private readonly helpRect: Rect = { x: 0, y: 0, w: 0, h: 0 };
   private readonly SUB_LABELS: readonly [string, string][] = [
     ['关卡', '选择战场'],
-    ['幸存者', '选择主角'],
+    ['主角', '换人'],
     ['仓库', '存档'],
   ];
   /** 当前选中的主角（由 main 每帧写入，用于主按钮和立绘） */
@@ -197,6 +200,7 @@ export class TitleScreen {
     if (input.pressedAny('Enter', 'Space', 'NumpadEnter')) return this.locked ? null : 'start';
     const click = input.consumeClick();
     if (click) {
+      if (contains(this.muteRect, click)) return 'mute';
       if (this.baseRect && contains(this.baseRect, click)) return 'base';
       if (contains(this.primary, click)) return this.locked ? null : 'start';
       const si = this.subs.findIndex((r) => contains(r, click));
@@ -221,14 +225,8 @@ export class TitleScreen {
     this.drawScrim(ctx, w, h);
     this.drawBars(ctx, w, h, L.bars);
 
-    // 角标行（参考 .m-eyebrow）
-    const eyebrow: TextStyle = { size: TYPE.body, weight: 600, spacing: 0.24, align: 'left', color: TOKENS.bone, alpha: intro, shadow: true };
-    let x = L.left;
-    // 版本号角标：描边（实底琥珀只留给稀有度与「已选中」）
-    x += drawTag(ctx, VERSION, x, L.eyebrowY, { size: 11, bg: TOKENS.steel, variant: 'outline', h: TAG_H, mono: true, alpha: intro }) + 14;
-    if (h >= 520 || w >= 520) drawText(ctx, '第七避难所', x, L.eyebrowY, eyebrow);
-    x += measureText(ctx, '第七避难所', eyebrow) + 14;
-    if (w > 560 && h >= 520) drawText(ctx, '余烬纪元 · 第 47 夜 · 03:12', x, L.eyebrowY, { ...eyebrow, color: TOKENS.boneDim });
+    this.drawMute(ctx, intro);
+    if (L.eyebrowY - 12 >= this.muteRect.y + MIN_TOUCH) this.drawEyebrow(ctx, L, w, h, intro);
 
     // 大标题 + 英文陪衬（参考 .m-word / .m-subtitle）
     drawText(ctx, '余烬虫群', L.left - L.titleSize * 0.04, L.titleY, {
@@ -280,6 +278,24 @@ export class TitleScreen {
     if (this.helpK > 0) this.drawHelp(ctx, w, h, L.bars);
   }
 
+  // v1.8.0：沿用暂停页的扬声器和按下态。
+  private drawMute(ctx: CanvasRenderingContext2D, intro: number): void {
+    const r = this.muteRect;
+    const pressed = isPressed(r);
+    drawEmberButton(ctx, r, 'secondary', intro, { pressed });
+    drawSpeakerIcon(ctx, r.x + 22, r.y + 22 + Number(pressed), 9, this.muted, this.muted ? TOKENS.alarm : TOKENS.bone, intro);
+  }
+
+  private drawEyebrow(ctx: CanvasRenderingContext2D, L: TitleLayout, w: number, h: number, intro: number): void {
+    const eyebrow: TextStyle = { size: TYPE.body, weight: 600, spacing: 0.24, align: 'left', color: TOKENS.bone, alpha: intro, shadow: true };
+    let x = L.left;
+    // 版本号角标：描边（实底琥珀只留给稀有度与「已选中」）
+    x += drawTag(ctx, VERSION, x, L.eyebrowY, { size: 11, bg: TOKENS.steel, variant: 'outline', h: TAG_H, mono: true, alpha: intro }) + 14;
+    if (h >= 520 || w >= 520) drawText(ctx, '第七避难所', x, L.eyebrowY, eyebrow);
+    x += measureText(ctx, '第七避难所', eyebrow) + 14;
+    if (w > 560 && h >= 520) drawText(ctx, '余烬纪元 · 第 47 夜 · 03:12', x, L.eyebrowY, { ...eyebrow, color: TOKENS.boneDim });
+  }
+
   // v1.8.0：固定余额和菜单，再排首局三行。矮屏收起陪衬英文、分隔线和战绩。
   private drawGuide(ctx: CanvasRenderingContext2D, L: TitleLayout, w: number, h: number, alpha: number): void {
     const width = Math.min(520, w - L.left * 2);
@@ -321,6 +337,8 @@ export class TitleScreen {
       });
     }
     const cr = narrow ? w - PAGE_SIDE : w - Math.max(24, w * 0.045);
+    this.muteRect.x = left;
+    this.muteRect.y = bars + 4;
     const creditSpace = Math.min(142, 82 + this.creditText.length * 8);
     this.baseRect = this.canBuy ? { x: cr - creditSpace - 64, y: bars + 4, w: 64, h: MIN_TOUCH } : null;
 

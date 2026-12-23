@@ -36,14 +36,30 @@ export function evacOrder(world: World, start = 0): boolean {
 
 export interface Radio extends Banner { instant?: boolean }
 
+// v1.8.0：只替换旧版固定广播，不覆盖其他剧情、招式或后续版本的新提示。
+const CALLS = new Map([
+  ['信号已接通。自爆蛹贴脸就炸——远程点掉，别让它们靠近。', '信号已接通。自爆蛹靠近就炸，边退边让武器打。'],
+  ['信号已接通。虫海量——范围伤害优先，别被围死。', '信号已接通。虫挤成片了，带能打一大片的武器。'],
+  ['信号已接通。虫群不散——先打妨愈虫，不然它们会互相奶回来。', '信号已接通。找绿光的源头，妨愈虫在给别的虫回血。'],
+  ['信号已接通。远程多，还有妨愈虫奶人——先打妨愈虫，再打远程。', '信号已接通。先找绿光，妨愈虫在给别的虫回血，再打远程。'],
+  ['信号已接通。刷怪很密——别恋战，往人少的地方走。', '信号已接通。虫一拨接一拨，往空地走。'],
+  ['烬王已陨落。虫群……仍未停息。', '烬王倒了，虫群还在往这儿赶。'],
+  ['烬神陨落。外环还有八位——继续吗？', '烬神倒了。'],
+  ['远征结束。', '铰冠帝蠊倒了。'],
+]);
+
 export function battleRadio(world: World, boss: Enemy | undefined, start: number): Radio | null {
   // 旧版末关可能先出信标，仍有存活关主时先指路打关主。
   // v1.8.0：部署与击杀都可能留下旧广播。统一由下方的信标口令接管，过期后不再画旧标牌名。
-  const b = (boss || world.evac) && world.banner?.who === '避难所 · 撤离频道' ? null : world.banner;
+  const banner = (boss || world.evac) && world.banner?.who === '避难所 · 撤离频道' ? null : world.banner;
+  const line = banner && CALLS.get(banner.line);
+  const b = banner && line ? { ...banner, line } : banner;
   if (world.ended) return world.evacuated ? b : null;
   if (!boss && world.evac && evacOrder(world, start)) {
     // v1.8.0：报出信标名，和烬环的安全区提示分开。
-    return { who: '避难所 · 撤离信标', line: `进绿圈，守满 ${world.evac.holdTime} 秒撤离`,
+    const who = world.level.id === 'l15' ? '烬神倒了 · 撤离信标'
+      : world.level.id === 'l25' ? '总闸合上了 · 撤离信标' : '避难所 · 撤离信标';
+    return { who, line: `进绿圈，守满 ${world.evac.holdTime} 秒撤离`,
       color: EVAC_COLOR, time: world.evac.age - start, duration: 6, instant: true };
   }
   if (!boss || boss.age >= 5.5) return b;

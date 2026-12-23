@@ -64,7 +64,8 @@ const MOD_PHRASE: Readonly<Record<WeaponModifier, string>> = {
   lifesteal: '打中回血',
   execute: '残血的直接带走',
   slowzone: '留一段走不快的地',
-  web: '留下粘网',
+  // v1.8.0：说明命中效果和时长，光束沿用升级卡的射程单位。
+  web: '命中减速 0.6 秒',
 };
 
 /** 按名字关键词归幕；归不进返回 -1 */
@@ -120,7 +121,7 @@ function statLine(spec: DescribableSpec, lv: number): string {
     case 'orbit': s = `每圈 ${cnt} 片 · 半径 ${area}`; break;
     case 'nova': s = `每 ${cd} 秒震一次，波及半径 ${area}`; break;
     case 'chain': s = `连跳 ${cnt} 次`; break;
-    case 'beam': s = `照到 ${range} 远`; break;
+    case 'beam': s = `射程 ${range}`; break;
     case 'zone': s = `留 ${dur} 秒`; break;
     case 'lob': s = `炸开半径 ${area}`; break;
     case 'boomerang': s = `每 ${cd} 秒一轮`; break;

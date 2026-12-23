@@ -1,3 +1,4 @@
+import { reducedMotion } from './motion';
 /**
  * Boss 3D 精灵（v1.0）：public/bosses/<name>.webp 是 Hyper3D 低模经 three.js 渲染的 8 帧俯视序列
  * （frame 0 头朝右、顺时针每帧 45°）。绘制时按朝向选帧；受击闪白用纯白剪影。
@@ -77,7 +78,7 @@ export function drawBossSprite(ctx: CanvasRenderingContext2D, e: { def: { kind: 
   const mobileBoost = zoom < 0.8 ? Math.min(1.5, (0.8 / zoom) * 0.9) : 1;
   const w = e.def.radius * 3.2 * mobileBoost;
   const h = w;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   ctx.save();
   // Boss 受击闪白：本体照常画，上面叠一层半透明白剪影（Boss 被连续攻击时 flash 几乎常驻，整只变白会看不见本体）
   ctx.drawImage(img, frame * cell, 0, cell, cell, -w / 2, -h / 2, w, h);

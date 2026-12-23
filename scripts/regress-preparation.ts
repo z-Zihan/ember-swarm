@@ -287,7 +287,9 @@ for (const [w,h] of views) {
   base.open('F');
   base.update(1,input(),w,h);
   const text=paint(()=>base.draw(ctx,w,h,records));
-  assert.match(text,/开局火力与初武/);
+  // v1.8.0：分支说明和节点统一第一格的称呼。
+  assert.match(text,/开局火力与主武器/);
+  assert.doesNotMatch(text,/初武/);
   assert.match(text,/差 10/);
   const row=base['rects'][0]!;
   const {target,buy}=base['actions'](row);
