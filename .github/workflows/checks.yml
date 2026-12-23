@@ -17,8 +17,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # v1.8.0：Vite 要求 Node ^20.19.0 或 >=22.12.0，门禁沿用 22 系列。
+          node-version: '>=22.12.0 <23'
           cache: npm
+      - run: node -v
       - run: npm ci
       - run: npm run typecheck
       - run: npx tsx scripts/check-card.ts
@@ -55,3 +57,26 @@ jobs:
       - run: node_modules/.bin/tsx scripts/regress-sw.ts
       # v1.8.0：固定种子的旧档逐字段对照与零档锁关。
       - run: node_modules/.bin/tsx scripts/regress-save-legacy.ts
+      # v1.8.0：升级规则回归
+      - run: node_modules/.bin/tsx scripts/regress-levelup.ts
+      # v1.8.0：升级页首次提示、点选模式与封条确认
+      - run: node_modules/.bin/tsx scripts/regress-upgrade-ui.ts
+      # v1.8.0：战斗字号、方位、播报、教学与触区
+      - run: node_modules/.bin/tsx scripts/check-hud.ts
+      - run: node_modules/.bin/tsx scripts/regress-hud.ts
+      - run: node_modules/.bin/tsx scripts/regress-hud-layout.ts
+      # v1.8.0：结算分层、备份入口、武器与黑潮投影
+      - run: node_modules/.bin/tsx scripts/regress-results.ts
+      - run: node_modules/.bin/tsx scripts/regress-dark-night.ts
+      # v1.8.0：标题、选关、选角、基地与异变
+      - run: node_modules/.bin/tsx scripts/regress-preparation.ts
+      # v1.8.0：减闪、暂停道具、快捷键、成就、用词与出发边界
+      - run: node_modules/.bin/tsx scripts/regress-settings.ts
+      # v1.8.0：合并后的跨页通知、失效换牌、重试保存和仓库核对。
+      - run: node_modules/.bin/tsx scripts/regress-merge.ts
+      # v1.8.0：紧凑标题和窄栏结算中的存档提示
+      - run: node_modules/.bin/tsx scripts/regress-merge-layout.ts
+      # v1.8.0：仓库换页触点和主备清空、禁读的区别
+      - run: node_modules/.bin/tsx scripts/regress-merge-review.ts
+      # v1.8.0：失锁回标题时重读进度，暂停和选卡回战斗时保留摇杆
+      - run: node_modules/.bin/tsx scripts/regress-merge-return.ts

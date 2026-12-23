@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { effectFamily, itemOption, passiveOption, rollUpgrades, settleHand, type UpgradeOption } from '../src/systems/Upgrades';
+import { effectFamily, itemOption, passiveOption, rollUpgrades, settleHand, togglePin, type UpgradeOption } from '../src/systems/Upgrades';
 import { cardBenefit } from '../src/systems/CardBenefit';
 import { ITEM_BY_ID, ITEM_DEFS } from '../src/systems/Items';
-import { ALL_WEAPON_IDS, weaponDefOf } from '../src/weapons/registry';
+import { ALL_WEAPON_IDS, CATALOG_MAP, weaponDefOf } from '../src/weapons/registry';
 import { createServer } from 'vite';
 import { CHARACTERS } from '../src/systems/Characters';
 import { ChapterTracker } from '../src/systems/Chapters';
@@ -17,8 +17,9 @@ import type { World } from '../src/game/World';
 
 // 用项目自身的模块加载器解析界面资源路径，不启动网页服务。
 const loader = await createServer({configFile:false,server:{middlewareMode:true,hmr:false,watch:null},optimizeDeps:{noDiscovery:true}});
-const [ui,hud,game] = await Promise.all(['/src/ui/LevelUpScreen.ts','/src/ui/HUD.ts','/src/game/World.ts'].map(path=>loader.ssrLoadModule(path))).finally(()=>loader.close());
-const {benefitLayout,LevelUpScreen,breakHeadline} = ui! as typeof import('../src/ui/LevelUpScreen');
+const [ui,hud,game,widgets] = await Promise.all(['/src/ui/LevelUpScreen.ts','/src/ui/HUD.ts','/src/game/World.ts','/src/ui/widgets.ts'].map(path=>loader.ssrLoadModule(path))).finally(()=>loader.close());
+const {quickPickEnabled,toggleQuickPick,measureText} = widgets! as typeof import('../src/ui/widgets');
+const {benefitLayout,LevelUpScreen,breakHeadline,cardTextOf} = ui! as typeof import('../src/ui/LevelUpScreen');
 const {noticeBlocked} = hud! as typeof import('../src/ui/HUD');
 const GameWorld = game!.World as typeof World;
 
@@ -74,19 +75,34 @@ for (const suffix of ['长柄','挡肩','饲块','短簧']) {
 }
 for (const [id, use] of [['g_missile_01','锁得远'],['g_missile_02','拐弯'],['g_orbit_01','外沿'],['g_orbit_02','贴身']]) assert.ok(weaponDefOf(id).summary.includes(use));
 
-// 固定随机序列，逐手检查最终交到界面的卡，而非只检查候选表。
+// v1.8.0：每手实际选卡，核对出牌统计只在提交时更新，下一手沿用真实的持有物和保底进度。
+const audio = new Proxy({}, { get: () => () => {} }) as unknown as ConstructorParameters<typeof GameWorld>[0];
 let seed = 737, hands = 0;
 const random = Math.random;
 try {
   Math.random = () => ((seed = (Math.imul(seed,1664525) + 1013904223) >>> 0) / 2**32);
   for (let i = 0; i < CHARACTERS.length; i++) {
-    const run = shift([CHARACTERS[i]!.startWeapon],i);
+    const run = new GameWorld(audio, [], undefined, undefined, CHARACTERS[i]!.id, {levelIndex: (i % 5) * 5});
+    const stats = () => [run.newWeaponOffers, run.itemOffers, run.lastItemOfferAt, run.startUpOfferHand, run.heldItemOfferHand];
     for (let j = 0; j < 20; j++) {
-      run.levelUpCount = j;
+      run.player.addXp(run.player.xpToNext - run.player.xp);
+      const before = stats();
       const cards = rollUpgrades(run);
+      assert.deepEqual(stats(), before);
       assert.equal(cards.length,3);
       assert.equal(new Set(cards.map(effectFamily)).size,3, cards.map(o=>o.key).join('、'));
       assert.ok(cards.every(o=>!cardBenefit(o,run).inactive), cards.map(o=>o.key).join('、'));
+      const offered = cards.filter(o => o.key.startsWith('item:'));
+      assert.equal(cards[j % 3]!.apply(run), true);
+      assert.deepEqual(stats(), [
+        before[0]! + Number(cards.some(o => o.tag === '新武器')),
+        before[1]! + Number(offered.length > 0),
+        offered.length ? j : before[2],
+        cards.some(o => o.key === 'weapon:' + run.character.startWeapon && o.fromLevel !== undefined) ? j : before[3],
+        offered.some(o => o.tag !== '新道具') ? j : before[4],
+      ]);
+      run.levelUpCount++;
+      run.player.pendingLevelUps--;
       hands++;
     }
   }
@@ -97,37 +113,58 @@ try {
     run.buildPref = 'free';
   };
   Math.random = () => 0;
+  // v1.8.0：在上一手实际钉选再提交，保留这组测试预设的出牌统计。
+  const carry = (run: World, wanted: string) => {
+    const {newWeaponOffers, itemOffers, lastItemOfferAt, startUpOfferHand} = run;
+    run.rewards.owned.add('P24');
+    run.boss = {dead: false} as NonNullable<World['boss']>;
+    run.levelUpCount--;
+    restrict(run,[wanted,'reward:U01']);
+    const previous = rollUpgrades(run);
+    assert.ok(previous.some(o => o.key === wanted));
+    togglePin(run, wanted);
+    assert.equal(previous.find(o => o.key === 'reward:U01')!.apply(run), true);
+    run.levelUpCount++;
+    run.banished.clear();
+    Object.assign(run,{newWeaponOffers, itemOffers, lastItemOfferAt, startUpOfferHand});
+  };
   const collision = shift(['g_missile_01']);
   collision.levelUpCount = 3; collision.newWeaponOffers = 0;
-  collision.rewards.pinned = {...weapon('g_missile_01'),tag:'Lv 1 → 2'};
+  carry(collision, 'weapon:g_missile_01');
   restrict(collision,['weapon:g_missile_01','weapon:g_missile_02','weapon:g_orbit_01','reward:U01']);
   const final = rollUpgrades(collision);
   assert.deepEqual(final.map(o=>[o.slot,o.key]), [['A','weapon:g_orbit_01'],['B','weapon:g_missile_01'],['C','reward:U01']]);
-  assert.equal(collision.newWeaponOffers,1); assert.equal(collision.itemOffers,1);
+  assert.equal(collision.newWeaponOffers,0);
   Object.assign(collision,{addWeapon(id: string){collision.weapons.push(weaponDefOf(id).create());},ownsWeaponLine:(id:string)=>!!collision.getWeapon(id)});
   final[0]!.apply(collision);
+  assert.equal(collision.newWeaponOffers,1); assert.equal(collision.itemOffers,1);
   collision.levelUpCount++; collision.banished.add('weapon:g_missile_02');
   const follow = rollUpgrades(collision).find(o=>o.key==='weapon:g_orbit_01')!;
   assert.notEqual(follow.tag,'新武器'); follow.apply(collision);
   assert.equal(collision.getWeapon('g_orbit_01')?.level,2); assert.equal(collision.newWeaponOffers,1);
 
-  const ticket = shift(); ticket.rewards.guaranteeHighNext = true;
-  ticket.rewards.pinned = item('i109');
-  restrict(ticket,['weapon:missile','weapon:orbit','reward:U15','reward:U01']);
+  const ticket = shift(['missile'], 3); carry(ticket, 'item:i109'); ticket.rewards.guaranteeHighNext = true;
+  restrict(ticket,['weapon:missile','weapon:orbit','reward:U15','reward:U01','item:i109']);
   const ticketHand = rollUpgrades(ticket);
   assert.deepEqual(ticketHand.map(o=>[o.slot,o.key]),[['A','weapon:orbit'],['B','item:i109'],['C','reward:U15']]);
-  assert.equal(ticket.rewards.guaranteeHighNext,false); assert.equal(ticket.rewards.pinned,null);
+  assert.equal(ticket.rewards.guaranteeHighNext,true);
+  Object.assign(ticket,{addItem: () => true});
+  assert.equal(ticketHand[1]!.apply(ticket),true);
+  assert.equal(ticket.rewards.guaranteeHighNext,false);
   assert.equal(ticket.itemOffers,2); assert.equal(ticket.newWeaponOffers,2); assert.equal(ticket.lastItemOfferAt,4);
-  ticket.rewards.guaranteeHighNext = true; ticket.banished.add('reward:U15');
+  ticket.levelUpCount++; ticket.rewards.guaranteeHighNext = true; ticket.banished.add('reward:U15');
   assert.ok(rollUpgrades(ticket).every(o=>(o.rarity ?? 1)<4)); assert.equal(ticket.rewards.guaranteeHighNext,true);
 
   const sparse = shift();
   restrict(sparse,['reward:U01','reward:U15','reward:U02']);
   assert.deepEqual(rollUpgrades(sparse).map(o=>o.slot), ['A','B','C']);
-  const tight = shift(); tight.rewards.guaranteeHighNext=true; tight.rewards.pinned=passiveOption('armor',0);
-  restrict(tight,['weapon:orbit','item:i215','reward:U15']);
+  const tight = shift(); carry(tight,'passive:armor'); tight.rewards.guaranteeHighNext=true;
+  restrict(tight,['weapon:orbit','item:i215','reward:U15','passive:armor']);
   const rare = rollUpgrades(tight);
   assert.deepEqual(rare.map(o=>[o.slot,o.key]),[['A','weapon:orbit'],['B','passive:armor'],['C','reward:U15']]);
+  assert.equal(tight.rewards.guaranteeHighNext,true);
+  Object.assign(tight.player,{upgradePassive: () => true});
+  assert.equal(rare[1]!.apply(tight),true);
   assert.equal(tight.rewards.guaranteeHighNext,false);
   const evo = shift(); while (!evo.weapons[0]!.isMaxed) evo.weapons[0]!.levelUp();
   evo.player.passiveLevels.power = 3; evo.rewards.extraOption = 1; evo.challengeBoostRemaining = 1;
@@ -136,6 +173,9 @@ try {
   assert.deepEqual(four.map(o=>o.slot),['A','B','C','C']);
   assert.deepEqual(four.map(o=>o.kind),['evolve','boost','weapon','weapon']);
   assert.equal(four[0]?.key,'evolve:missile_prime'); assert.equal(four[1]?.key,'passive:magnet');
+  assert.equal(evo.rewards.extraOption,1); assert.equal(evo.challengeBoostRemaining,1);
+  Object.assign(evo,{evolveWeapon: () => {}});
+  assert.equal(four[0]!.apply(evo),true);
   assert.equal(evo.rewards.extraOption,0); assert.equal(evo.challengeBoostRemaining,0);
 
   const named = {...weapon('g_missile_01'),tag:'Lv 1 → 2',slot:'B' as const};
@@ -191,6 +231,7 @@ for (const rect of screen['rects']) {
 // 记录第四张卡的实际绘制调用，避免只测量了文案、绘制时却又压扁文字。
 // v1.7.10：卡面改为「名字下方一行主行写这次的变化，底部一行写谁受益」，不再按受益行的断行结果逐字核对。
 const drawn: string[] = [];
+let forbidden: Box[] = [];
 let rect = screen['rects'][3]!;
 // 跟着画笔的 save / translate / scale 还原每一行字在页面上的真实位置：横向压扁（x、y 缩放不等）或越出卡片都算失败。
 const tf: {x:number;y:number;s:number}[] = [{x:0,y:0,s:1}];
@@ -209,12 +250,13 @@ const canvas = new Proxy(ctx,{get(obj,key){
     const m = cur();
     const width = measure(s,size) * m.s;
     const cx = m.x + x * m.s;
-    const left = obj.textAlign === 'center' ? cx - width / 2 : cx;
+    const left = obj.textAlign === 'center' ? cx - width / 2 : obj.textAlign === 'right' ? cx - width : cx;
     const cy = m.y + y * m.s;
     assert.ok(size >= 10.5, `字太小：「${s}」 size=${size}`);
     assert.equal(maxWidth, undefined, `用 maxWidth 压缩了文字：「${s}」`);
     assert.ok(left >= rect.x && left + width <= rect.x + rect.w, `左右越出卡片：「${s}」 左缘=${left} 右缘=${left + width} 卡片=${rect.x}~${rect.x + rect.w}`);
     assert.ok(cy - size * m.s / 2 >= rect.y && cy + size * m.s / 2 <= rect.y + rect.h, `上下越出卡片：「${s}」 y=${cy}`);
+    for (const box of forbidden) assert.equal(area(box,{x:left,y:cy-size*m.s/2,w:width,h:size*m.s}),0,'文字压住操作键：'+s);
     drawn.push(s);
   };
   if (key==='createRadialGradient' || key==='createLinearGradient') return ()=>({addColorStop(){}});
@@ -242,6 +284,7 @@ assert.ok(drawn.some(s => s.startsWith('当前受益：') && s.length > 6), `这
   assert.ok(drawn.some(s => s.startsWith('当前受益：') && s.length > 6), drawn.join(' / '));
 }
 screen.open([a,b,d,partial],w); screen['layout'](360,700);
+rect = screen['rects'][3]!;
 drawn.length = 0;
 screen['time']=1; screen['drawCard'](canvas,partial,rect,3);assert.ok(drawn.join('').includes(partial.needs!), drawn.join(' / '));
 assert.ok(drawn.some(s => s.includes('部分需要')), drawn.join(' / '));
@@ -258,7 +301,211 @@ assert.ok(drawn.some(s => s.includes('部分需要')), drawn.join(' / '));
     assert.ok(lines.length <= 3);
   }
   assert.equal(breakHeadline('短句', ctx, style, width).length, 1);
+  // v1.8.0：两项都能独立成行时，数值跟着自己的属性名。
+  assert.deepEqual(breakHeadline('片数 2，单片伤害 22',ctx,{...style,size:14},130), ['片数 2，','单片伤害 22']);
 }
+
+// v1.8.0：从注册表走到卡面，逐属性反查同一张数值表，普通升一级和金卡跨两级都验。
+const upgraded = (id: string, from: number, step = 1): UpgradeOption => ({
+  ...weapon(id), kind: step === 2 ? 'boost' : 'weapon', fromLevel: from, tag: `Lv ${from} → ${from + step}`,
+  description: weaponDefOf(id).describe(from + step, step === 2 ? from : undefined),
+});
+const ice = [...CATALOG_MAP.values()].find(s => s.name === '冰壳雾嘴')!;
+assert.equal(cardTextOf(upgraded(ice.id,2),w).headline, '伤害 3 → 4');
+// v1.8.0：宠物的攻击和复活各有计时。补位检查不能写成攻击冷却。
+const hound = cardTextOf(upgraded('g_summon_01',2),w);
+assert.match(hound.headline,/^伤害 /);
+assert.match(hound.body,/补位检查 6s → 4.56s/);
+const byLabel = {
+  伤害: 'damage', 单片伤害: 'damage', 片数: 'count', 飞弹数: 'count', 弹数: 'count', 连跳: 'count',
+  炮台数: 'count', 随从数: 'count', 圈数: 'count', 投掷数: 'count', 镖数: 'count',
+  冷却: 'cooldown', 补位检查: 'cooldown', 射程: 'range', 半径: 'area', 持续: 'duration',
+} as const;
+const arches = new Set<string>();
+let comparisons = 0;
+for (const spec of CATALOG_MAP.values()) {
+  arches.add(spec.archetype);
+  for (const step of [1,2]) for (let from = 1; from + step <= 5; from++) {
+    const { headline, body } = cardTextOf(upgraded(spec.id,from,step),w);
+    const parts = [headline, ...body.split(' · ')];
+    if (spec.archetype==='summon') assert.doesNotMatch(parts.join(' '),/冷却/);
+    assert.ok(headline.includes('→'), spec.id + ' ' + headline);
+    for (const s of parts.filter(t => t.includes('→'))) {
+      const m = /^([^ ]+) ([\d.]+)s?\s*→\s*([\d.]+)s?$/.exec(s);
+      assert.ok(m, spec.name + ' ' + s);
+      const key = byLabel[m[1] as keyof typeof byLabel];
+      assert.ok(key, s);
+      const values = spec.stats[key];
+      const pair = [values[from-1]!,values[from+step-1]!];
+      const round = key === 'damage' && Math.round(pair[0]!) !== Math.round(pair[1]!);
+      assert.deepEqual([Number(m[2]),Number(m[3])], pair.map(v=>round ? Math.round(v) : +v.toFixed(2)), spec.id+' '+s);
+      assert.notEqual(m[2],m[3],s);
+    }
+    if (spec.archetype === 'orbit') {
+      assert.ok(parts.some(s=>s.startsWith('片数 ')) && parts.some(s=>s.startsWith('单片伤害 ')), parts.join(' / '));
+    }
+    comparisons++;
+  }
+}
+assert.equal(arches.size,13);
+for (const id of ALL_WEAPON_IDS.filter(id=>!CATALOG_MAP.has(id))) {
+  for (const step of [1,2]) for (let from=1;from+step<=5;from++) {
+    const opt = upgraded(id,from,step);
+    const {headline,body} = cardTextOf(opt,w);
+    const normalized = (s:string)=>s.replaceAll(' ', '').replace('片数','刃数').replace('单片伤害','伤害');
+    assert.ok(opt.description.split(' · ').some(s=>normalized(s)===normalized(headline)), id+' '+headline);
+    if (id==='orbit') assert.match(headline+' '+body,/片数 .*单片伤害|单片伤害 .*片数/);
+  }
+}
+for (const d of ITEM_DEFS) for (const lv of [0,1]) {
+  const opt = item(d.id,lv);
+  const {headline,body} = cardTextOf(opt,layoutWorld);
+  const facts = cardBenefit(opt,layoutWorld).changes ?? [];
+  for (const fact of facts) assert.equal([headline,...body.split(' · ')].filter(t=>t===fact).length,1,d.name+' '+body);
+  if (facts.length) assert.doesNotMatch(headline+body, /[／/]\s*级|升后累计/);
+}
+for (const def of ALL_REWARDS) {
+  const opt = {...power,key:'reward:'+def.id,kind:def.kind,icon:'supply',title:def.name,description:def.copy};
+  const {headline,body}=cardTextOf(opt,w);
+  assert.ok(headline,def.name);
+  if (def.kind==='pact') assert.equal(headline,def.copy);
+  if (def.id==='U10') assert.deepEqual([headline,body],['帮手助战 12 秒','不占武器格']);
+}
+// v1.8.0：首次获得和进化不经过普通升阶描述，环刃仍要能同时读出两个数。
+for (const id of ['orbit', ...[...CATALOG_MAP.values()].filter(s=>s.archetype==='orbit').map(s=>s.id)]) {
+  const fresh = {...weapon(id),description:weaponDefOf(id).summary};
+  const {headline} = cardTextOf(fresh,w);
+  assert.match(headline,/片数 \d+，单片伤害 [\d.]+/,id+' '+headline);
+}
+for (const id of ['missile_prime','orbit_prime']) {
+  const def = weaponDefOf(id);
+  const t = cardTextOf({...weapon(id),kind:'evolve',key:'evolve:'+id,tag:'进化',description:def.summary},w);
+  assert.ok(t.headline && t.benefit, id);
+  if (id==='orbit_prime') {
+    assert.equal(t.headline,'片数 5 → 9');
+    assert.match(t.body,/单片伤害 20/);
+  }
+}
+for (const kind of ['passive','boost'] as const) {
+  const opt={...passiveOption('power',0),kind};
+  assert.equal(cardTextOf(opt,w).headline,kind==='boost'?'伤害 100% → 116%':'伤害 100% → 108%');
+}
+assert.equal(cardTextOf({...power,kind:'heal',key:'heal',description:'回复 40% 最大生命'},w).headline,'回复 40% 最大生命');
+
+// v1.8.0：四种手机尺寸加桌面、窄横屏，交叉切换卡数、快速模式和重掷余额。
+const sizes = [[390,844],[375,667],[320,568],[844,390],[1280,800],[667,375],[568,320],[320,480],[568,280]] as const;
+type Box = import('../src/ui/widgets').Rect;
+function area(a:Box,b:Box) {
+  return Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x))*Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y));
+}
+let layouts=0;
+for (const [width,height] of sizes) for (const count of [3,4]) for (const fast of [true,false]) for (const rerolls of [0,1]) {
+  const game = shift();
+  game.banishPending=true;
+  game.rewards.rerolls=rerolls;
+  const s = new LevelUpScreen();
+  const orbit = upgraded('g_orbit_01',4);
+  const hand = [a,b,partial,orbit].slice(4-count);
+  s.open(hand,game);
+  s.onReroll=()=>hand;
+  if (quickPickEnabled()!==fast) toggleQuickPick();
+  Object.assign(s,{touch:true,time:1});
+  s['layout'](width,height);
+  const cards=s['rects'];
+  assert.equal(cards.length,count);
+  assert.equal(!!s['confirmRect'],!fast);
+  assert.equal(!!s['rerollRect'],!!rerolls);
+  const buttons=[s['confirmRect'],s['rerollRect'],s['previewRect']].filter((b):b is Box=>!!b);
+  const boxes=[...cards,...buttons];
+  for (const [i,box] of boxes.entries()) {
+    assert.ok(box.w>=44 && box.h>=44 && box.x>=0 && box.y>=0 && box.x+box.w<=width && box.y+box.h<=height,JSON.stringify(box));
+    for (const other of boxes.slice(i+1)) assert.equal(area(box,other),0,JSON.stringify([width,height,box,other]));
+  }
+  if (width===320 && count===4) assert.equal(new Set(cards.map(c=>c.x)).size,2);
+  if (width===844 && rerolls && !fast) assert.equal(s['confirmRect']!.y,s['rerollRect']!.y);
+  rect=cards[count-1]!;
+  forbidden=[...buttons,s['cornerRects'][count-1]!];
+  drawn.length=0;
+  s['drawCard'](canvas,orbit,rect,count-1);
+  const full=drawn.join('');
+  assert.ok(full.includes('片数 3 → 4') && full.includes('单片伤害 48.3 → 47.7'), [width,height,full].join(' / '));
+  // 窄屏实绘检查，角标在场时长句不能溢出，末尾的数字、条件和补给效果都要保留。
+  const id = 'g_bolt_12';
+  const trial = ALL_REWARDS.find(r=>r.id==='U10')!;
+  for (const opt of [
+    {...weapon(id),description:weaponDefOf(id).summary},
+    {...power,kind:'supply' as const,key:'reward:U10',icon:'supply',title:trial.name,description:trial.copy},
+    itemOption(ITEM_BY_ID.get('i109')!,0,itemNeeds(ITEM_BY_ID.get('i109')!,game)),
+  ]) {
+    drawn.length=0;
+    s['drawCard'](canvas,opt,rect,count-1);
+    const text = cardTextOf(opt,game);
+    assert.ok(drawn.join('').includes(text.headline),drawn.join(' / '));
+    if (text.need) assert.ok(drawn.join('').includes(text.need),drawn.join(' / '));
+  }
+  // v1.8.0：实持一级才有前后值。缺少近战武器的条件可能在正文，不能只比对卡面顶层的要求。
+  game.player.items.i209=1;
+  const hook=ITEM_BY_ID.get('i209')!;
+  const held=itemOption(hook,1,itemNeeds(hook,game));
+  const bolt={...weapon(id),description:weaponDefOf(id).summary};
+  const long={...weapon('g_summon_35'),description:weaponDefOf('g_summon_35').summary};
+  const clock=ALL_REWARDS.find(r=>r.id==='U13')!;
+  const low={...power,kind:'supply' as const,key:'reward:U13',icon:'supply',title:clock.name,description:clock.copy};
+  const index=2;
+  s['options'][index]=bolt;
+  rect=cards[index]!;
+  for (const seal of [true,false]) {
+    game.banishPending=seal;
+    forbidden=seal?[...buttons,s['cornerRects'][index]!]:buttons;
+    for (const opt of [held,orbit,bolt,long,low]) {
+      drawn.length=0;
+      s['drawCard'](canvas,opt,rect,index);
+      const joined=drawn.join('');
+      const msg=[width,height,count,fast,rerolls,seal,joined].join(' / ');
+      const text=cardTextOf(opt,game);
+      assert.ok(joined.includes(text.headline),msg);
+      if (text.need) assert.ok(joined.includes(text.need),msg);
+      if (opt===held) assert.ok(joined.includes('近战范围 +4.2%（需要：近战武器）'),msg);
+      if (opt===orbit) assert.ok(joined.includes('单片伤害 48.3 → 47.7'),msg);
+      if (opt===low) assert.ok(joined.includes('生命首次低于 25% 时触发'),msg);
+      if (opt===long) assert.ok(joined.includes(opt.title),msg);
+    }
+  }
+  forbidden=[];
+  layouts++;
+}
+assert.equal(layouts,sizes.length*8);
+// v1.8.0：挤出通用测字缓存后，原尺寸重画不重排主行。旋转后须按新宽度重新测量。
+{
+  const opt={...weapon('g_bolt_12'),description:weaponDefOf('g_bolt_12').summary};
+  const title=cardTextOf(opt,w).headline;
+  const s=new LevelUpScreen();
+  s.open([a,b,d,opt],w);
+  Object.assign(s,{touch:true,time:1});
+  let measured=0;
+  const probe=new Proxy(canvas,{get(obj,k){
+    if (k==='measureText') return (line:string)=>{
+      if (line===title) measured++;
+      return obj.measureText(line);
+    };
+    return Reflect.get(obj,k);
+  }});
+  function render(width:number,height:number) {
+    s['layout'](width,height);
+    rect=s['rects'][3]!;
+    drawn.length=0;
+    s['drawCard'](probe,opt,rect,3);
+    assert.ok(drawn.join('').includes(title));
+  }
+  render(390,844);
+  for (let i=0;i<1024;i++) measureText(ctx,'测字'+i,{size:12});
+  measured=0;
+  render(390,844);
+  assert.equal(measured,0,'同一张卡每帧重复排版');
+  render(568,280);
+  assert.ok(measured>0,'屏幕旋转后仍使用旧折行');
+}
+process.stdout.write(`卡面：${arches.size} 类，${comparisons} 个目录升级组合，${layouts} 组布局，按钮交叠 0。\n`);
 
 const target = {x:-100,y:0,dead:false};
 Object.assign(w,{eggs:[],enemiesNear:()=>[], nearestEnemies:(_x:number,_y:number,_r:number,_n:number,out:unknown[])=>{out.splice(0,out.length,target);return out;},particles:{burst(){}},audio:{play(){}},storm:{warn:0},boss:{dead:false},spawner:{nextBoss:{time:30}},time:1});

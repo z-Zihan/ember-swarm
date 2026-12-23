@@ -3,7 +3,7 @@
  *
  * - describeWeapon(spec, lv)：13 个原型各 3 种出手句式（按 id 哈希选一种），修饰各接一个短句，
  *   末尾是这一级的实际数值（「每 0.9 秒打 1 枚」「一轮 4 枚」「留 4 秒」）；
- * - describeWeaponUpgrade(spec, to, from)：升级卡用，前面带同一句出手句，后面是升级前后的实际数值；
+ * - describeWeaponUpgrade(spec, to, from)：升级卡用，按字段列出升级前后的实际数值，再附出手句；
  * - origin：每把武器的出处幕（0~4）与打它的班组。按名字关键词归幕，归不进的按序号补到人最少的幕，
  *   保证每幕每个原型至少 3 把（assignOrigins 在 registry.ts 里对全部目录武器统一跑一次）。
  *
@@ -64,7 +64,8 @@ const MOD_PHRASE: Readonly<Record<WeaponModifier, string>> = {
   lifesteal: '打中回血',
   execute: '残血的直接带走',
   slowzone: '留一段走不快的地',
-  web: '留下粘网',
+  // v1.8.0：说明命中效果和时长，光束沿用升级卡的射程单位。
+  web: '命中减速 0.6 秒',
 };
 
 /** 按名字关键词归幕；归不进返回 -1 */
@@ -104,8 +105,8 @@ function num(v: number): string {
   return String(+v.toFixed(2));
 }
 
-/** 这一级的实际数值一句话；withDamage = 升级卡带上伤害（伤害每级都会涨） */
-function statLine(spec: DescribableSpec, lv: number, withDamage: boolean): string {
+/** 新武器的一级数值说明 */
+function statLine(spec: DescribableSpec, lv: number): string {
   const st = spec.stats;
   const cd = num(at(st.cooldown, lv));
   const cnt = Math.round(at(st.count, lv));
@@ -120,7 +121,7 @@ function statLine(spec: DescribableSpec, lv: number, withDamage: boolean): strin
     case 'orbit': s = `每圈 ${cnt} 片 · 半径 ${area}`; break;
     case 'nova': s = `每 ${cd} 秒震一次，波及半径 ${area}`; break;
     case 'chain': s = `连跳 ${cnt} 次`; break;
-    case 'beam': s = `照到 ${range} 远`; break;
+    case 'beam': s = `射程 ${range}`; break;
     case 'zone': s = `留 ${dur} 秒`; break;
     case 'lob': s = `炸开半径 ${area}`; break;
     case 'boomerang': s = `每 ${cd} 秒一轮`; break;
@@ -130,21 +131,46 @@ function statLine(spec: DescribableSpec, lv: number, withDamage: boolean): strin
     case 'burst': s = `一圈 ${cnt} 发`; break;
     default: s = `每 ${cd} 秒 ${cnt} 个`;
   }
-  return withDamage ? `伤害 ${Math.round(at(st.damage, lv))} · ${s}` : s;
+  return s;
 }
 
 /** 武器一句话：出手句（3 选 1）+ 修饰短句 + 这一级的实际数值 */
 export function describeWeapon(spec: DescribableSpec, lv = 1): string {
   const mods = spec.modifiers.map((m) => MOD_PHRASE[m]).filter(Boolean);
   const head = mods.length ? `${actionOf(spec)}，${mods.join('，')}` : actionOf(spec);
-  return `${head}。${statLine(spec, lv, false)}`;
+  return `${head}。${statLine(spec, lv)}`;
 }
 
-/** 升级卡文案：出手句 + 升级前后的实际数值 */
+// v1.8.0：只比较出手真正用到的字段。光束和光环按固定节拍结算，环刃也不读表里的冷却。
+const COUNTS: Partial<Record<Archetype, string>> = {
+  bolt: '弹数', missile: '飞弹数', orbit: '片数', chain: '连跳', zone: '圈数', lob: '投掷数',
+  boomerang: '镖数', summon: '随从数', turret: '炮台数', burst: '弹数',
+};
+
 export function describeWeaponUpgrade(spec: DescribableSpec, toLevel: number, fromLevel?: number): string {
   if (toLevel <= 1) return describeWeapon(spec, 1);
   const from = Math.max(1, fromLevel ?? toLevel - 1);
-  return `${actionOf(spec)}。${statLine(spec, from, true)} → ${statLine(spec, toLevel, true)}`;
+  const arch = spec.archetype;
+  const parts: string[] = [];
+  const compare = (key: keyof WeaponSpec['stats'], label: string, unit = '') => {
+    const values = spec.stats[key];
+    const a = at(values, from), b = at(values, toLevel);
+    // 环刃即使片数不变也要和单片伤害放在一起。伤害取整会抹掉差值时保留小数。
+    const paired = arch === 'orbit' && (key === 'count' || key === 'damage');
+    if (a === b && !paired) return;
+    const format = key === 'damage' && Math.round(a) !== Math.round(b) ? Math.round : num;
+    const before = format(a), after = format(b);
+    parts.push(before === after ? `${label} ${after}${unit}` : `${label} ${before}${unit} → ${after}${unit}`);
+  };
+  const count = COUNTS[arch];
+  if (count) compare('count', count);
+  compare('damage', arch === 'orbit' ? '单片伤害' : '伤害');
+  // v1.8.0：随从攻击、阵亡归队各有计时，这一项只表示多久检查一次补位。
+  if (arch !== 'orbit' && arch !== 'beam' && arch !== 'aura') compare('cooldown', arch === 'summon' ? '补位检查' : '冷却', 's');
+  if (arch === 'zone') compare('duration', '持续', 's');
+  if (['orbit','nova','zone','lob','aura'].includes(arch)) compare('area', '半径');
+  else if (arch !== 'summon') compare('range', '射程');
+  return [...parts, actionOf(spec)].join(' · ');
 }
 
 /**

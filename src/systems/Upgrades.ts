@@ -1,6 +1,6 @@
 import { cardBenefit } from './CardBenefit';
 import { linkHintFor } from './Links';
-import { ALL_REWARDS, PACT_REWARDS, RARITY_NAME, RARITY_COLOR, applyReward, bossAlive, type RewardDef } from './Rewards';
+import { ALL_REWARDS, REWARD_BY_ID, RARITY_NAME, RARITY_COLOR, applyReward, bossAlive, type RewardDef } from './Rewards';
 import type { World } from '../game/World';
 
 import { PALETTE } from '../render/color';
@@ -32,7 +32,9 @@ export interface UpgradeOption {
   readonly icon: UpgradeIcon;
   /** v1.2.0：奖励卡的物件图 key（public/items/<key>.webp，见 rewardArtOf）；缺省 = 没有图，走 icon 的线框 */
   readonly art?: string;
-  apply(world: World): void;
+  // v1.8.0：发出的卡在提交时核对起始等级，失效返回 false，调用方保留本次升级。
+  readonly fromLevel?: number;
+  apply(world: World): boolean | void;
   /** v1.0：稀有度（1-5），缺省 1 */
   readonly rarity?: 1 | 2 | 3 | 4 | 5;
   /** v1.0：是否为惊喜位（C 桶） */
@@ -111,7 +113,8 @@ const RARE_PASSIVE_WEIGHT = 0.6;
  * 构建当前可选的全部升级项（带权重）：未满级武器 + 未满级被动。
  * 章节主推只乘在权重上（升级 ×3 / 新武器 ×2 / 被动 ×1.5），不增删任何选项。
  */
-function buildPool(world: World): PoolEntry[] {
+// v1.8.0：提交时只重建指定键，避免重新生成几百张无关卡的描述。
+function buildPool(world: World, onlyKey?: string): PoolEntry[] {
   const pool: PoolEntry[] = [];
   // v1.3 出处：本关所属幕；出处幕 = 本幕的武器与道具权重 ×2
   const act = world.level?.act ?? -1;
@@ -124,6 +127,7 @@ function buildPool(world: World): PoolEntry[] {
   const chapter = world.chapters.current;
 
   for (const id of ALL_WEAPON_IDS) {
+    if (onlyKey && onlyKey !== `weapon:${id}`) continue;
     const def = weaponDefOf(id);
     const owned = world.getWeapon(id);
     // 试射票的临时武器不进升级池（到点就回收）
@@ -142,6 +146,7 @@ function buildPool(world: World): PoolEntry[] {
           key: `weapon:${id}`,
           kind: 'weapon',
           title: def.name,
+          fromLevel: lv,
           tag: `Lv ${owned.level} → ${next}`,
           description: def.describe(next),
           color: def.color,
@@ -176,6 +181,7 @@ function buildPool(world: World): PoolEntry[] {
   // 前 2 次升级屏蔽带「需要」的无受益道具卡，避免新手开局首升抽到废卡
   const skipNeeds = world.levelUpCount < 2 && player.level <= 3;
   for (const d of ITEM_DEFS) {
+    if (onlyKey && onlyKey !== `item:${d.id}`) continue;
     if (d.homeAct >= 0 && d.homeAct !== act) continue;
     const lv = player.items[d.id] ?? 0;
     if (lv >= d.max) continue;
@@ -188,6 +194,7 @@ function buildPool(world: World): PoolEntry[] {
   // 被动栏位已满时只能升级已有被动（栏位上限受基地「扩容背包」影响）
   const slotsFull = player.passiveCount >= player.mods.passiveSlots;
   for (const id of PASSIVE_IDS) {
+    if (onlyKey && onlyKey !== `passive:${id}`) continue;
     const lv = player.passiveLevels[id];
     const max = passiveMaxLevel(id);
     if (lv >= max || (lv === 0 && slotsFull)) continue;
@@ -214,12 +221,14 @@ export function itemOption(def: ItemDef, lv: number, needs = ''): UpgradeOption 
     key: `${ITEM_KEY_PREFIX}${def.id}`,
     kind: 'passive',
     title: def.name,
+    fromLevel: lv,
     tag: lv === 0 ? '新道具' : `道具 Lv ${lv} → ${lv + 1}`,
     description: itemLevelDesc(def, lv + 1),
     color: def.color,
     icon: `${ITEM_KEY_PREFIX}${def.id}` as UpgradeIcon,
     rarity: def.rarity,
-    needs: needs || undefined,
+    // v1.8.0：从选项到条件行保持同一个名称。
+    needs: needs.replaceAll('炮塔', '炮台') || undefined,
     apply: (w) => w.addItem(def.id),
   };
 }
@@ -285,8 +294,14 @@ export function settleHand(hand: UpgradeOption[], pool: PoolEntry[], inactive: R
   const out: (UpgradeOption | undefined)[] = Array.from({length: limit});
   const legal = (o: UpgradeOption) => !keys.has(o.key) && !used.has(effectFamily(o)) && !(held && isHeldItemUpgrade(o)) && !(o.kind === 'pact' && out.some(x => x?.kind === 'pact'));
   const put = (o: UpgradeOption, i: number) => { out[i] = o; used.add(effectFamily(o)); keys.add(o.key); held ||= isHeldItemUpgrade(o); };
-  const fixed = (o: UpgradeOption) => locked.has(o.key) || o.kind === 'evolve' || o.kind === 'boost';
-  hand.slice(0, limit).forEach((o,i) => { if (fixed(o)) put(o,i); });
+  // v1.8.0：按锁定顺序先放书签，再放橱窗等保底。固定卡也须去重，冲突的空位交给下方保底重抽。
+  const fixedKeys = new Set(locked);
+  for (const o of hand) if (o.kind === 'evolve' || o.kind === 'boost') fixedKeys.add(o.key);
+  for (const key of fixedKeys) {
+    const i = hand.findIndex(o => o.key === key);
+    const card = hand[i];
+    if (card && i < limit && legal(card)) put(card, i);
+  }
   const fill = (i: number, deferred: boolean, rule?: SlotRule) => {
     const slot = hand[i]?.slot;
     const candidates = pool.filter(({value: o}) => legal(o) && inactive.has(o.key) === deferred && (!rule || rule(o)) && (o.kind !== 'pact' || (slot === 'C' && !out.some(x => x?.kind === 'pact'))));
@@ -344,7 +359,7 @@ export function settleHand(hand: UpgradeOption[], pool: PoolEntry[], inactive: R
   for (const deferred of [false,true]) {
     for (let i = 0; i < limit; i++) if (!out[i]) fill(i,deferred);
   }
-  const movableAt = (o: UpgradeOption, i: number) => o.kind !== 'pact' && !fixed(o) && !rules.get(i)?.(o) && !reassigned.has(i) && !(high?.index === i && high.rule(o));
+  const movableAt = (o: UpgradeOption, i: number) => o.kind !== 'pact' && !fixedKeys.has(o.key) && !rules.get(i)?.(o) && !reassigned.has(i) && !(high?.index === i && high.rule(o));
   const movable = out.flatMap((o,i) => o && movableAt(o,i) ? [o] : []);
   movable.sort((a,b) => Number(inactive.has(a.key)) - Number(inactive.has(b.key)));
   let next = 0;
@@ -364,6 +379,7 @@ export function passiveOption(id: PassiveId, lv: number): UpgradeOption {
     key: `passive:${id}`,
     kind: 'passive',
     title: def.name,
+    fromLevel: lv,
     tag: lv === 0 ? '被动' : `Lv ${lv} → ${lv + 1}`,
     description: def.describe(lv + 1),
     color: def.color,
@@ -381,6 +397,7 @@ function boostWeaponOption(id: WeaponId, lv: number): UpgradeOption {
     key: `weapon:${id}`,
     kind: 'boost',
     title: def.name,
+    fromLevel: lv,
     tag: `Lv ${lv} → ${to}`,
     description: def.describe(to, lv),
     color: def.color,
@@ -400,6 +417,7 @@ function boostPassiveOption(id: PassiveId, lv: number): UpgradeOption {
     key: `passive:${id}`,
     kind: 'boost',
     title: def.name,
+    fromLevel: lv,
     tag: `Lv ${lv} → ${to}`,
     description: def.describe(to),
     color: def.color,
@@ -413,20 +431,22 @@ function boostPassiveOption(id: PassiveId, lv: number): UpgradeOption {
 /** 当前满足条件的进化线（基础武器满级 + 被动达标） */
 export function availableEvolutions(world: World): EvolutionDef[] {
   return EVOLUTIONS.filter((evo) => {
+    // v1.8.0：进化单独抽取，也要遵守放逐和试射票限制。
+    if (world.banished.has(`evolve:${evo.to}`) || world.trialWeapon?.id === evo.from) return false;
     const wpn = world.getWeapon(evo.from);
     return !!wpn && wpn.isMaxed && world.player.passiveLevels[evo.passive] >= evo.passiveLevel;
   });
 }
 
 function evolveOption(evo: EvolutionDef): UpgradeOption {
-  const from = weaponDefOf(evo.from);
+  // v1.8.0：进化角标说明类别，正文给新能力。
   const to = weaponDefOf(evo.to);
   return {
     key: `evolve:${evo.to}`,
     kind: 'evolve',
     title: to.name,
     tag: '进化',
-    description: `${from.name}觉醒为超形态：${to.summary}`,
+    description: to.summary,
     color: to.color,
     icon: evo.to,
     apply: (w) => w.evolveWeapon(evo),
@@ -468,14 +488,13 @@ function drawOne(pool: PoolEntry[]): PoolEntry | undefined {
 
 /**
  * 稀有度加权注入点：军械挑战奖励期间（world.challengeBoostRemaining > 0）
- * 保证本次选项恰含 1 张强化金卡，并消耗 1 次计数。
+ * v1.8.0：只生成强化金卡，次数留到确认这一手时扣。
  * picks 与 result 一一对应（进化卡 / 恢复卡为 null），rest 为未抽中的池。
  * 1. 优先把已抽中的可强化项随机升格为金卡；
  * 2. 已抽中的都不可强化时，从未抽中的可强化项里按权重补一张，替换末位非进化卡；
  * 3. 整池都无可强化项时退化为普通选项，计数不消耗（顺延到下一次升级）。
  */
-function injectRarityBoost(world: World, result: UpgradeOption[], picks: (PoolEntry | null)[], rest: PoolEntry[], locked: ReadonlySet<string>): void {
-  if (world.challengeBoostRemaining <= 0) return;
+function injectRarityBoost(result: UpgradeOption[], picks: (PoolEntry | null)[], rest: PoolEntry[], locked: ReadonlySet<string>, reserved: ReadonlySet<string>): void {
   const drawn: number[] = [];
   const compatible = (p: PoolEntry) => !result.some(o => locked.has(o.key) && effectFamily(o) === effectFamily(p.value));
   picks.forEach((p, i) => {
@@ -500,9 +519,167 @@ function injectRarityBoost(world: World, result: UpgradeOption[], picks: (PoolEn
       }
     }
   }
+  // v1.8.0：书签、票根和普通保底挤满时，先尝试把原卡按同一键升格。
+  // 仍无解时让普通保底、未钉住的随机进化依次让位。书签和惊喜位仍保留。
+  if (!boost || slot < 0) {
+    const fits = (p: PoolEntry) => p.boost && !result.some(o => reserved.has(o.key) && o.key !== p.value.key && effectFamily(o) === effectFamily(p.value));
+    const same = rest.find(p => fits(p) && result.some(o => o.key === p.value.key && !(o.slot === 'C' && reserved.has(o.key))));
+    if (same) {
+      slot = result.findIndex(o => o.key === same.value.key);
+      boost = same.boost;
+    } else {
+      const free = (o: UpgradeOption) => o.kind !== 'evolve' && !reserved.has(o.key);
+      slot = result.findIndex(o => free(o) && !isFreshCard(o));
+      if (slot < 0) slot = result.findIndex(free);
+      if (slot < 0) slot = result.findIndex(o => o.kind === 'evolve' && !reserved.has(o.key));
+      if (slot < 0) return;
+      boost = drawOne(rest.filter(p => fits(p) && !reserved.has(p.value.key)))?.boost;
+    }
+  }
   if (!boost || slot < 0) return;
   result[slot] = { ...boost(), slot: result[slot]?.slot };
-  world.challengeBoostRemaining--;
+}
+
+// v1.8.0：同一局同一次升级共用资格。每次发牌重建键集合，旧手、跨局和重复点击都不能提交。
+type Boss = NonNullable<World['boss']>;
+interface Bookmark {
+  key: string;
+  boss: Boss;
+}
+interface UpgradeTurn {
+  readonly serial: number;
+  readonly boost: boolean;
+  readonly extra: boolean;
+  readonly ticket: boolean;
+  /** 只记本手仍可点的键。提交后置空，旧选项立即失效。 */
+  hand: Set<string> | null;
+  /** 角标暂选，换手即清。 */
+  draft: Bookmark | null;
+  /** 提交前是上次留下的书签，提交后换成本次确认的书签。 */
+  pin: Bookmark | null;
+  // v1.8.0：升级冻结期间，角标可复用本手查到的备用关主（包括没有关主）。
+  fallbackBoss?: Boss | null;
+}
+const turns = new WeakMap<World, UpgradeTurn>();
+// 幕终两位关主可能先后成为当前目标，切回第一位时仍应记得他用过的书签。
+const spent = new WeakSet<Boss>();
+
+function pinBoss(world: World, display?: UpgradeTurn): Boss | null {
+  if (world.ended || !world.rewards.owned.has('P24')) return null;
+  let boss = world.boss;
+  if (!boss || boss.dead) {
+    if (display?.fallbackBoss !== undefined && !display.fallbackBoss?.dead) boss = display.fallbackBoss;
+    else {
+      boss = world.enemies.find(e => e.def.isBoss && !e.dead) ?? null;
+      if (display) display.fallbackBoss = boss;
+    }
+  }
+  return boss && !spent.has(boss) ? boss : null;
+}
+
+export function canPin(world: World): boolean {
+  // v1.8.0：只有绘制角标复用查询，点选和提交时仍核实当前关主。
+  const turn = turns.get(world);
+  return !!pinBoss(world, turn?.hand && turn.serial === world.levelUpCount ? turn : undefined);
+}
+
+export function markedKey(world: World): string | undefined {
+  return turns.get(world)?.draft?.key;
+}
+
+export function togglePin(world: World, key: string): void {
+  const turn = turns.get(world);
+  const boss = pinBoss(world);
+  if (!boss || turn?.serial !== world.levelUpCount || !turn.hand?.has(key) || world.banished.has(key)) return;
+  turn.draft = turn.draft?.key === key ? null : { key, boss };
+}
+
+function refundPin(turn: UpgradeTurn): void {
+  if (turn.pin) spent.delete(turn.pin.boss);
+  turn.pin = null;
+}
+
+export function banishUpgrade(world: World, key: string): boolean {
+  const turn = turns.get(world);
+  if (world.ended || !world.banishPending || turn?.serial !== world.levelUpCount) return false;
+  if (!turn.hand || turn.hand.size <= 1 || !turn.hand.delete(key)) return false;
+  world.banished.add(key);
+  world.banishPending = false;
+  if (turn.draft?.key === key) turn.draft = null;
+  if (turn.pin?.key === key) refundPin(turn);
+  return true;
+}
+
+// v1.8.0：普通抽取、点名与提交共用同一套条件。契约同时只准有一张，单挑契还要有活关主。
+function rewardAllowed(world: World, r: RewardDef): boolean {
+  return !world.banished.has(`reward:${r.id}`) && !world.rewards.owned.has(r.id)
+    && (r.kind !== 'pact' || (!world.rewards.pact && (r.op !== 'pactDuel' || bossAlive(world))));
+}
+
+function currentOption(world: World, key: string, boost = false): UpgradeOption | undefined {
+  if (world.banished.has(key)) return;
+  if (key === 'heal') return healOption();
+  if (key.startsWith('reward:')) {
+    const r = REWARD_BY_ID.get(key.slice(7));
+    return r && rewardAllowed(world, r) ? rewardOption(r, 'B') : undefined;
+  }
+  if (key.startsWith('evolve:')) {
+    const evo = availableEvolutions(world).find(e => key === `evolve:${e.to}`);
+    return evo && evolveOption(evo);
+  }
+  const entry = buildPool(world, key)[0];
+  return boost ? entry?.boost?.() : entry?.value;
+}
+
+// v1.8.0：出现次数按最终确认的这手统计。放逐会移除屏幕上的卡，但它已在这手出现过。
+function confirmHand(world: World, turn: UpgradeTurn, cards: UpgradeOption[], count: number, picked: UpgradeOption): void {
+  const rs = world.rewards;
+  if (turn.boost && cards.some(o => o.kind === 'boost')) world.challengeBoostRemaining--;
+  if (turn.extra && cards.length > count) rs.extraOption--;
+  // 本次又选到金色票根时，新领的资格留给下一次。
+  if (turn.ticket && (cards.find(o => o.slot === 'C')?.rarity ?? 1) >= 4 && picked.key !== 'reward:U15') rs.guaranteeHighNext = false;
+  if (cards.some(isFreshWeapon)) world.newWeaponOffers++;
+  if (cards.some(o => o.key === `weapon:${world.character.startWeapon}` && o.fromLevel !== undefined)) world.startUpOfferHand = turn.serial;
+  if (cards.some(isHeldItemUpgrade)) world.heldItemOfferHand = turn.serial;
+  if (cards.some(isItemCard)) {
+    world.itemOffers++;
+    world.lastItemOfferAt = turn.serial;
+  }
+  // 先让玩家选的卡生效，再决定另一张还能不能钉。格满、签约、自选都不占用书签。
+  const draft = turn.draft;
+  turn.draft = null;
+  turn.pin = null;
+  if (draft && draft.key !== picked.key && draft.boss === pinBoss(world) && currentOption(world, draft.key)) {
+    turn.pin = draft;
+    spent.add(draft.boss);
+  }
+}
+
+function deal(turn: UpgradeTurn, cards: UpgradeOption[], count: number): UpgradeOption[] {
+  const hand = new Set(cards.map(o => o.key));
+  turn.hand = hand;
+  turn.draft = null;
+  turn.fallbackBoss = undefined;
+  if (turn.pin && !hand.has(turn.pin.key)) refundPin(turn);
+  return cards.map(card => ({
+    ...card,
+    apply(w) {
+      if (turns.get(w) !== turn || w.ended || w.levelUpCount !== turn.serial || turn.hand !== hand || !hand.has(card.key)) return false;
+      const live = currentOption(w, card.key, card.kind === 'boost');
+      if (turn.pin && turn.pin.key !== card.key && !currentOption(w, turn.pin.key)) refundPin(turn);
+      if (!live || live.kind !== card.kind || live.fromLevel !== card.fromLevel) {
+        if (turn.pin?.key === card.key) refundPin(turn);
+        return false;
+      }
+      turn.hand = null;
+      if (live.apply(w) === false) {
+        turn.hand = hand;
+        return false;
+      }
+      confirmHand(w, turn, cards, count, live);
+      return true;
+    },
+  }));
 }
 
 /**
@@ -511,6 +688,20 @@ function injectRarityBoost(world: World, result: UpgradeOption[], picks: (PoolEn
  * 最后经稀有度注入点（军械挑战奖励）决定是否升格一张强化金卡。
  */
 export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
+  // v1.8.0：重掷复用本次资格，连升时按已确认的次数进入下一次。
+  let turn = turns.get(world);
+  if (!turn || turn.serial !== world.levelUpCount) {
+    if (turn?.pin && (turn.hand || turn.serial + 1 !== world.levelUpCount)) refundPin(turn);
+    turn = {
+      serial: world.levelUpCount, boost: world.challengeBoostRemaining > 0,
+      extra: world.rewards.extraOption > 0, ticket: world.rewards.guaranteeHighNext,
+      hand: null, draft: null, pin: turn?.pin ?? null,
+    };
+    turns.set(world, turn);
+  } else if (!turn.hand) return [];
+  const pinned = turn.pin && currentOption(world, turn.pin.key);
+  if (turn.pin && !pinned) refundPin(turn);
+  const pinnedKey = pinned?.key ?? null;
   const all = buildPool(world);
   const inactive = new Set<string>();
   const mark = (o: UpgradeOption) => {
@@ -523,17 +714,17 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
       if (!(Object.keys(d.effects) as ItemEffectKey[]).some(k => hasBeneficiary(world, k))) inactive.add(o.key);
     } else if (o.key === 'passive:homing' || o.key === 'passive:cooldown') mark(o);
   }
-  const rewards = ALL_REWARDS.filter(r => !world.banished.has(`reward:${r.id}`) && !world.rewards.owned.has(r.id) && (r.kind !== 'pact' || (!world.rewards.pact && (r.op !== 'pactDuel' || bossAlive(world)))));
+  const rewards = ALL_REWARDS.filter(r => rewardAllowed(world, r));
   for (const r of rewards) mark(rewardOption(r, 'B'));
   const pool = all.filter(e => !inactive.has(e.value.key));
   const locked = new Set<string>();
+  if (pinnedKey) locked.add(pinnedKey);
   const evolutions = availableEvolutions(world);
   // v1.0 三桶（Codex）：A 稳定成长 / B 规则变化 / C 惊喜位
   const a: UpgradeOption[] = [];
   const b: UpgradeOption[] = [];
   const c: UpgradeOption[] = [];
   const seen = new Set<string>();
-  const rs = world.rewards;
   const weaponUps = pool.filter((e) => e.value.kind === 'weapon' && e.value.tag !== '新武器');
   const weaponNew = pool.filter((e) => e.value.kind === 'weapon' && e.value.tag === '新武器');
   const oldPassives = pool.filter((e) => e.value.key.startsWith('passive:'));
@@ -631,7 +822,7 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   // A 位若不是该流派新武器，就强制换成一张该流派新武器（仍按稀有度权重抽）。不占用进化位。
   const pref = buildPrefOf(world);
   if (aPick && pref !== 'free' && evolutions.length === 0) {
-    const prefCount = world.weapons.filter((w) => weaponPrefMul(w.id, pref) > 1).length;
+    const prefCount = world.weapons.filter((w) => w.id !== world.trialWeapon?.id && weaponPrefMul(w.id, pref) > 1).length;
     const isPref = (e: PoolEntry) => e.value.kind === 'weapon' && e.value.tag === '新武器' && weaponPrefMul(e.value.icon as WeaponId, pref) > 1;
     if (prefCount < 2 && !isPref(aPick)) {
       const cands = weaponNew.filter(isPref);
@@ -648,10 +839,12 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   }
   let aEntry: PoolEntry | null = aPick;
   if (aPick) push(a, { ...aPick.value, slot: 'A' });
-  if (evolutions.length > 0 && Math.random() < EVOLVE_CHANCE) {
-    const evo = evolutions[Math.floor(Math.random() * evolutions.length)] as EvolutionDef;
-    if (a.length) a[0] = { ...evolveOption(evo), slot: 'A' };
-    else push(a, { ...evolveOption(evo), slot: 'A' });
+  // v1.8.0：被点名的进化直接占进化位，替换掉的武器仍可在书签位补回。
+  if (pinned?.kind === 'evolve' || (evolutions.length > 0 && Math.random() < EVOLVE_CHANCE)) {
+    const evo = pinned?.kind === 'evolve' ? pinned : evolveOption(evolutions[Math.floor(Math.random() * evolutions.length)]!);
+    if (a[0]) seen.delete(a[0].key);
+    a.length = 0;
+    push(a, { ...evo, slot: 'A' });
     aEntry = null;
   }
   if (!a.length) {
@@ -707,8 +900,8 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
     }
   } else if (dir < 0.8) {
     // 挑战卡：同时间最多一个；Boss 相关只在 Boss 存活时
-    if (!rs.pact) {
-      const pacts = PACT_REWARDS.filter((r) => (r.op !== 'pactDuel' || bossAlive(world)) && !world.banished.has(`reward:${r.id}`));
+    if (pinned?.kind !== 'pact') {
+      const pacts = rewards.filter(r => r.kind === 'pact');
       const r = take(pacts);
       if (r) cPick = rewardOption(r, 'C');
     }
@@ -717,9 +910,20 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
     const r = take(hi) ?? take(supplies) ?? take(newPassives);
     if (r) cPick = rewardOption(r, 'C');
   }
+  // v1.8.0：契约等分支落空时先补齐惊喜位，再判断票根。书签覆盖的旧候选不再占键。
+  if (!cPick) {
+    const r = take(supplies) ?? take(newPassives) ?? takeWeighted(items) ?? take(oldPassives);
+    cPick = r ? ('value' in r ? { ...r.value, slot: 'C' } : rewardOption(r, 'C')) : {...healOption(), slot:'C'};
+  }
+  if (pinned && !seen.has(pinned.key)) {
+    if (b[0]) seen.delete(b[0].key);
+    b.length = 0;
+    push(b, { ...pinned, slot: 'B' });
+    picks[1] = null;
+  }
   // 金色票根：惊喜位保证史诗+（只在真正换到史诗卡时才消耗；修 CC P1-3）
-  const ticket = rs.guaranteeHighNext;
-  if (rs.guaranteeHighNext && cPick && (cPick.rarity ?? 1) < 4) {
+  const ticket = turn.ticket;
+  if (ticket && (cPick.rarity ?? 1) < 4) {
     const hi = [...supplies, ...newPassives].filter(r => r.rarity >= 4 && !seen.has(`reward:${r.id}`));
     const r = take(hi);
     // v1.2：奖励里没有史诗以上时，用史诗以上的道具卡兑现（否则票根白耗）
@@ -728,19 +932,6 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
       cPick = r ? rewardOption(r, 'C') : { ...(e as PoolEntry).value, slot: 'C' };
       cEntry = e;
     }
-  }
-  if (!cPick) {
-    const r = take(supplies) ?? take(newPassives) ?? takeWeighted(items) ?? take(oldPassives);
-    cPick = r ? ('value' in r ? { ...r.value, slot: 'C' } : rewardOption(r, 'C')) : {...healOption(), slot:'C'};
-  }
-  // 灰烬书签：钉住的卡这次必出现（占 B 位）；v1.2 保底不顶掉被钉的卡，所以先记下这次是否钉在 B
-  const pinnedNow = !!(rs.pinned && !seen.has(rs.pinned.key));
-  const pinnedKey = pinnedNow ? (rs.pinned?.key ?? null) : null;
-  if (rs.pinned && !seen.has(rs.pinned.key)) {
-    b.length = 0;
-    push(b, { ...rs.pinned, slot: 'B' });
-    picks[1] = null;
-    rs.pinned = null;
   }
   // L4 好预兆：每局第 3 次升级，惊喜位最低稀有（必须买了才生效；终审发现原来漏判 base('L4')）
   if (world.base('L4') > 0 && world.levelUpCount + 1 === 3 && cPick && (cPick.rarity ?? 1) < 3) {
@@ -751,16 +942,30 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
       cEntry = e3;
     }
   }
-  // L8 幸运橱窗：每局第 8 次升级，惊喜位给一把可用的传说武器；没有则给金色票根
+  // v1.8.0：幸运橱窗避开书签的效果族，兜底票根从完整合法奖励中取，不受其他槽抽取、覆盖影响。
+  let luckyKey: string | undefined;
   if (world.levelUpCount + 1 === 8 && world.base('L8') > 0) {
-    const leg = takeWeighted(pool.filter((e) => e.value.kind === 'weapon' && e.value.tag === '新武器' && weaponRarity(e.value.icon as WeaponId) === 'legendary' && !world.ownsWeaponLine(e.value.icon as WeaponId)));
-    const u15 = leg ? null : supplies.find((r) => r.id === 'U15') ?? null;
+    const pinnedFamily = pinned && effectFamily(pinned);
+    const leg = takeWeighted(pool.filter(({value: o}) => isFreshWeapon(o) && weaponRarity(o.icon) === 'legendary'
+      && effectFamily(o) !== pinnedFamily));
+    const u15 = leg ? null : rewards.find(r => r.id === 'U15');
     if (leg) {
-      cPick = { ...leg.value, slot: 'C' };
+      // v1.8.0：幸运橱窗的传说武器也能兑现本次票根。
+      cPick = { ...leg.value, rarity: 5, slot: 'C' };
       cEntry = leg;
     } else if (u15) {
       cPick = rewardOption(u15, 'C');
       cEntry = null;
+    }
+    if (leg || u15) {
+      luckyKey = cPick.key;
+      // 同一张传说武器或票根可能已在前两位（包括钉住的票根），移到惊喜位，空位统一补抽。
+      for (const [i, bucket] of [a, b].entries()) {
+        if (bucket[0]?.key !== luckyKey) continue;
+        seen.delete(luckyKey);
+        bucket[0] = {...healOption(), slot: bucket[0].slot};
+        picks[i] = null;
+      }
     }
   }
   if (!push(c, cPick)) {
@@ -779,8 +984,7 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   }
   // A7 旧梦匣：每局一次，多一张候选（四选一）
   const extra: UpgradeOption[] = [];
-  if (rs.extraOption > 0) {
-    rs.extraOption--;
+  if (turn.extra) {
     const e = take(weaponUps) ?? take(weaponNew) ?? take(supplies) ?? take(newPassives) ?? takeWeighted(items) ?? take(oldPassives);
     const x = e ? ('value' in e ? { ...e.value, slot: 'C' as const } : rewardOption(e, 'C')) : {...healOption(), slot:'C' as const};
     if (!push(extra, x)) extra.push({ ...healOption(), slot: 'C' });
@@ -816,11 +1020,11 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   if (want.length === 0 && !hasWeapon() && !hasNewItem()) want.push(Math.random() < 0.5);
   // 被钉的卡这一手自己抽到了（key 已在 seen 里，上面没走「占 B 位」那支）：保底同样不顶掉它，去换别的位
   const highSlot = ticket ? 4 : world.base('L4') && world.levelUpCount === 2 ? 3 : 0;
-  if (c[0] && c[0].key === cPick?.key && world.base('L8') && world.levelUpCount === 7) locked.add(c[0].key);
-  const pinnedDrawn = rs.pinned?.key ?? null;
-  const holdsPinned = (bk: UpgradeOption[]): boolean => !!bk[0] && (bk[0].key === pinnedDrawn || locked.has(bk[0].key) || (bk === c && highSlot > 0 && (bk[0].rarity ?? 1) >= highSlot));
-  const replaceable: UpgradeOption[][] = pinnedNow ? [] : [b];
-  replaceable.push(c);
+  // v1.8.0：无传说且票根已放逐时，普通补位仍要接受本次史诗保底检查。
+  if (luckyKey && c[0]?.key === luckyKey) locked.add(luckyKey);
+  // v1.8.0：先为票根留出惊喜位，避免道具升阶补位后把它锁死。
+  const holdsPinned = (bk: UpgradeOption[]): boolean => !!bk[0] && (locked.has(bk[0].key) || (bk === c && (ticket || (highSlot > 0 && (bk[0].rarity ?? 1) >= highSlot))));
+  const replaceable = [b, c].filter(bk => bk[0]?.key !== pinnedKey && !(ticket && bk === c));
   want.forEach((asWeapon, i) => {
     const slot = replaceable.filter((bk) => bk.length && !holdsPinned(bk))[i];
     if (!slot || !slot.length) return;
@@ -853,7 +1057,6 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
         }
       }
     }
-    if (buckets.some((bk) => bk.some(isStartUp))) world.startUpOfferHand = hand;
   }
   // ⑤ 道具升阶保底（v1.6，试玩反馈「道具看得见、升不了」：750 局里道具卡只有 2.3% 是升级卡）：
   //    手里有没满级的道具、且连续 HELD_ITEM_GAP 手没出过升级卡时，把 B / C 位一张「既不是新卡也不是道具」的卡换成升级卡。
@@ -878,7 +1081,6 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
       }
     }
   }
-  if (pinnedKey ?? pinnedDrawn) locked.add((pinnedKey ?? pinnedDrawn)!);
   const start = buckets.flat().find(o => o.icon === world.character.startWeapon && o.tag !== '新武器');
   if (start && world.levelUpCount < 4) locked.add(start.key);
   // 首选保住已抽到的新卡与保底类别，若与点名卡同族则在该类别另挑。
@@ -904,20 +1106,16 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
     requireSlot(target && target.tag !== '新道具' ? isItemCard : o => isItemCard(o) && o.tag === '新道具');
   }
   if (result.some(isFreshCard) || (!rules.size && pool.some(e => isFreshCard(e.value)))) requireSlot(isFreshCard);
-  const boostLocks = new Set([...locked, ...Array.from(rules.keys(), i => result[i]!.key)]);
-  if (high) boostLocks.add(result[high.index]!.key);
-  injectRarityBoost(world, result, picks, pool, boostLocks);
+  if (turn.boost) {
+    const reserved = new Set<string>();
+    if (pinnedKey) reserved.add(pinnedKey);
+    if (high || luckyKey) reserved.add(c[0]!.key);
+    const boostLocks = new Set([...reserved, ...locked, ...Array.from(rules.keys(), i => result[i]!.key)]);
+    injectRarityBoost(result, picks, pool, boostLocks, reserved);
+  }
   const rest = [...all, ...rewards.map(r => ({ value: rewardOption(r, 'B'), weight: 1 }))];
   const settled = settleHand(result, rest, inactive, locked, count + extra.length, rules, high, linked);
-  if (ticket) rs.guaranteeHighNext = (settled.find(o => o.slot === 'C')?.rarity ?? 1) < 4;
-  if (rs.pinned && settled.some(o => o.key === rs.pinned?.key)) rs.pinned = null;
-  if (settled.some(isFreshWeapon)) world.newWeaponOffers++;
-  if (settled.some(isHeldItemUpgrade)) world.heldItemOfferHand = world.levelUpCount;
-  if (settled.some(isItemCard)) {
-    world.itemOffers++;
-    world.lastItemOfferAt = world.levelUpCount;
-  }
-  return settled;
+  return deal(turn, settled, count);
 }
 
 /**
@@ -959,14 +1157,30 @@ export function rewardArtOf(r: RewardDef): string {
 }
 
 /** 奖励 → 升级卡 */
-function rewardOption(r: RewardDef, slot: 'A' | 'B' | 'C'): UpgradeOption {
+// v1.8.0：按实际结算时机写卡片，参数沿用奖励表。
+function rewardText(r: RewardDef): string {
+  const [count, value] = r.args;
+  switch (r.id) {
+    case 'P06': return `没挨打连捡 ${count} 颗经验石，第 ${count} 颗多给 ${value} 经验`;
+    case 'P09': return '每捡 5 颗经验石，试着再吸来附近 1 颗';
+    case 'P13': return `精英掉一枚，${count} 秒内捡起，主武器（第一格）下一轮全部暴击`;
+    case 'P30': return `记下第一把开火的满级武器。它每打 ${count} 轮，补射 1 轮，伤害减半`;
+    case 'U02': return '下次升级可封 1 张卡，本局不再抽到它';
+    case 'U11': return `主武器（第一格）接下来 ${count} 轮各补射一轮，伤害为 ${Math.round(value! * 100)}%`;
+    case 'U15': return '下次升级，惊喜位保底史诗，重掷也保留。';
+    default: return r.copy;
+  }
+}
+
+export function rewardOption(r: RewardDef, slot: 'A' | 'B' | 'C'): UpgradeOption {
   const kind: UpgradeKind = r.kind === 'passive' ? 'passive' : r.kind === 'supply' ? 'supply' : 'pact';
   return {
     key: `reward:${r.id}`,
     kind,
     title: r.name,
     tag: r.kind === 'pact' ? '挑战 · 有代价' : RARITY_NAME[r.rarity],
-    description: r.copy,
+    // v1.8.0：票根按升级次数兑现，重掷仍能保留。
+    description: rewardText(r),
     color: RARITY_COLOR[r.rarity],
     icon: 'supply',
     art: rewardArtOf(r),

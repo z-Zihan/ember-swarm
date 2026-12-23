@@ -315,7 +315,8 @@ function readLocal(keepCorrupt = true, verify = false) {
   }
   // v1.8.0：只在主备均未通过检查时按原顺序抢救。抢救结果不能充当写后读回成功的证据。
   const current = records ?? parseRecords(main.data, true) ?? parseRecords(bak.data, true);
-  return { records: current?.records ?? empty(), unverified: current?.unverified ?? [], found: !!records, readable, future: newer };
+  return { records: current?.records ?? empty(), unverified: current?.unverified ?? [], found: !!records, readable,
+    absent: main.raw === null && bak.raw === null, future: newer };
 }
 
 export function loadRecords(): Records {
@@ -336,7 +337,7 @@ function clearedLevels(progress: Records['levelProgress']): Records['levelProgre
   return Object.fromEntries(Object.entries(progress).filter(([, tier]) => tier > 0));
 }
 
-function sameRecord(a: Records, b: Records): boolean {
+export function sameRecord(a: Records, b: Records): boolean {
   return canonicalV2({ ...a, levelProgress: clearedLevels(a.levelProgress) })
     === canonicalV2({ ...b, levelProgress: clearedLevels(b.levelProgress) });
 }
@@ -611,15 +612,18 @@ export function retrySave(result: RunSubmitResult): void {
 }
 
 // v1.8.0：基地核对期间只读。主备读取异常或没有可用记录时不能重新开放购买。
-export function readBaseRecords(): Records | null {
+export function readBaseRecords(allowEmpty = false): Records | null {
   const local = readLocal(false);
-  return local.readable && local.found && !local.future ? local.records : null;
+  // v1.8.0：报价与仓库入口可以识别确实为空的本机，写后核对仍必须读到有效副本。
+  return local.readable && !local.future && (local.found || (allowEmpty && local.absent)) ? local.records : null;
 }
 
 // v1.8.0：普通拒绝返回 null。无法确认读写结果或画面报价已过期时，统一返回 undefined，先核对再买。
-export function purchaseBaseNode(id: BaseNodeId, quotedLevel?: number): Records | null | undefined {
-  const local = readLocal();
+export function purchaseBaseNode(id: BaseNodeId, quotedLevel?: number, quote?: Records): Records | null | undefined {
+  // v1.8.0：带报价时先只读，连受损原文也不写。用真正参与扣款的记录核对，不能沿用派发时的读数。
+  const local = readLocal(quote === undefined);
   if (local.future || !local.readable) return undefined;
+  if (quote && ((!local.found && !local.absent) || !sameRecord(quote, local.records))) return undefined;
   // v1.8.0：购买也会判成就，沿用结算的零值处理。
   const prev = writableMaps(local.records, local.unverified);
   const lv = prev.base[id];

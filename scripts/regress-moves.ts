@@ -280,6 +280,7 @@ for (const stage of [10, 25]) {
   assert.ok(shown >= 200 && challenge);
 }
 
+const { HUD, paint } = await import('./lib/hud');
 // v1.8.0：技能在登场前或后一子步触发，首剪前必须已有充足的可读时间
 for (const hp of [10, 100]) for (const early of [true, false]) {
   const w = fresh(25);
@@ -291,22 +292,29 @@ for (const hp of [10, 100]) for (const early of [true, false]) {
   w.skill.state.cooldownLeft = 0;
   w.player.hp = hp;
   w.player.invuln = 0;
-  let readable = 0;
+  // v1.8.0：以首剪伤害前真正画出的安全位置为准，同时检查登场动作句和副将回报。
+  const hud = new HUD();
+  let painted = 0, readable = 0, actions = 0;
   for (let f = 0; f < 120 && w.player.hp === hp; f++) {
     if (f === (early ? 0 : 1)) assert.ok(w.skill.cast(w) && old.dead);
     w.update(dt, w.time < 120.3 ? { x: 0.5, y: Math.sqrt(0.75) } : still);
     if (w.player.hp !== hp) break;
     const b = w.banner;
+    const text = paint(hud, w);
+    if (text.includes('快离开剪颚合拢的地方')) actions++;
     // 警报淡入和闪烁结束后才算可读，受伤的当步不计
     if (b?.warn?.includes('轴心') && b.time >= 0.5 && b.time < 2.7) {
       assert.match(b.line, /秤腹仲裁者已击破/);
       assert.match(b.line, /铰冠帝蠊咬着闸/);
       readable++;
+      if (text.includes(b.warn) && text.includes('秤腹仲裁者已击破')) painted++;
     }
   }
   assert.deepEqual(w.lastHurt, { kind: 'zone', by: '铰冠帝蠊 · 剪颚' });
   assert.equal(w.player.dead, hp === 10);
   assert.ok(readable >= 30, '首剪伤害前至少有半秒稳定可读的教学');
+  assert.ok(painted >= 30 && painted === readable, '安全位置和副将击破必须同屏，实际帧数 ' + painted);
+  assert.ok(actions > 0, '剪颚的即时动作句不能丢失');
 }
 
 // v1.8.0：线扣入口与退出清单。端点自动解扣、超时、断线、主动解扣、退场都走真实战斗更新

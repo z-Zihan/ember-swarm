@@ -1,3 +1,4 @@
+import { reducedMotion } from './motion';
 import type { Enemy, EnemyKind } from '../entities/Enemy';
 import { loadImage } from './assets';
 
@@ -105,6 +106,6 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: Enemy): boolea
   const w = e.def.radius * 2 * (WIDTH_MUL[kind] ?? 1.3);
   const h = (w * img.naturalHeight) / img.naturalWidth;
   ctx.rotate(e.angle);
-  ctx.drawImage(e.flash > 0 ? whiteSilhouette(img, src) : img, -w / 2, -h / 2, w, h);
+  ctx.drawImage(!reducedMotion && e.flash > 0 ? whiteSilhouette(img, src) : img, -w / 2, -h / 2, w, h);
   return true;
 }

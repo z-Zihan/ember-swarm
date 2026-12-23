@@ -1,3 +1,4 @@
+import { reducedMotion } from './motion';
 import {
   AFFIX_DEFS,
   CINDER_SHELL_KINDS,
@@ -142,7 +143,8 @@ export function drawPlayerFigure(ctx: CanvasRenderingContext2D, p: Player, t: nu
   const w2 = Math.sin(t * wf + 2.8) * wa;
 
   const hitAge = CONFIG.player.invulnTime - p.invuln;
-  const flash = p.flash > 0 || (p.invuln > 0 && hitAge < HIT_FLASH);
+  // v1.8.0：矢量回退也禁用由无敌时间推算的白影。
+  const flash = !reducedMotion && (p.flash > 0 || (p.invuln > 0 && hitAge < HIT_FLASH));
   const outline = flash ? WHITE : PALETTE.player;
   const cloak = flash ? WHITE : CLOAK_COLOR;
   const body = flash ? WHITE : BODY_COLOR;
@@ -1019,7 +1021,8 @@ function drawArmoredBoss(ctx: CanvasRenderingContext2D, e: Enemy): void {
     ctx.lineTo(1.3, side * 0.14);
     ctx.stroke();
   }
-  ctx.fillStyle = e.flash > 0 ? '#fff1cc' : e.def.color;
+  // v1.8.0：缺图时的关主也遵循减闪设置，受击只加描边。
+  ctx.fillStyle = !reducedMotion && e.flash > 0 ? '#fff1cc' : e.def.color;
   ctx.beginPath();
   ctx.arc(0, 0, 1, 0, TAU);
   ctx.fill();
@@ -1294,7 +1297,7 @@ function drawAffixFx(ctx: CanvasRenderingContext2D, e: Enemy, R: number): void {
 /** 余烬虫：水滴身体 + 两根摆动触须 + 单只发光眼；游动时身体纵横交替挤压 */
 function drawSwarmer(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const wobble = Math.sin(e.age * 20) * 0.07;
 
   // 触须：从头部两侧伸出，左右错相摆动
@@ -1325,7 +1328,7 @@ function drawSwarmer(ctx: CanvasRenderingContext2D, e: Enemy): void {
  */
 function drawShellBeast(ctx: CanvasRenderingContext2D, e: Enemy, layer: string): number {
   const r = e.def.radius;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const step = e.age * 8;
 
   ctx.strokeStyle = flash ? WHITE : DARK_45[e.def.kind];
@@ -1378,14 +1381,14 @@ function drawElite(ctx: CanvasRenderingContext2D, e: Enemy): void {
   }
 
   drawShellBeast(ctx, e, 'elite');
-  if (charging && e.flash <= 0) glow(ctx, HOT_WHITE, 0.95 * r, 0, r * 0.8, 0.9);
+  if (charging && (reducedMotion || e.flash <= 0)) glow(ctx, HOT_WHITE, 0.95 * r, 0, r * 0.8, 0.9);
 }
 
 /** 烬王：甲壳 + 公转的 6 枚卫星刺 + 一对前钳 + 双眼（召唤前闪烁）+ 整体呼吸胀缩 */
 function drawKing(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const shade = flash ? WHITE : DARK_SHADE[e.def.kind];
   const breath = 1 + Math.sin(e.age * 2.2) * 0.035;
 
@@ -1428,7 +1431,7 @@ function drawKing(ctx: CanvasRenderingContext2D, e: Enemy): void {
 
   // 双眼：召唤前 0.8s 高频闪烁
   const summoning = e.def.summonInterval > 0 && e.summonTimer < 0.8;
-  const lit = summoning ? Math.sin(e.age * 40) > 0 : true;
+  const lit = reducedMotion || !summoning || Math.sin(e.age * 40) > 0;
   const ex = 0.52 * r * breath;
   const ey = 0.24 * r * breath;
   if (!flash) {
@@ -1451,7 +1454,7 @@ function drawKing(ctx: CanvasRenderingContext2D, e: Enemy): void {
 function drawMantis(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const gait = e.age * 18;
   const spread =
     e.dashPhase === 'windup' ? 1.15 : e.dashPhase === 'dash' ? 0.38 : 0.72 + Math.sin(gait * 0.5) * 0.08;
@@ -1509,7 +1512,7 @@ const SPIT_TELL = 0.45;
 function drawSpitter(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const charge = e.fireTimer < SPIT_TELL ? 1 - Math.max(0, e.fireTimer) / SPIT_TELL : 0;
   const b = Math.sin(e.age * 3.2);
 
@@ -1579,8 +1582,8 @@ function drawBomber(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const bomb = e.def.bomb;
   const fusing = e.fusing && bomb !== undefined;
   const progress = fusing && bomb ? 1 - e.fuse / bomb.fuseTime : 0;
-  const blink = fusing ? Math.sin(e.age * (30 + progress * 30)) > 0 : Math.sin(e.age * 4) > 0.6;
-  const flash = e.flash > 0 || (fusing && blink);
+  const blink = reducedMotion ? false : fusing ? Math.sin(e.age * (30 + progress * 30)) > 0 : Math.sin(e.age * 4) > 0.6;
+  const flash = !reducedMotion && e.flash > 0 || (fusing && blink);
   const { bob, swell, sway } = bomberPose(e);
 
   if (fusing && bomb) {
@@ -1643,7 +1646,7 @@ function drawBomber(ctx: CanvasRenderingContext2D, e: Enemy): void {
 function drawSplitter(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const mini = e.isMini;
   const pulse = Math.sin(e.age * (mini ? 11 : 5));
   const ry = mini ? 0.72 : 1.0;
@@ -1678,7 +1681,7 @@ function drawSplitter(ctx: CanvasRenderingContext2D, e: Enemy): void {
 
   // 半血后中缝裂光：锯齿线从后往前亮起
   if (!mini && e.hp < e.maxHp * 0.5) {
-    ctx.strokeStyle = rgba(HOT_WHITE, 0.55 + Math.sin(e.age * 18) * 0.25);
+    ctx.strokeStyle = rgba(HOT_WHITE, reducedMotion ? 0.55 : 0.55 + Math.sin(e.age * 18) * 0.25);
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(-0.62 * r, 0);
@@ -1697,7 +1700,7 @@ const HEAL_TELL = 0.6;
 function drawHealer(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const heal = e.def.heal;
   const charge = heal && e.healTimer < HEAL_TELL ? 1 - Math.max(0, e.healTimer) / HEAL_TELL : 0;
   const swim = Math.sin(e.age * 4.5);
@@ -1749,7 +1752,7 @@ function drawHealer(ctx: CanvasRenderingContext2D, e: Enemy): void {
  */
 function drawShieldbearer(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const step = e.age * 6;
 
   ctx.strokeStyle = flash ? WHITE : DARK_40[e.def.kind];
@@ -1771,7 +1774,7 @@ function drawShieldbearer(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const push = Math.max(0, Math.sin(step * 2)) * 0.04 * r;
   ctx.translate(push, 0);
   blitLayer(ctx, bodyLayer(e, 'shieldbearer.shield', 1.28 * r, paintShield, false), flash);
-  const block = e.blockFlash / 0.15;
+  const block = reducedMotion ? 0 : e.blockFlash / 0.15;
   if (block > 0 && !flash) {
     glow(ctx, HOT_WHITE, 1.1 * r, 0, r * 1.2, block * 0.8);
     ctx.strokeStyle = rgba(HOT_WHITE, block);
@@ -1790,7 +1793,7 @@ function drawShieldbearer(ctx: CanvasRenderingContext2D, e: Enemy): void {
 function drawPhantom(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const fade = e.phaseFade;
   const drift = Math.sin(e.age * 3) * 0.08 * r;
 
@@ -1834,7 +1837,7 @@ function drawPhantom(ctx: CanvasRenderingContext2D, e: Enemy): void {
 function drawSlime(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const crawl = Math.sin(e.age * 4);
 
   // 眼柄：从外套膜前缘伸出，左右错相摆动；一条 path 画柄，一条 path 画眼珠
@@ -1889,7 +1892,7 @@ function drawBroodCastTell(ctx: CanvasRenderingContext2D, e: Enemy): void {
 function drawBroodmother(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const shade = flash ? WHITE : DARK_SHADE[e.def.kind];
   const breath = 1 + Math.sin(e.age * 1.8) * 0.035;
   const brood = e.def.brood;
@@ -2010,7 +2013,7 @@ function jawPt(ctx: CanvasRenderingContext2D, r: number, side: number, ca: numbe
 function drawScreamer(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const charge = e.screamCharge;
   const stagger = e.staggered;
   const gait = e.age * 14;
@@ -2046,7 +2049,7 @@ function drawScreamer(ctx: CanvasRenderingContext2D, e: Enemy): void {
 
   // 蓄力时整头震颤；硬直时头部低垂摇晃（作用于身体 + 头颅 + 颌）
   ctx.save();
-  if (charge > 0) ctx.translate(Math.sin(e.age * 63) * 0.05 * r * charge, Math.cos(e.age * 71) * 0.05 * r * charge);
+  if (!reducedMotion && charge > 0) ctx.translate(Math.sin(e.age * 63) * 0.05 * r * charge, Math.cos(e.age * 71) * 0.05 * r * charge);
   if (stagger) ctx.rotate(Math.sin(e.age * 4) * 0.12);
   const swell = 1 + charge * 0.08;
   blitLayer(ctx, bodyLayer(e, 'screamer', 1.75 * r, paintScreamerBody, false), flash, 1, (1 + breathe * 0.04) * swell);
@@ -2174,7 +2177,7 @@ function paintCharger(g: CanvasRenderingContext2D, color: string, r: number): vo
 function drawCharger(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const step = e.age * 9;
   ctx.strokeStyle = flash ? WHITE : DARK_45.charger;
   ctx.lineWidth = 0.3 * r;
@@ -2254,7 +2257,7 @@ const CARRIER_EGGS: readonly (readonly [number, number, number])[] = [
 /** 孕巢虫：六条短足 + 呼吸式鼓胀，三颗卵囊错相发亮 */
 function drawCarrier(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const step = e.age * 7;
   ctx.strokeStyle = flash ? WHITE : DARK_40.carrier;
   ctx.lineWidth = 0.22 * r;
@@ -2302,7 +2305,7 @@ function paintWisp(g: CanvasRenderingContext2D, color: string, r: number): void 
 function drawWisp(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const mini = e.isMini;
   ctx.strokeStyle = flash ? WHITE : rgba(color, 0.85);
   ctx.lineWidth = mini ? 1.2 : 1.8;
@@ -2362,7 +2365,7 @@ function paintWeaver(g: CanvasRenderingContext2D, color: string, r: number): voi
 function drawWeaver(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const step = e.age * 12;
   ctx.strokeStyle = flash ? WHITE : DARK_40.weaver;
   ctx.lineWidth = 1.3;
@@ -2435,7 +2438,7 @@ function paintSentry(g: CanvasRenderingContext2D, color: string, r: number): voi
 function drawSentry(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const charge = e.def.ranged ? Math.max(0, Math.min(1, 1 - e.fireTimer / 0.6)) : 0;
   blitLayer(ctx, bodyLayer(e, 'sentry', 1.5 * r, paintSentry), flash);
   if (flash) return;
@@ -2482,7 +2485,7 @@ function paintLeaper(g: CanvasRenderingContext2D, color: string, r: number): voi
 function drawLeaper(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const step = e.age * 16;
   const wind = e.dashPhase === 'windup';
   const dash = e.dashPhase === 'dash';
@@ -2560,7 +2563,7 @@ function paintRegen(g: CanvasRenderingContext2D, color: string, r: number): void
 function drawRegen(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const wob = Math.sin(e.age * 3);
   blitLayer(ctx, bodyLayer(e, 'regen', 1.2 * r, paintRegen), flash, 1 + wob * 0.05, 1 - wob * 0.05);
   if (flash) return;
@@ -2572,7 +2575,7 @@ function drawRegen(ctx: CanvasRenderingContext2D, e: Enemy): void {
 
 export function drawEgg(ctx: CanvasRenderingContext2D, x: number, y: number, progress: number): void {
   const p = Math.min(1, Math.max(0, progress));
-  const shake = Math.sin(p * 60) * p * 1.6;
+  const shake = reducedMotion ? 0 : Math.sin(p * 60) * p * 1.6;
   const s = 7 + p * 2.5;
   ctx.save();
   ctx.translate(x + shake, y);
@@ -2645,7 +2648,7 @@ export function preloadLevelSprites(enemyKinds: readonly EnemyKind[], bossKinds:
 function drawThornCrown(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const breath = 1 + Math.sin(e.age * 2.4) * 0.03;
   // 电弧环
   if (!flash) {
@@ -2700,7 +2703,7 @@ function drawThornCrown(ctx: CanvasRenderingContext2D, e: Enemy): void {
 function drawIceGiant(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const breath = 1 + Math.sin(e.age * 1.4) * 0.025;
   // 脚下冰圈
   ctx.save();
@@ -2764,7 +2767,7 @@ function drawIceGiant(ctx: CanvasRenderingContext2D, e: Enemy): void {
 function drawBloodLord(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const breath = 1 + Math.sin(e.age * 3) * 0.04;
   // 血雾（脉动）
   if (!flash) {
@@ -2809,7 +2812,7 @@ function drawBloodLord(ctx: CanvasRenderingContext2D, e: Enemy): void {
 function drawBoneFort(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const breath = 1 + Math.sin(e.age * 1.8) * 0.02;
   // 盾板
   ctx.save();
@@ -2846,7 +2849,7 @@ function drawBoneFort(ctx: CanvasRenderingContext2D, e: Enemy): void {
 function drawEmberBrood(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const breath = 1 + Math.sin(e.age * 2) * 0.04; // 卵囊脉动用 breath
   void breath;
   // 卵囊火光
@@ -2869,7 +2872,7 @@ function drawEmberBrood(ctx: CanvasRenderingContext2D, e: Enemy): void {
 function drawEmberGod(ctx: CanvasRenderingContext2D, e: Enemy): void {
   const r = e.def.radius;
   const color = e.def.color;
-  const flash = e.flash > 0;
+  const flash = !reducedMotion && e.flash > 0;
   const breath = 1 + Math.sin(e.age * 1.6) * 0.03;
   // 三层日冕
   if (!flash) {

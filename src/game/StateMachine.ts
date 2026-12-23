@@ -17,7 +17,8 @@ export const GAME_TRANSITIONS: Readonly<Record<GameState, readonly GameState[]>>
   playing: ['paused', 'levelup', 'gameover'],
   paused: ['playing', 'menu'],
   levelup: ['playing'],
-  gameover: ['playing', 'menu', 'base'],
+  // v1.8.0：首通从结算直达仓库存档，离开仓库仍回标题。
+  gameover: ['playing', 'menu', 'base', 'save'],
 };
 
 const CLEAR_EXIT = { label: '回基地交班', action: 'base' } as const;

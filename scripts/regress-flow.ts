@@ -5,7 +5,7 @@ import { createServer } from 'vite';
 const events = new EventTarget();
 Object.assign(globalThis, { window: Object.assign(events, { matchMedia: () => ({ matches: true }), devicePixelRatio: 1 }) });
 const loader = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } });
-const { LevelScreen, canStart } = await loader.ssrLoadModule('/src/ui/LevelScreen.ts');
+const { LevelScreen, departureFor } = await loader.ssrLoadModule('/src/ui/LevelScreen.ts');
 const { LevelUpScreen } = await loader.ssrLoadModule('/src/ui/LevelUpScreen.ts');
 const { Renderer } = await loader.ssrLoadModule('/src/render/Renderer.ts');
 const { drawCreature } = await loader.ssrLoadModule('/src/render/creatures.ts');
@@ -38,14 +38,18 @@ assert.deepEqual(input('Enter'), { kind: 'start', level: 1, tier: 0 });
 screen.open(0, { l01: 3 });
 input('ArrowRight');
 assert.equal(tap(screen.startRect).tier, 2);
-for (const tier of [-1, 0.5, 3, NaN, Infinity]) assert(!canStart({ l01: 3 }, 0, tier));
-assert(!canStart({}, 0, 1));
-assert(!canStart({}, 1, 0));
+// v1.8.0：取到的档位必须与请求相符才允许出发。非法请求即使能预览也不能照原档开局。
+for (const tier of [-1, 0.5, 3, NaN, Infinity]) {
+  const actual = departureFor({ l01: 3 }, 0, tier)?.tier;
+  assert.ok(Number.isInteger(actual) && actual >= 0 && actual <= 2 && actual !== tier);
+}
+assert.equal(departureFor({}, 0, 1)?.tier, 0);
+assert.equal(departureFor({}, 1, 0), null);
 // v1.8.0：旧关卡只随存档保留，不解锁新关或新难度。
-assert(!canStart({ ashen: 3, salt: 3, frost: 3, foundry: 3, crown: 3 }, 1, 0));
-assert(!canStart({ ashen: 3 }, 0, 1));
-assert(!canStart({ l25: 1 }, 25, 0));
-assert(canStart({ l01: 2 }, 0, 2));
+assert.equal(departureFor({ ashen: 3, salt: 3, frost: 3, foundry: 3, crown: 3 }, 1, 0), null);
+assert.equal(departureFor({ ashen: 3 }, 0, 1)?.tier, 0);
+assert.equal(departureFor({ l25: 1 }, 25, 0), null);
+assert.equal(departureFor({ l01: 2 }, 0, 2)?.tier, 2);
 
 const world = (levelIndex: number) => new World(new Proxy({}, { get: () => () => {} }), [], null, undefined, 'survivor', { levelIndex, difficultyTier: 0 });
 const first = world(0);
@@ -116,10 +120,12 @@ Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: {
 } } });
 await loader.ssrLoadModule('/src/main.ts').finally(() => loader.close());
 const game = Reflect.get(events, '__ember');
+// v1.8.0：非法档位由玩家入口在建局前拒绝。
 game.runTier = 3;
-game.startRun();
-assert.equal(game.fsm.state, 'level');
-game.fsm.go('menu');
+game.prepareDeparture(true);
+assert.equal(game.fsm.state, 'menu');
+assert.equal(game.world, null);
+game.runTier = 0;
 game.startRun();
 assert.equal(game.fsm.state, 'playing');
 // v1.8.0：冻结底图复用时，旋转后也要更新像素尺寸。
@@ -186,9 +192,12 @@ const memory = new Map([[key, JSON.stringify({ ...game.records, credits: 500, ru
 let refuseMain = true;
 let refuseBoth = false, attempts = 0;
 let replaceAfterWrite: (() => void) | undefined;
+// v1.8.0：写后读回异档，分别验证复查可读和复查禁读。
+let changedReads: number | undefined;
 let interruptBuy = false, unreadable = '', purchases = 0;
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
   getItem(name: string) {
+    if (name === key && changedReads !== undefined && ++changedReads === 2) throw Error('复查禁读');
     if (name === unreadable) throw Error('读取中断');
     return memory.get(name) ?? null;
   },
@@ -211,12 +220,14 @@ game.openBase();
 game.base.recordsCache = game.records;
 const updateBase = game.base.update;
 game.base.update = () => game.base.tryBuy('damage');
-memory.set(key, JSON.stringify({ ...game.records, credits: 600, runs: 2, achievements: { firstRun: 111 } }));
+// v1.8.0：在原报价上真实触发主拒备成，下一步核对前外页再换档。
 game.update(0.02);
 assert.equal(game.records.base.damage, 0);
 assert.equal(game.records.credits, 500);
-assert.match(game.base.feedback.damage.reason, /未确认/);
+assert.match(game.base.feedback.damage?.reason ?? '', /未确认/);
 assert(game.base.awaitingCheck);
+assert.equal(attempts, 2);
+memory.set(key, JSON.stringify({ ...game.records, credits: 600, runs: 2, achievements: { firstRun: 111 } }));
 refuseMain = false;
 game.update(0.02);
 assert.deepEqual([game.records.credits, game.records.base.damage], [600, 0]);
@@ -233,7 +244,7 @@ const lines: string[] = [];
 const pen = Object.assign(canvas().getContext(), { fillText: (text: string) => lines.push(text) });
 const drawBase = () => { lines.length = 0; game.base.draw(pen, 390, 844, game.records); };
 const clickNode = (key = '', index = 0) => {
-  const box = game.base.rects[index];
+  const box = game.base.actions(game.base.visibleRects()[index]).buy;
   if (!key) game.input.clicks.push({ x: box.x + 30, y: box.y + 20 });
   const pressed = game.input.pressedAny;
   game.input.pressedAny = (...keys: string[]) => keys.includes(key);
@@ -244,14 +255,16 @@ const notifyBase = () => events.dispatchEvent(Object.assign(new Event('storage')
 const offer = { ...game.records, credits: 530, base: { ...game.records.base, damage: 0 }, achievements: { firstRun: 1 } };
 const showOffer = (record = offer) => {
   for (const name of [key, key + '.bak']) memory.set(name, JSON.stringify(record));
-  notifyBase();
-  game.base.open();
+  // v1.8.0：通知不改变基地正在显示的报价，重进时读取设定的起始档并画完首帧。
+  game.fsm.go('level');
+  game.openBase();
+  game.update(0.7);
   drawBase();
 };
 for (const fault of ['主拒备成', '主拒后主档损坏', '双拒', '读回中断', '读回原档', '读回变动', '读回双坏', '读回未来版', '初读中断', '未来版本']) {
   for (const trigger of ['', 'Enter', 'Space', 'NumpadEnter', '重进基地', '存储通知']) {
     showOffer();
-    assert(lines.includes('530') && lines.includes('150'));
+    assert(lines.includes('530') && lines.includes('升级 150'));
     const prior = attempts;
     refuseMain = fault.startsWith('主拒');
     refuseBoth = fault === '双拒';
@@ -259,7 +272,10 @@ for (const fault of ['主拒备成', '主拒后主档损坏', '双拒', '读回�
     if (fault === '初读中断') unreadable = key;
     if (fault === '未来版本') memory.set(key, JSON.stringify({ ...offer, version: 5 }));
     if (fault === '读回原档') replaceAfterWrite = () => memory.set(key, JSON.stringify(offer));
-    if (fault === '读回变动') replaceAfterWrite = () => memory.set(key, JSON.stringify({ ...JSON.parse(memory.get(key)!), credits: 450 }));
+    if (fault === '读回变动') replaceAfterWrite = () => {
+      memory.set(key, JSON.stringify({ ...JSON.parse(memory.get(key)!), credits: 450 }));
+      changedReads = 0;
+    };
     if (fault === '读回未来版') replaceAfterWrite = () => memory.set(key, JSON.stringify({ ...offer, version: 5 }));
     if (fault === '读回双坏') replaceAfterWrite = () => {
       // v1.8.0：单个节点损坏只会回落到零级，双坏场景须破坏整个基地字段。
@@ -268,9 +284,11 @@ for (const fault of ['主拒备成', '主拒后主档损坏', '双拒', '读回�
     clickNode();
     interruptBuy = refuseMain = refuseBoth = false;
     replaceAfterWrite = undefined;
+    if (fault === '读回变动') assert.equal(changedReads, 2);
+    changedReads = undefined;
     assert.equal(attempts - prior, ['初读中断', '未来版本'].includes(fault) ? 0 : 2);
     assert.deepEqual([game.records.credits, game.records.base.damage], [530, 0]);
-    assert.match(game.base.feedback.damage.reason, /未确认/);
+    assert.match(game.base.feedback.damage?.reason ?? '', /未确认/);
     assert(game.base.awaitingCheck, fault);
     assert.deepEqual(game.base.tryBuy('F1'), { kind: 'refresh', id: 'F1' });
     const after = attempts;
@@ -299,6 +317,7 @@ for (const fault of ['主拒备成', '主拒后主档损坏', '双拒', '读回�
     if (trigger === '重进基地') {
       game.fsm.go('level');
       game.openBase();
+      game.update(0.7);
     } else if (trigger === '存储通知') notifyBase();
     else clickNode(trigger);
     const level = ['主拒后主档损坏', '读回中断', '读回变动'].includes(fault) ? 1 : 0;
@@ -310,13 +329,26 @@ for (const fault of ['主拒备成', '主拒后主档损坏', '双拒', '读回�
     clickNode(confirm);
     assert.equal(attempts, after);
     drawBase();
-    assert(lines.includes(level ? '300' : '150') && lines.includes(String(balance)) && !lines.includes('核对存档'));
+    assert(lines.includes(level ? '升级 300' : '升级 150') && lines.includes(String(balance)) && !lines.includes('核对存档'));
     clickNode(confirm);
     assert.equal(attempts, after + 2);
     assert.deepEqual([game.records.credits, game.records.base.damage], [level ? balance - 300 : 430, level + 1]);
     assert.deepEqual(game.records, JSON.parse(memory.get(key)!));
   }
 }
+// v1.8.0：同样的读回变动，复查可读时立即刷新，旧报价不能继续买。
+showOffer();
+const beforeChange = attempts;
+replaceAfterWrite = () => memory.set(key, JSON.stringify({ ...JSON.parse(memory.get(key)!), credits: 450 }));
+clickNode();
+replaceAfterWrite = undefined;
+assert.equal(attempts, beforeChange + 2);
+assert.deepEqual([game.records.credits, game.records.base.damage], [450, 1]);
+assert(!game.base.awaitingCheck && !game.base.notice);
+clickNode('Enter');
+assert.equal(attempts, beforeChange + 2);
+drawBase();
+assert(lines.includes('450') && lines.includes('升级 300') && !lines.includes('核对存档'));
 // v1.8.0：存储已恢复时改点另一个可以买的节点，这次点击也只核对原购买结果。
 showOffer();
 refuseBoth = true;
@@ -326,7 +358,7 @@ const beforeSwitch = attempts;
 clickNode('', 1);
 drawBase();
 assert.equal(attempts, beforeSwitch);
-assert(!game.base.awaitingCheck && lines.includes('530') && lines.includes('150'));
+assert(!game.base.awaitingCheck && lines.includes('530') && lines.includes('升级 150'));
 assert.equal(game.records.base.F1, 0);
 // v1.8.0：核对后才切换到另一份进度，画面上的等级也不能用于扣下一档的钱。
 showOffer();
@@ -335,7 +367,7 @@ clickNode();
 refuseMain = false;
 clickNode('Enter');
 drawBase();
-assert(lines.includes('150') && !game.base.awaitingCheck);
+assert(lines.includes('升级 150') && !game.base.awaitingCheck);
 memory.set(key, '{');
 const checked = attempts;
 clickNode('Space');
@@ -343,23 +375,35 @@ assert.equal(attempts, checked);
 assert(game.base.awaitingCheck);
 clickNode('NumpadEnter');
 drawBase();
-assert(lines.includes('430') && lines.includes('300'));
+assert(lines.includes('430') && lines.includes('升级 300'));
 showOffer({ ...offer, credits: 10 });
 clickNode();
 assert.equal(attempts, checked);
 assert(!game.base.awaitingCheck);
-// v1.8.0：画面仍显示余额不足，但其他页已补足，两份都拒写时仍得核对。
+// v1.8.0：外页补足先刷新报价，重新点击才进入双拒写路径。
 memory.set(key, JSON.stringify(offer));
 refuseBoth = true;
+clickNode();
+assert.equal(attempts, checked);
+drawBase();
+assert(!game.base.awaitingCheck && lines.includes('530'));
 clickNode();
 refuseBoth = false;
 assert(game.base.awaitingCheck);
 clickNode();
 drawBase();
-assert(!game.base.awaitingCheck && lines.includes('530') && lines.includes('150'));
-// v1.8.0：画面显示能买而真实余额不足时，没有扣款，旧余额也须核对。
+assert(!game.base.awaitingCheck && lines.includes('530') && lines.includes('升级 150'));
+// v1.8.0：真实余额降到不足时只刷新，无法核对时仍待确认，恢复后显示实际余额。
 memory.set(key, JSON.stringify({ ...offer, credits: 10 }));
 clickNode();
+drawBase();
+assert(!game.base.awaitingCheck && lines.includes('10'));
+assert.equal(attempts, checked + 2);
+showOffer();
+memory.set(key, JSON.stringify({ ...offer, credits: 10 }));
+unreadable = key;
+clickNode();
+unreadable = '';
 assert(game.base.awaitingCheck);
 clickNode();
 drawBase();
@@ -367,13 +411,14 @@ assert(!game.base.awaitingCheck && lines.includes('10'));
 assert.equal(attempts, checked + 2);
 
 // v1.8.0：清空来自另一页，菜单和结算页的存储通知都不能主动写盘。
+game.fsm.go('menu');
 memory.clear();
 events.dispatchEvent(Object.assign(new Event('storage'), { key: null }));
 assert.equal(memory.size, 0);
 assert.equal(game.records.runs, 0);
 // v1.8.0：用真正的游戏实例走到结算。战斗期间的通知不能替换开局记录或待保存结果。
-game.fsm.go('menu');
 memory.set(key, JSON.stringify({ ...game.records, runs: 4, credits: 450 }));
+assert(game.departureReady());
 game.startRun();
 memory.clear();
 events.dispatchEvent(Object.assign(new Event('storage'), { key: null }));
@@ -396,13 +441,14 @@ assert.equal(game.records.runs, 0);
 // v1.8.0：N23。初读中断时只保留统计。读回中断时只允许导出或离开。
 const drawEnd = () => { lines.length = 0; game.gameOver.time = 2; game.gameOver.draw(pen, 390, 844); };
 const retryButton = () => {
-  const r = game.gameOver.recovery.getRects()[0];
+  const r = game.gameOver.layout(390, 844).actions[0];
   game.input.clicks.push({ x: r.x + 10, y: r.y + 10 });
   game.update(0.5);
 };
 for (const failure of ['初读', '双拒', '读回']) {
   const seed = { ...game.records, runs: 4, credits: 850, achievements: { firstRun: 1 }, levelProgress: { l01: 1, l02: 1, l03: 1, l04: 1 } };
   for (const name of [key, key + '.bak']) memory.set(name, JSON.stringify(seed));
+  assert(game.departureReady());
   game.startRun();
   const prior = purchases;
   if (failure === '初读') unreadable = key;
@@ -431,8 +477,8 @@ for (const failure of ['初读', '双拒', '读回']) {
     assert(sub.saved);
     assert.deepEqual([game.records.runs, game.records.credits], failure === '初读' ? [5, 870] : [6, 970]);
     assert.deepEqual(game.records, JSON.parse(memory.get(key)!));
-    assert.match(game.gameOver.creditProgress, /可用/);
-    assert.equal(game.gameOver.creditSourceLine, '保底 20');
+    assert.match(game.gameOver.creditProgress.full, /可用/);
+    assert.equal(game.gameOver.sources.join(' + '), '保底 20');
   }
   assert.equal(purchases, prior + 1);
   game.leaveRun('menu');

@@ -647,6 +647,33 @@ fail.clear();
 assert.equal(save.purchaseBaseNode('damage')?.base.damage, 1);
 assert.equal(read().credits, 1230);
 
+// v1.8.0：交易读取自己核对报价，主备失败、抢救档或整档不同均不得写入，包括坏档副本。
+for (const change of ['同级余额', '其他进度', '只剩备份', '主读中断', '备读中断', '主备双坏', '仅可抢救', '未来备份', '删除']) {
+  reset(a);
+  const quote = read();
+  if (change === '同级余额') db.set(main, JSON.stringify({ ...a, credits: 900 }));
+  if (change === '其他进度') db.set(main, JSON.stringify({ ...a, levelProgress: { l01: 2 } }));
+  if (change === '只剩备份') { db.delete(main); db.set(bak, JSON.stringify({ ...a, runs: 9 })); }
+  if (change === '主读中断' || change === '备读中断') throwRead = k => k === (change === '主读中断' ? main : bak);
+  if (change === '主备双坏' || change === '仅可抢救') {
+    for (const k of [main, bak]) db.set(k, change === '主备双坏' ? '{' : JSON.stringify({ ...a, base: '坏' }));
+  }
+  if (change === '未来备份') db.set(bak, JSON.stringify({ ...a, version: 5 }));
+  if (change === '删除') db.clear();
+  const previous = new Map(db);
+  assert.equal(save.purchaseBaseNode('damage', 0, quote), undefined, change);
+  assert.deepEqual(writes, [], change);
+  assert.deepEqual(db, previous, change);
+}
+// 主备切换但整份记录相同时仍可成交，旧调用与带报价调用的普通拒绝都返回空值。
+reset(a);
+db.delete(main);
+assert.equal(save.purchaseBaseNode('damage', 0, read())?.base.damage, 1);
+assert.deepEqual(writes, [main, bak]);
+reset({ ...a, credits: 1 });
+assert.equal(save.purchaseBaseNode('damage', 0, read()), null);
+assert.deepEqual(writes, []);
+
 // v1.8.0：N24。只有明确的普通拒绝能返回 null，所有未确认结果都须让基地先核对。
 for (const failure of ['初读中断', '主拒', '双拒', '读回中断', '读回原档', '读回变动', '读回双坏', '读回未来版', '报价已变']) {
   reset(a);
@@ -1123,15 +1150,24 @@ assert.equal(JSON.parse(db.get(pre)!).credits, 140);
 reset(a);
 fail.add(main); fail.add(bak);
 const unsaved = run();
-resultScreen.open({ submit: unsaved });
+resultScreen.open({ mutations: [], submit: unsaved });
 const choose = (index: number) => {
-  resultScreen.recovery.selected = index;
+  resultScreen.selected = index;
   return resultScreen.update(0.7, { pressedAny: (...keys: string[]) => keys.includes('Enter'), consumeClick: () => null }, 390, 844);
 };
-assert.match(resultScreen.creditProgress, /本局备份余额/);
-assert.equal(resultScreen.recovery.items[1].label, '导出本局');
-assert.deepEqual(await download(() => choose(1)), unsaved.records);
+assert.match(resultScreen.creditProgress.full, /本局备份余额/);
+assert.equal(resultScreen.recovery[1].label, '导出本局');
+// v1.8.0：在导出请求还未完成时连按两次放弃，既不能离开也不能留下确认态。
+assert.deepEqual(await download(() => {
+  choose(1);
+  assert(resultScreen.busy);
+  assert.equal(choose(2), null);
+  assert.equal(choose(2), null);
+  assert.equal(resultScreen.discardUntil, 0);
+}), unsaved.records);
 assert(!unsaved.saved && !resultScreen.busy);
+assert.equal(choose(2), null);
+resultScreen.update(3.1, { pressedAny: () => false, consumeClick: () => null }, 390, 844);
 assert.equal(choose(2), null);
 assert.equal(choose(0), null);
 assert(!unsaved.saved);
@@ -1140,7 +1176,7 @@ assert.equal(choose(2), 'menu');
 fail.clear();
 choose(0);
 assert(unsaved.saved);
-assert.match(resultScreen.creditProgress, /可用 520/);
+assert.match(resultScreen.creditProgress.full, /可用 520/);
 assert.deepEqual(read(), unsaved.records);
 
 // v1.8.0：首次和重试时，只要有一份写成后读回中断，都不能再累计。可下载本局原件。
@@ -1159,8 +1195,8 @@ for (const refusal of [main, bak, '无']) for (const retry of [false, true]) {
   const actual = pairRaw();
   assert.equal(lost.status, 'uncertain');
   assert.equal(lost.tierBonus, 150);
-  resultScreen.open({ submit: lost });
-  assert.deepEqual(resultScreen.recovery.items.map((item: { action: string }) => item.action), ['export', 'leave']);
+  resultScreen.open({ mutations: [], submit: lost });
+  assert.deepEqual(resultScreen.recovery.map((item: { action: string }) => item.action), ['export', 'leave']);
   assert.deepEqual(await download(() => choose(0)), lost.records);
   save.retrySave(lost);
   assert.deepEqual(pairRaw(), actual);
@@ -1194,8 +1230,8 @@ for (const tier of [1, 2]) {
     assert.equal(read().charRuns['tier_l01_' + tier], paid ? 2 : 1);
     assert.equal(read().levelProgress.l01, tier + 1);
     if (!room) {
-      resultScreen.open({ submit: result });
-      assert.equal(resultScreen.creditSourceLine, '本局无入账');
+      resultScreen.open({ mutations: [], submit: result });
+      assert.equal(resultScreen.sources.join(' + '), '本局无入账');
       for (let i = 0; i < 3; i++) assert(save.purchaseBaseNode('damage'));
       assert.equal(finish().tierBonus, amount);
       assert.equal(finish().tierBonus, 0);

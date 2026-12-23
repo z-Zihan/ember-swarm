@@ -61,6 +61,7 @@ export class Background {
   private w = 0;
   private h = 0;
   private vignette: HTMLCanvasElement | null = null;
+  private vignetteFactor = 1;
   private lastCamX = 0;
   private lastCamY = 0;
   private time = 0;
@@ -210,7 +211,12 @@ export class Background {
     ctx.globalCompositeOperation = 'source-over';
   }
 
-  drawVignette(ctx: CanvasRenderingContext2D): void {
+  // v1.8.0：镜头拉近时暗角向内收，画面中央保持透明。回标题或普通关恢复，平时只贴一次缓存。
+  drawVignette(ctx: CanvasRenderingContext2D, viewFactor: number): void {
+    if (viewFactor !== this.vignetteFactor) {
+      this.vignetteFactor = viewFactor;
+      this.vignette = this.buildVignette();
+    }
     if (this.vignette) ctx.drawImage(this.vignette, 0, 0, this.w, this.h);
   }
 
@@ -222,7 +228,7 @@ export class Background {
     const g = c.getContext('2d');
     if (!g) return c;
     const r = Math.hypot(w, h) / 2;
-    const grad = g.createRadialGradient(w / 2, h / 2, r * 0.35, w / 2, h / 2, r);
+    const grad = g.createRadialGradient(w / 2, h / 2, r * 0.35 / this.vignetteFactor, w / 2, h / 2, r / this.vignetteFactor);
     grad.addColorStop(0, 'rgba(6,8,10,0)');
     grad.addColorStop(1, 'rgba(6,8,10,0.85)');
     g.fillStyle = grad;

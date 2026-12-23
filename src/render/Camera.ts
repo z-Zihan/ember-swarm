@@ -1,3 +1,4 @@
+import { reducedMotion } from './motion';
 import { damp } from '../game/math';
 
 /** 震动最大偏移（像素） */
@@ -27,15 +28,25 @@ export class Camera {
     this.y = damp(this.y, ty, 12, dt);
   }
 
+  // v1.8.0：暂停切换时立即清掉顿帧留下的偏移，世界和方向标记都读到同一位置。
+  clearShake(): void {
+    this.trauma = this.offsetX = this.offsetY = 0;
+  }
+
   /** 叠加震动强度（0~1） */
   shake(amount: number): void {
+    if (reducedMotion) return this.clearShake();
     this.trauma = Math.min(1, this.trauma + amount);
   }
 
   update(dt: number): void {
     this.trauma = Math.max(0, this.trauma - TRAUMA_DECAY * dt);
     const s = this.trauma * this.trauma * MAX_SHAKE;
-    this.offsetX = (Math.random() * 2 - 1) * s;
-    this.offsetY = (Math.random() * 2 - 1) * s;
+    // 保持随机数消耗顺序，不让画面设置影响后续抽取。
+    const x = Math.random() * 2 - 1;
+    const y = Math.random() * 2 - 1;
+    if (reducedMotion) return this.clearShake();
+    this.offsetX = x * s;
+    this.offsetY = y * s;
   }
 }

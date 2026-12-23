@@ -1,3 +1,4 @@
+import { reducedMotion } from './motion';
 import type { Chest } from '../entities/Chest';
 import { drawWeaponModel, weaponModelOf } from './weaponSprites';
 import { drawHeroSprite, heroFrameFor, heroSpriteReady } from './heroSprites';
@@ -16,6 +17,9 @@ import { mix, PALETTE, rgba, TOKENS, UI_FONT } from './color';
 import { drawCreature, drawEgg, drawPlayerFigure } from './creatures';
 import { drawGlow } from './glow';
 import { bulletShade } from './bulletLook';
+import { SpiritWolf } from '../weapons/SpiritWolf';
+import { GenericWeapon } from '../weapons/catalog/GenericWeapon';
+import type { Ally } from '../game/Ally';
 import { weaponDefOf } from '../weapons/registry';
 import type { BulletShape, BulletVisual } from './bulletLook';
 import { polygonPath } from './shapes';
@@ -260,10 +264,12 @@ export class Renderer {
 
   /**
    * 世界缩放（v0.7.2）：手机竖屏的画布只有 ~390×844，可见范围是桌面的 1/3，人物和怪都显得巨大、看不到周围的怪。
-   * 短边不足 640px 时按比例拉远镜头（最低 0.6×），可见世界范围接近桌面；桌面与平板保持 1×。
+   * 短边不足 720px 时按比例拉远镜头（最低 0.55×），可见世界范围接近桌面；桌面与平板保持 1×。
    * HUD 与世界坐标换算时乘该值（见 World.viewZoom）。
    */
   zoom = 1;
+  private baseZoom = 1;
+  private viewFactor = 1;
   /** 性能档：0 正常 / 1 降级（关余烬、跳过宝石与普通小怪辉光、粒子限 600）/ 2 低（降 DPR≤1.35、粒子限 300、跳过地面网格与子弹尾迹） */
   perfLevel = 0;
   private resolutionDirty = true;
@@ -343,8 +349,17 @@ export class Renderer {
     this.width = this.container.clientWidth;
     this.height = this.container.clientHeight;
     // 390 宽的手机 ≈ 0.55×（可见世界 ~709 宽，人物 14px），平板与桌面 1×
-    this.zoom = clamp(Math.min(this.width, this.height) / 720, 0.55, 1);
+    this.baseZoom = clamp(Math.min(this.width, this.height) / 720, 0.55, 1);
     this.background.resize(this.width, this.height);
+  }
+
+  // v1.8.0：黑潮沿用原有刷怪视野，战场、剔除、暗角和方位标记共用这次缩放，不逐帧累乘。
+  syncView(world: World): void {
+    this.viewFactor = world.darkNight ? 1.15 : 1;
+    this.zoom = this.baseZoom * this.viewFactor;
+    world.viewZoom = this.zoom;
+    world.viewW = this.worldW;
+    world.viewH = this.worldH;
   }
 
   // v1.8.0：复用结算快照时也要同步画布尺寸。
@@ -371,9 +386,9 @@ export class Renderer {
   }
 
   /** 世界之上、UI 之下的氛围层（perfLevel >= 1 关闭纯装饰余烬） */
-  drawAtmosphere(): void {
+  drawAtmosphere(battle = false): void {
     if (this.perfLevel === 0) this.background.drawEmbers(this.ctx);
-    this.background.drawVignette(this.ctx);
+    this.background.drawVignette(this.ctx, battle ? this.viewFactor : 1);
   }
 
   drawWorld(world: World): void {
@@ -592,13 +607,15 @@ export class Renderer {
     ctx.save();
     for (const w of world.weapons) if (w.layer === 'over' && !world.player.dead) w.draw(ctx, world);
     world.particles.draw(ctx);
-    world.texts.draw(ctx);
+    // v1.8.0：世界字与飘字按实际镜头倍率换算字号下限。
+    world.texts.draw(ctx, this.zoom);
     ctx.restore();
 
     this.ashForm = world.ashLeft > 0;
     if (!world.player.dead) {
       this.drawWeaponDrones(world);
       this.drawSkillMinions(world);
+      if (!world.ended) this.drawAllyBases(world);
       this.drawPlayer(world.player);
     }
     // 敌方子弹画在玩家之上，保证始终可见
@@ -618,6 +635,11 @@ export class Renderer {
    */
   drawBloodMoon(intensity: number): void {
     if (intensity <= 0) return;
+    // v1.8.0：血月、出圈只留常亮细线，事件名、倒计时和距离由界面照常给出。
+    if (reducedMotion) {
+      this.drawAlertEdge();
+      return;
+    }
     const ctx = this.ctx;
     const w = this.width;
     const h = this.height;
@@ -641,6 +663,11 @@ export class Renderer {
   /** 玩家在烬环外：屏幕边缘警报红脉动（与血月潮同样的缓存渐变 + globalAlpha 手法） */
   drawStormEdge(intensity: number): void {
     if (intensity <= 0) return;
+    // v1.8.0：血月、出圈只留常亮细线，事件名、倒计时和距离由界面照常给出。
+    if (reducedMotion) {
+      this.drawAlertEdge();
+      return;
+    }
     const ctx = this.ctx;
     const w = this.width;
     const h = this.height;
@@ -692,7 +719,7 @@ export class Renderer {
     if (Math.abs(camD - R) > reach) return;
     const t = this.time;
     const hot = storm.shrinking ? 1 : 0;
-    const flicker = 0.8 + 0.2 * Math.sin(t * 3.1) + 0.25 * hot * Math.abs(Math.sin(t * 9));
+    const flicker = reducedMotion ? 1 : 0.8 + 0.2 * Math.sin(t * 3.1) + 0.25 * hot * Math.abs(Math.sin(t * 9));
     ctx.globalCompositeOperation = 'lighter';
     ctx.strokeStyle = rgba(STORM_RING_COLOR, 0.12 * flicker);
     ctx.lineWidth = 34;
@@ -724,7 +751,7 @@ export class Renderer {
     for (const w of world.foldWalls) {
       ctx.save();
       if (w.state === 0) {
-        ctx.globalAlpha = 0.3 + 0.3 * Math.abs(Math.sin(w.t * 8));
+        ctx.globalAlpha = reducedMotion ? 0.5 : 0.3 + 0.3 * Math.abs(Math.sin(w.t * 8));
         ctx.strokeStyle = PALETTE.hp;
         ctx.lineWidth = 2;
         ctx.setLineDash([10, 8]);
@@ -826,14 +853,14 @@ export class Renderer {
     if (g) {
       const R = world.storm.radius;
       ctx.save();
-      ctx.globalAlpha = 0.6 + 0.3 * Math.abs(Math.sin(g.t * 6));
+      ctx.globalAlpha = reducedMotion ? 0.8 : 0.6 + 0.3 * Math.abs(Math.sin(g.t * 6));
       ctx.strokeStyle = PALETTE.gold;
       ctx.lineWidth = 10;
       ctx.beginPath();
       ctx.arc(0, 0, R, g.angle - g.width / 2, g.angle + g.width / 2);
       ctx.stroke();
       // 目标侧整片着色（判定只看内/外，不按扇区；画扇区会误导玩家挤到门里）
-      ctx.globalAlpha = 0.16 + 0.08 * Math.abs(Math.sin(g.t * 6));
+      ctx.globalAlpha = reducedMotion ? 0.2 : 0.16 + 0.08 * Math.abs(Math.sin(g.t * 6));
       ctx.fillStyle = PALETTE.gold;
       ctx.beginPath();
       if (g.side === 0) ctx.arc(0, 0, R, 0, TAU);
@@ -855,7 +882,7 @@ export class Renderer {
       ctx.arc(s.x, s.y, 18, 0, TAU);
       ctx.stroke();
       ctx.fillStyle = PALETTE.gold;
-      ctx.font = 'bold 12px system-ui';
+      ctx.font = `bold ${Math.max(12, Math.ceil(12 / this.zoom))}px system-ui`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('免', s.x, s.y);
@@ -872,7 +899,7 @@ export class Renderer {
       ctx.arc(sp.x, sp.y, 22, 0, TAU);
       ctx.stroke();
       ctx.fillStyle = sp.on ? PALETTE.gold : '#f0ece0';
-      ctx.font = 'bold 14px system-ui';
+      ctx.font = `bold ${Math.max(14, Math.ceil(12 / this.zoom))}px system-ui`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(['点', '杠', '叉'][sp.glyph] ?? '', sp.x, sp.y);
@@ -898,7 +925,7 @@ export class Renderer {
       if (l.hooked) {
         const ex = l.freeEnd === 0 ? l.x1 : l.x2;
         const ey = l.freeEnd === 0 ? l.y1 : l.y2;
-        ctx.globalAlpha = 0.6 + 0.4 * Math.abs(Math.sin(world.time * 8));
+        ctx.globalAlpha = reducedMotion ? 0.8 : 0.6 + 0.4 * Math.abs(Math.sin(world.time * 8));
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
         ctx.arc(ex, ey, 8, 0, TAU);
@@ -911,7 +938,7 @@ export class Renderer {
       if (!this.visible(j.cx, j.cy, j.len + 20)) continue;
       ctx.save();
       const warn = j.state === 0;
-      ctx.globalAlpha = warn ? 0.3 + 0.3 * Math.abs(Math.sin(j.t * 8)) : 0.85;
+      ctx.globalAlpha = warn ? reducedMotion ? 0.5 : 0.3 + 0.3 * Math.abs(Math.sin(j.t * 8)) : 0.85;
       ctx.strokeStyle = warn ? PALETTE.hp : '#f0ece0';
       ctx.lineWidth = 10;
       ctx.lineCap = 'round';
@@ -984,7 +1011,7 @@ export class Renderer {
     const bob = Math.sin(world.time * 6) * 1.5;
     for (let i = 0; i < minions.length; i++) {
       const m = minions[i];
-      if (!m || !this.visible(m.x, m.y, 24)) continue;
+      if (!m?.alive || !this.visible(m.x, m.y, 24)) continue;
       const fade = Math.min(1, m.life / 0.5);
       const y = m.y + bob + (i % 2) * 1.5;
       ctx.save();
@@ -999,12 +1026,101 @@ export class Renderer {
     }
   }
 
+  // v1.8.0：试用到期、换装后索敌登记可能滞留。按仍在场的武器和技能本体绘制，含刚放下或复活的那帧。
+  private markedAllies?: Set<object>;
+
+  private drawAllyBases(world: World): void {
+    const marked = this.markedAllies ??= new Set<object>();
+    marked.clear();
+    for (const weapon of world.weapons) {
+      if (weapon instanceof GenericWeapon) this.drawBases(world, weapon['minions'], marked);
+      if (weapon instanceof SpiritWolf) {
+        for (const wolf of weapon['wolves']) {
+          if (wolf.dead || marked.has(wolf)) continue;
+          marked.add(wolf);
+          this.drawBase(world, wolf.x, wolf.y, 11, false, false);
+        }
+      }
+    }
+    this.drawBases(world, world.skill.passive.turrets, marked);
+    this.drawBases(world, world.skill.passive.minions, marked);
+  }
+
+  private drawBases(world: World, allies: readonly Ally[], marked: Set<object>): void {
+    for (const a of allies) {
+      if (!a.alive || marked.has(a)) continue;
+      marked.add(a);
+      this.drawBase(world, a.x, a.y, a.radius, a.kind === 'turret', a.hp <= a.maxHp * 0.4);
+    }
+  }
+
+  private drawBase(world: World, x: number, y: number, r: number, turret: boolean, low: boolean): void {
+    if (!this.visible(x, y, 24)) return;
+    if ((world.player.x - x) ** 2 + (world.player.y - y) ** 2 > 160 ** 2) {
+      let close = false;
+      for (const e of world.enemies) {
+        if (!e.dead && e.hp > 0 && (e.x - x) ** 2 + (e.y - y) ** 2 <= (r + e.radius + 12) ** 2) {
+          close = true;
+          break;
+        }
+      }
+      if (!close) return;
+    }
+    // 只画开口底座，保留原有的蓝金等级圈。低血量时再补一个叹号。
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(x, y + 14);
+    ctx.beginPath();
+    if (turret) {
+      ctx.moveTo(-15, -6);
+      ctx.lineTo(-15, 5);
+      ctx.lineTo(15, 5);
+      ctx.lineTo(15, -6);
+    } else {
+      ctx.ellipse(0, -2, 15, 7, 0, 0.08 * Math.PI, 0.92 * Math.PI);
+    }
+    if (low) {
+      ctx.moveTo(0, -8);
+      ctx.lineTo(0, -3);
+      ctx.moveTo(0, -1);
+      ctx.lineTo(0, 1);
+    }
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = TOKENS.ink;
+    ctx.stroke();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = low ? PALETTE.hp : '#8fffe2';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawAlertEdge(): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.strokeStyle = PALETTE.hp;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, this.width - 2, this.height - 2);
+    ctx.restore();
+  }
+
+  // v1.8.0：沿碰撞轮廓短描边，不画白色剪影，不改受击时间、停顿和伤害飘字。
+  private hitOutline(x: number, y: number, radius: number, color: string): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, radius + 2, 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   private drawPlayer(p: Player): void {
     const ctx = this.ctx;
     const t = this.time;
 
     // 无敌帧闪烁；灰身（A8）期间整体半透明
-    const blink = p.invuln > 0 && Math.floor(p.invuln * 20) % 2 === 0;
+    const blink = !reducedMotion && p.invuln > 0 && Math.floor(p.invuln * 20) % 2 === 0;
     const ash = this.ashForm;
     ctx.globalAlpha = ash ? 0.3 : blink ? 0.35 : 1;
 
@@ -1042,11 +1158,12 @@ export class Renderer {
       ctx.ellipse(p.x, p.y + 10, 10, 3.5, 0, 0, TAU);
       ctx.fill();
       ctx.restore();
-      drawHeroSprite(ctx, heroId, p.x, p.y - 5 + bob, 48, heroFrameFor(Math.atan2(p.facing.y, p.facing.x)), p.flash > 0 ? 0.6 : 0);
+      drawHeroSprite(ctx, heroId, p.x, p.y - 5 + bob, 48, heroFrameFor(Math.atan2(p.facing.y, p.facing.x)), !reducedMotion && p.flash > 0 ? 0.6 : 0);
     } else {
       // 本体：兜帽斗篷剪影（含核心呼吸灯）
       drawPlayerFigure(ctx, p, t);
     }
+    if (reducedMotion && p.flash > 0) this.hitOutline(p.x, p.y, p.radius, PALETTE.hp);
 
     // 朝向指示（烬火喷射等武器依赖朝向，保留为淡色小箭头）
     const a = Math.atan2(p.facing.y, p.facing.x);
@@ -1072,10 +1189,10 @@ export class Renderer {
     // perfLevel >= 1 跳过普通无状态小怪的底辉光，精英/Boss/灼烧/预警怪始终保留
     const important = e.isBoss || !!e.affix || def.kind === 'elite' || telegraph || e.burning;
     if (this.perfLevel === 0 || important) {
-      const glowBoost = telegraph ? 1 + Math.sin(e.age * 40) * 0.5 : e.burning ? 0.6 : 0.35;
+      const glowBoost = telegraph ? reducedMotion ? 1 : 1 + Math.sin(e.age * 40) * 0.5 : e.burning ? 0.6 : 0.35;
       drawGlow(ctx, def.color, e.x, e.y, r * (e.isBoss ? 3 : 2.4), glowBoost * alpha);
     }
-    if (e.burning) drawGlow(ctx, PALETTE.burn, e.x, e.y - r * 0.3, r * 1.8, (0.45 + Math.sin(e.age * 25) * 0.15) * alpha);
+    if (e.burning) drawGlow(ctx, PALETTE.burn, e.x, e.y - r * 0.3, r * 1.8, (reducedMotion ? 0.45 : 0.45 + Math.sin(e.age * 25) * 0.15) * alpha);
     // 霜牙减速冷光并入统一 lighter 遍，不再在 drawEnemy 里逐怪切换混合模式
     if (e.chilled) {
       const k = Math.min(1, e.chillTime / 0.4);
@@ -1115,6 +1232,7 @@ export class Renderer {
     if (e.screamPhase === 'channel') this.drawScreamTell(e, alpha);
 
     drawCreature(ctx, e);
+    if (reducedMotion && (e.flash > 0 || e.blockFlash > 0)) this.hitOutline(e.x, e.y, r, PALETTE.gold);
 
     // 霜牙减速：半透明霜壳（冷光已合并至 drawEnemyGlow 统一 lighter 遍）
     if (e.chilled) {
@@ -1155,7 +1273,7 @@ export class Renderer {
     const ctx = this.ctx;
     const charge = e.screamCharge;
     const R = scream.ringRadius * charge;
-    const blink = 0.75 + 0.25 * Math.sin(e.age * (14 + charge * 26));
+    const blink = reducedMotion ? 1 : 0.75 + 0.25 * Math.sin(e.age * (14 + charge * 26));
 
     ctx.fillStyle = rgba(SCREAM_COLOR, 0.1 * blink);
     ctx.beginPath();
@@ -1331,7 +1449,7 @@ export class Renderer {
       for (let i = 1; i <= 4; i++) {
         const k = i / 4;
         const jitter = Math.sin(p.age * 40 + i * 3.3) * r * 0.9 * k;
-        ctx.globalAlpha = (1 - k) * (0.5 + 0.5 * Math.abs(Math.sin(p.age * 30 + i)));
+        ctx.globalAlpha = (1 - k) * (reducedMotion ? 0.65 : 0.5 + 0.5 * Math.abs(Math.sin(p.age * 30 + i)));
         ctx.fillStyle = i % 2 === 0 ? '#fff4d6' : v.color;
         const sx = p.x - ux * len * k - uy * jitter;
         const sy = p.y - uy * len * k + ux * jitter;
@@ -1360,7 +1478,7 @@ export class Renderer {
   /** 敌方子弹：酸绿光晕 + 白芯，无拖尾，与玩家投射物区分 */
   private drawEnemyBullet(b: EnemyBullet): void {
     const ctx = this.ctx;
-    const pulse = 1 + Math.sin(b.age * 20) * 0.15;
+    const pulse = reducedMotion ? 1 : 1 + Math.sin(b.age * 20) * 0.15;
     // v1.6.3：外圈换成生成的光球贴图（按弹体颜色着色）；没加载好时回退纯色光晕
     if (!drawEffectGlow(ctx, 'ebullet', b.color, b.x, b.y, b.radius * 3.2 * pulse)) {
       drawGlow(ctx, b.color, b.x, b.y, b.radius * 3.2 * pulse, 0.9);
@@ -1474,7 +1592,7 @@ export class Renderer {
 
   /**
    * v1.6.2（子涵：没发现撤离通道在哪）：原来只有一个绿色光圈 + 光柱，看不出是「通道」。
-   * 现在在圈的北侧立一座避难所闸门（生成的实物图，门里透绿光），头顶常驻一块「撤离通道」标牌。
+   * 现在在圈的北侧立一座避难所闸门（生成的实物图，门里透绿光），头顶常驻一块「撤离信标」标牌。
    */
   private drawEvacGate(evac: EvacBeacon): void {
     const ctx = this.ctx;
@@ -1499,15 +1617,16 @@ export class Renderer {
     const bob = Math.sin(this.time * 2.4) * 2;
     const ly = y - size * 0.42 + bob;
     ctx.save();
-    ctx.font = `bold 13px ${UI_FONT}`;
+    ctx.font = `bold ${Math.max(13, Math.ceil(12 / this.zoom))}px ${UI_FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
     ctx.globalAlpha = Math.min(1, Math.max(0, (evac.age - 0.6) / 0.6));
     ctx.lineWidth = 4;
     ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-    ctx.strokeText('撤离通道', evac.x, ly);
+    // v1.8.0：门牌描边、正文和坚守提示使用同一名称。
+    ctx.strokeText('撤离信标', evac.x, ly);
     ctx.fillStyle = EVAC_COLOR;
-    ctx.fillText('撤离通道', evac.x, ly);
+    ctx.fillText('撤离信标', evac.x, ly);
     ctx.restore();
   }
 
@@ -1636,7 +1755,7 @@ export class Renderer {
   private drawBlastWarning(b: PendingBlast): void {
     const ctx = this.ctx;
     const progress = 1 - b.time / b.maxTime;
-    const blink = Math.sin(this.time * (20 + progress * 30)) > 0;
+    const blink = !reducedMotion && Math.sin(this.time * (20 + progress * 30)) > 0;
     ctx.globalCompositeOperation = 'lighter';
     drawGlow(ctx, b.color, b.x, b.y, b.radius * (0.5 + progress * 0.6), (blink ? 0.8 : 0.45) * progress);
     ctx.globalCompositeOperation = 'source-over';
@@ -1677,7 +1796,7 @@ export class Renderer {
     if (drawEffectSolid(ctx, 'chest', tint, c.x, y, size)) {
       if (c.armory) {
         ctx.fillStyle = '#C9A6F1';
-        ctx.font = 'bold 10px system-ui, sans-serif';
+        ctx.font = `bold ${Math.max(10, Math.ceil(11 / this.zoom))}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('军械柜', c.x, y - size / 2 - 8);
@@ -1706,7 +1825,7 @@ export class Renderer {
     ctx.stroke();
     if (c.armory) {
       ctx.fillStyle = '#C9A6F1';
-      ctx.font = 'bold 10px system-ui, sans-serif';
+      ctx.font = `bold ${Math.max(10, Math.ceil(11 / this.zoom))}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('军械柜', c.x, y - h / 2 - 12);
@@ -1746,7 +1865,7 @@ export class Renderer {
       ctx.beginPath();
       ctx.ellipse(c.x, c.y, r, r * 0.55, 0, 0, TAU);
       ctx.fill();
-      ctx.strokeStyle = rgba(gold, 0.5 + 0.4 * Math.abs(Math.sin(c.warn * 14)));
+      ctx.strokeStyle = rgba(gold, reducedMotion ? 0.7 : 0.5 + 0.4 * Math.abs(Math.sin(c.warn * 14)));
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.ellipse(c.x, c.y, CRATE_RADIUS * 2.2, CRATE_RADIUS * 1.2, 0, 0, TAU);

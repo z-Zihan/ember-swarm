@@ -90,7 +90,11 @@ export class FloatingTexts {
     t.x = x + (Math.random() - 0.5) * 10;
     t.y = y;
     t.vy = -60;
-    t.text = text;
+    // v1.8.0：账房夹在同一次拾取结算；跟随者与道具页统一叫随从。
+    t.text = text === '账房夹 · 下一枚 +4' ? '账房夹 · 这颗 +4'
+      : text === '宠物阵亡' ? '随从阵亡'
+      : text === '烫手纪念币' ? '烫手纪念币 · 下轮暴击'
+      : text.startsWith('进化 · ') ? '武器' + text : text;
     t.color = color;
     t.size = size;
     t.life = LIFE;
@@ -186,12 +190,15 @@ export class FloatingTexts {
     }
   }
 
-  draw(ctx: CanvasRenderingContext2D): void {
+  draw(ctx: CanvasRenderingContext2D, zoom = 1): void {
     if (this.size === 0) return;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     // 性能：彻底去掉 shadowBlur（手机/iOS 上每次触发独立高斯模糊缓冲），
     // 改用 1px 偏移深墨实底 fillText 垫底，两遍绘制减少 fillStyle 切换
+    // v1.8.0：伤害合并通道都是对敌数字。普通文字包括自身受伤和烬烧，保底 12 屏幕像素。
+    const damageMin = Math.ceil(11 / zoom);
+    const messageMin = Math.ceil(12 / zoom);
     let lastFont = '';
     ctx.fillStyle = 'rgba(0,0,0,0.82)';
     for (let i = 0; i < this.size; i++) {
@@ -199,7 +206,7 @@ export class FloatingTexts {
       const k = t.life / t.maxLife;
       const pop = k > 0.8 ? 1 + (k - 0.8) * 2 : 1;
       ctx.globalAlpha = Math.min(1, k * 2.5);
-      const f = fontOf(Math.round((t.size * pop) / 2) * 2);
+      const f = fontOf(Math.max(t.owner ? damageMin : messageMin, Math.round((t.size * pop) / 2) * 2));
       if (f !== lastFont) {
         ctx.font = f;
         lastFont = f;
@@ -213,7 +220,7 @@ export class FloatingTexts {
       // 出现时略微放大再回落，更有"弹"的感觉（量化到 2px）
       const pop = k > 0.8 ? 1 + (k - 0.8) * 2 : 1;
       ctx.globalAlpha = Math.min(1, k * 2.5);
-      const f = fontOf(Math.round((t.size * pop) / 2) * 2);
+      const f = fontOf(Math.max(t.owner ? damageMin : messageMin, Math.round((t.size * pop) / 2) * 2));
       if (f !== lastFont) {
         ctx.font = f;
         lastFont = f;

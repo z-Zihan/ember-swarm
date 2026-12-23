@@ -10,7 +10,7 @@ const loader = await open();
 const save = await loader.ssrLoadModule('/src/game/save.ts') as typeof import('../src/game/save');
 const tree = await loader.ssrLoadModule('/src/systems/BaseTree.ts') as typeof import('../src/systems/BaseTree');
 const { EVOLVED_WEAPON_IDS } = await loader.ssrLoadModule('/src/weapons/Weapon.ts') as typeof import('../src/weapons/Weapon');
-const { canStart } = await loader.ssrLoadModule('/src/ui/LevelScreen.ts') as typeof import('../src/ui/LevelScreen');
+const { departureFor } = await loader.ssrLoadModule('/src/ui/LevelScreen.ts') as typeof import('../src/ui/LevelScreen');
 await loader.close();
 const key = 'ember-swarm.records.v1', bak = key + '.bak';
 const db = new Map<string, string>();
@@ -192,12 +192,12 @@ for (const version of [3, 4]) for (const [slots, refund] of [[0, 0], [1, 0], ['2
   assert.equal(save.loadRecords().credits, 770 + refund);
 }
 
-// v1.8.0：N28。从选关到开局共用 canStart。重试、购买、导出和预览均视零档与未记录为未通关。
+// v1.8.0：N28。从选关到开局共用 departureFor。重试、购买、导出和预览均视零档与未记录为未通关。
 function locked(rec: Records) {
   assert.equal(rec.levelProgress.l05 ?? 0, 0);
-  assert(!canStart(rec.levelProgress, 5, 0));
-  assert(!canStart(rec.levelProgress, 4, 1));
-  assert(canStart(rec.levelProgress, 4, 0));
+  assert.equal(departureFor(rec.levelProgress, 5, 0), null);
+  assert.equal(departureFor(rec.levelProgress, 4, 1)?.tier, 0);
+  assert.equal(departureFor(rec.levelProgress, 4, 0)?.tier, 0);
   assert(!rec.achievements.survive10);
 }
 for (const n of [0.5, '0.5', '0.9', [0.75]]) {
@@ -243,6 +243,7 @@ for (const n of [1.5, '4', [4]]) {
   pair({ ...full, levelProgress: { ...full.levelProgress, l05: n } }, early);
   const rec = save.loadRecords();
   assert.equal(rec.levelProgress.l05, n === 1.5 ? 1 : 3);
-  assert(canStart(rec.levelProgress, 5, 0) && canStart(rec.levelProgress, 4, 1));
+  assert.equal(departureFor(rec.levelProgress, 5, 0)?.tier, 0);
+  assert.equal(departureFor(rec.levelProgress, 4, 1)?.tier, 1);
 }
 process.stdout.write('读取与关卡通过，五字段结构、零档锁关、重试、购买、导出和预览\n');
