@@ -39,17 +39,17 @@ const WEAPON_ROW_Y = 112;
 const WEAPON_SLOT = 34;
 const PASSIVE_ROW_Y = WEAPON_ROW_Y + WEAPON_SLOT + 8;
 const PASSIVE_SLOT = 26;
-/** 尸潮表所在高度（存活时间下方） */
+/** 虫潮表所在高度（存活时间下方） */
 const METER_Y = 80;
-/** 尸潮表尺寸：标签区 + 条 + 百分比区（CSS 像素） */
+/** 虫潮表尺寸：标签区 + 条 + 百分比区（CSS 像素） */
 const METER_LABEL_W = 34;
 const METER_BAR_W = 180;
 const METER_BAR_H = 5;
 const METER_W = METER_LABEL_W + METER_BAR_W + 40;
 const METER_H = 16;
-/** 尸潮表文本/条宽的刷新间隔（秒）：低频重绘到离屏缓存，每帧只贴图 */
+/** 虫潮表文本/条宽的刷新间隔（秒）：低频重绘到离屏缓存，每帧只贴图 */
 const METER_REFRESH = 0.2;
-/** 事件横幅所在高度（尸潮表下方） */
+/** 事件横幅所在高度（虫潮表下方） */
 const EVENT_BANNER_Y = 106;
 /** 事件状态行（血月潮 / 军械挑战 / 金卡计数）的行距 */
 const EVENT_ROW_H = 24;
@@ -61,10 +61,11 @@ const MUTATION_SLOT = 22;
 /** 烬环倒计时进入警示色的剩余秒数 */
 const STORM_SOON = 10;
 /** 圈外警示文案 */
-const STORM_WARN_TEXT = '烬环收缩中 · 立即撤入安全区';
+// v1.8.0：区分安全区和撤离信标，圈外受伤时烬环未必在收缩。
+const STORM_WARN_TEXT = '烬环外灼烧 · 立即撤入安全区';
 const STORM_BURN_PCT = Math.round(CONFIG.storm.outsideDpsRatio * 100);
 /** 合约小字：位于烬环倒计时右侧（相对屏幕中线的偏移） */
-const CONTRACT_X = 124;
+const CONTRACT_X = 140;
 /** 撤离进度条：宽度上限、高度与所在高度（屏幕高度比例） */
 const EVAC_BAR_W = 360;
 const EVAC_BAR_H = 8;
@@ -97,7 +98,7 @@ export class HUD {
   private readonly liveBosses: Enemy[] = [];
   private earlyBeacon: EvacBeacon | null = null;
   private orderStart = 0;
-  /** 尸潮表离屏缓存（标签 + 条 + 百分比），每 METER_REFRESH 秒重绘一次 */
+  /** 虫潮表离屏缓存（标签 + 条 + 百分比），每 METER_REFRESH 秒重绘一次 */
   private meterCanvas: HTMLCanvasElement | null = null;
   private meterTimer = 0;
   private meterDpr = 0;
@@ -105,14 +106,14 @@ export class HUD {
   private lowHpGrad: CanvasGradient | null = null;
 
   /** overlay 为 true 时有菜单（暂停 / 升级 / 结算）盖在上面：整个 HUD 不画，避免与菜单标题叠字 */
-  draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, dt: number, overlay = false, input?: Input, zoom = world.viewZoom): void {
+  draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, dt: number, overlay = false, input?: Input): void {
     // 暂停 / 升级 / 结算屏盖在上面时不画 HUD：菜单自带标题与数据，HUD 的计时、血条会透出来
     // 和菜单标题行叠字（360 宽的升级屏最明显）
     if (overlay) return;
     // v1.8.0：第一帧和旋转当帧都用当前尺寸。战斗小字保底 11，关键提示用 14 号起排。
     setFontScale(Math.min(w, h) < 720 ? 0.9 : 1, 11);
     try {
-      this.drawInner(ctx, world, w, h, dt, input, zoom);
+      this.drawInner(ctx, world, w, h, dt, input, world.viewZoom);
     } finally {
       setFontScale(1);
     }
@@ -158,7 +159,6 @@ export class HUD {
       this.drawCombo(ctx, world, w, h);
     }
     this.drawMutations(ctx, world, w, h);
-    const boundary = this.drawStormHint(ctx, world, w, h);
     const progress = world.evac ? this.drawEvacProgress(ctx, world, world.evac, w, h) : null;
     const bossTop = boss ? this.drawBossBar(ctx, boss, bosses.length, w, h) : null;
     const notice = world.links.notice(dt, !!radio || noticeBlocked(world, false));
@@ -175,7 +175,7 @@ export class HUD {
     const knob = joy ? { x: joy.x - 17, y: joy.y - 17, w: 34, h: 34 } : null;
     // v1.8.0：每次只保留整组导航都放得下的广播候选。没有广播的帧也用同一套投影和避让。
     const plan = (rect: Rect | null) => planPointers(ctx, world, bosses, w, h, zoom, rect, eventRect, progress, warning, hero, tip, bossTop, knob);
-    let paintPointers: (() => void) | null = null;
+    let paintPointers: ReturnType<typeof planPointers> = null;
     const reserve = (rect: Rect) => {
       const paint = plan(rect);
       if (!paint) return false;
@@ -183,11 +183,14 @@ export class HUD {
       return true;
     };
     const radioRect = radio ? this.drawRadio(ctx, radio, w, h, bossTop, hero,
-      [warning, progress, tip], [boundary, stick, knob, eventRect], boss || world.evac ? reserve : undefined) : null;
-    if (boss || world.evac || world.events.crate || world.chests.length) (paintPointers ?? plan(radioRect))?.();
+      [warning, progress, tip], [stick, knob, eventRect], boss || world.evac ? reserve : undefined) : null;
+    // v1.8.0：先保护主角与脚环、警报、进度、操作与教学、关主血条和导航。边界说明最后压缩自己。
+    const occupied: Rect[] = [];
+    if (boss || world.evac || world.events.crate || world.chests.length) (paintPointers ?? plan(radioRect))?.(occupied);
     if (!world.ended && !world.storm.warn) {
       if (this.gemTutUntil > world.time) {
-        this.drawGemTut(ctx, world, w, h, zoom, hero, radioRect, boundary, [stick, knob, tip]);
+        const gem = this.drawGemTut(ctx, world, w, h, zoom, hero, radioRect, [stick, knob, tip, ...occupied]);
+        if (gem) occupied.push(gem);
       }
       if (this.gotGemUntil > world.time) {
         const msg = '捡到了，绿条满就升级';
@@ -197,6 +200,7 @@ export class HUD {
         drawTag(ctx, msg, x, narrow ? 44 : 106, opts);
       }
     }
+    this.drawStormHint(ctx, world, w, h, hero, bossTop, [warning, progress, tip, knob, radioRect, eventRect, ...occupied]);
     if (input?.isTouch) {
       this.drawTouch(ctx, input, w, h);
       this.drawSkillButton(ctx, world, w, h, tip);
@@ -306,8 +310,8 @@ export class HUD {
   // v1.8.0：仅从当前可见的普通石里按掉落顺序选；新石更近、数组重排都不换目标。
   private drawGemTut(
     ctx: CanvasRenderingContext2D, world: World, w: number, h: number, zoom: number,
-    hero: Rect, radio: Rect | null, boundary: Rect | null, controls: (Rect | null)[],
-  ): void {
+    hero: Rect, radio: Rect | null, controls: (Rect | null)[],
+  ): Rect | null {
     const screen = (g: World['gems'][number]) => {
       const point = project(world, g, w, h, zoom);
       point.y += Math.sin(g.age * 5 + g.x * 0.05) * 1.5 * zoom;
@@ -322,7 +326,7 @@ export class HUD {
       this.gemTarget = world.gems.find(visible);
     }
     const target = this.gemTarget;
-    if (!target) return;
+    if (!target) return null;
     const { x, y } = screen(target);
 
     const pulse = 0.5 + 0.5 * Math.sin(world.time * 5);
@@ -352,10 +356,10 @@ export class HUD {
     const stone = { x: x - reach, y: y - reach, w: reach * 2, h: reach * 2 };
     const blocks = [hero, radio, skillButtonRect(w, h), pauseButtonRect(w, h), ...controls];
     const bounds = { x: 0, y: 104, w, h: h - 104 };
-    const spot = freeSpot(box, bounds, [...blocks, stone, boundary])
+    const spot = freeSpot(box, bounds, [...blocks, stone])
       ?? freeSpot(box, bounds, blocks)
       ?? freeSpot(box, { x: 0, y: 0, w, h }, blocks);
-    if (!spot) return;
+    if (!spot) return null;
     const tx = spot.x + half, ty = spot.y + 16;
     if (Math.abs(y - ty) > 40 || Math.abs(x - tx) > 16) {
       ctx.save();
@@ -371,6 +375,7 @@ export class HUD {
       ctx.restore();
     }
     drawText(ctx, text, tx, ty, style);
+    return spot;
   }
 
   /** 技能教学：只在本机第一次玩到「技能就绪」时出现，玩家放过一次（或 10 秒后）就不再出现 */
@@ -492,7 +497,7 @@ export class HUD {
     const color = soon ? PALETTE.hp : TOKENS.bone;
     // 存活时间（30px 等宽 5 字符）右侧留白后放置
     const x = w / 2 + 62;
-    drawText(ctx, soon && !storm.shrinking ? '烬环将缩' : '烬环', x, 45, { ...LABEL, size: 14, spacing: 0, color: soon ? PALETTE.hp : TOKENS.steel });
+    drawText(ctx, soon && !storm.shrinking ? '安全区将缩' : '安全区', x, 45, { ...LABEL, size: 14, spacing: 0, color: soon ? PALETTE.hp : TOKENS.steel });
     drawText(ctx, value, x, 60, {
       size: 14,
       weight: 600,
@@ -546,7 +551,11 @@ export class HUD {
     const done = world.evacuated;
     const inside = evac.inside || done;
     drawText(ctx, '撤离进度', x, y - 12, { ...LABEL, spacing: 0.06, size: 14, color: EVAC_COLOR });
-    const status = done ? '撤离成功' : inside ? '坚守通道中' : '离开光圈 · 进度暂停';
+    // v1.8.0：仅在撤离口令有效时引导进圈。部署和顿帧时 inside 尚未更新，脚下已经是信标时不催人走。
+    const enter = !inside && !this.liveBosses.length && evacOrder(world, this.orderStart)
+      && Math.hypot(world.player.x - evac.x, world.player.y - evac.y) > evac.radius;
+    const status = done ? '撤离成功' : world.player.dead ? '未能撤离' : inside ? '正在守信标'
+      : enter ? '进绿圈守信标' : '离开光圈 · 进度暂停';
     drawText(ctx, status, x + 70, y - 12, {
       size: 14,
       weight: 600,
@@ -596,12 +605,12 @@ export class HUD {
   }
 
   /**
-   * 存活时间下方的尸潮表：标签「尸潮」+ 余烬色窄条 + 百分比。
+   * 存活时间下方的虫潮表：标签「虫潮」+ 余烬色窄条 + 百分比。
    * 文本与条宽每 METER_REFRESH 秒重绘到离屏画布，每帧只做一次 drawImage；
    * 血月潮期间额外叠一圈红色脉冲描边（描边是纯图形，逐帧绘制以保证脉冲流畅）。
    */
   private drawIntensityMeter(ctx: CanvasRenderingContext2D, world: World, w: number, dt: number): void {
-    // 窄屏：尸潮表会压到血条，改成屏幕顶中一条细进度条（无标签）
+    // 窄屏：虫潮表会压到血条，改成屏幕顶中一条细进度条（无标签）
     if (w < 640) {
       const bw = 120;
       const x = w / 2 - bw / 2;
@@ -639,7 +648,7 @@ export class HUD {
     }
   }
 
-  /** 把尸潮表画进离屏缓存（CSS 像素坐标，按 dpr 放大保证清晰） */
+  /** 把虫潮表画进离屏缓存（CSS 像素坐标，按 dpr 放大保证清晰） */
   private renderMeter(intensity: number, dpr: number): void {
     let c = this.meterCanvas;
     if (!c || this.meterDpr !== dpr) {
@@ -655,7 +664,7 @@ export class HUD {
     g.clearRect(0, 0, METER_W, METER_H);
     const ratio = clamp(intensity, 0, 1);
     const cy = METER_H / 2;
-    drawText(g, '尸潮', 0, cy, { ...LABEL, size: 10, spacing: 0.3 });
+    drawText(g, '虫潮', 0, cy, { ...LABEL, size: 10, spacing: 0.3 });
     const bx = METER_LABEL_W;
     const by = Math.round(cy - METER_BAR_H / 2);
     g.fillStyle = rgba(TOKENS.ink, 0.7);
@@ -782,7 +791,7 @@ export class HUD {
     const snext = storm.nextShrinkIn;
     const soon = storm.shrinking || (snext !== null && snext <= STORM_SOON);
     const sval = storm.shrinking ? '收缩中' : snext === null ? '已稳定' : formatTime(Math.ceil(snext));
-    const stText = `烬环${soon && !storm.shrinking ? '将缩' : ''} ${sval}`;
+    const stText = `安全区${soon && !storm.shrinking ? '将缩' : ''} ${sval}`;
     const stormStyle: TextStyle = {
       ...LABEL, size: TYPE.body, spacing: 0.02, mono: !storm.shrinking && snext !== null,
       color: soon ? PALETTE.hp : TOKENS.bone,
@@ -874,7 +883,7 @@ export class HUD {
 
     // 角标行：LV 等级 + 身份标签
     const tw = drawTag(ctx, `LV ${p.level}`, bx, y + 7, { size: 14, mono: true });
-    drawText(ctx, '幸存者', bx + tw + 10, y + 7, LABEL);
+    drawText(ctx, world.character.name, bx + tw + 10, y + 7, LABEL);
 
     // HP 大号数字
     const hpStyle: TextStyle = {
@@ -900,7 +909,7 @@ export class HUD {
     });
 
     // 分段血条：延迟白条在下，警报红在上
-    // v1.8.0：小横屏的分段血条也给放大后的尸潮标签留空。
+    // v1.8.0：小横屏的分段血条也给放大后的虫潮标签留空。
     const gap = 2;
     const segW = Math.min(9, (w / 2 - METER_W / 2 - bx - 10) / HP_SEGMENTS - gap);
     const by = y + 54;
@@ -1160,9 +1169,12 @@ export class HUD {
 
   /**
    * 烬环边界标注（v0.9.4）：玩家反馈开局看到一个大圆环以为是摇杆。
-   * 开局 10s 内 + 玩家靠近边界 160 世界单位内时，在环上离玩家最近的点旁写「安全区边界 · 出圈会灼烧」。
+   * 开局 10s 内 + 玩家靠近边界 160 世界单位内时，在环上离玩家最近的点旁写「安全区边界 · 烬环内安全，出圈灼烧」。
    */
-  private drawStormHint(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): Rect | null {
+  private drawStormHint(
+    ctx: CanvasRenderingContext2D, world: World, w: number, h: number,
+    hero: Rect, bossTop: number | null, occupied: (Rect | null)[],
+  ): Rect | null {
     const R = world.storm.radius;
     const p = world.player;
     const pd = Math.hypot(p.x, p.y);
@@ -1175,21 +1187,29 @@ export class HUD {
     const ny = pd > 1 ? p.y / pd : 0;
     const ex = nx * R;
     const ey = ny * R;
-    const rawX = (ex - world.camera.x) * world.viewZoom + w / 2;
-    const rawY = (ey - world.camera.y) * world.viewZoom + h / 2;
+    // v1.8.0：烬环也跟随黑潮缩放和震屏，取整顺序与关主、信标一致。
+    const { x: rawX, y: rawY } = project(world, { x: ex, y: ey }, w, h, world.viewZoom);
     // 环在屏幕外（开局半径 2800）：标注贴到屏幕边缘（朝向环的方向），像宝箱指针一样
     const offscreen = rawX < 40 || rawX > w - 40 || rawY < 120 || rawY > h - 60;
+    // v1.8.0：先排边界方向，三角形绕中心旋转的外接半径小于 8。贴边时也不能插到脚环上。
+    const ang = Math.atan2(ey - p.y, ex - p.x);
+    const dx = Math.cos(ang), dy = Math.sin(ang);
     const sx = offscreen ? clamp(rawX, 48, w - 48) : rawX;
     const sy = offscreen ? clamp(rawY, 150, h - 90) : rawY;
-    // 开局提示淡出；靠近时淡入
+    // 贴近边界时把箭头向外推到脚环之外，避免箭头落在主角的反方向。
+    const push = Math.max(0, hero.w / 2 + 13 - (R - pd) * world.viewZoom);
+    const box = { x: sx + dx * (push - 5) - 8, y: sy + dy * (push - 5) - 8, w: 16, h: 16 };
+    const bounds = { x: 8, y: 104, w: w - 16, h: (bossTop ?? h - 8) - 104 };
+    const blocks = [hero, pauseButtonRect(w, h), skillButtonRect(w, h), ...occupied];
+    // 中部塞满时仍可在血条与计时之间保留方向，沿用相同的保护区。
+    const arrow = freeSpot(box, bounds, blocks) ?? freeSpot(box, { x: 8, y: 34, w: w - 16, h: 16 }, blocks);
+    if (!arrow) return null;
     const fade = early ? clamp(Math.min(world.time / 0.6, (12 - world.time) / 1.5), 0, 1) : clamp((160 - (R - pd)) / 60, 0, 1);
     const a = fade * 0.9;
     ctx.save();
     ctx.globalAlpha = a;
-    // 小三角指向环
     ctx.fillStyle = PALETTE.emberHot;
-    const ang = Math.atan2(ey - p.y, ex - p.x);
-    ctx.translate(sx, sy);
+    ctx.translate(arrow.x + 8 + dx * 5, arrow.y + 8 + dy * 5);
     ctx.rotate(ang);
     ctx.beginPath();
     ctx.moveTo(0, 0);
@@ -1198,14 +1218,17 @@ export class HUD {
     ctx.closePath();
     ctx.fill();
     ctx.restore();
-    const label = '安全区边界 · 出圈会灼烧';
-    const tw = measureText(ctx, label, { size: 14, weight: 600, spacing: 0.04 }) + 20;
-    // 文字放在环内侧（朝圆心方向退一段）
-    const inset = 14;
-    const tx = sx - Math.cos(ang) * inset;
-    const ty = sy - Math.sin(ang) * inset;
-    const bx = clamp(tx - tw / 2, 8, w - tw - 8);
-    const by = clamp(ty - 30, 120, h - 60);
+    // 长句、短句都放不下时只保留方向，不覆盖前面排好的内容。
+    blocks.push(arrow);
+    const style = { size: 14, weight: 600, spacing: 0.04 };
+    const place = (label: string) => {
+      const width = measureText(ctx, label, style) + 20;
+      const spot = freeSpot({ x: arrow.x + 8 - dx * 9 - width / 2, y: arrow.y - dy * 9 - 22, w: width, h: 22 }, bounds, blocks);
+      return spot && { label, spot };
+    };
+    const result = place('安全区边界 · 烬环内安全，出圈灼烧') ?? place('烬环内安全');
+    if (!result) return null;
+    const { label, spot: { x: bx, y: by, w: tw } } = result;
     ctx.save();
     ctx.globalAlpha = a * 0.85;
     ctx.fillStyle = rgba(TOKENS.ink, 0.8);
@@ -1213,11 +1236,11 @@ export class HUD {
     ctx.fillStyle = PALETTE.emberHot;
     ctx.fillRect(bx, by, 3, 22);
     ctx.restore();
-    drawText(ctx, label, bx + tw / 2 + 1, by + 11, { size: 14, weight: 600, spacing: 0.04, align: 'center', color: TOKENS.bone, alpha: a });
+    drawText(ctx, label, bx + tw / 2 + 1, by + 11, { ...style, align: 'center', color: TOKENS.bone, alpha: a });
     return { x: bx, y: by, w: tw, h: 22 };
   }
 
-  // v1.8.0：横竖屏均从技能触区反推血条右沿。先收掉英文角标，再压缩间距，保住全名和百分比。
+  // v1.8.0：横竖屏均从技能触区反推血条右沿。先收掉关主角标，再压缩间距，保住全名和百分比。
   private drawBossBar(ctx: CanvasRenderingContext2D, boss: Enemy, count: number, w: number, h: number): number {
     const ratio = clamp(boss.hp / boss.maxHp, 0, 1);
     const x = Math.max(w < 360 ? N_PAD : 40, Math.round((w - 560) / 2));
@@ -1232,7 +1255,7 @@ export class HUD {
     const rx = right - measureText(ctx, rate, percent) - 10;
     const space = rx - x - measureText(ctx, boss.def.name, nameStyle) - measureText(ctx, remain, nameStyle);
     let offset = 26;
-    if (space >= tagSize(ctx, 'BOSS', tag).w + 18) offset = drawTag(ctx, 'BOSS', x, y - 14, tag) + 8;
+    if (space >= tagSize(ctx, '关主', tag).w + 18) offset = drawTag(ctx, '关主', x, y - 14, tag) + 8;
     else crown(ctx, x + 10, y - 14);
     drawText(ctx, boss.def.name, x + offset, y - 14, nameStyle);
     const stacked = space < offset + 6;

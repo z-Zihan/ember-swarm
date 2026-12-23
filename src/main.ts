@@ -4,7 +4,7 @@ import { CharacterScreen } from './ui/CharacterScreen';
 import { LevelScreen } from './ui/LevelScreen';
 import { baseTreeCheck } from './systems/BaseTree';
 import { CHARACTER_BY_ID } from './systems/Characters';
-import { SaveScreen } from './ui/SaveScreen';
+import { SaveScreen, sameRecords } from './ui/SaveScreen';
 import { DEFAULT_CHARACTER_ID } from './systems/Characters';
 import { CONFIG } from './game/config';
 import { loadRecords, purchaseBaseNode, submitRun, type Records } from './game/save';
@@ -46,6 +46,15 @@ const MENU_DRIFT = { x: 18, y: -10 };
 const PERF_SMOOTH = 0.05;
 /** v1.7.8：空闲预载和快速开局补载共用原来的拾取物 → 特效顺序。 */
 const COMBAT_PRELOADS = [prewarmPickupSprites, prewarmEffectSprites] as const;
+
+// v1.8.0：实时战场与暂停、升级、结算的冻结底图用同一条绘制路径。
+function drawBattle(renderer: Renderer, world: World, dt: number): void {
+  renderer.beginFrame(dt, world.camera.x, world.camera.y, world.viewZoom);
+  renderer.drawWorld(world);
+  renderer.drawAtmosphere(true);
+  renderer.drawBloodMoon(world.events.bloodMoonIntensity);
+  renderer.drawStormEdge(world.storm.warn);
+}
 
 /**
  * 游戏入口：组装渲染/输入/音频/UI，用状态机驱动 menu(⇄ base) → mutation → playing ⇄ levelup/paused → gameover 的循环。
@@ -138,6 +147,11 @@ class Game {
       this.resetFpsSampling();
     });
 
+    // v1.8.0：其他页面可能在结算停留期间导入或覆盖存档，撤下未经确认的解锁与备份提示。
+    window.addEventListener('storage', () => {
+      if (this.fsm.state === 'gameover' && !sameRecords(this.records, loadRecords())) this.gameOver.saveChanged();
+    });
+
     // 窗口失焦时自动暂停，避免切出去回来已经被围死
     window.addEventListener('blur', () => {
       if (this.fsm.state === 'playing') this.openPause();
@@ -204,6 +218,8 @@ class Game {
     this.fsm.tick(dt);
     if (elapsed > 0) this.updateFps(elapsed);
 
+    // v1.8.0：先同步本帧视野，覆盖旋转后立即放技能、顿帧和冻结菜单。
+    if (this.world) this.renderer.syncView(this.world);
     this.handleGlobalKeys();
     this.lastSteps = 0;
     this.update(dt);
@@ -440,6 +456,7 @@ class Game {
           this.runContract = rollContract();
           this.startRun();
         }
+        else if (action === 'save') this.openSave('save');
         else if (action === 'base') this.leaveRun('base');
         else if (action === 'menu') this.leaveRun('menu');
         break;
@@ -450,7 +467,6 @@ class Game {
   /** 按固定上限拆分子步推进模拟，保证高速物体的碰撞稳定（余量说明见 CONFIG.substepSlack） */
   private simulate(world: World, dt: number): void {
     const t0 = performance.now();
-    this.syncView(world);
     const steps = Math.min(CONFIG.maxSubsteps, Math.max(1, Math.ceil(dt / CONFIG.maxSubstep - CONFIG.substepSlack)));
     const sub = dt / steps;
     const move = this.input.moveAxis();
@@ -480,7 +496,20 @@ class Game {
   }
 
   private openSave(tab: 'save' | 'achievements' = 'save'): void {
-    this.saveScreen.open(tab);
+    // v1.8.0：标题和结算共用仓库入口。先初始化并核对实际读到的记录，失败时保留对局和全部按钮。
+    const fromResult = this.fsm.state === 'gameover';
+    let status: ReturnType<SaveScreen['open']>;
+    try {
+      status = this.saveScreen.open(tab, fromResult ? this.records : undefined);
+    } catch {
+      status = 'unavailable';
+    }
+    if (status !== 'ready') {
+      if (status === 'changed') this.gameOver.saveChanged();
+      else if (fromResult) this.gameOver.warehouseFailed();
+      return;
+    }
+    if (fromResult) this.releaseRun();
     this.audio.play('select');
     this.fsm.go('save');
   }
@@ -545,7 +574,7 @@ class Game {
     // v1.0.8：出发前选的流派偏好（只加权新武器候选）
     world.buildPref = this.runBuildPref;
     world.camera.snap(world.player.x, world.player.y);
-    this.syncView(world);
+    this.renderer.syncView(world);
     this.world = world;
     this.resetFpsSampling();
     this.applyPerfLevel(0);
@@ -556,23 +585,14 @@ class Game {
     this.fsm.go('playing');
   }
 
-  /** 把渲染器的可见世界尺寸（已计入镜头缩放）同步给世界：刷怪圈、粒子剔除、HUD 方位标记都依赖它 */
-  private syncView(world: World): void {
-    // 异变「黑潮」：视野收缩 15%（刷怪圈与粒子剔除随之收窄，玩家看到的范围变小）
-    const k = world.darkNight ? 1 / 1.15 : 1;
-    world.viewW = this.renderer.worldW * k;
-    world.viewH = this.renderer.worldH * k;
-    world.viewZoom = this.renderer.zoom * (world.darkNight ? 1.15 : 1);
-  }
-
   private endRun(world: World): void {
     // v1.0.8：成就统计（武器数不含 F7 试用武器；满级数同样排除）
     const owned = world.weapons.filter((wpn) => !(world.trialWeapon && world.weapons.length > 1 && wpn.id === world.trialWeapon.id));
     const levelCleared = world.bossesKilled >= world.level.bosses.length;
     const levelClear = levelCleared ? { levelId: world.level.id, tier: world.difficultyTier } : undefined;
     const prevProgress = this.records.levelProgress ?? {};
-    // v1.7.12：用提交前的本关进度判断首通，重打或提高难度不算首通。
-    const firstClear = levelCleared && (prevProgress[world.level.id] ?? 0) === 0;
+    // v1.8.0：另一页可能已经打通本关。只为提醒重读提交前的本关进度，不改变解锁或成就判定。
+    const firstClear = levelCleared && (loadRecords().levelProgress[world.level.id] ?? 0) === 0;
     const nextProgress = levelClear
       ? { ...prevProgress, [levelClear.levelId]: Math.max(prevProgress[levelClear.levelId] ?? 0, levelClear.tier + 1) }
       : prevProgress;
@@ -589,6 +609,8 @@ class Game {
       kills: world.kills,
       level: world.player.level,
       submit,
+      // v1.8.0：旧存档层任一副本写成就返回成功，仓库却优先读取可解析的主档。
+      unconfirmed: submit.saved && !sameRecords(submit.records, loadRecords()),
       mutations: world.mutations,
       creditMul: world.creditMul,
       evacuated: world.evacuated,
@@ -607,7 +629,10 @@ class Game {
       damageTaken: world.damageTaken,
       bossesTotal: world.level.bosses.length,
       lastLevel: isLastLevel(world.levelIndex),
+      // v1.8.0：区分阵亡与撤离前的普通受伤，按结算时的武器栏定格，试用武器另标。
+      dead: world.player.dead,
       lastHurt: world.lastHurt,
+      weapons: world.weapons.map(({ id, level }) => ({ id, level, trial: world.trialWeapon?.id === id })),
     });
     this.fsm.go('gameover');
   }
@@ -627,6 +652,12 @@ class Game {
   }
 
   private leaveRun(next: 'menu' | 'base'): void {
+    this.releaseRun();
+    if (next === 'base') this.openBase();
+    else this.fsm.go('menu');
+  }
+
+  private releaseRun(): void {
     // 标题背景从当前镜头位置继续漂移，避免网格跳变
     if (this.world) {
       this.menuCamX = this.world.camera.x;
@@ -638,8 +669,6 @@ class Game {
     clearHeroWhiteCache();
     clearWeaponTintCache();
     clearEffectTintCache();
-    if (next === 'base') this.openBase();
-    else this.fsm.go('menu');
   }
 
   // ───────────────────────── 绘制 ─────────────────────────
@@ -651,16 +680,10 @@ class Game {
   private worldSnapshot(ctx: CanvasRenderingContext2D): boolean {
     const { renderer, world } = this;
     if (!world) return false;
-    // v1.8.0：选卡中途旋转时要按新布局重画。画布像素到 beginFrame 才会更新，仍是上一帧的尺寸。
-    const key = this.fsm.state === 'levelup'
-      ? `levelup:${renderer.width}x${renderer.height}`
-      : `${renderer.canvas.width}x${renderer.canvas.height}`;
+    // v1.8.0：三种冻结底图都按本帧的逻辑尺寸与镜头重画，画布物理尺寸要到 beginFrame 才更新。
+    const key = `${this.fsm.state}:${renderer.width}x${renderer.height}@${world.viewZoom}`;
     if (!this.snapshot || this.snapshotKey !== key) {
-      renderer.beginFrame(0, world.camera.x, world.camera.y, renderer.zoom);
-      renderer.drawWorld(world);
-      renderer.drawAtmosphere();
-      renderer.drawBloodMoon(world.events.bloodMoonIntensity);
-      renderer.drawStormEdge(world.storm.warn);
+      drawBattle(renderer, world, 0);
       if (typeof document === 'undefined') return false;
       const snap = document.createElement('canvas');
       snap.width = renderer.canvas.width;
@@ -719,13 +742,9 @@ class Game {
       else if (state === 'gameover') this.gameOver.draw(ctx, w, h);
     } else {
       this.snapshot = null;
-      renderer.beginFrame(dt, world.camera.x, world.camera.y, renderer.zoom);
-      renderer.drawWorld(world);
-      renderer.drawAtmosphere();
-      renderer.drawBloodMoon(world.events.bloodMoonIntensity);
-      renderer.drawStormEdge(world.storm.warn);
+      drawBattle(renderer, world, dt);
       // 暂停/升级时 HUD 的血条动画也随之冻结
-      this.hud.draw(ctx, world, w, h, state === 'playing' ? dt : 0, state !== 'playing', this.input, renderer.zoom);
+      this.hud.draw(ctx, world, w, h, state === 'playing' ? dt : 0, state !== 'playing', this.input);
 
       if (state === 'levelup') this.levelUp.draw(ctx, w, h, world.player.level);
       else if (state === 'paused') {
@@ -736,7 +755,8 @@ class Game {
       else if (state === 'gameover') this.gameOver.draw(ctx, w, h);
     }
 
-    if (this.audio.muted) {
+    // v1.8.0：结算的底键占满窄屏右下角，静音角标在本页让位。
+    if (this.audio.muted && state !== 'gameover') {
       drawTag(ctx, '静音', w - 18, h - 20, { size: 11, bg: TOKENS.steel, variant: 'outline', h: TAG_H, align: 'right' });
     }
     if (this.showDebug) this.drawDebug(ctx);

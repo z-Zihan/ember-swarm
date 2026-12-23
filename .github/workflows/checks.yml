@@ -44,3 +44,6 @@ jobs:
       - run: node_modules/.bin/tsx scripts/check-hud.ts
       - run: node_modules/.bin/tsx scripts/regress-hud.ts
       - run: node_modules/.bin/tsx scripts/regress-hud-layout.ts
+      # v1.8.0：结算分层、备份入口、武器与黑潮投影
+      - run: node_modules/.bin/tsx scripts/regress-results.ts
+      - run: node_modules/.bin/tsx scripts/regress-dark-night.ts

@@ -3,7 +3,7 @@
  * 成就列表可滚动（手机竖屏一屏放不下 24 条），触屏拖动 / 鼠标滚轮。
  */
 import { clamp, easeOutCubic } from '../game/math';
-import { applyImport, downloadSave, loadRecords, pickAndImportSave, type ImportResult, type Records } from '../game/save';
+import { applyImport, exportSave, loadRecords, pickAndImportSave, type ImportResult, type Records } from '../game/save';
 import { ACHIEVEMENTS, ACHIEVEMENT_GROUP_NAMES, achievementProgressOf, type AchievementDef } from '../systems/Achievements';
 import type { Input } from '../systems/Input';
 import {
@@ -34,7 +34,20 @@ const SIDE = PAGE_SIDE;
 const PAD = 18;
 type Tab = 'save' | 'achievements';
 
+// v1.8.0：比较读档后完整的记录。导入和每日奖励可改变字段顺序，局数相同也可能是另一份档。
+export function sameRecords(expected: Records, actual: Records): boolean {
+  const content = (records: Records) => JSON.stringify(records, (_, value: unknown) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+      : value);
+  return content(expected) === content(actual);
+}
+
 export class SaveScreen {
+  // v1.8.0：进入、退出或确认替换时让旧文件任务失效，档案内容另按完整记录核对。
+  private transferId = 0;
+  // v1.8.0：连续选档只接受最后一次选择，打开选择器不应取消正在准备的导出。
+  private pickerId = 0;
   private time = 0;
   private tab: Tab = 'save';
   private backRect: Rect | null = null;
@@ -78,8 +91,10 @@ export class SaveScreen {
 
   constructor(private readonly openTab: Tab = 'save') {}
 
-  private refreshRecords(): Records {
+  // v1.8.0：显示和下载共用已确认的快照。主档拒写时备档仍可能写成，必须核对实际读回的内容。
+  private refreshRecords(expected?: Records): Records | null {
     const rec = loadRecords();
+    if (expected && !sameRecords(expected, rec)) return null;
     this.cachedRecords = rec;
     let count = 0;
     for (const a of ACHIEVEMENTS) if (rec.achievements[a.id]) count++;
@@ -87,19 +102,23 @@ export class SaveScreen {
     return rec;
   }
 
-  open(tab?: Tab): void {
+  // v1.8.0：结算入口必须核对本次仓库实际使用的快照，不能用点击前的局数代替。
+  open(tab?: Tab, expected?: Records): 'ready' | 'changed' | 'unavailable' {
     this.time = 0;
     this.tab = tab ?? this.openTab;
     this.pending = null;
     this.message = null;
     this.scroll = 0;
-    this.refreshRecords();
+    this.transferId++;
+    if (!this.refreshRecords(expected)) return 'changed';
     try {
       this.profileId = localStorage.getItem('ember-swarm.profile') ?? '';
     } catch {
       this.profileId = '';
     }
     if (!this.profileId) {
+      // v1.8.0：缺少档案码时，标题仍可查阅仓库。首通入口则留在结算页提示重试。
+      if (!globalThis.crypto?.randomUUID) return expected ? 'unavailable' : 'ready';
       this.profileId = crypto.randomUUID();
       try {
         localStorage.setItem('ember-swarm.profile', this.profileId);
@@ -107,6 +126,29 @@ export class SaveScreen {
         // 忽略
       }
     }
+    return 'ready';
+  }
+
+  // v1.8.0：首通、标题、主动恢复后都只下载核对过的文件。摘要等待期间其他页面也可能换档。
+  private async downloadBackup(expected: Records, transferId: number): Promise<boolean> {
+    const file = await exportSave();
+    if (transferId !== this.transferId) return false;
+    if (!sameRecords(expected, file.records) || !sameRecords(expected, loadRecords())) {
+      this.say('存档已变，未导出备份', PALETTE.hp);
+      return false;
+    }
+    const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `embersave-${file.exportedAt.slice(0, 10)}.json`;
+    try {
+      document.body.appendChild(link);
+      link.click();
+    } finally {
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    return true;
   }
 
   private say(text: string, color: string): void {
@@ -120,7 +162,9 @@ export class SaveScreen {
       input.consumeClick();
       return null;
     }
-    if (input.pressedAny('Escape', 'Backspace')) return 'back';
+    // v1.8.0：触屏和键盘离开都取消仍在准备的文件和回执。
+    const back = () => { this.transferId++; return 'back' as const; };
+    if (input.pressedAny('Escape', 'Backspace')) return back();
     // 成就页滚动
     if (this.tab === 'achievements') {
       const maxScroll = Math.max(0, this.contentH - this.listH);
@@ -131,15 +175,18 @@ export class SaveScreen {
     const click = input.consumeClick();
     if (!click) return null;
     const hit = (r: Rect | null) => r !== null && click.x >= r.x && click.x <= r.x + r.w && click.y >= r.y && click.y <= r.y + r.h;
-    if (hit(this.backRect)) return 'back';
+    if (hit(this.backRect)) return back();
     if (hit(this.tabRects[0] ?? null)) { this.tab = 'save'; return null; }
     if (hit(this.tabRects[1] ?? null)) { this.tab = 'achievements'; this.scroll = 0; return null; }
     if (this.tab === 'achievements') return null;
     if (this.pending) {
       if (hit(this.confirmRect)) {
-        applyImport(this.pending.records);
-        this.refreshRecords();
-        this.say(`已导入 · 可用 ${this.pending.records.credits}`, TOKENS.signal);
+        // v1.8.0：旧下载不能覆盖导入结果，只有写入且读回一致才能切换导出对象。
+        this.transferId++;
+        const incoming = this.pending.records;
+        const confirmed = applyImport(incoming) && this.refreshRecords(incoming);
+        if (confirmed) this.say(`已导入 · 可用 ${confirmed.credits}`, TOKENS.signal);
+        else this.say('导入失败，请核对本机存档', PALETTE.hp);
         this.pending = null;
       } else if (hit(this.cancelRect)) {
         this.pending = null;
@@ -147,17 +194,24 @@ export class SaveScreen {
       }
       return null;
     }
-    if (hit(this.exportRect)) {
-      downloadSave().then(() => {
+    const transferId = this.transferId;
+    if (hit(this.exportRect) && this.cachedRecords) {
+      this.downloadBackup(this.cachedRecords, transferId).then(sent => {
+        if (!sent || transferId !== this.transferId) return;
         try {
           localStorage.setItem('ember-swarm.backup.exported', '1');
         } catch {
           // v1.7.12：标记写入失败不影响已经成功的导出。
         }
         this.say('已导出备份文件，请妥善保存', TOKENS.signal);
-      }).catch(() => this.say('导出失败', PALETTE.hp));
+      }).catch(() => {
+        if (transferId === this.transferId) this.say('导出失败', PALETTE.hp);
+      });
     } else if (hit(this.importRect)) {
+      const pickerId = ++this.pickerId;
       pickAndImportSave((r) => {
+        if (transferId !== this.transferId) return;
+        if (pickerId !== this.pickerId) return;
         if (r.ok) {
           if (r.same) {
             this.say('来档与本机进度完全相同', TOKENS.steel);
@@ -241,7 +295,7 @@ export class SaveScreen {
   }
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    const rec = this.cachedRecords ?? this.refreshRecords();
+    const rec = this.cachedRecords ?? loadRecords();
     this.layout(w, h, rec);
     const fade = easeOutCubic(clamp(this.time / 0.25, 0, 1));
     drawScreenBackdrop(ctx, w, h, fade, ASSET.title);

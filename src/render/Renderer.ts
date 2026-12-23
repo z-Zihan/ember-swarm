@@ -263,10 +263,12 @@ export class Renderer {
 
   /**
    * 世界缩放（v0.7.2）：手机竖屏的画布只有 ~390×844，可见范围是桌面的 1/3，人物和怪都显得巨大、看不到周围的怪。
-   * 短边不足 640px 时按比例拉远镜头（最低 0.6×），可见世界范围接近桌面；桌面与平板保持 1×。
+   * 短边不足 720px 时按比例拉远镜头（最低 0.55×），可见世界范围接近桌面；桌面与平板保持 1×。
    * HUD 与世界坐标换算时乘该值（见 World.viewZoom）。
    */
   zoom = 1;
+  private baseZoom = 1;
+  private viewFactor = 1;
   /** 性能档：0 正常 / 1 降级（关余烬、跳过宝石与普通小怪辉光、粒子限 600）/ 2 低（降 DPR≤1.35、粒子限 300、跳过地面网格与子弹尾迹） */
   perfLevel = 0;
   private resolutionDirty = true;
@@ -346,8 +348,17 @@ export class Renderer {
     this.width = this.container.clientWidth;
     this.height = this.container.clientHeight;
     // 390 宽的手机 ≈ 0.55×（可见世界 ~709 宽，人物 14px），平板与桌面 1×
-    this.zoom = clamp(Math.min(this.width, this.height) / 720, 0.55, 1);
+    this.baseZoom = clamp(Math.min(this.width, this.height) / 720, 0.55, 1);
     this.background.resize(this.width, this.height);
+  }
+
+  // v1.8.0：黑潮沿用原有刷怪视野，战场、剔除、暗角和方位标记共用这次缩放，不逐帧累乘。
+  syncView(world: World): void {
+    this.viewFactor = world.darkNight ? 1.15 : 1;
+    this.zoom = this.baseZoom * this.viewFactor;
+    world.viewZoom = this.zoom;
+    world.viewW = this.worldW;
+    world.viewH = this.worldH;
   }
 
   /** 帧开始：重置变换并绘制背景底色与网格 */
@@ -369,9 +380,9 @@ export class Renderer {
   }
 
   /** 世界之上、UI 之下的氛围层（perfLevel >= 1 关闭纯装饰余烬） */
-  drawAtmosphere(): void {
+  drawAtmosphere(battle = false): void {
     if (this.perfLevel === 0) this.background.drawEmbers(this.ctx);
-    this.background.drawVignette(this.ctx);
+    this.background.drawVignette(this.ctx, battle ? this.viewFactor : 1);
   }
 
   drawWorld(world: World): void {
@@ -1537,7 +1548,7 @@ export class Renderer {
 
   /**
    * v1.6.2（子涵：没发现撤离通道在哪）：原来只有一个绿色光圈 + 光柱，看不出是「通道」。
-   * 现在在圈的北侧立一座避难所闸门（生成的实物图，门里透绿光），头顶常驻一块「撤离通道」标牌。
+   * 现在在圈的北侧立一座避难所闸门（生成的实物图，门里透绿光），头顶常驻一块「撤离信标」标牌。
    */
   private drawEvacGate(evac: EvacBeacon): void {
     const ctx = this.ctx;
@@ -1568,9 +1579,10 @@ export class Renderer {
     ctx.globalAlpha = Math.min(1, Math.max(0, (evac.age - 0.6) / 0.6));
     ctx.lineWidth = 4;
     ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-    ctx.strokeText('撤离通道', evac.x, ly);
+    // v1.8.0：门牌描边、正文和坚守提示使用同一名称。
+    ctx.strokeText('撤离信标', evac.x, ly);
     ctx.fillStyle = EVAC_COLOR;
-    ctx.fillText('撤离通道', evac.x, ly);
+    ctx.fillText('撤离信标', evac.x, ly);
     ctx.restore();
   }
 

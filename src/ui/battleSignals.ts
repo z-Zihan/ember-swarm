@@ -38,10 +38,12 @@ export interface Radio extends Banner { instant?: boolean }
 
 export function battleRadio(world: World, boss: Enemy | undefined, start: number): Radio | null {
   // 旧版末关可能先出信标，仍有存活关主时先指路打关主。
-  const b = boss && world.banner?.who === '避难所 · 撤离频道' ? null : world.banner;
+  // v1.8.0：部署与击杀都可能留下旧广播。统一由下方的信标口令接管，过期后不再画旧标牌名。
+  const b = (boss || world.evac) && world.banner?.who === '避难所 · 撤离频道' ? null : world.banner;
   if (world.ended) return world.evacuated ? b : null;
   if (!boss && world.evac && evacOrder(world, start)) {
-    return { who: '避难所 · 撤离频道', line: `进绿圈，守满 ${world.evac.holdTime} 秒撤离`,
+    // v1.8.0：报出信标名，和烬环的安全区提示分开。
+    return { who: '避难所 · 撤离信标', line: `进绿圈，守满 ${world.evac.holdTime} 秒撤离`,
       color: EVAC_COLOR, time: world.evac.age - start, duration: 6, instant: true };
   }
   if (!boss || boss.age >= 5.5) return b;
@@ -191,7 +193,7 @@ export function planPointers(
   ctx: CanvasRenderingContext2D, world: World, bosses: readonly Enemy[], w: number, h: number, zoom: number,
   radio: Rect | null, event: Rect | null, progress: Rect | null,
   warning: Rect | null, hero: Rect, tip: Rect | null, bossTop: number | null, knob: Rect | null,
-): (() => void) | null {
+): ((occupied: Rect[]) => void) | null {
   const crate = world.events.crate;
   const cx = w / 2, cy = h / 2;
   const top = Math.min(cy, w < 640 ? 137 : 132);
@@ -270,9 +272,11 @@ export function planPointers(
     placed.length = 0;
     if (!placeAll(true)) return null;
   }
-  return () => {
+  return occupied => {
     if (crate && crate.warn <= 0) place(crate, 'crate');
     for (const chest of world.chests) if (!chest.dead) place(chest, 'chest');
+    // v1.8.0：把最后画出的整组标记交给安全区提示避让，试排的候选不占位置。
+    occupied.push(...placed);
     for (const m of placed) drawMarker(ctx, m.kind, m.x + m.w / 2, m.cy, m.angle, m.label, m.wrap);
   };
 }

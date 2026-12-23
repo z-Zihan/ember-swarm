@@ -84,6 +84,8 @@ for (const zoom of [0.55,0.72,1]) {
   labels.length=0;
   r.drawWorld(world);
   assert.ok(labels.some(l=>l.text==='军械柜' && l.h>=11));
-  for (const t of ['叉','免','撤离通道']) assert.ok(labels.some(l=>l.text===t && l.h>=12),t);
+  // v1.8.0：门牌和撤离进度统一叫信标。
+  assert.ok(!labels.some(l=>l.text.includes('撤离通道')));
+  for (const t of ['叉','免','撤离信标']) assert.ok(labels.some(l=>l.text===t && l.h>=12),t);
 }
 process.stdout.write('战斗字号与技能避让通过，'+cases+' 组，重叠 0 px²\n');

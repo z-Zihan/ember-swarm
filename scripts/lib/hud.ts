@@ -72,8 +72,9 @@ Object.assign(globalThis,{document:{createElement:()=>({getContext:()=>ctx})}});
 export function paint(hud: InstanceType<typeof HUD>, world: InstanceType<typeof World>, w=390, h=844, joy: Input['joystick']=null, overlay=false) {
   labels.length=paths.length=0;
   const zoom = Math.max(0.55, Math.min(w/720,h/720,1));
-  world.viewZoom=zoom;
-  hud.draw(ctx,world,w,h,1/60,overlay,{isTouch:true,joystick:joy} as Input, zoom);
+  // v1.8.0：与实际绘制入口相同，黑潮和普通局都只从世界读取本帧缩放。
+  world.viewZoom=zoom*(world.darkNight?1.15:1);
+  hud.draw(ctx,world,w,h,1/60,overlay,{isTouch:true,joystick:joy} as Input);
   return labels.filter(l=>l.alpha>0).map(l=>l.text).join('|');
 }
 export function renderer(zoom: number): InstanceType<typeof Renderer> {
