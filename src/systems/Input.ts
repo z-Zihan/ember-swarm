@@ -18,7 +18,7 @@ const JOY_ZONE = 0.55;
 
 // v1.8.0：点按仍用起点命中，附带整次触摸的边界，让封条能识别两帧之间滑出又滑回的手势。
 interface TapBounds { min: Vec2; max: Vec2 }
-export interface PointerPoint extends Vec2 { bounds?: TapBounds }
+export interface PointerPoint extends Vec2 { bounds?: TapBounds; target?: string }
 
 function extendBounds({ min, max }: TapBounds, x: number, y: number): void {
   min.x = Math.min(min.x, x);
@@ -66,17 +66,26 @@ export class Input {
   /** 是否允许虚拟摇杆（仅 playing 状态；菜单/暂停/结算时关闭，避免点按钮时误起摇杆） */
   joystickEnabled = true;
 
+  // v1.8.0：有永久消费的菜单从按下起绑定目标，鼠标也等抬起再提交。别的页面保留原来的按下响应。
+  tapTarget: ((p: Vec2) => string) | null = null;
+
+  // 列表移动只撤销点按，保留拖动归属，让本次滑动能继续。
+  cancelTap(): void {
+    this.tapDown = null;
+    this.mouseDownPt = null;
+    this.pointerCancelled = true;
+    this.clearClicks();
+  }
+
   /**
    * 新的界面打开时调用：作废正在进行的触点（手指还按在摇杆上时升级屏弹出，
    * 之后抬起不应被当成本界面的点击），并丢弃本帧已排队的点击。
    */
   cancelPendingTouch(): void {
     this.dragDY = 0;
+    this.dragStart = null;
     this.dragOwner = null;
-    this.tapDown = null;
-    this.mouseDownPt = null;
-    this.pointerCancelled = true;
-    this.clearClicks();
+    this.cancelTap();
   }
 
   /**
@@ -141,6 +150,8 @@ export class Input {
   wheelY = 0;
   /** 本帧触屏拖拽增量（触点 y 变化；用于列表滚动） */
   dragDY = 0;
+  // v1.8.0：菜单拖动超过点按容差后仍保留起点，抬手帧也能判断手势来自哪一栏。
+  dragStart: Vec2 | null = null;
   /** 技能按钮（触屏）：右下角 */
   skillPressed = false;
   private gestureCallbacks: (() => void)[] = [];
@@ -149,7 +160,7 @@ export class Input {
   /** 虚拟摇杆状态 */
   private joyId: number | null = null;
   /** 触屏点按：按下时记录位置与时间，抬起时若仍在同一处且未超时才算一次点击（避免一次点按被当成两次） */
-  private tapDown: { id: number; x: number; y: number; cx: number; cy: number; t: number; bounds: TapBounds } | null = null;
+  private tapDown: { id: number; x: number; y: number; cx: number; cy: number; t: number; bounds: TapBounds; target?: string } | null = null;
   /** 桌面鼠标左键按住时的当前坐标（用于按钮按下态反馈） */
   private mouseDownPt: Vec2 | null = null;
   private dragOwner: number | null = null;
@@ -202,7 +213,7 @@ export class Input {
       }
     });
     target.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || this.tapTarget) return;
       this.updateMouse(e);
       this.mouseDownPt = { x: this.mouse.x, y: this.mouse.y };
       this.clicks.push({ x: this.mouse.x, y: this.mouse.y });
@@ -219,6 +230,7 @@ export class Input {
     target.addEventListener(
       'wheel',
       (e) => {
+        this.updateMouse(e);
         this.wheelY += e.deltaY;
         e.preventDefault();
       },
@@ -230,11 +242,13 @@ export class Input {
       'pointerdown',
       (e) => {
         this.rect = this.target.getBoundingClientRect();
-        if (e.pointerType === 'mouse') return;
-        // 实际收到触摸 / 手写笔事件：无论启动时系统怎么报告，都按触屏设备处理
-        this.touchSeen = true;
-        this.lastTouchAt = performance.now();
-        e.preventDefault();
+        if (e.pointerType === 'mouse') {
+          if (!this.tapTarget || e.button !== 0) return;
+        } else {
+          this.touchSeen = true;
+          this.lastTouchAt = performance.now();
+          e.preventDefault();
+        }
         if (!this.joystickEnabled && this.dragOwner !== null) return;
         this.updatePointer(e);
         this.fireGesture();
@@ -264,8 +278,10 @@ export class Input {
         } else if (this.dragOwner === null) {
           this.dragOwner = e.pointerId;
           this.lastDragY = this.mouse.y;
+          this.dragStart = { x: this.mouse.x, y: this.mouse.y };
+          this.dragDY = 0;
           const { x, y } = this.mouse;
-          this.tapDown = { id: e.pointerId, x, y, cx: x, cy: y, t: performance.now(), bounds: { min: { x, y }, max: { x, y } } };
+          this.tapDown = { id: e.pointerId, target: this.tapTarget?.(this.mouse), x, y, cx: x, cy: y, t: performance.now(), bounds: { min: { x, y }, max: { x, y } } };
         }
       },
       { passive: false },
@@ -273,7 +289,7 @@ export class Input {
     target.addEventListener(
       'pointermove',
       (e) => {
-        if (e.pointerType === 'mouse') return;
+        if (e.pointerType === 'mouse' && !this.tapTarget) return;
         // 非摇杆触点的拖动（列表滚动）
         if (e.pointerId !== this.joyId) {
           if (e.pointerId !== this.dragOwner) return;
@@ -339,7 +355,7 @@ export class Input {
         const inside = this.mouse.x >= 0 && this.mouse.x <= r.width && this.mouse.y >= 0 && this.mouse.y <= r.height;
         if (inside && moved <= this.TAP_SLOP && performance.now() - tap.t <= this.TAP_MAX_MS) {
           extendBounds(tap.bounds, this.mouse.x, this.mouse.y);
-          this.clicks.push({ x: tap.x, y: tap.y, bounds: tap.bounds });
+          this.clicks.push({ x: tap.x, y: tap.y, bounds: tap.bounds, target: tap.target });
         } else this.pointerCancelled = true;
       }
     };
@@ -373,7 +389,9 @@ export class Input {
 
   /** 每次取出最早一次尚未处理的点击。 */
   consumeClick(): PointerPoint | null {
-    return this.clicks.shift() ?? null;
+    const click = this.clicks.shift();
+    if (!click || (click.target !== undefined && click.target !== this.tapTarget?.(click))) return null;
+    return click;
   }
 
   clearClicks(): void {
@@ -423,6 +441,7 @@ export class Input {
     this.pointerCancelled = false;
     this.wheelY = 0;
     this.dragDY = 0;
+    if (this.dragOwner === null) this.dragStart = null;
     this.skillPressed = false;
   }
 

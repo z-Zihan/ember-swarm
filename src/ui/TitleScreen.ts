@@ -3,12 +3,14 @@ import type { Records } from '../game/save';
 import { ASSET, drawCover, loadImage } from '../render/assets';
 import { rgba, TOKENS } from '../render/color';
 import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/heroSprites';
+import { BASE_NODE_IDS, baseNodePrice, basePrereqMet } from '../systems/BaseTree';
 import { drawCreditIcon } from './icons';
 import type { Input } from '../systems/Input';
 import {
   contains,
   drawEmberButton,
-  drawKey,
+  drawActionButton,
+  wrapText,
   drawKeyRow,
   drawRule,
   drawTag,
@@ -24,7 +26,7 @@ import {
   type TextStyle,
 } from './widgets';
 
-export type TitleAction = 'start' | 'level' | 'character' | 'save';
+export type TitleAction = 'start' | 'level' | 'character' | 'save' | 'base';
 
 /** 版本角标 */
 const VERSION = `v${__APP_VERSION__}`;
@@ -34,16 +36,19 @@ const CONTROLS: readonly [string, string][] = [
   ['触屏左半屏拖动', '移动（手机 / 平板）'],
   ['自动', '武器会自动攻击附近的敌人'],
   ['1 / 2 / 3 或 点击', '升级时选择强化'],
+  ['Q / 空格', '技能亮了就按'],
   ['B', '标题画面进入关卡选择'],
   ['ESC', '暂停 / 继续'],
   ['M', '静音开关'],
   ['F3', '显示性能信息'],
 ];
 
-const TIPS: readonly string[] = [
-  '击杀敌人会掉落经验宝石，靠近即可吸附拾取',
+// v1.8.0：标题和说明共用撤离条件，首局先告诉玩家怎么走、怎么赢、怎么放技能。
+const EVAC = '打倒关主，进绿圈守满 10 秒就能撤离';
+const TIPS = [
+  EVAC,
+  '靠近虫群掉落的绿色经验石，经验条满了就能升级',
   '琥珀色精英会冲刺，击败后掉落回血宝箱',
-  '一关三分钟：撑到关主登场并击败它；越往后关卡敌人越厚，高关出征时初始武器会带级',
 ];
 
 /** 触屏版的操作说明（手机上没有键盘） */
@@ -51,7 +56,8 @@ const TOUCH_CONTROLS: readonly [string, string][] = [
   ['左半屏按住拖动', '移动（轻推慢走、推满快跑）'],
   ['自动', '武器会自动攻击附近的敌人'],
   ['点按卡片', '升级时选择强化'],
-  ['右上角按钮', '暂停 / 继续'],
+  ['右下技能', '亮了就按'],
+  ['右上角按钮', '暂停'],
 ];
 
 /** 右下角操作速览（参考 .m-legend），每行若干 [键帽..., 说明] */
@@ -128,6 +134,7 @@ export class TitleScreen {
   heroName = '幸存者';
   /** v1.1.0 主按钮右侧的出击对象：默认「以幸存者出击」；设了关卡名则显示「第 N 关 · 名字 · 难度」 */
   levelLabel = '';
+  locked = false;
   private hover: 'primary' | 'sub' | 'help' | null = null;
   private hoverSub = -1;
   private showHelp = false;
@@ -135,26 +142,43 @@ export class TitleScreen {
   private touch = false;
   /** 说明面板滑入进度 0~1 */
   private helpK = 0;
+  // v1.8.0：说明页固定标题和关闭键，正文单独滚动。
+  private helpScroll = 0;
+  private helpMax = 0;
+  private closeRect: Rect = { x: 0, y: 0, w: MIN_TOUCH, h: MIN_TOUCH };
+  private baseRect: Rect | null = null;
+  // v1.8.0：读档、结算、改装都换整份记录，同一份的更新和绘制共用余额及可买状态。
+  private wallet: Records | null = null;
+  private creditText = '';
+  private canBuy = false;
+  private firstRun = true;
   private time = 0;
 
-  update(dt: number, input: Input, w: number, h: number): TitleAction | null {
+  update(dt: number, input: Input, w: number, h: number, records: Records): TitleAction | null {
     this.time += dt;
     this.touch = !input.showKeyHints;
+    const closing = !this.showHelp && this.helpK > 0;
     this.helpK = clamp(this.helpK + (this.showHelp ? dt : -dt) * 5, 0, 1);
     if (this.showHelp) {
+      this.helpScroll = clamp(this.helpScroll + input.wheelY - input.dragDY
+        + (input.pressedAny('ArrowDown', 'PageDown') ? 100 : 0)
+        - (input.pressedAny('ArrowUp', 'PageUp') ? 100 : 0), 0, this.helpMax);
       if (input.pressedAny('Escape', 'Enter', 'Space', 'Backspace') || input.consumeClick()) {
-        input.clearClicks();
+        input.cancelPendingTouch();
         this.showHelp = false;
       }
       return null;
     }
-    this.layout(w, h);
-    // 专门键：B 直达基地改装，C 直达选择主角，S 存档，H/? 操作说明
+    // v1.8.0：以按下时能看到的上一帧为准，退场刚好结束这一帧也要作废未抬起的手指。
+    if (closing) { input.cancelPendingTouch(); return null; }
+    this.layout(w, h, records);
+    // 专门键：B 直达关卡，C 直达选择主角，S 存档，H/? 操作说明
     if (input.pressedAny('KeyB')) return 'level';
     if (input.pressedAny('KeyC')) return 'character';
     if (input.pressedAny('KeyS')) return 'save';
     if (input.pressedAny('KeyH', 'Slash')) {
       input.clearClicks();
+      this.helpScroll = 0;
       this.showHelp = true;
       return null;
     }
@@ -170,16 +194,18 @@ export class TitleScreen {
       input.consumeClick();
       return null;
     }
-    if (input.pressedAny('Enter', 'Space', 'NumpadEnter')) return 'start';
+    if (input.pressedAny('Enter', 'Space', 'NumpadEnter')) return this.locked ? null : 'start';
     const click = input.consumeClick();
     if (click) {
-      if (contains(this.primary, click)) return 'start';
+      if (this.baseRect && contains(this.baseRect, click)) return 'base';
+      if (contains(this.primary, click)) return this.locked ? null : 'start';
       const si = this.subs.findIndex((r) => contains(r, click));
       if (si === 0) return 'level';
       if (si === 1) return 'character';
       if (si === 2) return 'save';
       if (contains(this.helpRect, click)) {
         input.clearClicks();
+        this.helpScroll = 0;
         this.showHelp = true;
       }
     }
@@ -187,7 +213,7 @@ export class TitleScreen {
   }
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number, records: Records): void {
-    const L = this.layout(w, h);
+    const L = this.layout(w, h, records);
     // 入场：黑边先滑入，文字随后淡入
     const intro = clamp((this.time - 0.15) / 0.8, 0, 1);
 
@@ -200,9 +226,9 @@ export class TitleScreen {
     let x = L.left;
     // 版本号角标：描边（实底琥珀只留给稀有度与「已选中」）
     x += drawTag(ctx, VERSION, x, L.eyebrowY, { size: 11, bg: TOKENS.steel, variant: 'outline', h: TAG_H, mono: true, alpha: intro }) + 14;
-    drawText(ctx, '第七避难所', x, L.eyebrowY, eyebrow);
+    if (h >= 520 || w >= 520) drawText(ctx, '第七避难所', x, L.eyebrowY, eyebrow);
     x += measureText(ctx, '第七避难所', eyebrow) + 14;
-    if (w > 560) drawText(ctx, '余烬纪元 · 第 47 夜 · 03:12', x, L.eyebrowY, { ...eyebrow, color: TOKENS.boneDim });
+    if (w > 560 && h >= 520) drawText(ctx, '余烬纪元 · 第 47 夜 · 03:12', x, L.eyebrowY, { ...eyebrow, color: TOKENS.boneDim });
 
     // 大标题 + 英文陪衬（参考 .m-word / .m-subtitle）
     drawText(ctx, '余烬虫群', L.left - L.titleSize * 0.04, L.titleY, {
@@ -215,7 +241,7 @@ export class TitleScreen {
       glow: 'rgba(0,0,0,0.45)',
       glowBlur: 30,
     });
-    drawText(ctx, 'EMBER SWARM', L.left, L.subY, {
+    if (h >= 520) drawText(ctx, 'EMBER SWARM', L.left, L.subY, {
       size: Math.round(L.titleSize * 0.22),
       weight: 600,
       spacing: 0.42,
@@ -225,47 +251,26 @@ export class TitleScreen {
       shadow: true,
     });
 
-    // 一句话前提：上方细线 + 琥珀短条（参考 .m-premise）
-    const premiseW = Math.min(520, w - L.left * 2);
-    drawRule(ctx, L.left, L.premiseY - 22, premiseW, rgba(TOKENS.bone, 0.2), intro);
-    ctx.save();
-    ctx.globalAlpha = intro;
-    ctx.fillStyle = TOKENS.signal;
-    ctx.fillRect(L.left, L.premiseY - 24, 72, 3);
-    ctx.restore();
-    // v1.7.8：首局说明两条出发路径的区别，操作提示仍放在注脚。
-    const premise = records.runs === 0 ? '守住信号。直接出发不带异变，选关时可自选。' : '虫巢一关一关打出去。守住信号，肃清五片巢群。';
-    drawText(ctx, premise, L.left, L.premiseY, {
-      size: clamp(w * 0.0155, 15, 20),
-      weight: 500,
-      spacing: 0.03,
-      align: 'left',
-      color: rgba(TOKENS.bone, 0.9),
-      alpha: intro,
-      shadow: true,
-    });
+    this.drawGuide(ctx, L, w, h, intro);
 
     this.drawMenu(ctx, w, L, intro);
 
     // 右上角（黑边下方）：持有信用点
-    const creditText = records.credits.toLocaleString('en-US');
+    const creditText = this.creditText;
     const cs = { size: 13, weight: 700, mono: true, align: 'right', color: TOKENS.signal, alpha: intro } as const;
     const cr = w < 640 ? w - PAGE_SIDE : w - Math.max(24, w * 0.045);
-    const cy = L.bars + 18;
+    const cy = L.bars + 26;
+    if (this.baseRect) drawActionButton(ctx, this.baseRect, '改装', 'secondary', intro, { size: 14, spacing: 0 });
     drawText(ctx, creditText, cr, cy, cs);
     drawCreditIcon(ctx, cr - measureText(ctx, creditText, cs) - 12, cy, 7, TOKENS.signal, intro);
-    drawText(ctx, '信用点', cr - measureText(ctx, creditText, cs) - 26, cy, { size: TYPE.note, weight: 600, spacing: 0.16, align: 'right', color: TOKENS.steel, alpha: intro });
+    if (!this.baseRect || creditText.length <= 8) drawText(ctx, '信用点', cr - measureText(ctx, creditText, cs) - 26, cy, { size: TYPE.note, weight: 600, spacing: 0.16, align: 'right', color: TOKENS.steel, alpha: intro });
 
-    // v1.7.8：首局按输入方式提示操作，结算过的玩家仍按屏宽显示战绩。
     const narrow = w < 640;
-    const note =
-      records.runs === 0
-        ? (this.touch ? '左半屏拖动移动 · 武器自动攻击' : 'WASD 移动 · 武器自动攻击 · M 静音')
-        : narrow
-          ? `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills}`
-          : `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills} · 共 ${records.runs} 局`;
-    drawText(ctx, note, L.left, L.noteY, { size: TYPE.note, mono: true, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha: intro });
-    if (!narrow) {
+    const note = narrow
+      ? `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills}`
+      : `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills} · 共 ${records.runs} 局`;
+    if (!this.firstRun && h >= 520) drawText(ctx, note, L.left, L.noteY, { size: TYPE.note, mono: true, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha: intro });
+    if (!narrow && h >= 520) {
       // 桌面右下角有键位说明时，脚注上移一行，避免叠字
       const legend = !this.touch && w >= 1000 && h >= 560;
       drawText(ctx, '概念美术与图标 · AI 生成', w - Math.max(24, w * 0.045), legend ? h - L.bars - 84 : L.noteY, { size: TYPE.note, mono: true, spacing: 0.08, align: 'right', color: TOKENS.steel, alpha: intro * 0.85 });
@@ -275,27 +280,54 @@ export class TitleScreen {
     if (this.helpK > 0) this.drawHelp(ctx, w, h, L.bars);
   }
 
-  /** 由下往上排版：注脚 → 菜单 → 前提 → 英文副标 → 大标题 → 角标行 */
-  private layout(w: number, h: number): TitleLayout {
+  // v1.8.0：固定余额和菜单，再排首局三行。矮屏收起陪衬英文、分隔线和战绩。
+  private drawGuide(ctx: CanvasRenderingContext2D, L: TitleLayout, w: number, h: number, alpha: number): void {
+    const width = Math.min(520, w - L.left * 2);
+    if (h >= 520) {
+      drawRule(ctx, L.left, L.premiseY - 19, width, rgba(TOKENS.bone, 0.2), alpha);
+      drawRule(ctx, L.left, L.premiseY - 19, 72, TOKENS.signal, alpha);
+    }
+    const lines = this.firstRun ? [
+      this.touch ? '左半屏拖动移动 · 武器自动攻击' : 'WASD 或方向键移动 · 武器自动攻击',
+      EVAC,
+      this.touch ? '右下技能亮了就按' : '技能亮了按 Q 或空格',
+    ] : ['虫巢一关一关打出去。守住信号，肃清五片巢群。'];
+    lines.forEach((line, i) => drawText(ctx, line, L.left, L.premiseY + i * (h < 520 ? 18 : 23),
+      fitTextStyle(ctx, line, width, { size: h < 520 ? 14 : 16, weight: 600, align: 'left',
+        color: i === 1 ? TOKENS.signal : TOKENS.bone, alpha, shadow: true }, 11)));
+  }
+
+  private layout(w: number, h: number, records: Records): TitleLayout {
+    this.firstRun = records.runs === 0;
     const narrow = w < 640;
     // 竖屏手机不画电影黑边（上下各 46px 占了 11% 屏高），原画铺满；桌面保留
-    const bars = h > w ? 0 : clamp(h * 0.055, 14, 52);
-    // 竖屏左右严格对称 PAGE_SIDE(14)；桌面保留电影标题卡左留白
-    const left = narrow ? PAGE_SIDE : Math.max(24, w * 0.055);
-    const titleSize = Math.round(clamp(Math.min(w * 0.11, h * 0.17), 44, 148));
     const compact = h < 520;
+    const bars = h > w || compact ? 0 : clamp(h * 0.055, 14, 52);
+    const left = narrow ? PAGE_SIDE : Math.max(24, w * 0.055);
+    const titleSize = compact ? Math.min(48, Math.round(h * 0.1)) : Math.round(clamp(Math.min(w * 0.11, (h - bars * 2 - 360) * 0.38), 40, 148));
     const noteY = h - bars - clamp(h * 0.045, 16, 52);
-    // 主按钮 56 + 间距 12 + 次按钮 48 + 间距 4 + 操作说明热区 44 + 间距 12
-    const menuY = noteY - 18 - (56 + 12 + 48 + 4 + MIN_TOUCH);
-    const premiseY = menuY - (compact ? 20 : 28);
-    const subY = premiseY - (compact ? 34 : 48);
-    const titleY = compact ? subY - titleSize * 0.55 : subY - titleSize * 0.22 - titleSize * 0.42;
-    const eyebrowY = titleY - titleSize * 0.5 - (compact ? 10 : 18);
+    const menuY = compact ? h - 152 : noteY - 182;
+    const premiseY = menuY - (compact ? 17 : 28) - (this.firstRun ? (compact ? 36 : 46) : 0);
+    const subY = premiseY - 48;
+    const titleY = compact ? premiseY - 16 - titleSize / 2 : subY - titleSize * 0.64;
+    const eyebrowY = compact ? 26 : titleY - titleSize * 0.5 - 18;
+    // 旧档沿用树上的真实价格和前置，余额非零未必有能买的节点。
+    if (this.wallet !== records) {
+      this.wallet = records;
+      this.creditText = records.credits.toLocaleString('en-US');
+      this.canBuy = records.credits > 0 && BASE_NODE_IDS.some(id => {
+        const price = baseNodePrice(id, records.base[id]);
+        return price !== null && records.credits >= price && basePrereqMet(id, records.base);
+      });
+    }
+    const cr = narrow ? w - PAGE_SIDE : w - Math.max(24, w * 0.045);
+    const creditSpace = Math.min(142, 82 + this.creditText.length * 8);
+    this.baseRect = this.canBuy ? { x: cr - creditSpace - 64, y: bars + 4, w: 64, h: MIN_TOUCH } : null;
 
     // 同步按钮矩形（确保 update 与 draw 矩形严格一致）
     const mw = narrow ? w - PAGE_SIDE * 2 : MENU_W;
-    const ph = 56;
-    const sy = menuY + ph + 12;
+    const ph = compact ? 52 : 56;
+    const sy = menuY + ph + (compact ? 4 : 12);
     const gap = 8;
     const sw = (mw - gap * 2) / 3;
     this.primary.x = left; this.primary.y = menuY; this.primary.w = mw; this.primary.h = ph;
@@ -317,7 +349,7 @@ export class TitleScreen {
     const py = this.primary.y;
     const heroReady = heroSpriteReady(this.heroId);
     // 桌面宽屏保留右侧主角立绘；手机竖屏去掉悬浮在火狼背上的重复立绘（留给原画与主按钮内小立绘）
-    if (!narrow && heroReady) {
+    if (!narrow && heroReady && L.eyebrowY > 50 && w >= 800) {
       const heroSize = clamp(Math.min(py + 28 - L.bars - 16, py + 28 - (L.eyebrowY + 18)), 96, 220);
       const titleW = measureText(ctx, '余烬虫群', { size: L.titleSize, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone });
       const hx = Math.min(Math.max(x + mw + 56 + heroSize / 2, L.left + titleW + heroSize / 2 + 16), w - heroSize / 2 - 12);
@@ -329,24 +361,34 @@ export class TitleScreen {
     }
 
     // 主按钮（琥珀实底 + 按下态下沉 1px）
+    if (this.locked) {
+      drawActionButton(ctx, this.primary, this.levelLabel, 'disabled', intro);
+      return this.drawSecondary(ctx, x, intro);
+    }
     const pPressed = isPressed(this.primary);
     const pDy = pPressed ? 1 : 0;
     drawEmberButton(ctx, this.primary, 'primary', intro, { cut: 12, pressed: pPressed, hovered: this.hover === 'primary' });
     if (heroReady) drawHeroSprite(ctx, this.heroId, x + 32, py + ph / 2 - 2 + pDy, 44, HERO_PORTRAIT_FRAME, 0);
     const titleStartX = x + (heroReady ? 60 : 20);
     const mainStyle = { size: narrow ? 17 : 18, weight: 800, spacing: 0.14, align: 'left', color: TOKENS.ink, alpha: intro } as const;
-    drawText(ctx, '开始出发', titleStartX, py + ph / 2 + 1 + pDy, mainStyle);
-    const mainW = measureText(ctx, '开始出发', mainStyle);
+    const main = this.firstRun ? '立即开战' : '出发前准备';
+    const mainW = measureText(ctx, main, mainStyle);
     const subLabel = this.levelLabel || `以${this.heroName}出击`;
     const subMaxW = Math.max(80, x + mw - 14 - (titleStartX + mainW + 12));
+    const stack = measureText(ctx, subLabel, { size: 11, weight: 700, spacing: 0.06 }) > subMaxW;
+    drawText(ctx, main, titleStartX, py + ph / 2 + 1 + pDy - (stack ? 9 : 0), mainStyle);
     drawText(
       ctx,
       subLabel,
-      x + mw - 14,
-      py + ph / 2 + 1 + pDy,
-      fitTextStyle(ctx, subLabel, subMaxW, { size: 12, weight: 700, spacing: 0.06, align: 'right', color: 'rgba(24,20,16,0.78)', alpha: intro }, 10.5),
+      stack ? titleStartX : x + mw - 14,
+      py + ph / 2 + 1 + pDy + (stack ? 11 : 0),
+      fitTextStyle(ctx, subLabel, stack ? x + mw - 12 - titleStartX : subMaxW, { size: 12, weight: 700, spacing: 0.06, align: stack ? 'left' : 'right', color: 'rgba(24,20,16,0.78)', alpha: intro }, 10.5),
     );
 
+    this.drawSecondary(ctx, x, intro);
+  }
+
+  private drawSecondary(ctx: CanvasRenderingContext2D, x: number, intro: number): void {
     // 三个次入口：描边变体 + 按下态 + 副标 11px
     this.SUB_LABELS.forEach(([label, sub], i) => {
       const r = this.subs[i] as Rect;
@@ -449,24 +491,37 @@ export class TitleScreen {
     ctx.fillStyle = TOKENS.signal;
     ctx.fillRect(ix, top + 52, measureText(ctx, '操作说明', { size: 15, weight: 600, spacing: 0.22 }), 3);
     drawRule(ctx, px, top + 54, pw);
-    if (!this.touch) drawKey(ctx, 'Esc', px + pw - 26, top + 34, { align: 'right' });
+    this.closeRect = { x: px + pw - 56, y: top + 6, w: MIN_TOUCH, h: MIN_TOUCH };
+    // 保留点击任意处返回，右上始终画出明确的出口。
+    drawEmberButton(ctx, this.closeRect, 'secondary', k, { cut: 6 });
+    drawText(ctx, '关闭', this.closeRect.x + 22, top + 28, { size: 14, weight: 700, color: TOKENS.bone });
 
-    drawText(ctx, this.touch ? '触屏操作' : '键位', ix, top + 86, { size: 11, weight: 600, spacing: 0.26, align: 'left', color: TOKENS.steel });
-    drawRule(ctx, ix, top + 98, iw);
     const controls = this.touch ? TOUCH_CONTROLS : CONTROLS;
+    const tips = TIPS.flatMap(t => wrapText(ctx, t, iw - 12, 13));
+    const y0 = top + 60;
+    const viewH = ph - 100;
+    const tipsTop = 62 + controls.length * 34;
+    this.helpMax = Math.max(0, tipsTop + tips.length * 24 + 28 - viewH);
+    this.helpScroll = clamp(this.helpScroll, 0, this.helpMax);
+    const start = y0 - this.helpScroll;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(px, y0, pw, viewH);
+    ctx.clip();
+    const heading = { size: 12, weight: 700, align: 'left', color: TOKENS.signal } as const;
+    drawText(ctx, this.touch ? '触屏操作' : '键位', ix, start + 18, heading);
     controls.forEach(([key, desc], i) => {
-      const y = top + 118 + i * 34;
-      drawText(ctx, key, ix, y, { size: 12, weight: 500, spacing: 0.12, align: 'left', color: TOKENS.steel });
-      drawText(ctx, desc, ix + iw, y, { size: 13, align: 'right', color: TOKENS.bone });
+      const y = start + 48 + i * 34;
+      const style = { size: 12, weight: 500, align: 'left', color: TOKENS.steel } as const;
+      drawText(ctx, key, ix, y, style);
+      drawText(ctx, desc, ix + iw, y, fitTextStyle(ctx, desc, iw - measureText(ctx, key, style) - 8,
+        { size: 13, align: 'right', color: TOKENS.bone }, 11));
       drawRule(ctx, ix, y + 17, iw);
     });
-
-    const tipsTop = top + 118 + controls.length * 34 + 22;
-    drawText(ctx, '生存要点', ix, tipsTop, { size: 11, weight: 600, spacing: 0.26, align: 'left', color: TOKENS.steel });
-    drawRule(ctx, ix, tipsTop + 12, iw);
-    TIPS.forEach((tip, i) => {
-      drawText(ctx, tip, ix, tipsTop + 34 + i * 24, fitTextStyle(ctx, tip, iw, { size: 12, align: 'left', color: TOKENS.boneDim }, 11));
-    });
-    drawText(ctx, this.touch ? '点击任意处返回' : '按任意键或点击返回', ix, top + ph - 24, { size: 11, weight: 600, spacing: 0.2, align: 'left', color: TOKENS.boneDim });
+    drawText(ctx, '生存要点', ix, start + tipsTop, heading);
+    tips.forEach((tip, i) => drawText(ctx, tip, ix, start + tipsTop + 28 + i * 24, { size: 13, align: 'left', color: TOKENS.bone }));
+    ctx.restore();
+    const more = this.helpScroll < this.helpMax ? (this.touch ? '上推查看更多 · ' : '向下滚动 · ') : '';
+    drawText(ctx, more + (this.touch ? '点击任意处返回' : '按 Esc 或点击返回'), ix, top + ph - 20, { size: 12, align: 'left', color: TOKENS.boneDim });
   }
 }

@@ -153,6 +153,14 @@ export function contains(r: Rect, p: Vec2): boolean {
   return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 }
 
+// v1.8.0：基地和异变确认前先算还需滚多少。视口比整行矮时，优先完整露出行尾的操作键。
+export const CONFIRM_KEYS = ['Enter', 'Space', 'NumpadEnter'] as const;
+export function revealOffset(row: Rect, view: Rect): number {
+  const bottom = row.y + row.h - (view.y + view.h);
+  if (row.h > view.h || bottom > 0) return bottom;
+  return Math.min(0, row.y - view.y);
+}
+
 export interface TextStyle {
   size: number;
   color?: string;

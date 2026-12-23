@@ -1,13 +1,13 @@
 // v1.7.8：先接管启动期图片预载，再初始化渲染器和各个页面模块。
 import { afterTitleFrame, allowScreenImages, beginTitleBackdrop } from './render/startupImages';
 import { CharacterScreen } from './ui/CharacterScreen';
-import { LevelScreen } from './ui/LevelScreen';
+import { departureFor, LevelScreen, lockCondition } from './ui/LevelScreen';
 import { baseTreeCheck } from './systems/BaseTree';
 import { CHARACTER_BY_ID } from './systems/Characters';
 import { SaveScreen, sameRecords } from './ui/SaveScreen';
 import { DEFAULT_CHARACTER_ID } from './systems/Characters';
 import { CONFIG } from './game/config';
-import { loadRecords, purchaseBaseNode, submitRun, type Records } from './game/save';
+import { loadRecords, submitRun, type Records } from './game/save';
 import { requestPersistentStorage } from './game/storageGuard';
 import { GAME_TRANSITIONS, StateMachine, type GameState } from './game/StateMachine';
 import { World } from './game/World';
@@ -27,7 +27,7 @@ import { rollContract, type ContractId } from './systems/Contracts';
 import { creditMultiplier, rollMutationOffer, type MutationId } from './systems/Mutations';
 import { difficultyOf, isLastLevel, levelAt, type DifficultyTier } from './systems/Levels';
 import { rollUpgrades } from './systems/Upgrades';
-import { BaseScreen } from './ui/BaseScreen';
+import { BaseScreen, purchaseUpgrade } from './ui/BaseScreen';
 import { GameOverScreen } from './ui/GameOverScreen';
 import { HUD } from './ui/HUD';
 import { LevelUpScreen } from './ui/LevelUpScreen';
@@ -111,6 +111,9 @@ class Game {
   /** 暂停/升级/结算时冻结的战场底图（进入时抓一次；尺寸变化或回到战斗即作废） */
   private snapshot: HTMLCanvasElement | null = null;
   private snapshotKey = '';
+  // v1.8.0：上次显示列表的实际尺寸，过滤重排前的旧手势。
+  private menuWidth = 0;
+  private menuHeight = 0;
   /** F3 性能打点：当帧子步数、模拟/渲染耗时的滑动平均（ms） */
   private lastSteps = 0;
   private simMs = 0;
@@ -119,8 +122,15 @@ class Game {
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new Renderer(canvas);
     this.input = new Input(canvas);
-    this.fsm.onChange((from) => {
-      this.input.clearClicks();
+    this.fsm.onChange((from, to) => {
+      // v1.8.0：从基地或选角返回时也可能已经换档。
+      if (to === 'level' || to === 'menu') this.refreshProgress();
+      // v1.8.0：从标题、选关或结算进基地都在按下时绑定目标，换页后旧触点不能接着操作。
+      this.input.tapTarget = to === 'base' ? point => this.base.pressTarget(point) : null;
+      if (to === 'base' || to === 'character' || from === 'base' || from === 'character') this.input.cancelPendingTouch();
+      else this.input.clearClicks();
+      this.menuWidth = this.renderer.width;
+      this.menuHeight = this.renderer.height;
       // v1.8.0：连升仍留在选卡页，离开时才清掉旧手牌和重掷回调。
       if (from === 'levelup') this.levelUp.close();
     });
@@ -149,6 +159,8 @@ class Game {
 
     // v1.8.0：其他页面可能在结算停留期间导入或覆盖存档，撤下未经确认的解锁与备份提示。
     window.addEventListener('storage', () => {
+      // v1.8.0：外页换档时刷新标题和预览。基地留着点按前的报价，购买时再比对。
+      if (this.fsm.state === 'menu' || this.fsm.state === 'level') this.refreshProgress();
       if (this.fsm.state === 'gameover' && !sameRecords(this.records, loadRecords())) this.gameOver.saveChanged();
     });
 
@@ -243,7 +255,16 @@ class Game {
     const { width: w, height: h } = this.renderer;
     const { input } = this;
 
-    switch (this.fsm.state) {
+    // v1.8.0：列表重排前作废旧坐标，包括尚未抬手的拖动和同帧到达的点击。战斗摇杆与选卡独立处理。
+    const state = this.fsm.state;
+    if ((state === 'base' || state === 'character' || state === 'mutation')
+      && (this.menuWidth !== w || this.menuHeight !== h)) {
+      input.cancelPendingTouch();
+      this.menuWidth = w;
+      this.menuHeight = h;
+      return;
+    }
+    switch (state) {
       case 'menu': {
         this.menuCamX += MENU_DRIFT.x * dt;
         this.menuCamY += MENU_DRIFT.y * dt;
@@ -252,14 +273,20 @@ class Game {
         // v1.7.8：首局主按钮显示实际要去的第 1 关，点出发才覆盖此前的选关。
         const firstRun = this.records.runs === 0;
         const level = firstRun ? 0 : this.runLevel;
-        const tier = firstRun ? 0 : this.runTier;
-        this.title.levelLabel = `第 ${level + 1} 关 · ${levelAt(level).name} · ${difficultyOf(tier).name}`;
-        const action = this.title.update(dt, input, w, h);
+        // v1.8.0：标题显示的目的地与选关出发使用同一把锁，换档后不沿用旧难度。
+        const choice = departureFor(this.records.levelProgress, level, firstRun ? 0 : this.runTier);
+        this.title.locked = !choice;
+        this.title.levelLabel = choice
+          ? `第 ${level + 1} 关 · ${levelAt(level).name} · ${difficultyOf(choice.tier).name}`
+          : lockCondition(level);
+        const action = this.title.update(dt, input, w, h, this.records);
         if (action === 'start') {
-          this.runLevel = level;
-          this.runTier = tier;
+          if (!choice) break;
+          this.runLevel = choice.level;
+          this.runTier = choice.tier;
           this.prepareDeparture(firstRun);
         } else if (action === 'level') this.openLevel();
+        else if (action === 'base') this.openBase();
         else if (action === 'character') this.openCharacter();
         else if (action === 'save') this.openSave();
         break;
@@ -270,8 +297,6 @@ class Game {
         this.menuCamY += MENU_DRIFT.y * dt;
         if (this.saveScreen.update(dt, input, w, h) === 'back') {
           this.audio.play('select');
-          // 回标题时重读存档（可能刚导入）
-          this.records = loadRecords();
           this.fsm.go('menu');
         }
         break;
@@ -289,6 +314,9 @@ class Game {
           this.baseReturn = 'level';
           this.openBase();
         } else {
+          this.refreshProgress();
+          const choice = departureFor(this.records.levelProgress, action.level, action.tier);
+          if (!choice || choice.tier !== action.tier) break;
           this.runLevel = action.level;
           this.runTier = action.tier;
           this.audio.play('levelup');
@@ -327,16 +355,13 @@ class Game {
           this.fsm.go(this.baseReturn);
           break;
         }
-        // 价格与余额以存档为准：成功则刷新内存中的记录
-        const next = purchaseBaseNode(action.id);
-        if (next) {
-          this.records = next;
-          this.base.confirm(action.id);
-          this.audio.play('levelup');
-        } else {
-          this.base.deny(action.id);
-          this.audio.play('hurt');
-        }
+        // v1.8.0：区分余额不足和未能保存，只播报已核对的扣款和成就。
+        const result = purchaseUpgrade(action.id, this.records);
+        // v1.8.0：成交或换档后，即使价格相同，旧画面排队的点击和还没抬手的触点也不能消费新档。
+        if (result.kind === 'bought' || result.kind === 'changed') input.cancelPendingTouch();
+        this.records = result.records;
+        this.base.showPurchase(action.id, result);
+        this.audio.play(result.kind === 'bought' ? 'levelup' : 'hurt');
         break;
       }
 
@@ -347,7 +372,7 @@ class Game {
         if (action === 'back') {
           this.audio.play('select');
           this.fsm.go('menu');
-        } else if (action === 'start') {
+        } else if (action === 'start' && this.departureReady()) {
           this.runMutations = this.mutation.selected;
           this.runBuildPref = this.mutation.buildPref;
           this.startRun();
@@ -452,6 +477,7 @@ class Game {
       case 'gameover': {
         const action = this.gameOver.update(dt, input, w, h);
         if (action === 'retry') {
+          if (!this.departureReady()) break;
           // 再来一局：沿用异变，合约重新随机
           this.runContract = rollContract();
           this.startRun();
@@ -514,8 +540,24 @@ class Game {
     this.fsm.go('save');
   }
 
+  // v1.8.0：按实际可读的关卡进度验锁，覆盖准备中导入旧档、主备切换和结算重开。
+  private refreshProgress(): void {
+    this.records = loadRecords();
+    this.levelScreen.refresh(this.records.levelProgress);
+  }
+
+  private departureReady(): boolean {
+    this.refreshProgress();
+    const next = departureFor(this.records.levelProgress, this.runLevel, this.runTier);
+    if (next && next.tier === this.runTier) return true;
+    // 确认后关卡或难度已失效，不静默换关开战。
+    if (this.fsm.state === 'gameover') this.leaveRun('menu');
+    else if (this.fsm.state !== 'menu') this.fsm.go('menu');
+    return false;
+  }
+
   private openLevel(): void {
-    this.levelScreen.open(this.runLevel, this.records.levelProgress ?? {});
+    this.levelScreen.open(this.runLevel, this.records.levelProgress);
     this.audio.play('select');
     this.fsm.go('level');
   }
@@ -524,13 +566,16 @@ class Game {
 
   private openCharacter(): void {
     this.choosingForLevel = this.fsm.state === 'level';
-    this.characterScreen.open(this.runCharacter, levelAt(this.runLevel));
+    const level = !this.choosingForLevel && !this.records.runs ? 0 : this.runLevel;
+    this.characterScreen.open(this.runCharacter, levelAt(level), this.choosingForLevel);
     this.audio.play('select');
     this.fsm.go('character');
   }
 
   /** v1.7.8：两条出发路径共用合约与贴图预载，只有标题首局跳过异变选择。 */
   private prepareDeparture(skipMutation = false): void {
+    if (!this.departureReady()) return;
+    if (this.fsm.state === 'menu' && skipMutation !== (this.records.runs === 0)) return;
     this.runContract = rollContract();
     const defaultPref = CHARACTER_BY_ID.get(this.runCharacter)?.affinity ?? 'free';
     const lv = levelAt(this.runLevel);
@@ -561,6 +606,7 @@ class Game {
   runLevel = 0;
   runTier: DifficultyTier = 0;
 
+  // v1.8.0：玩家入口在确认时验锁，此处只负责建局，开发版模拟也从这里进入。
   private startRun(): void {
     // v1.7.8：本关专用图已直接请求；通用图仍等标题就绪后分批预载，不阻塞开局。
     afterTitleFrame(COMBAT_PRELOADS);

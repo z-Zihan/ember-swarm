@@ -47,3 +47,5 @@ jobs:
       # v1.8.0：结算分层、备份入口、武器与黑潮投影
       - run: node_modules/.bin/tsx scripts/regress-results.ts
       - run: node_modules/.bin/tsx scripts/regress-dark-night.ts
+      # v1.8.0：标题、选关、选角、基地与异变
+      - run: node_modules/.bin/tsx scripts/regress-preparation.ts

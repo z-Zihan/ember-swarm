@@ -1,14 +1,15 @@
 /**
  * 主角选择屏（v0.9）：20 个主角的网格 + 详情卡。
  * 手机：上方 4 列网格（竖屏）/ 10 列（横屏），下方详情；桌面：左侧网格 + 右侧详情。
- * 点一下 = 选中并看详情；点「出战」= 确认（触屏两段式，和选卡一致，避免误触）。
+ * 点头像看详情，再点底部按钮确认。
  */
 import { clamp, easeOutCubic } from '../game/math';
 import { startWeaponBonusLevels, startWeaponMeleeBonus } from '../game/config';
 import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/heroSprites';
 import type { Input } from '../systems/Input';
-import { CHARACTERS, CHARACTER_BY_ID, DEFAULT_CHARACTER_ID, describeMods, shiftAdvice, shiftRoute, type CharacterSpec } from '../systems/Characters';
+import { CHARACTERS, CHARACTER_BY_ID, DEFAULT_CHARACTER_ID, describeMods, shiftAdvice, type CharacterSpec } from '../systems/Characters';
 import { ACT_INFO, LEVELS, levelAt, type LevelDef } from '../systems/Levels';
+import { itemsForAct } from '../systems/Items';
 import { BOSSES } from '../systems/Bosses';
 import {
   backRectFor,
@@ -34,7 +35,7 @@ import { AFFINITY_DAMAGE_MUL, BUILD_PREF_BY_ID } from '../systems/BuildPrefs';
 import { weaponDefOf } from '../weapons/registry';
 import { drawSkillArt } from './skillArt';
 import { ASSET } from '../render/assets';
-import { PALETTE, rgba, TOKENS } from '../render/color';
+import { rgba, TOKENS } from '../render/color';
 
 export type CharacterAction = 'back' | { kind: 'pick'; id: string };
 
@@ -48,11 +49,23 @@ export class CharacterScreen {
   private backRect: Rect | null = null;
   private scroll = 0;
   private contentH = 0;
-  private dragStartY: number | null = null;
+  private forLevel = false;
+  private hasGift = false;
+
+  // v1.8.0：绘制裁剪、点选、滚轮和触屏起点统一用这个可见窗口。
+  private inGrid(p: { x: number; y: number }): boolean {
+    const left = this.cells[0]?.x ?? 0;
+    return p.x >= left && p.x < left + this.gridW && p.y >= this.gridTop && p.y < this.gridTop + this.gridH;
+  }
 
   private level = levelAt(0);
 
-  open(current: string, level: LevelDef): void {
+  open(current: string, level: LevelDef, forLevel = false): void {
+    this.forLevel = forLevel;
+    this.storyOpen = false;
+    this.storyRect = null;
+    // v1.8.0：与出身幕开局的赠送池一致，通用道具不算本幕赠品。
+    this.hasGift = itemsForAct(level.act, true).some(item => item.rarity === 1);
     this.level = level;
     this.selected = current;
     this.time = 0;
@@ -69,15 +82,10 @@ export class CharacterScreen {
 
     // 滚动：鼠标滚轮 / 触屏拖动
     const maxScroll = Math.max(0, this.contentH - this.gridH);
-    if (input.wheelY !== 0) this.scroll = clamp(this.scroll + input.wheelY * 0.6, 0, maxScroll);
-    // dragDY 是「本帧」的位移（Input.endFrame 每帧清零），必须逐帧累加；
-    // 原来用「起点 − 本帧位移」会把滚动拉回起点，表现为手机上滑不动
-    if (input.dragDY !== 0) {
-      if (this.dragStartY === null) {
-        this.dragStartY = 0;
-      }
+    if (input.wheelY && this.inGrid(input.mouse)) this.scroll = clamp(this.scroll + input.wheelY * 0.6, 0, maxScroll);
+    if (input.dragDY && input.dragStart && this.inGrid(input.dragStart)) {
       this.scroll = clamp(this.scroll - input.dragDY, 0, maxScroll);
-    } else this.dragStartY = null;
+    }
     // 滚动量本帧变了：重排一次，否则格子坐标比滚动晚一帧，抬手那一下的点击会对不上
     this.layout(w, h);
 
@@ -89,18 +97,17 @@ export class CharacterScreen {
         return null;
       }
       if (this.startRect && contains(this.startRect, click)) {
-        // Codex：点头像只预览，点具名按钮直接出战（不再"再点一次"）
+        // v1.8.0：确认后按入口回标题或去选异变。
         return { kind: 'pick', id: this.selected };
       }
       // cells 在 layout 里已经按 scroll 偏移过（y0 = top - scroll），这里直接用屏幕坐标比较；
       // 原来又加了一次 scroll，列表滚动后点哪一格都会偏到下面的格子（子涵 12-09 反馈）
       // v1.8.0：只允许点裁剪区内可见的头像，避免详情卡空白处选中被盖住的下一行。
-      const cy = click.y;
-      if (cy < this.gridTop || cy >= this.gridTop + this.gridH) return null;
+      if (!this.inGrid(click) || (click.bounds && (!this.inGrid(click.bounds.min) || !this.inGrid(click.bounds.max)))) return null;
       for (let i = 0; i < this.cells.length; i++) {
         const r = this.cells[i];
-        if (!r) continue;
-        if (click.x >= r.x && click.x <= r.x + r.w && cy >= r.y && cy <= r.y + r.h) {
+        if (!r || this.time <= i * 0.02) continue;
+        if (contains(r, click)) {
           const c = CHARACTERS[i];
           if (c && c.id !== this.selected) this.selected = c.id;
           return null;
@@ -189,11 +196,13 @@ export class CharacterScreen {
     const portrait = w < 640;
     const cur = CHARACTER_BY_ID.get(this.selected);
 
+    // v1.8.0：提示借用眉标，不再盖住最后一排可点的头像和名字。
+    const more = this.scroll < this.contentH - this.gridH - 4;
     // 统一子页顶栏：返回键 (14, 8, 76, 44)、眉标 y=30、大标题 y=74（消除竖屏贴死与桌面重叠）
     drawPageHeader(ctx, w, {
       title: '选择主角',
-      tag: { text: '出击名单', color: TOKENS.steel },
-      eyebrow: '第七避难所',
+      tag: more ? undefined : { text: '出击名单', color: TOKENS.steel },
+      eyebrow: more ? `上推看其余主角 · ${CHARACTERS.length} 位` : '第七避难所',
       titleRight: cur ? { text: `已选：${cur.name}`, color: TOKENS.signal, size: TYPE.body } : undefined,
       backRect: this.backRect ?? backRectFor(w),
       left: portrait ? SIDE : 28,
@@ -204,7 +213,6 @@ export class CharacterScreen {
     // 网格（裁剪滚动）
     const gt = this.gridTop;
     const gx = this.cells[0]?.x ?? 0;
-    const center = gx + this.gridW / 2;
     ctx.save();
     ctx.beginPath();
     ctx.rect(gx - 1, gt, this.gridW + 2, this.gridH);
@@ -215,7 +223,7 @@ export class CharacterScreen {
       const sel = c.id === this.selected;
       const k = easeOutCubic(clamp((this.time - i * 0.02) / 0.3, 0, 1));
       const alpha = fade * k;
-      const y = r.y + (1 - k) * 12;
+      const y = r.y;
       ctx.save();
       ctx.globalAlpha = alpha;
       // 底
@@ -260,29 +268,6 @@ export class CharacterScreen {
       ctx.restore();
     });
     ctx.restore();
-    // 底部渐隐（内容可滚动时），提示下面还有
-    if (this.contentH > this.gridH) {
-      const gy = gt + this.gridH;
-      // 渐隐带加高，让「下滑查看更多」下面不再露出被盖住一半的角色名
-      const band = portrait ? 40 : 44;
-      const g = ctx.createLinearGradient(0, gy - band, 0, gy);
-      g.addColorStop(0, 'rgba(11,13,15,0)');
-      g.addColorStop(0.5, 'rgba(11,13,15,0.7)');
-      g.addColorStop(1, 'rgba(11,13,15,0.92)');
-      ctx.fillStyle = g;
-      ctx.fillRect(gx - 1, gy - band, this.gridW + 2, band);
-      if (this.scroll < this.contentH - this.gridH - 4) {
-        const hintStyle = { size: TYPE.note, weight: 600, spacing: 0.16, align: 'center', color: TOKENS.boneDim, alpha: fade } as const;
-        const hint = this.gridW < 130 ? '▾' : '▾ 下滑查看更多';
-        const hintW = measureText(ctx, hint, hintStyle);
-        ctx.save();
-        ctx.globalAlpha = fade;
-        ctx.fillStyle = PALETTE.panel;
-        ctx.fillRect(center - hintW / 2 - 10, gy - 22, hintW + 20, 20);
-        ctx.restore();
-        drawText(ctx, hint, center, gy - 12, hintStyle);
-      }
-    }
     // 滚动提示
     if (this.contentH > this.gridH) {
       const trackH = this.gridH;
@@ -299,7 +284,7 @@ export class CharacterScreen {
     // 出战主按钮（统一走 drawActionButton，琥珀实底 + 居中 ▶ + 按下态）
     const s = this.startRect;
     if (s) {
-      drawActionButton(ctx, s, `以${cur?.name ?? ''}出战`, 'primary', fade, { cut: 12, arrow: true, size: 15, spacing: 0.16 });
+      drawActionButton(ctx, s, this.forLevel ? '下一步 · 选异变' : '设为主角 · 回标题', 'primary', fade, { cut: 12, arrow: true, size: 15, spacing: 0.16 });
     }
   }
 
@@ -391,7 +376,16 @@ export class CharacterScreen {
     const skill = () => tagRow('技能', c.color, `${c.skill.name} · 冷却 ${c.skill.cooldown}s`, c.color, 1, c.id);
     if (compact) skill();
     // 首屏只放对出战有用的：路线、建议、开局武器、擅长、技能、被动、属性；出身故事收进底部折叠区
-    wrapped(shiftRoute(c, lv), { ...dim, color: lv.color, weight: 700 }, 2);
+    const route = c.homeAct === lv.act
+      ? (this.hasGift ? '回老家 · 开局送普通道具' : '回老家')
+      : `来自${home?.name ?? '外地'} · 去外地支援`;
+    // 赠品说明整句放在一起，窄屏把关名挪到上一行。
+    const trip = `${lv.name} · ${route}`;
+    const tripStyle = { ...dim, color: lv.color, weight: 700 };
+    if (measureText(ctx, trip, tripStyle) > availWAt(y)) {
+      wrapped(lv.name, tripStyle, 1);
+      wrapped(route, tripStyle, 1);
+    } else wrapped(trip, tripStyle, 1);
     tagRow('本班建议', lv.color, shiftAdvice(c, lv, boss?.name ?? '关主'), TOKENS.bone, 3);
     // 初始武器
     // v1.6 越级出征补给：高关卡初始武器先升几级，在这里写明
