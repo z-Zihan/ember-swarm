@@ -370,7 +370,9 @@ export class PauseMenu {
       ctx.fillStyle = def.color;
       ctx.fillRect(ix, y + rowH / 2 - 3, 6, 6);
       drawText(ctx, def.name, ix + 16, y + rowH / 2, { size: narrow ? 13 : 14, weight: 500, spacing: 0.08, align: 'left', color: TOKENS.bone });
-      drawText(ctx, wpn.evolved ? '武器进化' : `${wpn.level} 级`, ix + iw, y + rowH / 2, { size: 12, mono: true, align: 'right', color: TOKENS.bone });
+      // v1.8.0：试射与换装共用当前武器栏，试用身份跟随内核记录的编号。
+      const status = (world.trialWeapon?.id === wpn.id ? '试用 · ' : '') + (wpn.evolved ? '武器进化' : `${wpn.level} 级`);
+      drawText(ctx, status, ix + iw, y + rowH / 2, { size: 12, mono: true, align: 'right', color: TOKENS.bone });
       y += rowH;
       drawRule(ctx, ix, y, iw);
     }

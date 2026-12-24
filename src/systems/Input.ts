@@ -113,6 +113,8 @@ export class Input {
 
   private readonly down = new Set<string>();
   private readonly pressed = new Set<string>();
+  // v1.8.0：长按横向键的归属一直保持到抬起，触柜和关闭卡片都不能中途改作另一种操作。
+  private readonly choiceKeys = new Set<string>();
   private readonly clicks: PointerPoint[] = [];
   readonly mouse: Vec2 = { x: -1, y: -1 };
   /** 本帧鼠标是否移动过（用于菜单在键盘/鼠标之间切换焦点） */
@@ -170,10 +172,14 @@ export class Input {
       this.down.add(e.code);
       this.fireGesture();
     });
-    window.addEventListener('keyup', (e) => this.down.delete(e.code));
+    window.addEventListener('keyup', (e) => {
+      this.down.delete(e.code);
+      this.choiceKeys.delete(e.code);
+    });
     // 窗口失焦时清空按键，避免"粘键"导致角色一直移动
     window.addEventListener('blur', () => {
       this.down.clear();
+      this.choiceKeys.clear();
       this.cancelPendingTouch();
       this.releaseJoystick();
     });
@@ -226,8 +232,11 @@ export class Input {
         this.updatePointer(e);
         this.fireGesture();
         const r = this.getRect();
+        // v1.8.0：先绑定已画出的战斗卡片，连卡片留白也不能穿透到摇杆或技能。鼠标不启动摇杆。
+        const bound = this.tapTarget?.(this.mouse);
+        const touchControl = this.joystickEnabled && !bound && e.pointerType !== 'mouse';
         // 技能按钮：仅战斗进行中（joystickEnabled）生效，避免非战斗菜单右下角点击被误吞
-        if (this.joystickEnabled) {
+        if (touchControl) {
           const sb = skillButtonRect(r.width, r.height);
           if (this.mouse.x >= sb.x && this.mouse.x <= sb.x + sb.w && this.mouse.y >= sb.y && this.mouse.y <= sb.y + sb.h) {
             this.skillPressed = true;
@@ -235,7 +244,7 @@ export class Input {
           }
         }
         // 只有游戏进行中才在左半屏起摇杆（菜单里按按钮不应有摇杆副作用）
-        if (this.joystickEnabled && this.joyId === null && e.clientX - r.left < r.width * JOY_ZONE) {
+        if (touchControl && this.joyId === null && e.clientX - r.left < r.width * JOY_ZONE) {
           this.joyId = e.pointerId;
           this.joyOrigin.x = this.mouse.x;
           this.joyOrigin.y = this.mouse.y;
@@ -254,7 +263,7 @@ export class Input {
           this.dragStart = { x: this.mouse.x, y: this.mouse.y };
           this.dragDY = 0;
           const { x, y } = this.mouse;
-          this.tapDown = { id: e.pointerId, target: this.tapTarget?.(this.mouse), x, y, cx: x, cy: y, t: performance.now(), bounds: { min: { x, y }, max: { x, y } } };
+          this.tapDown = { id: e.pointerId, target: bound, x, y, cx: x, cy: y, t: performance.now(), bounds: { min: { x, y }, max: { x, y } } };
         }
       },
       { passive: false },
@@ -385,11 +394,15 @@ export class Input {
   }
 
   /** 归一化后的移动方向（斜向不会更快）；键盘优先，其次摇杆（摇杆为模拟量） */
-  moveAxis(): Vec2 {
+  // v1.8.0：待决卡片使用左右箭头时，仍能用字母键和摇杆移动。
+  moveAxis(selecting = false): Vec2 {
     let x = 0;
     let y = 0;
-    if (MOVE_LEFT.some((k) => this.down.has(k))) x -= 1;
-    if (MOVE_RIGHT.some((k) => this.down.has(k))) x += 1;
+    if (selecting) {
+      for (const k of ['ArrowLeft', 'ArrowRight']) if (this.pressed.has(k) && this.down.has(k)) this.choiceKeys.add(k);
+    }
+    if (MOVE_LEFT.some((k) => this.down.has(k) && !this.choiceKeys.has(k))) x -= 1;
+    if (MOVE_RIGHT.some((k) => this.down.has(k) && !this.choiceKeys.has(k))) x += 1;
     if (MOVE_UP.some((k) => this.down.has(k))) y -= 1;
     if (MOVE_DOWN.some((k) => this.down.has(k))) y += 1;
     const len = Math.hypot(x, y);

@@ -18,6 +18,10 @@ export const { spawnSkillMinion } = await load('systems/SkillSystem') as typeof 
 export const { killEnemy } = await load('systems/Combat') as typeof import('../../src/systems/Combat');
 export const { pauseButtonRect, skillButtonRect } = await load('systems/Input') as typeof import('../../src/systems/Input');
 export const widgets = await load('ui/widgets') as typeof import('../../src/ui/widgets');
+// v1.8.0：战斗界面与武器、减闪开关必须来自同一个模块实例。
+export const motion = await load('render/motion') as typeof import('../../src/render/motion');
+export const { EVOLUTIONS, CATALOG_MAP, weaponDefOf } = await load('weapons/registry') as typeof import('../../src/weapons/registry');
+export const { updateStormGates, stormGateSide } = await load('systems/BossProps') as typeof import('../../src/systems/BossProps');
 await loader.close();
 
 export const saved = new Map<string, string>();

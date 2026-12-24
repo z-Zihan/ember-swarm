@@ -3,6 +3,7 @@ import type { Enemy } from '../entities/Enemy';
 import { clamp } from '../game/math';
 import type { Banner, World } from '../game/World';
 import { PALETTE, TOKENS, rgba } from '../render/color';
+import { stormGateSide } from '../systems/BossProps';
 import { BOSSES } from '../systems/Bosses';
 import { EVAC_COLOR } from '../systems/Evac';
 import { pauseButtonRect, skillButtonRect } from '../systems/Input';
@@ -25,7 +26,7 @@ const ACTIONS: Partial<Record<Enemy['def']['kind'], string>> = {
   boss: '往两侧躲，避开烬王的冲锋', icegiant: '快出红圈，别被砸中减速',
   foldbeast: '离开地上的线，墙要升起来了', bloodlord: '往外走，别被吸过去',
   tracemoth: '别走回头路，脚印会烧起来', louverbeetle: '灯一亮，站到挡板的影子里',
-  keyduchess: '看清口令，按提示进出烬环', weaverwidow: '绕开蛛丝，别碰到线',
+  keyduchess: '看女爵身边的金圈，站到亮处', weaverwidow: '绕开蛛丝，别碰到线',
   sealpriest: '按顺序踩印，踩对了就能解开', embergod: '找弹环的空隙，穿过去',
   scalearbiter: '少走几步，踩「免」字消掉步数', jawemperor: '快离开剪颚合拢的地方',
 };
@@ -34,7 +35,7 @@ export function evacOrder(world: World, start = 0): boolean {
   return !world.ended && !!world.evac && world.evac.age - start < 6;
 }
 
-export interface Radio extends Banner { instant?: boolean; instructions?: string[] }
+export interface Radio extends Banner { instant?: boolean; instructions?: string[]; essential?: string[] }
 
 // v1.8.0：只替换旧版固定广播，不覆盖其他剧情、招式或后续版本的新提示。
 const CALLS = new Map([
@@ -48,60 +49,119 @@ const CALLS = new Map([
   ['远征结束。', '铰冠帝蠊倒了。'],
 ]);
 
-export function battleRadio(world: World, boss: Enemy | undefined, start: number): Radio | null {
-  const action = immediateRadio(world, boss, start);
-  const b = world.banner;
-  if (!b || world.ended) return action;
-  // v1.8.0：首招与击破可能已经由内核合成一句。保护期间把它与当前动作放在同一块底板，
-  // 击破后立即指路，随后由撤离频道播完剩余时间。旧版无阶段的固定频道仍交给即时口令处理。
-  const held = (b.cue === 'lesson' || b.cue === 'defeat') && b.time < (b.holdUntil ?? 0);
-  if (!held && b.stage !== 'cleared' && b.stage !== 'evac' && b.stage !== 'gate') return action;
-  const instructions: string[] = [];
-  if (b.warn && b.warn !== action?.line.replace('：', ' ')) instructions.push(b.warn);
-  if (action && action.line !== b.line) instructions.push(action.line);
-  instructions.push(b.line);
-  return { ...(action ?? b), warn: undefined, instant: true, instructions };
+// v1.8.0：判罚看各自的机关和施法者。横幅只有一个槽，换装、试射结束或另一位关主
+// 登场都能改写它，不能用喊话人、当前血条或登场秒数推测机关是否仍在生效。
+function liveOrders(world: World, lines: string[]): Enemy | undefined {
+  let speaker: Enemy | undefined;
+  const add = (owner: Enemy, text: string) => {
+    if (owner.dead || owner.hp <= 0 || lines.includes(text)) return;
+    speaker ??= owner;
+    lines.push(text);
+  };
+  const puzzle = world.sealPuzzle;
+  if (puzzle && puzzle.left > 0) {
+    const order = puzzle.order.map(g => ['点', '杠', '叉'][g]).join(' → ');
+    add(puzzle.owner, '踩印顺序：' + order);
+  }
+  const gate = world.stormGate;
+  if (gate) {
+    const side = stormGateSide(gate, world.player);
+    const target = gate.side ? '外圈' : '内圈';
+    const status = side === null ? '太远，往回走' : side === gate.side ? '站对了' : '站到亮处';
+    add(gate.owner, `女爵${target} · ${status}`);
+  }
+  if (world.weftHook.line) add(world.weftHook.line.owner, '快去碰白线头');
+  else {
+    const thread = world.weftLines.find(line => !line.hooked);
+    if (thread) add(thread.owner, ACTIONS.weaverwidow!);
+  }
+  if (world.exposure) add(world.exposure.owner, '灯亮时站到板影里');
+  if (world.duty) {
+    const owner = world.duty.owner;
+    const unused = world.mintSeals.some(seal => seal.owner === owner && !seal.used);
+    add(owner, unused ? ACTIONS.scalearbiter! : '少走几步，别超出步数');
+  }
+  for (const jaw of world.jaws) {
+    if (!jaw.hit) add(jaw.owner, '守住轴心或跑出颚尖');
+  }
+  const wall = world.foldWalls.find(w => w.state === 0);
+  if (wall) add(wall.owner, ACTIONS.foldbeast!);
+  const trail = world.tracePrints[0] ?? world.traceQueue[0];
+  if (trail) add(trail.owner, ACTIONS.tracemoth!);
+  // 普通孕巢虫也能产卵，只对两位关主的卵发口令。第一关不能踩卵，第四关要等到重击落地。
+  for (const egg of world.eggs) {
+    if (egg.dead) continue;
+    if (egg.owner.def.kind === 'emberbrood') add(egg.owner, ACTIONS.emberbrood!);
+    if (egg.owner.def.kind === 'broodmother') add(egg.owner, '踩掉脚边的卵');
+  }
+  for (const enemy of world.bossesAlive()) {
+    if (enemy.dashPhase === 'windup' || enemy.dashPhase === 'dash') add(enemy, '往两侧躲开冲锋');
+  }
+  return speaker;
 }
 
-function immediateRadio(world: World, boss: Enemy | undefined, start: number): Radio | null {
-  // 旧版末关可能先出信标，仍有存活关主时先指路打关主。
-  // v1.8.0：部署与击杀都可能留下旧广播。统一由下方的信标口令接管，过期后不再画旧标牌名。
-  const banner = (boss || world.evac) && world.banner?.who === '避难所 · 撤离频道' ? null : world.banner;
-  const line = banner && CALLS.get(banner.line);
-  const b = banner && line ? { ...banner, line } : banner;
-  if (world.ended) return world.evacuated ? b : null;
-  if (!boss && world.evac && (evacOrder(world, start) || world.banner?.stage === 'evac')) {
-    // v1.8.0：报出信标名，和烬环的安全区提示分开。
-    const who = world.level.id === 'l15' ? '烬神倒了 · 撤离信标'
-      : world.level.id === 'l25' ? '总闸合上了 · 撤离信标' : '避难所 · 撤离信标';
-    return { who, line: `进绿圈，守满 ${world.evac.holdTime} 秒撤离`,
-      color: EVAC_COLOR, time: world.evac.age - start, duration: 6, instant: true };
-  }
-  if (!boss || boss.age >= 5.5) return b;
-  const kind = boss.def.kind;
-  const spec = BOSSES.find(s => s.kind === kind);
-  if (!spec) return b;
+function bossTitle(world: World, boss: Enemy): string {
+  const spec = BOSSES.find(s => s.kind === boss.def.kind);
+  if (!spec) return boss.def.name;
   const deputy = world.level.bosses.length === 2 && BOSSES[world.level.bosses[0] ?? -1] === spec;
-  const who = `${spec.name} · ${deputy ? '副将 1/2' : spec.faction} · ${spec.title}`;
-  const original = b?.warn === spec.name + ' 降临';
-  // 有些招式与登场同帧写广播，实际的踩印顺序、进出方向等优先于通用动作。
-  const puzzle = world.sealPuzzle;
+  return `${spec.name} · ${deputy ? '副将 1/2' : spec.faction} · ${spec.title}`;
+}
+
+export function battleRadio(world: World, boss: Enemy | undefined, start: number): Radio | null {
+  const b = world.banner;
+  if (world.ended) return world.evacuated ? b : null;
+  const lines: string[] = [];
+  const owner = boss && liveOrders(world, lines);
   const gate = world.stormGate;
-  if (kind === 'sealpriest' && puzzle) {
-    const order = puzzle.order.map(g => ['点', '杠', '叉'][g]).join(' → ');
-    return { who, line: '踩印顺序：' + order, color: PALETTE.gold, time: boss.age, duration: puzzle.left, instant: true };
+  const evacuating = !boss && world.evac && (evacOrder(world, start) || b?.stage === 'evac');
+  const held = b?.cue === 'lesson' && b.time < (b.holdUntil ?? 0);
+  const result = b?.who === '环钥女爵' && !gate && (b.line === '错侧 · 受罚' || b.line === '落脚正确');
+  let who = owner ? bossTitle(world, owner) : '';
+  let color: string = owner ? PALETTE.gold : PALETTE.boss;
+  const add = (line: string) => { if (!lines.includes(line)) lines.push(line); };
+  if (evacuating && world.evac) {
+    who = world.level.id === 'l15' ? '烬神倒了 · 撤离信标'
+      : world.level.id === 'l25' ? '总闸合上了 · 撤离信标' : '避难所 · 撤离信标';
+    add(`进绿圈，守满 ${world.evac.holdTime} 秒撤离`);
+    color = EVAC_COLOR;
   }
-  // v1.8.0：内核关门时直接清空对象。
-  if (kind === 'keyduchess' && gate) {
-    return { who, line: gate.side === 0 ? '回到环内' : '走到环外', color: PALETTE.gold, time: boss.age, duration: gate.t, instant: true };
+  // v1.8.0：能一起排下就保留故事和动作句。极矮屏先留齐实战口令，不让长故事挤掉整块。
+  const essential = lines.slice();
+  // v1.8.0：首招与副将机关并排。挂扣和开印后优先说具体操作，关门当帧先交代结果。
+  if (boss && !result) {
+    const kind = boss.def.kind;
+    const specific = (kind === 'sealpriest' && (world.sealPuzzle || b?.cue === 'order' || b?.warn?.startsWith('踩印顺序') || boss.stun > 0))
+      || (kind === 'keyduchess' && gate) || (kind === 'scalearbiter' && world.duty)
+      || (kind === 'weaverwidow' && world.weftHook.line);
+    const action = ACTIONS[kind];
+    if (action && !specific && (boss.age < 2.5 || (kind === 'bonefort' && boss.age < 5.5))) {
+      add(action);
+      if ((kind === 'emberbrood' || kind === 'bonefort') && !essential.includes(action)) essential.push(action);
+      who ||= bossTitle(world, boss);
+    }
+    if (world.bosses.pendingRain().length) {
+      const dodge = lines.find(line => line.includes('红圈')) ?? '快离开地上的红圈';
+      add(dodge);
+      if (!essential.includes(dodge)) essential.push(dodge);
+      who ||= bossTitle(world, boss);
+    }
   }
-  const move = b && (b.who === '祭主' || b.who === '环钥女爵' || b.who === '仲裁者' || b.who === '百叶圣甲');
-  if (move) return { ...b, who: spec.name.includes(b.who) ? who : b.who, instant: true };
-  if (boss.age >= 2.5) {
-    if (!original) return b;
-    if (!b.line.includes('先到')) return { ...b, who, warn: undefined, instant: true };
+  // v1.8.0：首印顺序可能也留在登场大字里，机关结束后不能从旧大字或排队横幅再播。
+  if (b && (held || b.cue === 'defeat' || b.stage === 'cleared' || b.stage === 'evac' || result || (gate && b.stage === 'gate'))) {
+    if (b.warn && !b.warn.startsWith('踩印顺序')) add(b.warn);
+    if (b.stage !== 'gate') add(b.line);
+    if (!who || b.stage === 'gate') who = b.who;
+    if (!owner && !evacuating) color = b.color;
   }
-  return { who, line: ACTIONS[kind] ?? spec.intro, color: PALETTE.boss, time: boss.age, duration: 5.5, instant: true };
+  if (lines.length) {
+    const instructions = lines.length > 1 || owner || held || evacuating || result ? lines : undefined;
+    const shorter = essential.length && essential.length < lines.length ? essential : undefined;
+    return { who, line: lines[0]!, color, instructions, essential: shorter, time: b?.time ?? 0, duration: b?.duration ?? 0, instant: true };
+  }
+  if (!b || b.cue === 'order' || b.stage === 'gate' || ((boss || world.evac) && b.who === '避难所 · 撤离频道')) return null;
+  const line = CALLS.get(b.line) ?? b.line;
+  if (b.cue === 'lesson' || b.cue === 'arrival') return { ...b, line, warn: undefined, instant: true };
+  return line === b.line ? b : { ...b, line };
 }
 
 export function crown(ctx: CanvasRenderingContext2D, x: number, y: number): void {
@@ -224,7 +284,7 @@ function drawMarker(ctx: CanvasRenderingContext2D, kind: Marker, x: number, y: n
 export function planPointers(
   ctx: CanvasRenderingContext2D, world: World, bosses: readonly Enemy[], w: number, h: number, zoom: number,
   radio: Rect | null, event: Rect | null, progress: Rect | null,
-  warning: Rect | null, hero: Rect, tip: Rect | null, bossTop: number | null, knob: Rect | null,
+  warning: Rect | null, hero: Rect, tip: Rect | null, bossTop: number | null, knob: Rect | null, card: Rect | null,
 ): ((occupied: Rect[]) => void) | null {
   const crate = world.events.crate;
   const cx = w / 2, cy = h / 2;
@@ -232,7 +292,7 @@ export function planPointers(
   const bottom = Math.min(h - (bosses.length || h < 520 ? 96 : 40), (bossTop ?? h) - 30);
   const pause = pauseButtonRect(w, h), skill = skillButtonRect(w, h);
   // v1.8.0：沿边、向内和紧凑排布都要保护同一组内容，已画标记按整个图文框占位。
-  const blocks = [radio, progress, warning, hero, tip, event, knob];
+  const blocks = [radio, progress, warning, hero, tip, event, knob, card];
   const placed: (Rect & { angle: number; kind: Marker; label: string; cy: number; wrap: boolean })[] = [];
   function place(target: Point, kind: Marker, compact = false): boolean {
     const { x: sx, y: sy } = project(world, target, w, h, zoom);

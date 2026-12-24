@@ -182,6 +182,11 @@ export class GenericWeapon extends CooldownWeapon {
     };
   }
 
+  // v1.8.0：按实际召唤列表画底座，包含登记前的第一帧。
+  minionsForRender(): readonly Readonly<Ally>[] {
+    return this.minions;
+  }
+
   override deactivate(world: World): void {
     // v1.8.0：先释放武器及随从的分火占用，再清掉武器内部的持续效果
     if (this.aimTarget) world.releaseFocus?.(this, this.aimTarget);
@@ -953,22 +958,9 @@ export class GenericWeapon extends CooldownWeapon {
     world.projectiles.push(proj);
   }
 
-  override draw(ctx: CanvasRenderingContext2D, world: World): void {
+  // v1.8.0：持有和离场后的命中区域共用底色、边线、贴图和到期渐隐。
+  drawGroundZones(ctx: CanvasRenderingContext2D, fx = bulletColorOf(this.spec.color, this.spec.modifiers, this.spec.archetype, this.id)): void {
     const s = this.spec;
-    const p = world.player;
-    // v1.6.1：局内特效贴图的颜色，与这把武器的子弹同色（灼烧偏橙、冰缓偏冰蓝）
-    const fx = bulletColorOf(s.color, s.modifiers, s.archetype, this.id);
-    // 待爆
-    for (const b of this.pendingBlast) {
-      ctx.save();
-      ctx.globalAlpha = 0.5;
-      ctx.strokeStyle = s.color;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r * (1 - b.t / 0.35), 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
     // 区域
     for (const z of this.zones) {
       const zk = Math.min(1, z.life / 0.3);
@@ -990,6 +982,25 @@ export class GenericWeapon extends CooldownWeapon {
       drawEffectGlow(ctx, 'zone', fx, z.x, z.y, z.r, (z.x + z.y) * 0.01);
       ctx.restore();
     }
+  }
+
+  override draw(ctx: CanvasRenderingContext2D, world: World): void {
+    const s = this.spec;
+    const p = world.player;
+    // v1.6.1：局内特效贴图的颜色，与这把武器的子弹同色（灼烧偏橙、冰缓偏冰蓝）
+    const fx = bulletColorOf(s.color, s.modifiers, s.archetype, this.id);
+    // 待爆
+    for (const b of this.pendingBlast) {
+      ctx.save();
+      ctx.globalAlpha = 0.5;
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r * (1 - b.t / 0.35), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    this.drawGroundZones(ctx, fx);
     // 脉冲
     for (const pu of this.pulses) {
       const k = 1 - pu.t / 0.35;

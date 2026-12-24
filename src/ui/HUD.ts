@@ -1,4 +1,5 @@
 import { reducedMotion, stormSignal } from '../render/motion';
+import { ArmoryCard } from './ArmoryCard';
 import { fieldText } from './reviewCopy';
 import { CONFIG } from '../game/config';
 
@@ -85,6 +86,7 @@ export function noticeBlocked(world: World, overlay: boolean): boolean {
 interface SkillHint extends Rect { text: string; style: TextStyle }
 
 export class HUD {
+  readonly armory = new ArmoryCard();
   /** 平滑显示的 HP 比例（掉血时有"延迟扣除"的白条效果） */
   private displayHp = 1;
   private lagHp = 1;
@@ -98,7 +100,6 @@ export class HUD {
   // v1.8.0：按对象锁定，镜头变化时重算屏幕位置。
   private gemTarget: World['gems'][number] | undefined;
   private gotGemUntil = 0;
-  private readonly liveBosses: Enemy[] = [];
   private earlyBeacon: EvacBeacon | null = null;
   private orderStart = 0;
   /** 虫潮表离屏缓存（标签 + 条 + 百分比），每 METER_REFRESH 秒重绘一次 */
@@ -112,7 +113,11 @@ export class HUD {
   draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, dt: number, overlay = false, input?: Input): void {
     // 暂停 / 升级 / 结算屏盖在上面时不画 HUD：菜单自带标题与数据，HUD 的计时、血条会透出来
     // 和菜单标题行叠字（360 宽的升级屏最明显）
-    if (overlay) return;
+    if (overlay) {
+      this.armory.hide();
+      return;
+    }
+    this.armory.sync(world);
     // v1.8.0：第一帧和旋转当帧都用当前尺寸。战斗小字保底 11，关键提示用 14 号起排。
     setFontScale(Math.min(w, h) < 720 ? 0.9 : 1, 11);
     try {
@@ -127,9 +132,8 @@ export class HUD {
     dt: number, input: Input | undefined, zoom: number,
   ): void {
     const p = world.player;
-    const bosses = this.liveBosses;
-    bosses.length = 0;
-    for (const e of world.enemies) if (e.def.isBoss && !e.dead && e.hp > 0) bosses.push(e);
+    // v1.8.0：同一批出场顺序同时决定血条、剩余人数与屏外方向。
+    const bosses = world.bossesAlive();
     const boss = bosses.at(-1);
     // v1.8.0：兼容旧版帝蠊先死的顺序，不能在还要打副将时用完撤离提示。
     if (world.evac && boss) this.earlyBeacon = world.evac;
@@ -137,7 +141,9 @@ export class HUD {
       this.orderStart = this.earlyBeacon.age;
       this.earlyBeacon = null;
     }
-    const radio = battleRadio(world, boss, this.orderStart);
+    // v1.8.0：实时口令和重要结果优先，待显示的失效说明排在普通插播前，按实际绘制计时。
+    const channel = battleRadio(world, boss, this.orderStart);
+    const radio = channel?.instant ? channel : this.armory.feedback ?? channel;
     const hpRatio = clamp(p.hp / p.maxHp, 0, 1);
     this.displayHp += (hpRatio - this.displayHp) * Math.min(1, dt * 20);
     this.lagHp = this.lagHp > this.displayHp ? Math.max(this.displayHp, this.lagHp - dt * 0.6) : this.displayHp;
@@ -149,21 +155,11 @@ export class HUD {
     const progress = world.evac ? this.drawEvacProgress(ctx, world, world.evac, w, h) : null;
     const ceiling = Math.min(warning?.y ?? h, progress?.y ?? h);
     const narrow = w < 640;
+    const pending = this.armory.pending;
     let eventRect: Rect | null = null;
-    if (narrow) this.drawNarrowHud(ctx, world, w, h, hpRatio, ceiling);
-    else {
-      this.drawVitals(ctx, world, hpRatio, w);
-      this.drawTimer(ctx, world, w, !!boss);
-      this.drawStormCountdown(ctx, world, w);
-      this.drawContract(ctx, world, w);
-      this.drawChapter(ctx, world, w);
-      if (ceiling > METER_Y + METER_H / 2) this.drawIntensityMeter(ctx, world, w, dt);
-      if (this.gotGemUntil <= world.time || warning) eventRect = this.drawEventStatus(ctx, world, w, ceiling);
-      this.drawKills(ctx, world, w);
-    }
-    this.drawMutations(ctx, world, w, h);
+    if (!narrow && (this.gotGemUntil <= world.time || warning)) eventRect = this.drawEventStatus(ctx, world, w, ceiling);
     const bossTop = boss ? this.drawBossBar(ctx, boss, bosses.length, w, h) : null;
-    const notice = world.links.notice(dt, !!radio || noticeBlocked(world, false));
+    const notice = world.links.notice(dt, pending || !!radio || noticeBlocked(world, false));
     if (notice) drawText(ctx, notice, w / 2, h - 112, { size: 14, color: TOKENS.signal, weight: 700, shadow: true });
     // v1.8.0：广播、指针和教学共用本帧的主角与控件占位，脚环和向上跳动的精灵都算在内。
     const pos = project(world, p, w, h, zoom);
@@ -174,8 +170,41 @@ export class HUD {
     const stick = joy ? { x: joy.ox - JOY_RADIUS, y: joy.oy - JOY_RADIUS, w: 2 * JOY_RADIUS, h: 2 * JOY_RADIUS } : null;
     // v1.8.0：广播和指针都必须让开警报、撤离进度与技能教学，换位置时仍使用同一帧的占位。
     const knob = joy ? { x: joy.x - 17, y: joy.y - 17, w: 34, h: 34 } : null;
-    // v1.8.0：每次只保留整组导航都放得下的广播候选。没有广播的帧也用同一套投影和避让。
-    const plan = (rect: Rect | null) => planPointers(ctx, world, bosses, w, h, zoom, rect, eventRect, progress, warning, hero, tip, bossTop, knob);
+    // v1.8.0：主角和脚环、危险警报、撤离进度、操作、教学、关主条和整组导航优先。
+    // 即时指令与导航一同试排，军械柜只能占余位，整卡放不下就压成单排；播报、装备和连杀最后排，不能盖住触区。
+    let card: Rect | null = null;
+    const picked = this.gotGemUntil > world.time && !world.ended && !stormSignal(world);
+    const receipt = picked && pending ? { x: 8, y: 77, w: w - 16, h: 22 } : null;
+    const plan = (rect: Rect | null, panel = card) => planPointers(ctx, world, bosses, w, h, zoom, rect,
+      eventRect, progress, warning, hero, tip, bossTop, knob, panel);
+    if (pending) {
+      const gate = world.stormGate;
+      const center = gate && project(world, gate.owner, w, h, zoom);
+      const field = gate && center && { ...center, inner: gate.innerRadius * zoom, outer: gate.outerRadius * zoom, side: gate.side };
+      const blocks = [hero, warning, progress, tip, pauseButtonRect(w, h), skillButtonRect(w, h), eventRect, knob, receipt];
+      card = this.armory.layout(w, h, bossTop ?? h - 6, blocks, field, rect => {
+        if (!radio?.instant) return !!plan(null, rect);
+        return !!this.drawRadio(ctx, radio, w, h, bossTop, hero,
+          [warning, progress, tip, rect, receipt], [stick, knob, eventRect], r => !!plan(r, rect), true);
+      });
+      if (card) this.armory.draw(ctx, card);
+      else this.armory.hide();
+    }
+    // v1.8.0：矮横屏让装备和紧凑卡共用顶栏，给两枚冠和撤离标记留出左右两侧。
+    const strip = !!card && (card.y < 106 || picked || (!narrow && h < 600));
+    if (narrow || strip) this.drawNarrowHud(ctx, world, w, h, hpRatio, ceiling, strip);
+    else {
+      this.drawVitals(ctx, world, hpRatio, w);
+      this.drawTimer(ctx, world, w, !!boss);
+      this.drawStormCountdown(ctx, world, w);
+      this.drawContract(ctx, world, w);
+      this.drawChapter(ctx, world, w);
+      if (ceiling > METER_Y + METER_H / 2) this.drawIntensityMeter(ctx, world, w, dt);
+      this.drawKills(ctx, world, w);
+    }
+    if (!card || (narrow ? card.y + card.h < h - 150 || card.y > h - 130 : card.x + card.w < w - 126 || card.y > 110)) {
+      this.drawMutations(ctx, world, w, h);
+    }
     let paintPointers: ReturnType<typeof planPointers> = null;
     const reserve = (rect: Rect) => {
       const paint = plan(rect);
@@ -183,10 +212,12 @@ export class HUD {
       paintPointers = paint;
       return true;
     };
+    // v1.8.0：拿到第一颗经验石的教学不能与紧凑卡共用第二行，提前给它留位。
     const radioRect = radio ? this.drawRadio(ctx, radio, w, h, bossTop, hero,
-      [warning, progress, tip], [stick, knob, eventRect], boss || world.evac ? reserve : undefined) : null;
+      [warning, progress, tip, card, receipt], [stick, knob, eventRect], boss || world.evac ? reserve : undefined) : null;
+    if (radioRect && radio === this.armory.feedback) this.armory.markRead(dt);
     // v1.8.0：先保护主角与脚环、警报、进度、操作与教学、关主血条和导航。边界说明最后压缩自己。
-    const occupied: Rect[] = [];
+    const occupied: Rect[] = card ? [card] : [];
     if (boss || world.evac || world.events.crate || world.chests.length) (paintPointers ?? plan(radioRect))?.(occupied);
     if (!world.ended && !stormSignal(world)) {
       if (this.gemTutUntil > world.time) {
@@ -198,7 +229,7 @@ export class HUD {
         const opts = { size: 14, bg: PALETTE.xp, variant: 'outline' } as const;
         const tw = tagSize(ctx, msg, opts).w;
         const x = narrow ? (h < 520 && w < 440 ? N_PAD : (pauseButtonRect(w, h).x - tw) / 2) : (w - tw) / 2;
-        drawTag(ctx, msg, x, narrow ? 44 : 106, opts);
+        drawTag(ctx, msg, x, receipt ? receipt.y + 11 : narrow ? 44 : 106, opts);
       }
     }
     // v1.8.0：主角、警报、撤离、控件、教学、导航和关主血条必须完整。装备、协同和连杀最后排，
@@ -213,10 +244,10 @@ export class HUD {
         }
         return true;
       };
-      this.drawWeapons(ctx, world, fits);
+      this.drawWeapons(ctx, world, fits, strip ? card : null);
       this.drawPassives(ctx, world, h, fits);
       this.drawSynergies(ctx, world, fits);
-      this.drawCombo(ctx, world, w, h, fits);
+      if (!strip) this.drawCombo(ctx, world, w, h, fits);
     }
     this.drawStormHint(ctx, world, w, h, hero, bossTop, [warning, progress, tip, knob, radioRect, eventRect, ...occupied]);
     if (input?.isTouch) {
@@ -244,7 +275,7 @@ export class HUD {
   private drawCombo(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, fits: FitsHud): void {
     const n = world.combo;
     if (n < 5) return;
-    if (h >= 520 && world.banner?.warn && world.banner.time < WARN_DURATION) return;
+    if (!this.armory.box && h >= 520 && world.banner?.warn && world.banner.time < WARN_DURATION) return;
     const fade = Math.min(1, world.comboTimer / 0.6);
     const pop = Math.min(1.5, 1 + world.comboPop * 0.18); // 烬环一次烧死几十只时弹跳封顶，免得数字盖住半屏
     const size = Math.round((22 + Math.min(14, n * 0.08)) * pop);
@@ -253,7 +284,7 @@ export class HUD {
     const digits = { size, weight: 800, mono: true, color: PALETTE.emberHot, shadow: true };
     const glow = size * 1.45;
     const half = Math.max(glow, measureText(ctx, `×${n}`, digits) / 2 + 3);
-    if (h < 520 || !fits(w / 2 - half, y - glow, half * 2, glow * 2)) {
+    if (h < 520 || this.armory.box || !fits(w / 2 - half, y - glow, half * 2, glow * 2)) {
       const label = `连杀 ${n}`;
       const opts = { size: 14, align: 'right', variant: 'outline', bg: PALETTE.emberHot, alpha: fade } as const;
       const tag = tagSize(ctx, label, opts);
@@ -359,7 +390,7 @@ export class HUD {
     const radius = target.radius * zoom + 5 + 5 * pulse;
     ctx.save();
     // 吸到脚边时只画角色轮廓以外的环，不在小人脸上闪。
-    for (const block of [radio, hero]) {
+    for (const block of [radio, hero, this.armory.box]) {
       if (!block) continue;
       ctx.beginPath();
       ctx.rect(0, 0, w, h);
@@ -578,7 +609,7 @@ export class HUD {
     const inside = evac.inside || done;
     drawText(ctx, '撤离进度', x, y - 12, { ...LABEL, spacing: 0.06, size: 14, color: EVAC_COLOR });
     // v1.8.0：仅在撤离口令有效时引导进圈。部署和顿帧时 inside 尚未更新，脚下已经是信标时不催人走。
-    const enter = !inside && !this.liveBosses.length && evacOrder(world, this.orderStart)
+    const enter = !inside && !world.bossesAlive().length && evacOrder(world, this.orderStart)
       && Math.hypot(world.player.x - evac.x, world.player.y - evac.y) > evac.radius;
     const status = done ? '撤离成功' : world.player.dead ? '未能撤离' : inside ? '正在守信标'
       : enter ? '进绿圈守信标' : '离开光圈 · 进度暂停';
@@ -774,20 +805,20 @@ export class HUD {
    * 第 1 行：等级、血量、临时连杀角标，右侧留给暂停键。
    * 第 2 行：计时、烬环、合约；第 3 行留给当前机制，没有目标时留空。
    */
-  private drawNarrowHud(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, hpRatio: number, ceiling: number): void {
+  private drawNarrowHud(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, hpRatio: number, ceiling: number, strip: boolean): void {
     const p = world.player;
     const crit = hpRatio <= 0.35;
     const pb = pauseButtonRect(w, h);
     const rightLimit = pb.x - 8;
-    const y1 = 22;
+    const y1 = strip ? 17 : 22;
 
     // v1.7.8：从两端排版，只让中间的分段血条伸缩，不让 HP 或连杀伸进暂停键。
-    const tw = drawTag(ctx, `LV ${p.level}`, N_PAD, y1, { size: TYPE.body, mono: true });
+    const tw = drawTag(ctx, strip ? (w >= 640 ? `LV ${p.level} · ` : '') + formatTime(world.time) : `LV ${p.level}`, N_PAD, y1, { size: TYPE.body, mono: true });
     let hpRight = rightLimit;
     // v1.8.0：窄横屏也要保留总击杀，和连杀分开标识。
-    if (h < 520 && w < 440) {
+    if (!strip && h < 520 && w < 440) {
       drawTag(ctx, `击杀 ${world.kills}`, hpRight, 44, { size: 14, align: 'right', bg: TOKENS.bone });
-    } else if (h < 520) {
+    } else if (strip ? w >= 640 : h < 520) {
       hpRight -= drawTag(ctx, `击杀 ${world.kills}`, hpRight, y1, { size: 14, align: 'right', bg: TOKENS.bone }) + 8;
     }
     const hpText = `${crit && reducedMotion ? '低血' : crit ? '! HP' : 'HP'} ${Math.max(0, Math.ceil(p.hp))}/${p.maxHp}`;
@@ -797,7 +828,7 @@ export class HUD {
     };
     const barX = N_PAD + tw + 8;
     // v1.8.0：为低血文字和数字留足宽度，连杀先收紧字号，再省掉标签。
-    if (world.combo >= 5 && (h < 520 || !(world.banner?.warn && world.banner.time < WARN_DURATION))) {
+    if (world.combo >= 5 && (this.armory.box || h < 520 || !(world.banner?.warn && world.banner.time < WARN_DURATION))) {
       const room = hpRight - barX - measureText(ctx, hpText, hpStyle) - 8;
       const label = `连杀 ${world.combo}`;
       const badge = { size: TYPE.body, align: 'right', variant: 'outline', bg: PALETTE.emberHot, alpha: clamp(world.comboTimer / 0.6, 0, 1) } as const;
@@ -827,6 +858,7 @@ export class HUD {
     }
     drawText(ctx, hpText, hpRight, y1 + 1, hpStyle);
 
+    if (strip) return;
     // v1.7.8：第二行在暂停键下沿以下，可以用足整行；按实测文字宽度给合约留位。
     const y2 = Math.max(y1 + 26, pb.y + pb.h + 12);
     const timeText = formatTime(world.time);
@@ -992,13 +1024,16 @@ export class HUD {
   }
 
   /** 武器栏：细线方格 + 几何图标 + 等级刻度 */
-  private drawWeapons(ctx: CanvasRenderingContext2D, world: World, fits: FitsHud): void {
-    const y = WEAPON_ROW_Y;
+  private drawWeapons(ctx: CanvasRenderingContext2D, world: World, fits: FitsHud, header: Rect | null): void {
+    const y = header ? 36 : WEAPON_ROW_Y;
+    const span = world.weapons.length * (WEAPON_SLOT + 6) - 6;
+    const left = header && header.y < y + WEAPON_SLOT + 2 && header.x < PAD + 14 + span + 2
+      ? header.x + header.w + 12 : PAD + 14;
     // v1.8.0：尽量保留整排装备，640 宽时四个紧凑格占 126 像素，刚好让开撤离条。
-    const compact = !fits(PAD + 14, y, world.weapons.length * (WEAPON_SLOT + 6) - 6, WEAPON_SLOT);
+    const compact = !fits(left, y, span, WEAPON_SLOT);
     const size = compact ? 30 : WEAPON_SLOT;
     world.weapons.forEach((wpn, i) => {
-      const x = compact ? 6 + i * (size + 2) : PAD + 14 + i * (size + 6);
+      const x = compact ? 6 + i * (size + 2) : left + i * (size + 6);
       if (!fits(x, y, size, size)) return;
       const def = weaponDefOf(wpn.id);
       // v1.0.6：斜切角槽位，描边用稀有度色（进化 = 金）；3D 图标自带圆底
@@ -1330,7 +1365,7 @@ export class HUD {
   // v1.8.0：关键指令首帧全亮、整句显示；普通台词保留逐字效果。返回整块占位供教学和方位标记避让。
   private drawRadio(
     ctx: CanvasRenderingContext2D, b: Radio, w: number, h: number,
-    bossTop: number | null, hero: Rect, protectedAreas: (Rect | null)[], occupied: (Rect | null)[], fits?: (r: Rect) => boolean,
+    bossTop: number | null, hero: Rect, protectedAreas: (Rect | null)[], occupied: (Rect | null)[], fits?: (r: Rect) => boolean, measureOnly = false,
   ): Rect | null {
     const t = b.time;
     const alpha = b.instant ? 1 : Math.min(clamp(t / 0.25, 0, 1), clamp((b.duration - t) / 0.5, 0, 1));
@@ -1339,7 +1374,7 @@ export class HUD {
     // 仍先占位，受保护的广播先压缩留白与署名，按完整正文的实际行数整体避让。
     const messages = (b.instructions ?? [b.line]).map(fieldText);
     const speaker = fieldText(b.who);
-    if (b.warn && !protectedAreas[0] && !protectedAreas[1]) this.drawWarn(ctx, fieldText(b.warn), b.color, t, w, h);
+    if (!measureOnly && b.warn && !protectedAreas[0] && !protectedAreas[1] && !this.armory.box) this.drawWarn(ctx, fieldText(b.warn), b.color, t, w, h);
     const size = w < 640 || h < 520 ? 15 : 18;
     const body: TextStyle = { size, weight: b.instant ? 700 : 500, align: 'left', color: TOKENS.bone, alpha };
     const who: TextStyle = { size: b.instant ? 14 : 12, weight: 600, spacing: 0.1, color: b.color, shadow: true, alpha, align: 'left' };
@@ -1386,7 +1421,13 @@ export class HUD {
       ?? (fits ? layout(Math.max(60, side - markerLabelWidth(ctx, '000m')), true, blocks)
         ?? layout(Math.max(60, side - MARKER_SIZE), true, blocks) : null);
     const result = fit([...required, ...occupied]) ?? fit(required);
+    if (!result && b.essential) {
+      // v1.8.0：必须项已占位，长故事放不下时只保留所有有效的操作指令。
+      return this.drawRadio(ctx, { ...b, instructions: b.essential, essential: undefined }, w, h,
+        bossTop, hero, protectedAreas, occupied, fits, measureOnly);
+    }
     if (!result) return null;
+    if (measureOnly) return result.spot;
     const { spot, lines, lh, head, from, pad, style } = result;
     const top = spot.y + head, left = spot.x;
     ctx.save();
@@ -1470,6 +1511,7 @@ export class HUD {
   }
 
   reset(): void {
+    this.armory.reset();
     this.displayHp = 1;
     this.lagHp = 1;
     this.meterTimer = 0;
@@ -1479,7 +1521,6 @@ export class HUD {
     this.gemTarget = undefined;
     this.tutUntil = 0;
     this.tutChecked = false;
-    this.liveBosses.length = 0;
     this.earlyBeacon = null;
     this.orderStart = 0;
     if (!this.gemTutSeen) {

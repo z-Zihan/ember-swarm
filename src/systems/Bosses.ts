@@ -222,7 +222,8 @@ name: '烬神',
   },
   {
     kind: 'keyduchess', name: '环钥女爵', faction: '瓷霜', title: '灰界司阀', def: ENEMY_DEFS.keyduchess,
-    intro: '她握着烬环的门',
+    // v1.8.0：站位只看女爵脚下的金圈。
+    intro: '看她脚下的金圈，站到亮处',
     phaseLines: ['环钥女爵：门开了', '环钥女爵：换边'],
     phases: [
       { hpAbove: 0.65, cycle: 12, timeline: [{ at: 0, move: { kind: 'gate', centerAngle: 0, width: 1.5, side: 0 } }, { at: 6, move: { kind: 'gate', centerAngle: 90, width: 1.5, side: 1 } }] },

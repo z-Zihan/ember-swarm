@@ -3,6 +3,7 @@ import { CONFIG } from '../game/config';
 import { damp, distSq, levelValue, randRange, TAU } from '../game/math';
 import type { World } from '../game/World';
 import { rgba } from '../render/color';
+import { reducedMotion } from '../render/motion';
 import { drawGlow } from '../render/glow';
 import { applyBurn, damageEnemy } from '../systems/Combat';
 import { Weapon, type StatLabel, type StatTable } from './Weapon';
@@ -81,6 +82,11 @@ export class SpiritWolf extends Weapon {
   /** 其他狼已锁定的目标，尽量让多只狼分散扑咬 */
   private readonly claimed = new Set<Enemy>();
   private readonly scratch: Enemy[] = [];
+
+  // v1.8.0：向战场开放只读视图，复活和死亡仍由武器维护。
+  wolvesForRender(): readonly Readonly<Wolf>[] {
+    return this.wolves;
+  }
 
   override deactivate(): void {
     this.wolves.length = 0;
@@ -237,8 +243,8 @@ export class SpiritWolf extends Weapon {
     const maxHp = levelValue(WOLF_STATS.hp, this.level);
     for (const w of this.wolves) {
       if (w.dead) continue;
-      // 无敌帧闪烁（复活/受击）
-      const blink = w.invuln > 0 && Math.floor(w.invuln * 16) % 2 === 0;
+      // v1.8.0：减闪时保留狼的本色和透明度，不改变受击与复活计时。
+      const blink = !reducedMotion && w.invuln > 0 && Math.floor(w.invuln * 16) % 2 === 0;
       const alpha = blink ? 0.55 : 0.92;
       ctx.globalCompositeOperation = 'lighter';
       drawGlow(ctx, WOLF_COLOR, w.x, w.y, RADIUS * 3.2 * BODY_SCALE, 0.7 * alpha);
@@ -269,7 +275,7 @@ export class SpiritWolf extends Weapon {
 /** 俯视火狼剪影（朝 +x）：四腿交替摆动 + 尾巴甩动 + 尖吻 + 双耳 */
 function drawWolfBody(ctx: CanvasRenderingContext2D, w: Wolf): void {
   const swing = Math.sin(w.gait * TAU);
-  const body = w.flash > 0 ? '#fff1c9' : WOLF_COLOR;
+  const body = !reducedMotion && w.flash > 0 ? '#fff1c9' : WOLF_COLOR;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 

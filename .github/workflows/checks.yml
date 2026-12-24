@@ -80,3 +80,8 @@ jobs:
       - run: node_modules/.bin/tsx scripts/regress-merge-review.ts
       # v1.8.0：失锁回标题时重读进度，暂停和选卡回战斗时保留摇杆
       - run: node_modules/.bin/tsx scripts/regress-merge-return.ts
+      # v1.8.0：关主判定、离场区域、友军底座和军械柜实战入口
+      - run: node_modules/.bin/tsx scripts/regress-battle-wiring.ts
+      - run: node_modules/.bin/tsx scripts/regress-armory.ts
+      # v1.8.0：核对机关、首招教学和各类插播并发时实际画出的口令
+      - run: node_modules/.bin/tsx scripts/regress-battle-orders.ts

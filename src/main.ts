@@ -133,7 +133,10 @@ class Game {
         this.futureSave = hasFutureSave();
       }
       // v1.8.0：从标题、选关或结算进基地都在按下时绑定目标，换页后旧触点不能接着操作。
-      this.input.tapTarget = to === 'base' ? point => this.base.pressTarget(point) : null;
+      // v1.8.0：战斗只绑定已经画出的军械柜，换页即撤下触区，保留对局中的预览。
+      this.hud.armory.hide();
+      this.input.tapTarget = to === 'base' ? point => this.base.pressTarget(point)
+        : to === 'playing' ? point => this.hud.armory.target(point) : null;
       // v1.8.0：暂停和选卡只保留战斗中已有的摇杆，旧菜单的按压、拖动和排队点击一律作废。
       if (to === 'menu' || to === 'gameover') this.input.releaseJoystick();
       this.input.joystickEnabled = to === 'playing';
@@ -318,6 +321,12 @@ class Game {
 
     // v1.8.0：列表重排前作废旧坐标，包括尚未抬手的拖动和同帧到达的点击。战斗摇杆与选卡独立处理。
     const state = this.fsm.state;
+    if (state === 'playing' && (this.menuWidth !== w || this.menuHeight !== h)) {
+      this.hud.armory.hide();
+      input.cancelPendingTouch();
+      this.menuWidth = w;
+      this.menuHeight = h;
+    }
     if ((state === 'base' || state === 'character' || state === 'mutation')
       && (this.menuWidth !== w || this.menuHeight !== h)) {
       input.cancelPendingTouch();
@@ -484,7 +493,7 @@ class Game {
         // 触屏：右上角暂停按钮（其余触点在左侧形成摇杆，不作为点击）
         const c = input.consumeClick();
         if (input.isTouch && !world.ended) {
-          if (c) {
+          if (c && !c.target) {
             const r = pauseButtonRect(w, h);
             if (c.x >= r.x && c.x <= r.x + r.w && c.y >= r.y && c.y <= r.y + r.h) {
               this.openPause();
@@ -492,7 +501,11 @@ class Game {
             }
           }
         }
-        this.simulate(world, dt);
+        // v1.8.0：确认只提交上一帧可见的预览。模拟后先记住本步新碰到的柜子，再进入升级或结算。
+        const selecting = !!this.hud.armory.box;
+        this.hud.armory.update(world, input, c);
+        this.simulate(world, dt, selecting);
+        this.hud.armory.sync(world);
         if (world.isOver) this.endRun(world);
         else if (world.player.pendingLevelUps > 0 && !world.ended) this.openLevelUp(world);
         break;
@@ -585,11 +598,11 @@ class Game {
   }
 
   /** 按固定上限拆分子步推进模拟，保证高速物体的碰撞稳定（余量说明见 CONFIG.substepSlack） */
-  private simulate(world: World, dt: number): void {
+  private simulate(world: World, dt: number, selecting: boolean): void {
     const t0 = performance.now();
     const steps = Math.min(CONFIG.maxSubsteps, Math.max(1, Math.ceil(dt / CONFIG.maxSubstep - CONFIG.substepSlack)));
     const sub = dt / steps;
-    const move = this.input.moveAxis();
+    const move = this.input.moveAxis(selecting);
     let ran = 0;
     // 多子步 = 设备已经在吃力：告诉 World 降频（分离每 2 步一次、粒子只推寿命）
     world.lowPower = steps > 1;
@@ -812,6 +825,7 @@ class Game {
       this.menuCamY = this.world.camera.y;
     }
     this.levelUp.reset();
+    this.hud.armory.reset();
     this.world = null;
     clearBossWhiteCache();
     clearEnemyWhiteCache();

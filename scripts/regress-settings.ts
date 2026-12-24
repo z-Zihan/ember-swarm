@@ -5,7 +5,7 @@ import { createServer } from 'vite';
 import type { Input, PointerPoint } from '../src/systems/Input';
 import type { Rect } from '../src/ui/widgets';
 import { area, ctx, labels, paths, saved, storage, run, spawn, applyReward, sizes, skillButtonRect, pauseButtonRect, REWARD_BY_ID, LEVELS, CharacterScreen } from './lib/hud';
-import { game, resize, allowScreenImages } from './lib/shell';
+import { game, resize, allowScreenImages, SpiritWolf } from './lib/shell';
 
 const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } });
 const load = (name: string) => server.ssrLoadModule('/src/' + name + '.ts');
@@ -456,6 +456,31 @@ try {
   const boss = spawn(world,0,2000,0);
   boss.flash = world.player.flash = 0.1;
   const renderer = game.renderer;
+  // v1.8.0：从实际受击走到两段无敌帧，记录躯干填色与透明度，不把眼睛、尾巴和光晕算进去。
+  const pack = run();
+  const wolf = new SpiritWolf();
+  wolf.update(0,pack);
+  const animal = wolf.wolvesForRender()[0]!;
+  pack.spawnEnemy(pack.enemyDefOf('brute'),animal.x,animal.y,1,1);
+  pack['rebuildGrid']();
+  Object.assign(animal,{invuln:0});
+  wolf.update(0,pack);
+  assert.ok(animal.flash > 0 && animal.invuln > 0);
+  const bodyInk = () => {
+    const ellipse = ctx.ellipse;
+    const seen: unknown[] = [];
+    ctx.ellipse = (...args) => { if (args[2]===11 && args[3]===5.5) seen.push(ctx.fillStyle,ctx.globalAlpha); };
+    try { wolf.draw(ctx); } finally { ctx.ellipse = ellipse; }
+    return seen;
+  };
+  for (const [flash,invuln] of [[0.12,0.75],[0,0.5],[0,0.45],[0,0]] as const) {
+    Object.assign(animal,{flash,invuln});
+    assert.deepEqual(bodyInk(),['#ff7a3d',0.92],'减闪时保留狼本色和亮度');
+    toggle();
+    assert.deepEqual(bodyInk(),[flash?'#fff1c9':'#ff7a3d',invuln===0.75||invuln===0.5?0.55:0.92]);
+    toggle();
+  }
+  pass('W6 幽狼受击、无敌两相与常态，减闪开关 8 帧通过');
   // v1.8.0：同一帧分别比较原图、矢量缓存及画笔颜色，额外白影和替换本体都必须能被识别。
   const { ENEMY_DEFS } = await load('entities/Enemy') as typeof import('../src/entities/Enemy');
   const sample = run();

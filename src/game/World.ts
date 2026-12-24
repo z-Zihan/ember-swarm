@@ -477,6 +477,11 @@ export class World {
     this.inFlight.push(weapon);
   }
 
+  // v1.8.0：仅借出当前队列，离场后的攻击由战斗子步推进，画面只看尚存的区域。
+  inFlightWeapons(): readonly GenericWeapon[] {
+    return this.inFlight;
+  }
+
   // v1.8.0：在途弹也能留下有效地面场，两个队列互斥，命中任意一个区域即可
   hasGroundZoneAt(x: number, y: number): boolean {
     for (const w of this.weapons) if (w instanceof GenericWeapon && w.hasGroundZoneAt(x, y)) return true;

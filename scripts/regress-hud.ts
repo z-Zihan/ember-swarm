@@ -95,7 +95,7 @@ check('S3-3 同向、分向、主备与同帧招式',()=>{
     spawn(game);
     game.bosses.update(1/60,game);
     game.announce('章节','进入新地图','#fff',3);
-    assert.match(paint(new HUD(),game),i===10?/回到环内/:/踩印顺序.*[点杠叉]/);
+    assert.match(paint(new HUD(),game),i===10?/女爵.*内圈/:/踩印顺序.*[点杠叉]/);
   }
 });
 
@@ -128,7 +128,7 @@ const actions: Record<string, string> = {
   boss: '往两侧躲，避开烬王的冲锋', icegiant: '快出红圈，别被砸中减速',
   foldbeast: '离开地上的线，墙要升起来了', bloodlord: '往外走，别被吸过去',
   tracemoth: '别走回头路，脚印会烧起来', louverbeetle: '灯一亮，站到挡板的影子里',
-  keyduchess: '看清口令，按提示进出烬环', weaverwidow: '绕开蛛丝，别碰到线',
+  keyduchess: '看女爵身边的金圈，站到亮处', weaverwidow: '绕开蛛丝，别碰到线',
   sealpriest: '按顺序踩印，踩对了就能解开', embergod: '找弹环的空隙，穿过去',
   scalearbiter: '少走几步，踩「免」字消掉步数', jawemperor: '快离开剪颚合拢的地方',
 };

@@ -44,7 +44,8 @@ export const NEW_BASE_NODES: readonly NewNode[] = [
   { id: 'F6', branch: 'F', name: '碎星夹', max: 2, b: 240, prereq: [['F2']], effect: (r) => `环绕刃首次碰到普通敌时把它推开 ${8 * r}，同一敌 4 秒内不重复` },
   { id: 'F7', branch: 'F', name: '试射票', max: 2, b: 380, prereq: [['F4']], effect: (r) => `开局额外试用一把随机稀有武器 ${12 + 6 * r} 秒，不占格` },
   { id: 'F8', branch: 'F', name: '火漆封名', max: 1, b: 650, prereq: [['F5'], ['damage']], effect: () => `初武（武器栏第一把）升到 V 时送 1 次免费重掷` },
-  { id: 'F9', branch: 'F', name: '遗物军械柜', max: 1, b: 2400, prereq: [['F7'], ['F8']], effect: () => `开局脚边出现军械柜：碰到即用随机传说武器替换初武（每局一次，不去碰就不换）` },
+  // v1.8.0：柜子只给预览，碰到后仍可保留原武器。
+  { id: 'F9', branch: 'F', name: '遗物军械柜', max: 1, b: 2400, prereq: [['F7'], ['F8']], effect: () => `开局脚边有军械柜，碰到先看随机传说武器和等级，再决定换不换初武（每局一次）` },
   // ── S 生存 ──
   { id: 'S1', branch: 'S', name: '厚帆布', max: 3, b: 100, effect: (r) => `最大生命 +${5 * r}` },
   { id: 'S2', branch: 'S', name: '缓冲跟', max: 3, b: 180, prereq: [['S1']], effect: (r) => `受击后的保护时间延长 ${(0.06 * r).toFixed(2)} 秒` },
@@ -79,7 +80,8 @@ export const NEW_BASE_NODES: readonly NewNode[] = [
   { id: 'A3', branch: 'A', name: '回响洞', max: 1, b: 260, prereq: [['A1']], effect: () => `脉冲每第 8 次追加一发 30% 伤害的回声` },
   { id: 'A4', branch: 'A', name: '灰影墙', max: 3, b: 230, prereq: [['A2']], effect: (r) => `主动技能使用后获得 ${(0.3 * r).toFixed(1)} 秒穿身（不受接触伤害）` },
   { id: 'A5', branch: 'A', name: '情绪灯', max: 2, b: 220, prereq: [['A3']], effect: (r) => `生命低于一半时经验吸引距离再 +${10 * r}` },
-  { id: 'A6', branch: 'A', name: '环行证', max: 2, b: 300, prereq: [['A4']], effect: (r) => `每局第一次走对烬环门回复 ${3 * r} 生命` },
+  // v1.8.0：环行证看女爵的口令，与安全区无关。
+  { id: 'A6', branch: 'A', name: '环行证', max: 2, b: 300, prereq: [['A4']], effect: (r) => `每局第一次站对女爵的内外圈，回复 ${3 * r} 生命` },
   { id: 'A7', branch: 'A', name: '旧梦匣', max: 1, b: 720, prereq: [['A5']], effect: () => `每局一次：升级时多一张候选卡（四选一）` },
   { id: 'A8', branch: 'A', name: '灰身', max: 1, b: 1800, prereq: [['A6'], ['A7']], effect: () => `每局第一次低于 10% 生命时化为灰影 3 秒：不攻击、不受伤、可移动（不拦致命一击）` },
   // ── L 运气 ──

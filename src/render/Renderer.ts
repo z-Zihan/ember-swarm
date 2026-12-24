@@ -11,6 +11,7 @@ import { clamp, TAU } from '../game/math';
 import type { PendingBlast, Puddle, World } from '../game/World';
 import { EVAC_COLOR, type EvacBeacon } from '../systems/Evac';
 import { BLOOD_MOON_COLOR, CRATE_RADIUS, type SupplyCrate } from '../systems/Events';
+import { SpatialHash } from '../systems/SpatialHash';
 import type { Storm } from '../systems/Storm';
 import { Background, biomeIndexAt } from './Background';
 import { mix, PALETTE, rgba, TOKENS, UI_FONT } from './color';
@@ -606,6 +607,8 @@ export class Renderer {
     // v1.7.10：武器上层、命中粒子和飘字先画，不把它们的画笔状态带到角色层
     ctx.save();
     for (const w of world.weapons) if (w.layer === 'over' && !world.player.dead) w.draw(ctx, world);
+    // v1.8.0：离场武器只补绘在途攻击留下的圈，弹丸由世界统一绘制。
+    if (!world.player.dead) for (const w of world.inFlightWeapons()) w.drawGroundZones(ctx);
     world.particles.draw(ctx);
     // v1.8.0：世界字与飘字按实际镜头倍率换算字号下限。
     world.texts.draw(ctx, this.zoom);
@@ -848,27 +851,37 @@ export class Renderer {
       ctx.stroke();
       ctx.restore();
     }
-    // 烬环门：在烬环上画一段亮门 + 目标侧
+    // v1.8.0：与关门判定共用女爵当前位置和两条半径。金色只铺目标侧，外沿暗带表示越界。
     const g = world.stormGate;
     if (g) {
-      const R = world.storm.radius;
+      const { x, y } = g.owner;
+      const pulse = reducedMotion ? 0.5 : Math.abs(Math.sin(g.t * 6));
       ctx.save();
-      ctx.globalAlpha = reducedMotion ? 0.8 : 0.6 + 0.3 * Math.abs(Math.sin(g.t * 6));
-      ctx.strokeStyle = PALETTE.gold;
-      ctx.lineWidth = 10;
-      ctx.beginPath();
-      ctx.arc(0, 0, R, g.angle - g.width / 2, g.angle + g.width / 2);
-      ctx.stroke();
-      // 目标侧整片着色（判定只看内/外，不按扇区；画扇区会误导玩家挤到门里）
-      ctx.globalAlpha = reducedMotion ? 0.2 : 0.16 + 0.08 * Math.abs(Math.sin(g.t * 6));
       ctx.fillStyle = PALETTE.gold;
+      ctx.globalAlpha = 0.16 + 0.08 * pulse;
       ctx.beginPath();
-      if (g.side === 0) ctx.arc(0, 0, R, 0, TAU);
+      if (g.side === 0) ctx.arc(x, y, g.innerRadius, 0, TAU);
       else {
-        ctx.arc(0, 0, R + 240, 0, TAU);
-        ctx.arc(0, 0, R, TAU, 0, true);
+        ctx.arc(x, y, g.outerRadius, 0, TAU);
+        ctx.moveTo(x + g.innerRadius, y);
+        ctx.arc(x, y, g.innerRadius, TAU, 0, true);
       }
       ctx.fill();
+      ctx.globalAlpha = 0.5;
+      ctx.strokeStyle = TOKENS.ink;
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.arc(x, y, g.outerRadius + 6, 0, TAU);
+      ctx.stroke();
+      ctx.globalAlpha = 0.65 + 0.3 * pulse;
+      ctx.strokeStyle = PALETTE.gold;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(x, y, g.innerRadius, 0, TAU);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, y, g.outerRadius, 0, TAU);
+      ctx.stroke();
       ctx.restore();
     }
     // 税印
@@ -1028,14 +1041,19 @@ export class Renderer {
 
   // v1.8.0：试用到期、换装后索敌登记可能滞留。按仍在场的武器和技能本体绘制，含刚放下或复活的那帧。
   private markedAllies?: Set<object>;
+  // v1.8.0：模拟网格早于位移和召唤。仅有远处底座时才按绘制坐标建一次网格，所有来源共用。
+  private baseGrid?: SpatialHash<Enemy>;
+  private baseNearby?: Enemy[];
+  private baseGridReady = false;
 
   private drawAllyBases(world: World): void {
     const marked = this.markedAllies ??= new Set<object>();
     marked.clear();
+    this.baseGridReady = false;
     for (const weapon of world.weapons) {
-      if (weapon instanceof GenericWeapon) this.drawBases(world, weapon['minions'], marked);
+      if (weapon instanceof GenericWeapon) this.drawBases(world, weapon.minionsForRender(), marked);
       if (weapon instanceof SpiritWolf) {
-        for (const wolf of weapon['wolves']) {
+        for (const wolf of weapon.wolvesForRender()) {
           if (wolf.dead || marked.has(wolf)) continue;
           marked.add(wolf);
           this.drawBase(world, wolf.x, wolf.y, 11, false, false);
@@ -1044,9 +1062,13 @@ export class Renderer {
     }
     this.drawBases(world, world.skill.passive.turrets, marked);
     this.drawBases(world, world.skill.passive.minions, marked);
+    if (this.baseGridReady) {
+      this.baseGrid?.clear();
+      if (this.baseNearby) this.baseNearby.length = 0;
+    }
   }
 
-  private drawBases(world: World, allies: readonly Ally[], marked: Set<object>): void {
+  private drawBases(world: World, allies: readonly Readonly<Ally>[], marked: Set<object>): void {
     for (const a of allies) {
       if (!a.alive || marked.has(a)) continue;
       marked.add(a);
@@ -1057,9 +1079,14 @@ export class Renderer {
   private drawBase(world: World, x: number, y: number, r: number, turret: boolean, low: boolean): void {
     if (!this.visible(x, y, 24)) return;
     if ((world.player.x - x) ** 2 + (world.player.y - y) ** 2 > 160 ** 2) {
+      const grid = this.baseGrid ??= new SpatialHash<Enemy>(96);
+      if (!this.baseGridReady) {
+        for (const e of world.enemies) if (!e.dead && e.hp > 0) grid.insert(e);
+        this.baseGridReady = true;
+      }
       let close = false;
-      for (const e of world.enemies) {
-        if (!e.dead && e.hp > 0 && (e.x - x) ** 2 + (e.y - y) ** 2 <= (r + e.radius + 12) ** 2) {
+      for (const e of grid.query(x, y, r + 12, this.baseNearby ??= [])) {
+        if ((e.x - x) ** 2 + (e.y - y) ** 2 <= (r + e.radius + 12) ** 2) {
           close = true;
           break;
         }
