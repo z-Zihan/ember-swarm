@@ -4,7 +4,7 @@ import { inputClock } from './lib/controls';
 import type { Input } from '../src/systems/Input';
 import type { UpgradeOption } from '../src/systems/Upgrades';
 import type { Rect } from '../src/ui/widgets';
-import { EVOLUTIONS, HUD, area, killEnemy, labels, motion, paint, paths, pauseButtonRect, run, saved, skillButtonRect, spawn, weaponDefOf } from './lib/hud';
+import { activeSkillTutorial, skillBubble, groundWarnings, coversGround, EVOLUTIONS, HUD, area, killEnemy, labels, motion, paint, paths, pauseButtonRect, run, saved, skillButtonRect, spawn, weaponDefOf } from './lib/hud';
 import { game, resize } from './lib/shell';
 
 let seed=812;
@@ -206,6 +206,7 @@ for (const reduce of [false,true]) {
       for (const id of ['nova','arc','orbit'] as const) w.addWeapon(id);
       w.combo=1234; w.comboTimer=3;
       w.time=130;
+      activeSkillTutorial(hud,w);
       w.player.x=1750;
       w.camera.snap(1750,0);
       w.storm.update(0.4,w);
@@ -241,9 +242,16 @@ for (const reduce of [false,true]) {
           assert.equal(marks.length,20,[width,height,text].join(' '));
         }
         const radius=Math.ceil(32*w.viewZoom+3);
-        for (const re of [/立即撤入安全区/,/距安全区/,/按右下圆钮/,/撤离进度/,/女爵外圈/,/^撤离( 175m)?$/]) label(re);
+        // v1.8.0：环门压到教学行时，气泡只能换位或让开；门在镜头外仍须完整教学。
+        const teaching=text.includes('按右下圆钮');
+        if (dense) assert.ok(teaching,text);
+        if (teaching) {
+          const bubble=skillBubble();
+          assert.ok(bubble && !groundWarnings(w,width,height).some(zone=>coversGround(bubble,zone)),text);
+        }
+        for (const re of [/立即撤入安全区/,/距安全区/,/可用/,/撤离进度/,/女爵外圈/,/^撤离( 175m)?$/]) label(re);
         if (dense) { label(/^94m$/); label(/^105m$/); }
-        assert.ok(drawn.includes(box) && drawn.length>=(dense?8:6));
+        assert.ok(drawn.includes(box) && drawn.length>=(dense?8:teaching?6:5));
         const required:Rect[]=[...drawn,skillButtonRect(width,height),pauseButtonRect(width,height),
           {x:Math.round(width/2)-radius,y:Math.round(height/2)-radius,w:2*radius,h:2*radius},
           label(/HP |^100$/),label(/^(连杀 |×)1234$/),label(/100%/),label(/还剩/)];
@@ -406,6 +414,7 @@ for (const [width,height] of [[667,375],[844,390],[640,520],[800,540]] as const)
     w.player.x=70; w['updatePickups'](1/60);
     for (const id of ['nova','arc','orbit'] as const) w.addWeapon(id);
     w.time=130; w.player.x=1750; w.camera.snap(1750,0); w.storm.update(0.4,w);
+    activeSkillTutorial(hud,w);
     if (evac) { w.deployEvac(0,0); w.evac!.age=7; }
     w.combo=1234; w.comboTimer=3; w.skill.state.cooldownLeft=0;
     const owner=spawn(w);
@@ -416,12 +425,21 @@ for (const [width,height] of [[667,375],[844,390],[640,520],[800,540]] as const)
       owner.x=w.player.x+dx; owner.y=dy;
       const text=paint(hud,w,width,height);
       const box=hud.armory.box!;
-      assert.ok(box && text.includes('立即撤入安全区') && text.includes('按右下圆钮') && text.includes(side?'女爵外圈':'女爵内圈'),text);
+      assert.ok(box && text.includes('立即撤入安全区') && text.includes('可用') && text.includes(side?'女爵外圈':'女爵内圈'),text);
       if (evac) assert.ok(text.includes('撤离进度') && text.includes('175m'),text);
       for (const r of [hud.armory.accept!,hud.armory.decline!]) assert.ok(r.w>=44 && r.h>=44);
       const x=Math.round(width/2)+dx*w.viewZoom, y=Math.round(height/2)+dy*w.viewZoom;
       const dist=(r:Rect)=>Math.hypot(Math.max(0,r.x-x,x-r.x-r.w),Math.max(0,r.y-y,y-r.y-r.h));
       const outer=250*w.viewZoom;
+      // v1.8.0：以最终气泡和女爵实际位置核对。卡片避不开亮区时，不能同时保留可撤的教学。
+      const bubble=skillBubble();
+      if (text.includes('按右下圆钮')) assert.ok(bubble && dist(bubble)>outer && dist(box)>=outer,text);
+      else {
+        const right={x:width-166,y:height-136,w:160,h:32};
+        const left={...right,x:6};
+        assert.ok(dist(box)<outer || Math.min(dist(left),dist(right))<=outer+12*w.viewZoom+4,
+          JSON.stringify({width,height,dx,dy,side,reduced,evac,box,outer,actual:dist(box)}));
+      }
       // 顶栏在警报和导航上沿以上。任一端能放下就必须完全离圈，另检查本次复现点。
       if ([6,width-250].some(x=>dist({x,y:32,w:244,h:44})>=outer) || (width===667 && dx===-106 && dy===-106)) {
         assert.ok(dist(box)>=outer,JSON.stringify({width,height,dx,dy,side,reduced,evac,box,outer,actual:dist(box)}));

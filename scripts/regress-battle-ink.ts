@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { emptyBaseLevels } from '../src/systems/BaseTree';
 import type { Input } from '../src/systems/Input';
-import { HUD, ctx, labels, paths, run, saved, skillButtonRect, spawn, widgets } from './lib/hud';
+import { activeSkillTutorial, groundWarnings, coversGround, project, renderer, HUD, ctx, labels, paths, run, saved, skillButtonRect, spawn, widgets } from './lib/hud';
 import { collisions, recordHud } from './lib/hudInk';
 
 let seed = 812;
@@ -11,6 +11,7 @@ const ids = ['swiftHorde','denseHorde','sprinters'];
 const touches = [[120,94,120,94],[115,178,115,178],[170,199,225,199],[42,180,42,180]] as const;
 // v1.8.0：与 main.ts 同步触屏模式。否则假画布会在紧凑卡片上凭空多画两枚键盘提示。
 widgets.setKeyHintsDeviceTouch(true);
+let taught = 0, letters = 0, folded = 0;
 let count = 0, cards = 0, mutations = 0, calls = 0, loaded = 0, hidden = 0;
 // v1.8.0：在同一个顶栏里复现遮挡。只移动原标签的实画记录，保留采集器分配的归属。
 function checkOwnership(hud: InstanceType<typeof HUD>, frame: ReturnType<typeof recordHud>, ...args: Parameters<typeof hud.draw>) {
@@ -79,6 +80,7 @@ for (const level of [15,20,25]) for (const n of [2,0,1,3]) {
   const p=world.player;
   p.x=70; p.invuln=300; world['updatePickups'](1/60);
   world.time=120; p.x=1750; world.storm.update(0.4,world);
+  activeSkillTutorial(hud,world);
   const advance=(steps:number)=>{for(let i=0;i<steps;i++) world.update(1/60,{x:0,y:0});};
   const a=spawn(world,0,1050);
   if(level===15) a.hp=a.maxHp/2;
@@ -107,7 +109,7 @@ for (const level of [15,20,25]) for (const n of [2,0,1,3]) {
         }
         // 正向检查保证提前返回或漏掉控件也会失败。这些名字不参与碰撞对象的选择。
         const text=ink.filter(a=>a.mark.startsWith('字')).map(a=>a.mark.slice(1)).join('');
-        for(const s of [...orders,'安全区','立即撤入安全区','距安全区','按右下圆钮','震开虫群','可用',...(w>800?['85m']:['70m','74m']),'还剩 2 位','100%',
+        for(const s of [...orders,'安全区','立即撤入安全区','距安全区','可用',...(w>800?['85m']:['70m','74m']),'还剩 2 位','100%',
           ...evac?['撤离进度','175m']:[]]) assert.ok(text.includes(s),tag+' '+s+' '+text);
         assert.ok(text.includes('HP ') || text.includes('/ 100'),tag);
         assert.match(text,/\d\d:\d\d/);
@@ -117,7 +119,49 @@ for (const level of [15,20,25]) for (const n of [2,0,1,3]) {
         if (blocked) assert.ok(world.armoryOffer&&!hud.armory.accept&&!hud.armory.decline);
         assert.ok(ink.some(r=>r.mark==='stroke圆16' && r.x+r.w/2===x && r.y+r.h/2===y),tag);
         assert.ok(ink.some(r=>r.group.endsWith('暂停')&&r.w===44),tag);
-        assert.ok(ink.some(r=>r.group.endsWith('教学')&&r.h===32),tag);
+        // v1.8.0：极小屏的圈边、印字和剪颚会堵住教学行。控件、指令与进度照查，有空则须完整教学。
+        const bubble=ink.filter(r=>r.group.endsWith('教学'));
+        if (h>340 || (level===15 && ox===120 && !evac)) assert.ok(bubble.length,tag);
+        if (evac) {
+          assert.ok(text.includes('进度暂停') && text.includes('0 / 10s'),tag);
+          const plate=ink.find(r=>r.group.startsWith('drawEvacProgress') && r.mark==='fillRect');
+          assert.ok(plate && ink.some(r=>r.group.startsWith('drawEvacProgress') && r.mark==='strokeRect'),tag);
+          if (plate.h===34) {
+            folded++;
+            for (const r of ink.filter(i=>i.group.startsWith('drawEvacProgress') && i.mark.startsWith('字'))) {
+              assert.ok(r.x>=plate.x && r.y>=plate.y && r.x+r.w<=plate.x+plate.w && r.y+r.h<=plate.y+plate.h,tag);
+            }
+          }
+        }
+        assert.equal(text.includes('按右下圆钮'),!!bubble.length,tag);
+        assert.equal(text.includes('震开虫群'),!!bubble.length,tag);
+        if (bubble.length) {
+          const zones=groundWarnings(world,w,h);
+          assert.ok(bubble.some(r=>r.h===32),tag);
+          for (const r of bubble) assert.ok(!zones.some(z=>coversGround(r,z)),tag+' '+r.mark);
+          taught++;
+        }
+        // 世界层在虫群上方重描印字，独立按圆到气泡实画的最短距离检查，防止漏收集。
+        const marks=[...world.sealSpots,...world.mintSeals.filter(s=>!s.used)];
+        assert.ok(marks.length,tag);
+        const layer=renderer(world.viewZoom);
+        const rx=w/2/world.viewZoom, ry=h/2/world.viewZoom;
+        Object.assign(layer,{viewL:world.camera.x-rx,viewR:world.camera.x+rx,viewT:world.camera.y-ry,viewB:world.camera.y+ry});
+        labels.length=0;
+        layer['drawWarningEdges'](world,[]);
+        for (const m of marks) {
+          const letter='glyph' in m ? '点杠叉'[m.glyph] : '免';
+          assert.ok(labels.some(l=>l.text===letter && Math.abs(l.x+l.w/2-m.x)<0.01 && Math.abs(l.y+l.h/2-m.y)<0.01),tag);
+          const {x,y}=project(world,m,w,h,world.viewZoom);
+          // 主角和手指位置由玩家决定，不能移动。其余前景不得遮字，普通教学要避开整个圈。
+          for (const r of ink) {
+            if (r.group==='主角' || r.group.endsWith('摇杆')) continue;
+            const radius=r.group.endsWith('教学') ? ('glyph' in m ? 22 : 20)*world.viewZoom : 8;
+            assert.ok(Math.hypot(Math.max(0,r.x-x,x-r.x-r.w),Math.max(0,r.y-y,y-r.y-r.h))>=radius,
+              tag+' 盖印 '+letter+' '+r.group+' '+r.mark);
+          }
+          letters++;
+        }
         const skill=skillButtonRect(w,h);
         for (const r of ink.filter(t=>t.group.endsWith('技能'))) {
           if (r.mark==='drawImage') loaded++;
@@ -162,4 +206,6 @@ for (const level of [15,20,25]) for (const n of [2,0,1,3]) {
 }
 assert.ok(loaded>0 && loaded<count);
 assert.equal(count,774);
+assert.ok(taught>0 && taught<count && folded>0);
+process.stdout.write('教学实画 '+taught+' 帧、受阻 '+(count-taught)+' 帧、折行进度 '+folded+' 帧、核对印字 '+letters+' 次\n');
 process.stdout.write('战斗实画 '+count+' 帧、'+calls+' 个矩形，军械柜 '+cards+' 帧、异变图标 '+mutations+' 帧、异变全部卡位受阻 '+hidden+' 帧、技能贴图 '+loaded+' 帧，越界与跨组件相交 0\n');

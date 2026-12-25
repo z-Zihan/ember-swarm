@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'vite';
 import type { Input, PointerPoint } from '../src/systems/Input';
 import type { Rect } from '../src/ui/widgets';
-import { area, ctx, labels, paths, saved, storage, run, spawn, applyReward, sizes, skillButtonRect, pauseButtonRect, REWARD_BY_ID, LEVELS, CharacterScreen } from './lib/hud';
+import { activeSkillTutorial, skillBubble, area, ctx, labels, paths, saved, storage, run, spawn, applyReward, sizes, skillButtonRect, pauseButtonRect, REWARD_BY_ID, LEVELS, CharacterScreen } from './lib/hud';
 import { game, resize, allowScreenImages, SpiritWolf } from './lib/shell';
 
 const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } });
@@ -892,6 +892,8 @@ try {
     assert.ok(paths.some(p=>p.op==='strokeRect' && p.args[2]!>=w-6));
   }
   world.skill.state.cooldownLeft=0;
+  // v1.8.0：强制在读教学与提前部署的信标同屏，验证完整控件布局。
+  activeSkillTutorial(display,world);
   assert.ok(world.deployEvac(0,1600));
   world.evac!.age = 7;
   for (const [w,h] of views) {
@@ -912,6 +914,7 @@ try {
   hud.reset();
   const crowded = run(4);
   crowded.time = 130;
+  activeSkillTutorial(hud,crowded);
   crowded.player.y = -1750;
   crowded.player.hp = 1;
   crowded.camera.snap(0,-1750);
@@ -923,7 +926,10 @@ try {
   crowded.announce('避难所','别让虫贴上来','#fff',3);
   crowded.banner!.time = 1;
   let frames = 0;
-  for (const [w,h] of [...views,[320,350],[375,320],[480,320]]) for (let i=0;i<24;i++) {
+  // v1.8.0：同时检查原圈边和圈边移出屏幕的正向样例，后者必须画出气泡。
+  const edge=crowded.storm.radius;
+  for (const radius of [edge,1000]) for (const [w,h] of [...views,[320,350],[375,320],[480,320]]) for (let i=0;i<24;i++) {
+    crowded.storm.radius=radius;
     crowded.viewZoom = Math.max(0.55,Math.min(w/720,h/720,1));
     pair.forEach((b,j)=>{
       const distance = j ? 750 : 940;
@@ -932,16 +938,18 @@ try {
       b.y = crowded.player.y + distance*Math.sin(i*Math.PI/12);
     });
     const text = paint(()=>hud.draw(ctx,crowded,w,h,0,false,input()));
-    for (const needle of ['94m','75m','175m','出圈','撤离进度','低血','按右下圆钮','别让虫','100%','还剩 2 位']) {
+    for (const needle of ['94m','75m','175m','出圈','撤离进度','低血','可用','别让虫','100%','还剩 2 位']) {
       assert.ok(text.includes(needle),w+'×'+h+' 缺少 '+needle+' '+text);
     }
     const distance = labels.filter(l=>l.alpha>0 && /94m|75m|175m|^撤离$|出圈|距安全区|撤离进度|低血|100%|还剩|别让虫/.test(l.text));
-    const bubble = labels.find(l=>l.text.includes('按右下圆钮'))!;
+    const bubble = skillBubble();
+    assert.equal(!!bubble,text.includes('按右下圆钮'));
+    if (radius!==edge) assert.ok(bubble);
     const size = Math.ceil(32*crowded.viewZoom+3);
     const skill = skillButtonRect(w,h);
     separate(w,h,[...new Map(distance.map(l=>[l.text,l])).values(),skill,pauseButtonRect(w,h),
       {x:Math.round(w/2)-size,y:Math.round(h/2)-size,w:2*size,h:2*size},
-      {x:bubble.x-14,y:skill.y-44,w:bubble.w+28,h:32}]);
+      ...(bubble?[bubble]:[])]);
     frames++;
   }
   pass('S4-7 双关主、撤离门、广播、警报与技能教学 '+frames+' 帧通过');

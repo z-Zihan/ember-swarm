@@ -22,6 +22,8 @@ export interface ContractDef {
   done(world: World): boolean;
   /** HUD 进度短字（如「2/3」）；无进度概念时返回空串 */
   progress(world: World): string;
+  // v1.8.0：多种达成方式并列时，结算需要看到每一项，不能只看战斗中领先的一项。
+  report?(world: World): string;
 }
 
 const C = CONFIG.contract;
@@ -91,6 +93,8 @@ export const CONTRACT_DEFS: Readonly<Record<ContractId, ContractDef>> = {
     description: `首幕凑齐 ${C.passiveCount} 件被动或道具，之后要 ${FULL_KIT_ITEMS} 件道具或被动共 ${FULL_KIT_PASSIVE_LEVELS} 级`,
     done: w => w.level.act === 0 ? firstKitCount(w) >= C.passiveCount
       : ownedItemCount(w) >= FULL_KIT_ITEMS || totalPassiveLevels(w) >= FULL_KIT_PASSIVE_LEVELS,
+    report: w => w.level.act === 0 ? `被动和道具 ${firstKitCount(w)}/${C.passiveCount} 件`
+      : `道具 ${ownedItemCount(w)}/${FULL_KIT_ITEMS} 件或被动 ${totalPassiveLevels(w)}/${FULL_KIT_PASSIVE_LEVELS} 级`,
     progress: (w) => {
       if (w.level.act === 0) return `${firstKitCount(w)}/${C.passiveCount} 件`;
       const ic = ownedItemCount(w);

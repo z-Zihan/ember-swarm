@@ -6,6 +6,8 @@ import { PALETTE, rgba, TOKENS } from '../render/color';
 import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/heroSprites';
 import { touchDirections, type Input } from '../systems/Input';
 import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
+import { WISP_SPLIT_TIP } from '../systems/Levels';
+import { WISP_MINI } from '../entities/Enemy';
 import { type MutationId, mutationDefOf } from '../systems/Mutations';
 import { CHARACTER_BY_ID, type SkillKind } from '../systems/Characters';
 import { baseGoalStatus, baseNodePrice, type BaseNodeId } from '../systems/BaseTree';
@@ -48,7 +50,7 @@ export interface RunSummary {
   /** v1.3：这一关「通了什么」（story.clearLine），通关时写在简报里 */
   clearLine?: string;
   /** 本局合约与达成状态（bonus 为已计入信用点的奖励） */
-  contract?: { id: ContractId; done: boolean; bonus: number };
+  contract?: { id: ContractId; done: boolean; bonus: number; report?: string };
   /** 本局主角 */
   characterId?: string;
   /** 本局难度档（0 普通 / 1 困难 / 2 噩梦） */
@@ -114,6 +116,8 @@ function moveAdvice(kind: string, by: string, s: RunSummary): string | undefined
     if (by === '焰蛹') return canTeachBroodBurst(s.levelId, s.characterId, s.fatalContext?.skillReady)
       ? broodBurstAdvice() + '，放完拉开' : '别贴着焰蛹，离开虫卵，给自己留条退路';
     if (by === '裂角兽 · 冲锋') return '看到裂角兽蓄力，往两侧躲开冲锋';
+    // v1.8.0：只有焰屑接触致死才复用分裂教学。
+    if (by === WISP_MINI.name) return WISP_SPLIT_TIP;
   }
   if (kind !== 'zone') return;
   const farFrom = s.fatalContext?.farFrom;
@@ -781,7 +785,24 @@ export class GameOverScreen {
       return true;
     };
     y = creditH + (room >= 95 ? 6 : 2);
-    if (narrow) {
+    // v1.8.0：满编按道具和被动判定。先留住结果和到账说明，进度能同行就同行，否则另起一行。
+    if (c?.report) {
+      const color = c.done ? TOKENS.signal : TOKENS.bone;
+      const status = `合约 · ${name} ${note}`;
+      const detail = narrow ? c.report.replaceAll(' ','') : c.report;
+      const full = `${status} · ${detail}`;
+      if (measureText(ctx,full,{size:13,weight:600}) <= r.w) next(full,color);
+      else {
+        if (narrow && c.done) {
+          if (y + 3 * lh <= r.h) {
+            next(`合约 · ${name} 达成`,color);
+            next(note,color);
+          } else next(`${name} 达成 +${c.bonus}`,color);
+        } else next(status,color);
+        next(detail,TOKENS.bone);
+      }
+      if (route && sub.saved && !warning) next(route,TOKENS.bone);
+    } else if (narrow) {
       if (route && sub.saved && !warning) next(route,TOKENS.bone);
       if (y + 2 * lh <= r.h) {
         next(`本局合约 · ${name}`,TOKENS.boneDim);

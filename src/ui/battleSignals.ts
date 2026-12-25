@@ -6,6 +6,7 @@ import { PALETTE, TOKENS, rgba } from '../render/color';
 import { PHASE_WARNING } from '../systems/BossSystem';
 import { stormGateSide } from '../systems/BossProps';
 import { BOSSES, type BossMove } from '../systems/Bosses';
+import { CRATE_RADIUS } from '../systems/Events';
 import { EVAC_COLOR } from '../systems/Evac';
 import { pauseButtonRect, skillButtonRect } from '../systems/Input';
 import type { SkillKind } from '../systems/Characters';
@@ -46,7 +47,15 @@ export function evacOrder(world: World, start = 0): boolean {
   return !world.ended && !!world.evac && world.evac.age - start < 6;
 }
 
-export interface Radio extends Banner { instant?: boolean; duty?: boolean; instructions?: string[]; essential?: string[] }
+// v1.8.0：即时绘制只决定打字速度。登场故事可以单独让位，同行的动作和结果不能跟着消失。
+export interface Radio extends Banner {
+  instant?: boolean;
+  duty?: boolean;
+  instructions?: string[];
+  essential?: string[];
+  /** 有故事时给出仅含口令的版本，纯故事撤下后没有面板。 */
+  withoutStory?: Radio | null;
+}
 
 // v1.8.0：判罚看各自的机关和施法者。横幅只有一个槽，换装、试射结束或另一位关主
 // 登场都能改写它，不能用喊话人、当前血条或登场秒数推测机关是否仍在生效。
@@ -212,7 +221,9 @@ export function battleRadio(world: World, boss: Enemy | undefined, start: number
   const held = b?.cue === 'lesson' && b.time < (b.holdUntil ?? 0);
   let who = owner ? bossTitle(world, owner) : '';
   // v1.8.0：近身开门时故事在署名里，站位仍只读当前这道门。
-  if (gate && owner === gate.owner && world.banner?.stage === 'gate' && world.bosses.sourceOf(world.banner) === owner) who = world.banner.who;
+  const gateCall = gate && owner === gate.owner && world.banner?.stage === 'gate' && world.bosses.sourceOf(world.banner) === owner
+    ? world.banner.who : undefined;
+  if (gateCall && owner) who = owner.def.name;
   let color: string = owner ? PALETTE.gold : PALETTE.boss;
   const add = (line: string) => { if (!lines.includes(line)) lines.push(line); };
   if (evacuating && world.evac) {
@@ -250,9 +261,11 @@ export function battleRadio(world: World, boss: Enemy | undefined, start: number
       who ||= bossTitle(world, enemy);
     }
   }
+  let story: string | undefined;
   if (b && (held || b.stage === 'cleared' || b.stage === 'evac')) {
     if (b.warn) requireLine(b.warn);
-    if (b.cue !== 'defeat') add(b.line);
+    if (held) story = b.line;
+    else if (b.cue !== 'defeat') add(b.line);
     if (!who) who = b.who;
     if (!owner && !evacuating) color = b.color;
   }
@@ -264,14 +277,20 @@ export function battleRadio(world: World, boss: Enemy | undefined, start: number
   }
   // v1.8.0：脚印等持续口令可能覆盖整个登场期。只把同一位关主仍有效的故事附在末尾，
   // 不加入必须项，整段排不下时沿用原有的指令和结果布局。
-  if (owner && b?.cue === 'arrival' && world.banner && world.bosses.sourceOf(world.banner) === owner) add(b.line);
+  if (owner && b?.cue === 'arrival' && world.banner && world.bosses.sourceOf(world.banner) === owner) {
+    story = b.line;
+  }
   if (lines.length) {
     const instructions = lines.length > 1 || owner || held || evacuating || result ? lines : undefined;
     const shorter = essential.length && essential.length < lines.length ? essential : undefined;
-    return { who, line: lines[0]!, color, duty: !!world.duty, instructions, essential: shorter, time: b?.time ?? 0, duration: b?.duration ?? 0, instant: true };
+    const orders: Radio = { who, line: lines[0]!, color, duty: !!world.duty, instructions, essential: shorter,
+      time: b?.time ?? 0, duration: b?.duration ?? 0, instant: true };
+    if (story) return { ...orders, instructions: [...lines, story], withoutStory: orders };
+    if (gateCall && gateCall !== who) return { ...orders, who: gateCall, withoutStory: orders };
+    return orders;
   }
   if (!b || b.cue === 'defeat' || (b.result && !b.cue) || ((boss || world.evac) && b.who === '避难所 · 撤离频道')) return null;
-  if (b.cue === 'lesson' || b.cue === 'arrival') return { ...b, warn: undefined, instant: true };
+  if (b.cue === 'lesson' || b.cue === 'arrival') return { ...b, warn: undefined, instant: true, withoutStory: null };
   return b;
 }
 
@@ -311,6 +330,93 @@ export function project(world: World, target: Point, w: number, h: number, zoom:
     x: Math.round(w / 2 + cam.offsetX) + (target.x - Math.round(cam.x)) * zoom,
     y: Math.round(h / 2 + cam.offsetY) + (target.y - Math.round(cam.y)) * zoom,
   };
+}
+
+// v1.8.0：凡是玩家必须看清位置才能正确行动的地面目标，故事和普通技能教学都要让开。
+// 包括危险及预警、机关字与安全站位、可交互的落点。普通吸附经验石、友方攻击特效不占位。
+// 印字还要先于口令底板占位。大圆按真实圆边判断，安全区中间不能整屏算成障碍。
+interface GroundArea extends Rect { glyph?: boolean; inner?: number }
+
+export function coversGround(box: Rect, area: GroundArea): boolean {
+  if (box.x >= area.x+area.w || box.x+box.w <= area.x || box.y >= area.y+area.h || box.y+box.h <= area.y) return false;
+  if (area.inner === undefined) return true;
+  const r = area.w/2;
+  const dx = Math.abs(area.x+r-box.x-box.w/2), dy = Math.abs(area.y+r-box.y-box.h/2);
+  return Math.hypot(Math.max(0,dx-box.w/2),Math.max(0,dy-box.h/2)) <= r
+    && Math.hypot(dx+box.w/2,dy+box.h/2) >= area.inner;
+}
+
+export function groundWarnings(world: World, w: number, h: number,
+  options: { gem?: World['gems'][number]; marksOnly?: boolean } = {}): GroundArea[] {
+  const zoom = world.viewZoom;
+  const blocks: GroundArea[] = [];
+  const screen = { x:0, y:0, w, h };
+  const reserve = (x: number, y: number, radius: number, x2 = x, y2 = y) => {
+    const p = project(world, { x: Math.min(x,x2), y: Math.min(y,y2) }, w,h,zoom);
+    const pad = radius * zoom + 4;
+    const box = { x: p.x-pad, y: p.y-pad, w: Math.abs(x2-x)*zoom + 2*pad, h: Math.abs(y2-y)*zoom + 2*pad };
+    if (coversGround(screen,box)) blocks.push(box);
+  };
+  const circle = (center: Point, radius: number, inner = 0, glyph = false) => {
+    const { x, y } = project(world,center,w,h,zoom);
+    const r = radius*zoom + 4;
+    const box = { x:x-r, y:y-r, w:2*r, h:2*r, inner:Math.max(0,inner*zoom-4), glyph };
+    if (coversGround(screen,box)) blocks.push(box);
+  };
+  for (const s of world.sealSpots) circle(s,22,0,true);
+  for (const s of world.mintSeals) if (!s.used) circle(s,20,0,true);
+  // 没有故事或气泡时，口令排版只需印字，省去遍历整场虫群和掉落。
+  if (options.marksOnly) return blocks;
+  const gate = world.stormGate, evac = world.evac;
+  if (gate) circle(gate.owner,gate.outerRadius+12);
+  if (evac) circle(evac,evac.radius+7);
+  circle({x:0,y:0},world.storm.radius+12,world.storm.radius-2);
+  for (const b of world.coverBoards) {
+    if (b.broken) continue;
+    reserve(b.x-b.w/2,b.y-b.h/2,0,b.x+b.w/2,b.y+b.h/2);
+    const ex = world.exposure;
+    if (!ex || ex.owner !== b.owner) continue;
+    // 与曝光判定一致，板后沿光向延伸 200，板前半个厚度也能站人。
+    const dx = Math.cos(ex.angle), dy = Math.sin(ex.angle);
+    reserve(b.x-dx*b.h/2,b.y-dy*b.h/2,b.w/2,b.x+dx*200,b.y+dy*200);
+  }
+  for (const b of world.walls) reserve(b.x-b.w/2-4,b.y-15,0,b.x+b.w/2+4,b.y+15);
+  for (const egg of world.eggs) if (!egg.dead) reserve(egg.x,egg.y,15);
+  for (const c of world.chests) if (!c.dead) {
+    const half = c.radius * (c.big ? 3.3 : 2.6) + 2;
+    reserve(c.x,c.y,half,c.x,c.y-(c.armory ? 16 : 0));
+  }
+  const crate = world.events.crate;
+  if (crate) reserve(crate.x,crate.y,CRATE_RADIUS*(crate.warn>0 ? 3 : 2.4));
+  for (const g of world.gems) if (!g.dead && g.hot !== undefined) reserve(g.x,g.y,g.radius*4+2);
+  const gem = options.gem;
+  if (gem) reserve(gem.x,gem.y,gem.radius+2+10/zoom);
+  for (const e of world.enemies) {
+    if (e.screamPhase === 'channel' && e.def.scream) reserve(e.x,e.y,e.def.scream.ringRadius);
+    if (e.fusing && e.def.bomb) reserve(e.x,e.y,e.def.bomb.blastRadius);
+    if (e.dashPhase === 'windup') {
+      const dash = e.dashProfile;
+      const len = Math.min(220, e.speed * dash.speedMul * dash.duration);
+      reserve(e.x,e.y,e.radius * 0.4,e.x + e.dashDirX * len,e.y + e.dashDirY * len);
+    }
+  }
+  for (const b of world.blasts) reserve(b.x,b.y,b.radius);
+  for (const r of world.bosses.pendingRain()) if (r.t <= 0.7) reserve(r.x,r.y,r.r);
+  for (const p of world.tracePrints) reserve(p.x,p.y,17);
+  for (const p of world.puddles) reserve(p.x,p.y,p.radius);
+  for (const wall of world.foldWalls) reserve(wall.x1,wall.y1,wall.thickness+world.player.radius,wall.x2,wall.y2);
+  for (const line of world.weftLines) reserve(line.x1,line.y1,8,line.x2,line.y2);
+  for (const j of world.jaws) if (!j.hit) {
+    // v1.8.0：剪颚两臂会扫到轴线，命中角容差为 0.12。扇形极值在两端或横纵轴方向。
+    const from = j.axis-j.spread-0.12, to = j.axis+j.spread+0.12;
+    const angles = [from,to];
+    const quarter = Math.PI/2;
+    for (let k=Math.ceil(from/quarter); k*quarter<=to; k++) angles.push(k*quarter);
+    const xs = angles.map(a=>j.len*Math.cos(a)), ys = angles.map(a=>j.len*Math.sin(a));
+    reserve(j.cx+Math.min(-18,...xs),j.cy+Math.min(-18,...ys),5,
+      j.cx+Math.max(18,...xs),j.cy+Math.max(18,...ys));
+  }
+  return blocks;
 }
 
 // v1.8.0：首选位置受阻时，最近的空位必能沿横纵轴贴到障碍边、屏幕边或原坐标。

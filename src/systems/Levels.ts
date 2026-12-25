@@ -260,6 +260,9 @@ const LEVEL_ROWS: readonly Omit<LevelDef, 'story' | 'tip'>[] = [
     weapons: ['missile', 'grenade', 'wolf'], passives: ['power', 'armor'] },
 ];
 
+// v1.8.0：焰屑就是焰魄裂出的小虫，阵亡简报和开场共用同一句应对。
+export const WISP_SPLIT_TIP = '焰魄会裂成三只小虫，边打边走';
+
 /**
  * 每关开局一句教学（避难所呼叫）：只写这一关「怎么做」，内容都来自该关的 sub / rule，不新增机制描述。
  */
@@ -268,7 +271,7 @@ const OPENING_TIPS: Readonly<Record<string, string>> = {
   // v1.7.8：焰魄从第 30 秒起才进入敌人池。
   l01: '开局先打小虫，攒经验升级',
   // v1.8.0：用一行讲清分裂，避免窄屏末字换行压住署名
-  l02: '焰魄会裂成三只小虫，边打边走',
+  l02: WISP_SPLIT_TIP,
   l03: '裂角兽冲之前会蓄力——看到它蓄力就往侧面让开',
   l04: '自爆蛹靠近就炸，边退边让武器打',
   l05: '1:00 雷冠、2:00 烬王，杂兵血量 +10%，先加伤害',

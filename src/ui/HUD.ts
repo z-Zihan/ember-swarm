@@ -3,7 +3,7 @@ import { ArmoryCard } from './ArmoryCard';
 import { CONFIG } from '../game/config';
 
 import { clamp, formatTime } from '../game/math';
-import { BattleResults, battleRadio, canTeachBroodBurst, crown, evacOrder, freeSpot, MARKER_SIZE, markerLabelWidth, planPointers, project, SKILL_ACTION, type Radio } from './battleSignals';
+import { BattleResults, battleRadio, canTeachBroodBurst, coversGround, crown, evacOrder, freeSpot, groundWarnings, MARKER_SIZE, markerLabelWidth, planPointers, project, SKILL_ACTION, type Radio } from './battleSignals';
 import { pactSkillLocked } from '../systems/Rewards';
 import type { Enemy } from '../entities/Enemy';
 import type { World } from '../game/World';
@@ -188,10 +188,12 @@ export class HUD {
     // · 世界层 drawPlayer 的主角、脚环和朝向。drawXpBar 的经验条，drawNarrowHud / drawVitals 的血条、
     //   低血提示及生命数值，clock 的计时、安全区状态和倒计时。drawBossBar 的角标或皇冠、姓名、人数、百分比和血条。
     // · stormWarnings 的撤入指令、距离和伤害，drawStormHint 的方向，drawEvacProgress 的状态、秒数和进度条。
-    // · 桌面技能键与状态、首按前的淡环与拖动教学，drawTouch 的暂停键和摇杆头，drawSkillButton 的图标或替身、就绪或冷却和教学气泡，
+    // · 桌面技能键与状态、首按前的淡环与拖动教学，drawTouch 的暂停键和摇杆头，drawSkillButton 的图标或替身、就绪或冷却，
     //   drawGemTut 的拾取指引和箭头、拾取后标签。ArmoryCard.draw 的卡框、标题、武器等级、按键和两按钮。
+    // · v1.8.0：解印点和未用税印由世界层重描，警报、进度、口令底板、柜卡和导航试排时先给印字留位。
     // · planPointers 的屏外关主和信标底盘、皇冠或门、箭头、距离，drawRadio 的即时口令、重要结果和失效说明。
     // 次要项
+    // · v1.8.0：登场故事与普通技能气泡互斥，都让开地面预警。焰蛹近身联合提示属于即时口令。
     // · 窄屏或宽屏顶栏的等级、身份、经验数，drawTimer 的波次及关主预告，drawKills 的击杀、drawCombo 的连杀，
     //   两种合约进度、drawChapter 的章节、drawIntensityMeter 的虫潮表及百分比。
     // · drawNarrowObjective / drawEventStatus 的关卡、事件与章节横幅和分隔线、血月、挑战计时与进度、金卡。
@@ -201,7 +203,27 @@ export class HUD {
     const skill = skillButtonRect(w, h), pause = pauseButtonRect(w, h);
     const picked = this.gotGemUntil > world.time && !world.ended && !stormSignal(world);
     const receipt = picked && pending ? { x: 8, y: 77, w: w - 16, h: 22 } : null;
-    const tips = input?.isTouch && !burst ? this.skillHints(ctx, world, w, h, knob) : [null];
+    const candidates = input?.isTouch && !burst ? this.skillHints(ctx, world, w, h, knob) : [null];
+    const narrative = radio?.withoutStory !== undefined ? radio : null;
+    const gemSpot = this.gemTutUntil > world.time && !world.ended && !stormSignal(world)
+      ? this.gemTutorialSpot(world,w,h,zoom) : null;
+    const hazards = narrative || candidates[0] || world.sealSpots.length || world.mintSeals.length
+      ? groundWarnings(world,w,h,{ gem:gemSpot?.target, marksOnly:!narrative && !candidates[0] }) : [];
+    const marks = hazards.filter(b => b.glyph);
+    // v1.8.0：印圈挤满极小屏时，撤下教学再试只保留印字和描边，字高下限为 12 像素。
+    const letters = marks.map(r => {
+      const half = Math.ceil(Math.max(12,14*zoom)/2 + 2);
+      return { x:r.x+r.w/2-half, y:r.y+r.h/2-half, w:half*2, h:half*2 };
+    });
+    // v1.8.0：优先用原位置。两行气泡擦到预警时可收掉两侧留白，字号、行距和箭头都不变。
+    const safe = (t: SkillHint | null) => !t || !hazards.some(r => coversGround(t, r));
+    const tips = candidates.filter(safe);
+    for (const t of candidates) {
+      if (!t?.lines || safe(t)) continue;
+      const compact = { ...t, x: t.x + 6, w: t.w - 12 };
+      if (safe(compact)) tips.push(compact);
+    }
+    if (!tips.length) tips.push(null);
     // v1.8.0：首按前的淡环先和技能教学一起占位。矮屏压缩环径，控件留在各自半屏。
     const teachMove = this.firstRun && input?.isTouch && !input.joystickStarted && !joy;
     const warnings = this.stormWarnings(ctx, world, w, h, knob, hero);
@@ -209,10 +231,24 @@ export class HUD {
     const bars: Block[] = bar ? [bar, { ...bar, y: Math.floor(hero.y - bar.h) }, { ...bar, y: 54 }, { ...bar, y: 77 },
       { ...bar, y: Math.ceil(hero.y + hero.h) }, { ...bar, y: Math.ceil(hero.y + hero.h) + 18 }] : [null];
     // v1.8.0：三枚导航和摇杆同时截断横排时，进度仍显示状态、秒数和进度条。
-    if (bar && knob && (pending || knob.y < hero.y)) {
+    if (bar && (marks.length || (knob && (pending || knob.y < hero.y)))) {
       const compact = { x: 6, w: Math.min(bar.w, pause.x - 12), h: 22 };
-      for (const y of [32, 77, Math.floor(hero.y) - compact.h, Math.ceil(knob.y + knob.h), Math.ceil(hero.y + hero.h)]) {
+      for (const y of [32, 77, Math.floor(hero.y) - compact.h, ...(knob ? [Math.ceil(knob.y + knob.h)] : []), Math.ceil(hero.y + hero.h)]) {
         bars.push({ ...compact, y });
+      }
+      // v1.8.0：三枚导航、印字和警报同时出现时，允许紧凑进度贴着两侧和印字边界排。
+      if (marks.length) {
+        const edges = new Set([32,54,76]);
+        for (const r of [hero,knob,...letters]) {
+          if (!r) continue;
+          edges.add(Math.floor(r.y));
+          edges.add(Math.ceil(r.y+r.h));
+        }
+        for (const [width,height] of [[244,22],[162,34]] as const) {
+          for (const x of [6,w-6-width]) for (const edge of edges) {
+            for (const y of [edge,edge-height]) bars.push({ x,y,w:width,h:height });
+          }
+        }
       }
     }
     const gate = world.stormGate;
@@ -226,21 +262,23 @@ export class HUD {
     const event = !narrow && (this.gotGemUntil <= world.time || stormSignal(world))
       ? this.drawEventStatus(ctx, world, w, Math.min(warnings[0]?.y ?? h, bar?.y ?? h), true) : null;
     const withPointers = !!(boss || world.evac || world.events.crate || world.chests.length);
-    const attempt = (withCard: boolean, message: Radio | null, rim: Block, strip: boolean, tight = false) => {
+    const attempt = (withCard: boolean, message: Radio | null, rim: Block, strip: boolean, tight: boolean, hints: (SkillHint | null)[], targets: Rect[] = marks) => {
       const clock = strip ? (compact ??= this.clock(ctx, world, w, h, true, knob)) : normal;
       const header = [...clock.boxes, { x: 0, y: 0, w, h: strip ? clock.y + 12 : narrow ? 54 : 76 }];
+      // v1.8.0：给印字让位时进度可能上移到第 77 像素，宽屏左侧仍有分段血条和经验数。
+      if (!strip && !narrow) header.push({ x:PAD, y:76, w:w/2-METER_W/2-PAD, h:30 });
       // 第二行右侧可能展开合约进度。用本行的实际标签高度占位，不能在试排后补到教学上。
       if (!strip && narrow) {
         const { h: height } = tagSize(ctx, '合约', { size: TYPE.body });
         header.push({ x: clock.end, y: Math.round(clock.y - height / 2), w: w - clock.end, h: height });
       }
-      const eventRect = !strip && event && fits(event, [hero, knob]) ? event : null;
-      const fixed = [hero, pause, skill, knob, receipt, eventRect, ...header];
+      const eventRect = !strip && event && fits(event, [hero, knob, ...marks]) ? event : null;
+      const fixed = [hero, pause, skill, knob, receipt, eventRect, ...header, ...targets];
       for (const progress of bars) {
         if (!fits(progress, fixed)) continue;
         for (const warning of warnings) {
           if (!fits(warning, [...fixed, progress])) continue;
-          for (const tip of tips) {
+          for (const tip of hints) {
             if (!fits(tip, [...fixed, progress, warning])) continue;
             // 镜头追赶迫使进度离开原位时，广播和指针优先留出原警报的展开空间，避免来回跳位。
             const unfold = !tight && !withCard && progress && progress !== bar && (!knob || knob.y > hero.y);
@@ -258,7 +296,8 @@ export class HUD {
             const trial = (card: Block) => {
               const pointers = (rect: Block) => planPointers(ctx, world, bosses, w, h, zoom, bossTop, progress, [...blocks, card, rect], tight);
               const panel = message && this.drawRadio(ctx, message, w, h, bossTop, hero,
-                [...blocks, card, rim], boss || world.evac ? r => !!pointers(r) : undefined);
+                [...blocks, card, rim], boss || world.evac ? r => !!pointers(r) : undefined,
+                message === narrative ? r => !hazards.some(zone => coversGround(r,zone)) : undefined);
               if (message && !panel) return null;
               const paintPointers = withPointers ? pointers(panel?.spot ?? null) : null;
               if (withPointers && !paintPointers) return null;
@@ -271,7 +310,7 @@ export class HUD {
                 const plan = trial(r);
                 if (plan) candidates.set(r, plan);
                 return !!plan;
-              });
+              }, !tip && (!message || message !== narrative));
               if (card) return candidates.get(card)!;
             } else {
               const plan = trial(null);
@@ -282,21 +321,36 @@ export class HUD {
       }
       return null;
     };
-    // v1.8.0：逐级遍历所有位置。全文 → 必要口令和结果 → 淡色外圈、普通广播让位。
-    const essential = radio?.essential ? { ...radio, instructions: radio.essential } : radio;
-    const tryRows = (withCard: boolean, message: Radio | null, rim: Block) => {
+    // v1.8.0：先撤故事再考虑压缩口令，保留首招、机关和结果各自的实际显示时间。
+    const plain = radio?.withoutStory === undefined ? radio : radio.withoutStory;
+    const essential = plain?.essential ? { ...plain, instructions: plain.essential } : plain;
+    const solve = (withCard: boolean) => {
       const strip = (withCard && (picked || h < (narrow ? 520 : 600))) || (knob && knob.y < (narrow ? normal.y + 11 : 106))
         || normal.boxes.some(r => intersects(r, hero));
-      return attempt(withCard, message, rim, strip) ?? (!strip ? attempt(withCard, message, rim, true) : null);
+      const rows = (message: Radio | null, rim: Block, hints: (SkillHint | null)[]) =>
+        attempt(withCard, message, rim, strip, false, hints)
+        ?? (!strip ? attempt(withCard, message, rim, true, false, hints) : null);
+      // 有空间先播故事，播完再教。双关主、击破、军械柜或撤离占位时，指令附带的故事先让给教学。
+      const crowded = withCard || bosses.length > 1 || !!this.results.current || !!world.evac;
+      if (narrative && !(plain && crowded && tips[0])) {
+        const plan = rows(narrative, stick, [null]);
+        if (plan) return plan;
+      }
+      const arrange = (hints: (SkillHint | null)[]) => rows(plain, stick, hints)
+        ?? (essential !== plain ? rows(essential, stick, hints) : null)
+        ?? (stick ? rows(essential, null, hints) : null)
+        ?? (withPointers && !marks.length ? attempt(withCard, essential, null, true, true, hints) : null)
+        ?? (plain && !plain.instant ? rows(null, null, hints) : null);
+      // v1.8.0：剩下的安全气泡也可能与必需控件冲突。全部位置试完再撤教学，重新排齐所有指令。
+      return arrange(tips) ?? (tips[0] ? arrange([null]) : null)
+        // v1.8.0：极小屏连印旁都排不下时，先撤教学再试紧凑导航，保留即时口令。
+        ?? (marks.length ? attempt(withCard, essential, null, true, true, [null], letters) : null);
     };
-    const solve = (withCard: boolean) => tryRows(withCard, radio, stick)
-      ?? (essential !== radio ? tryRows(withCard, essential, stick) : null)
-      ?? (stick ? tryRows(withCard, essential, null) : null)
-      // 常规边缘用尽，紧凑导航还可用顶栏和血条旁的空隙。再无解才轮到普通消息让位。
-      ?? (withPointers ? attempt(withCard, essential, null, true, true) : null)
-      ?? (radio && !radio.instant ? tryRows(withCard, null, null) : null);
     // 全部卡位受阻时保留原预览，下帧重排。受阻结果不计时，不能占用摇杆或创建虚假触区。
-    const layout = (pending && solve(true)) || solve(false) || attempt(false, null, null, true, true);
+    const layout = (pending && solve(true)) || solve(false)
+      // 印字与必需控件实在无法同时排下，保留即时指令，不再尝试故事、教学或卡片。
+      || (marks.length && essential?.instant && attempt(false, essential, null, true, true, [null], []))
+      || attempt(false, null, null, true, true, [null], []);
     if (!layout) {
       // 容器缩到连最小控件都容纳不下时不启用卡片，保留输入、血量及时间，尺寸恢复即重新求解。
       this.armory.hide();
@@ -316,7 +370,7 @@ export class HUD {
     const occupied: Rect[] = card ? [card] : [];
     if (guide) occupied.push(guide);
     paintPointers?.(occupied);
-    const ceiling = Math.min(warning?.y ?? h, progress?.y ?? h, radioRect?.y ?? h, tip?.y ?? h, knob?.y ?? h, ...occupied.map(r => r.y));
+    const ceiling = Math.min(warning?.y ?? h, progress?.y ?? h, radioRect?.y ?? h, tip?.y ?? h, knob?.y ?? h, ...occupied.map(r => r.y), ...marks.map(r => r.y));
     if (narrow || strip) this.drawNarrowHud(ctx, world, w, h, hpRatio, ceiling, strip, clock);
     else {
       this.drawVitals(ctx, world, hpRatio, w);
@@ -329,7 +383,7 @@ export class HUD {
       if (eventRect) this.drawEventStatus(ctx, world, w, Math.min(warnings[0]?.y ?? h, bar?.y ?? h));
     }
     // v1.8.0：装饰性大字和联动最后才放，不能再从顶栏、警报或教学上方穿过。
-    const used = [hero, pause, skill, knob, warning, progress, tip, radioRect, eventRect, ...clock.boxes, ...occupied];
+    const used = [hero, pause, skill, knob, warning, progress, tip, radioRect, eventRect, ...clock.boxes, ...occupied, ...marks];
     if (radio?.warn && panel && !warning && !progress && !card && h >= 520) {
       this.drawWarn(ctx, radio.warn, radio.color, radio.time, w, h, used);
     }
@@ -347,8 +401,8 @@ export class HUD {
     if (radioRect && this.results.current) this.results.markRead(dt);
     if (radioRect && radio === this.armory.feedback) this.armory.markRead(dt);
     if (!world.ended && !stormSignal(world)) {
-      if (this.gemTutUntil > world.time) {
-        const gem = this.drawGemTut(ctx, world, w, h, zoom, hero, radioRect, [stick, knob, tip, ...occupied]);
+      if (gemSpot) {
+        const gem = this.drawGemTut(ctx, world, w, h, zoom, gemSpot, hero, radioRect, [stick, knob, tip, ...occupied]);
         if (gem) { occupied.push(gem); used.push(gem); }
       }
       if (this.gotGemUntil > world.time) {
@@ -516,10 +570,8 @@ export class HUD {
   }
 
   // v1.8.0：仅从当前可见的普通石里按掉落顺序选；新石更近、数组重排都不换目标。
-  private drawGemTut(
-    ctx: CanvasRenderingContext2D, world: World, w: number, h: number, zoom: number,
-    hero: Rect, radio: Rect | null, controls: (Rect | null)[],
-  ): Rect | null {
+  // v1.8.0：排版与高亮锁定同一颗石头，避免教学换边时遮住正要捡的目标。
+  private gemTutorialSpot(world: World, w: number, h: number, zoom: number) {
     const screen = (g: World['gems'][number]) => {
       const point = project(world, g, w, h, zoom);
       point.y += Math.sin(g.age * 5 + g.x * 0.05) * 1.5 * zoom;
@@ -534,8 +586,14 @@ export class HUD {
       this.gemTarget = world.gems.find(visible);
     }
     const target = this.gemTarget;
-    if (!target) return null;
-    const { x, y } = screen(target);
+    return target ? { target, ...screen(target) } : null;
+  }
+
+  private drawGemTut(
+    ctx: CanvasRenderingContext2D, world: World, w: number, h: number, zoom: number,
+    spotInfo: {target: World['gems'][number]; x: number; y: number}, hero: Rect, radio: Rect | null, controls: (Rect | null)[],
+  ): Rect | null {
+    const { target, x, y } = spotInfo;
 
     const pulse = reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(world.time * 5);
     const radius = target.radius * zoom + 5 + 5 * pulse;
@@ -586,7 +644,7 @@ export class HUD {
     return spot;
   }
 
-  /** 技能教学：只在本机第一次玩到「技能就绪」时出现，玩家放过一次（或 10 秒后）就不再出现 */
+  // v1.8.0：技能教学仅在开局就绪且有空位时首播，成功释放或实画起满十秒后本机不再教。
   private tutSeen = false;
   private tutUntil = 0;
   private tutChecked = false;
@@ -601,8 +659,10 @@ export class HUD {
     // 触屏按下或键盘施放可能先于本帧的模拟和首次就绪绘制。只认成功释放。
     if (world.skill.lastCastAt >= 0) { this.finishSkillTut(); return false; }
     if (!ready || world.rewards.pact?.def.op === 'pactSilence') return false;
-    if (this.tutUntil === 0) this.tutUntil = world.time + 10;
-    if (world.time > this.tutUntil) { this.finishSkillTut(); return false; }
+    // v1.8.0：普通教学只在开局前 45 秒首播，十秒读完仍早于最早的 60 秒副将。
+    // 过期和撤离时不补播、不记已学。已画过的仍按原截止时间，焰蛹近身指令单独处理。
+    if (!this.tutUntil && (world.time >= 45 || world.evac)) return false;
+    if (this.tutUntil && world.time > this.tutUntil) { this.finishSkillTut(); return false; }
     return true;
   }
 
@@ -706,8 +766,9 @@ export class HUD {
       drawText(ctx, String(Math.ceil(sk.state.cooldownLeft)), cx, cy - 6, { size: 22, weight: 800, mono: true, align: 'center', color: TOKENS.bone });
       drawText(ctx, '技能', cx, cy + 13, { size: 14, weight: 700, color: TOKENS.bone });
     }
-    // 首局教学：技能就绪 → 按钮上方一行提示，直到玩家放过一次
+    // v1.8.0：第一次真正画出才起算十秒，登场故事和预警让教学延后时不能直接算作看过。
     if (tip) {
+      if (!this.tutUntil) this.tutUntil = world.time + 10;
       ctx.globalAlpha = 0.96;
       roundPath(ctx, tip.x, tip.y, tip.w, tip.h, 8);
       ctx.fillStyle = TOKENS.signal;
@@ -819,8 +880,11 @@ export class HUD {
 
   private drawEvacProgress(ctx: CanvasRenderingContext2D, world: World, evac: EvacBeacon, panel: Rect): void {
     const compact = panel.h < 36;
-    const x = panel.x + 6, y = panel.y + (compact ? 17 : 23), bw = panel.w - 12;
-    const cy = y - (compact ? 9 : 12), height = compact ? 4 : EVAC_BAR_H;
+    // v1.8.0：印字截断整行时，状态仍在首行，秒数和进度条并排移到第二行。
+    const folded = panel.h === 34;
+    const x = panel.x + 6, y = panel.y + (compact && !folded ? 17 : 23), bw = panel.w - 12;
+    const cy = panel.y + (compact ? 8 : 11), height = compact ? 4 : EVAC_BAR_H;
+    const track = folded ? bw - 78 : bw;
     ctx.fillStyle = rgba(TOKENS.ink, 0.92);
     ctx.fillRect(panel.x, panel.y, panel.w, panel.h);
     const done = world.evacuated;
@@ -841,7 +905,7 @@ export class HUD {
       shadow: true,
     });
     const hold = evac.holdTime;
-    drawText(ctx, `${Math.floor(evac.progress)} / ${hold}s`, x + bw, cy, {
+    drawText(ctx, `${Math.floor(evac.progress)} / ${hold}s`, x + bw, folded ? cy + 17 : cy, {
       size: 14,
       mono: true,
       align: 'right',
@@ -849,15 +913,15 @@ export class HUD {
       shadow: true,
     });
     ctx.fillStyle = rgba(TOKENS.ink, 0.7);
-    ctx.fillRect(x, y, bw, height);
+    ctx.fillRect(x, y, track, height);
     ctx.fillStyle = inside ? EVAC_COLOR : rgba(EVAC_COLOR, 0.45);
-    ctx.fillRect(x, y, Math.round(bw * evac.ratio), height);
+    ctx.fillRect(x, y, Math.round(track * evac.ratio), height);
     ctx.strokeStyle = rgba(TOKENS.bone, 0.24);
     ctx.lineWidth = 1;
-    ctx.strokeRect(x + 0.5, y + 0.5, bw - 1, height - 1);
+    ctx.strokeRect(x + 0.5, y + 0.5, track - 1, height - 1);
     // 每 10 秒一道刻度
     ctx.fillStyle = rgba(TOKENS.ink, 0.9);
-    for (let i = 1; i < hold / 10; i++) ctx.fillRect(x + Math.round((bw * i * 10) / hold), y, 1, height);
+    for (let i = 1; i < hold / 10; i++) ctx.fillRect(x + Math.round((track * i * 10) / hold), y, 1, height);
   }
 
   /** 计时器左侧：当前章节（「第 N 章」小标签 + 章节短字，章节色），与右侧烬环倒计时对称 */
@@ -1596,7 +1660,7 @@ export class HUD {
   // v1.8.0：关键指令首帧全亮、整句显示；普通台词保留逐字效果。返回整块占位供教学和方位标记避让。
   private drawRadio(
     ctx: CanvasRenderingContext2D, b: Radio, w: number, h: number,
-    bossTop: number | null, hero: Rect, blocks: Block[], fits?: (r: Rect) => boolean,
+    bossTop: number | null, hero: Rect, blocks: Block[], fits?: (r: Rect) => boolean, safe?: (r: Rect) => boolean,
   ): { spot: Rect; paint: () => void } | null {
     const t = b.time;
     const alpha = b.instant ? 1 : Math.min(clamp(t / 0.25, 0, 1), clamp((b.duration - t) / 0.5, 0, 1));
@@ -1638,7 +1702,7 @@ export class HUD {
       const bounds = { x: 6, y, w: w - 12, h: (bossTop ?? h - 6) - y };
       if (!compact && width > w - 2 * edge) return null;
       const spot = freeSpot(box, bounds, blocks, fits);
-      return spot && { spot, lines, lh, head, from, pad, style };
+      return spot && { spot, bounds, lines, lh, head, from, pad, style };
     };
     const leftRoom = Math.floor(hero.x) - 31, rightRoom = Math.floor(w - hero.x - hero.w) - 31;
     const side = Math.max(leftRoom, rightRoom);
@@ -1656,6 +1720,12 @@ export class HUD {
     // v1.8.0：降级由整组试排控制，单个广播不再自行撤掉约束。
     const result = fit(blocks);
     if (!result) return null;
+    // v1.8.0：登场故事原位被地面目标挡住，只平移整块底板。不能靠缩字号或截短署名挤进去。
+    if (safe && !safe(result.spot)) {
+      const moved = freeSpot(result.spot, result.bounds, blocks, r => safe(r) && (!fits || fits(r)));
+      if (!moved) return null;
+      result.spot = moved;
+    }
     return { spot: result.spot, paint: () => {
       const { spot, lines, lh, head, from, pad, style } = result;
       const top = spot.y + head, left = spot.x;

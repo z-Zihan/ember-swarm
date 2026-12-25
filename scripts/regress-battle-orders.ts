@@ -1,7 +1,7 @@
 // v1.8.0：以本帧活机关为准。普通插播任意替换，关主换位、顿帧和同步撤场都不能留下旧口令。
 import assert from 'node:assert/strict';
 import { emptyBaseLevels } from '../src/systems/BaseTree';
-import { HUD, killEnemy, labels, paint, run, saved, spawn } from './lib/hud';
+import { activeSkillTutorial, HUD, killEnemy, labels, paint, run, saved, spawn } from './lib/hud';
 type Battle = ReturnType<typeof run>;
 type Boss = ReturnType<typeof spawn>;
 const arrivals = [
@@ -80,13 +80,18 @@ for (const [stage,first,second] of [[20,10,16],[25,16,25],[15,13,11]] as const) 
   const w=run(24,'survivor',[],{...emptyBaseLevels(),F9:1}), hud=new HUD();
   w.player.x=70; w['updatePickups'](1/60);
   w.time=120; w.player.y=-1700; w.camera.snap(70,-1700);
+  activeSkillTutorial(hud,w);
   w.storm.update(0.4,w); w.skill.state.cooldownLeft=0;
   const first=spawn(w,0,180,-1700), second=spawn(w,1,190,-1700);
   w.mintSeals.push({owner:first,x:180,y:-1700,used:false});
   for (const [level,boss] of [[16,first],[25,second]] as const) cases.find(row=>row[0]===level)![3](w,boss);
   for (const [width,height] of [[320,320],[390,844],[667,375]] as const) {
     const text=paint(hud,w,width,height).replaceAll('|','');
-    for (const line of ['少走几步','消掉步数','守住轴心或跑出颚尖','立即撤入安全区','按右下圆钮','军械柜']) assert.ok(text.includes(line),text);
+    for (const line of ['少走几步','消掉步数','守住轴心或跑出颚尖','立即撤入安全区','可用','军械柜']) assert.ok(text.includes(line),text);
+    // v1.8.0：小屏圈边横贯教学行，必须保留双口令。圈边退远后再核对完整教学。
+    w.storm.radius=1000;
+    assert.match(paint(hud,w,width,height),/按右下圆钮/);
+    w.storm.update(0,w);
   }
 }
 // 完成、超时、死亡三条出口，含未到期的顺序横幅和首招大字。

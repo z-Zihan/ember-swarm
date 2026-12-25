@@ -830,7 +830,9 @@ class Game {
       levelId: world.level.id,
       levelName: world.level?.name,
       clearLine: world.level?.story?.clearLine,
-      contract: { id: world.contract.id, done: world.contract.done, bonus: world.contract.bonus },
+      // v1.8.0：按合约定义定格本局进度，重试保存和返回战报都不重新计算。
+      contract: { id: world.contract.id, done: world.contract.done, bonus: world.contract.bonus,
+        report: world.contract.def.report?.(world) },
       characterId: this.runCharacter,
       difficultyTier: world.difficultyTier,
       damageTaken: world.damageTaken,

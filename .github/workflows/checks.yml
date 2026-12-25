@@ -96,3 +96,5 @@ jobs:
       # v1.8.0：闪现、联动、候选、回血和合约到账
       - run: node_modules/.bin/tsx scripts/regress-battle-rules.ts
       - run: node_modules/.bin/tsx scripts/regress-battle-guidance.ts
+      # v1.8.0：登场故事、技能教学避让预警，核对合约进度、异变倍率和焰屑提示
+      - run: node_modules/.bin/tsx scripts/regress-battle-overlays.ts

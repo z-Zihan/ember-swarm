@@ -106,7 +106,8 @@ export class ArmoryCard {
 
   // v1.8.0：尽量把整卡放在圈外。空间不足时按钮并到文字右边，再让出顶栏第二行。
   // 顶栏从血量下沿到最矮屏的警报上沿，位于指针排版区之上，不靠覆盖警报兜底。
-  layout(w: number, h: number, bottom: number, blocks: (Rect | null)[], field: GateField | null, fits: (r: Rect) => boolean): Rect | null {
+  layout(w: number, h: number, bottom: number, blocks: (Rect | null)[], field: GateField | null, fits: (r: Rect) => boolean,
+    allowOverlap = true): Rect | null {
     const bounds = { x: 6, y: 106, w: w - 12, h: bottom - 106 };
     const width = Math.min(350, w - 24);
     const full = { x: Math.round((w - width) / 2), y: h - 264, w: width, h: 110 };
@@ -127,7 +128,8 @@ export class ArmoryCard {
     // 仍须完整容纳指令和导航。全部受阻就保留预览，下帧重排，不在必须项上创建触区。
     const screen = { x: 6, y: 32, w: w - 12, h: bottom - 32 };
     const spot = freeSpot(tight, screen, blocks, clear);
-    if (spot || !field) return spot;
+    // v1.8.0：故事和技能教学还没让位时，不能为它们把卡片挤进女爵的圈。
+    if (spot || !field || !allowOverlap) return spot;
     let best: Rect | null = null, least = Infinity, total = Infinity;
     freeSpot(tight, screen, blocks, r => {
       const inner = covered(r, field, field.inner);

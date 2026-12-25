@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { emptyBaseLevels } from '../src/systems/BaseTree';
 import type { Rect } from '../src/ui/widgets';
-import { HUD, area, ctx, killEnemy, labels, paint, paths, run, saved, spawn } from './lib/hud';
+import { activeSkillTutorial, clearHintArea, HUD, area, ctx, killEnemy, labels, paint, paths, run, saved, spawn } from './lib/hud';
 const dt=1/60, still={x:0,y:0};
 let seed=1125;
 Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/2**32);
@@ -225,9 +225,11 @@ for(const end of ['重开','阵亡','撤离']) {
 }
 // v1.8.0：实际时间轴触发双关主，在卡片确认前后同时检查字框、底板、教学、两枚冠和摇杆头。
 let positions=0;
-for (const stage of [15,20,25]) for (const [width,height] of [[320,320],[375,667],[390,844],[667,375]] as const) {
+// v1.8.0：保留真实机关原位，再加空出教学区的正向对照，两组都要保住双口令。
+for (const clear of [false,true]) for (const stage of [15,20,25]) for (const [width,height] of [[320,320],[375,667],[390,844],[667,375]] as const) {
   const {w,hud}=setup(stage);
   w.time=120; w.player.x=1750; w.storm.update(0.4,w);
+  activeSkillTutorial(hud,w);
   const a=spawn(w,0,1050);
   if(stage===15) a.hp=a.maxHp/2;
   if(stage===20) advance(w,150);
@@ -236,6 +238,7 @@ for (const stage of [15,20,25]) for (const [width,height] of [[320,320],[375,667
   advance(w,stage===20?65:2);
   w.player.x=1750; w.player.y=0; w.camera.snap(1750,0); w.camera.clearShake();
   w.skill.state.cooldownLeft=0;
+  if (clear) clearHintArea(w);
   let blocks:Rect[]=[];
   const hint=hud['drawStormHint'].bind(hud);
   hud['drawStormHint']=(...args)=>{
@@ -251,7 +254,9 @@ for (const stage of [15,20,25]) for (const [width,height] of [[320,320],[375,667
         :['少走几步',stage===20?'站到板影里':'守住轴心或跑出颚尖'];
       const tag=[stage,width,x,y,card,text].join(' ');
       const distances=w.bossesAlive().map(b=>Math.round(Math.hypot(b.x-w.player.x,b.y-w.player.y)/10)+'m');
-      for(const line of [...order,'立即撤入安全区','按右下圆钮',...distances]) assert.ok(text.includes(line),tag);
+      for(const line of [...order,'立即撤入安全区','可用',...distances]) assert.ok(text.includes(line),tag);
+      const teaching=text.includes('按右下圆钮');
+      if (clear) assert.ok(teaching,tag);
       assert.equal(!!hud.armory.box,card,tag);
       const plate=paths.find((v,i)=>v.op==='fillRect' && v.args[2]!>40 && v.args[3]!>=14 && paths[i+1]?.args[2]===3
         && paths[i+1]?.op==='fillRect' && paths[i+1]?.args[0]===v.args[0]);
@@ -262,7 +267,7 @@ for (const stage of [15,20,25]) for (const [width,height] of [[320,320],[375,667
       for(const line of order) assert.ok(body.map(l=>l.text).join('').includes(line),tag);
       const knob={x:x-17,y:y-17,w:34,h:34};
       for(const r of [panel,...body]) assert.equal(area(r,knob),0,tag);
-      assert.ok(blocks.length>=(card?7:6),tag);
+      assert.ok(blocks.length>=(card?6:5)+Number(teaching),tag);
       for(const [i,r] of blocks.entries()) {
         assert.ok(r.x>=0&&r.y>=0&&r.x+r.w<=width+0.01&&r.y+r.h<=height+0.01,tag);
         for(const other of blocks.slice(i+1)) assert.equal(area(r,other),0,tag+JSON.stringify([r,other]));

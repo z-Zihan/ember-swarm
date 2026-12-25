@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import type { Input } from '../src/systems/Input';
 import type { GenericWeapon } from '../src/weapons/catalog/GenericWeapon';
-import { CATALOG_MAP, HUD, ctx, killEnemy, labels, paint, paths, renderer, run, saved, spawn, widgets } from './lib/hud';
+import { activeSkillTutorial, CATALOG_MAP, HUD, ctx, killEnemy, labels, paint, paths, renderer, run, saved, spawn, widgets } from './lib/hud';
 import { collisions, recordHud } from './lib/hudInk';
 
 const dt = 1 / 60, still = { x: 0, y: 0 };
@@ -119,6 +119,7 @@ for (const [width,height] of views) {
   for (const [id, hint] of [['saint','挡伤回血，别出圈'],['frostwitch','减慢虫群']] as const) {
     const v = run(8,id), screen = new HUD();
     v.time = 120;
+    activeSkillTutorial(screen,v);
     v.player.x = 1750;
     v.storm.update(0.4,v);
     spawn(v,0,1050);

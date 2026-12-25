@@ -5,7 +5,7 @@ import type { Input } from '../src/systems/Input';
 import type { PauseMenu } from '../src/ui/PauseMenu';
 import type { Rect } from '../src/ui/widgets';
 import { emptyBaseLevels } from '../src/systems/BaseTree';
-import { ctx, renderer, run, saved, spawn, storage, paths, labels, applyReward, REWARD_BY_ID, pauseButtonRect, area } from './lib/hud';
+import { activeSkillTutorial, ctx, renderer, run, saved, spawn, storage, paths, labels, applyReward, REWARD_BY_ID, pauseButtonRect, area } from './lib/hud';
 import { collisions, recordHud } from './lib/hudInk';
 
 const loader = await createServer({ configFile: false, define: { __APP_VERSION__: JSON.stringify('1.8.0') }, server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } });
@@ -72,6 +72,7 @@ for (const mirror of [false,true]) {
     world.player.x = 0;
     world.camera.snap(0,0);
     world.time = 100;
+    activeSkillTutorial(hud,world);
     const boss = spawn(world,0,251);
     world.skill.state.cooldownLeft = 0;
     const far = paint();
@@ -103,6 +104,7 @@ for (const mirror of [false,true]) {
     assert.ok(field.armoryOffer);
     field.player.x=1750;
     field.time=120;
+    activeSkillTutorial(dense,field);
     field.storm.update(0.4,field);
     field.camera.snap(1750,0);
     field.camera.clearShake();

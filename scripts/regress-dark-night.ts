@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { withSeed } from './lib/controls';
 import { assertWolfDrawn, game, resize, seededLevelUp } from './lib/shell';
 import type { Rect } from '../src/ui/widgets';
-import { area, skillButtonRect, pauseButtonRect, ctx, labels, paths, sizes, spawn, run, HUD, paint } from './lib/hud';
+import { activeSkillTutorial, skillBubble, area, skillButtonRect, pauseButtonRect, ctx, labels, paths, sizes, spawn, run, HUD, paint } from './lib/hud';
 
 const r=game.renderer;
 const scales: number[]=[];
@@ -100,7 +100,10 @@ for (const [w,h] of [...sizes,[320,320],[568,320]] as const) for (const night of
         field.storm.radius=near?Math.hypot(x,y)+6:2800;
         field.camera.snap(x-(near?18:0),y);
         field.camera.offsetX=near?3.1:0;field.camera.offsetY=near?-4.8:0;
-        const shown=paint(new HUD(),field,w,h);
+        // v1.8.0：撤离时不再首播，仍要覆盖在读教学与烬环箭头的挤压。
+        const hud=new HUD();
+        if (crowded) activeSkillTutorial(hud,field);
+        const shown=paint(hud,field,w,h);
         const z=Math.max(0.55,Math.min(w/720,h/720,1))*(night?1.15:1);
         assert.ok(Math.abs(z-field.viewZoom)<1e-6);
         const cx=Math.round(w/2+field.camera.offsetX)+(x-Math.round(field.camera.x))*z;
@@ -109,7 +112,9 @@ for (const [w,h] of [...sizes,[320,320],[568,320]] as const) for (const night of
         const hero={x:cx-guard,y:cy-guard,w:guard*2,h:guard*2};
         const skill=skillButtonRect(w,h);
         const tip=labels.find(l=>l.text.includes('按右下圆钮'));
-        const blocks=[hero,skill,pauseButtonRect(w,h),...(tip?[{x:tip.x-14,y:skill.y-44,w:tip.w+28,h:32}]:[])];
+        const bubble=tip && skillBubble();
+        if (tip) assert.ok(bubble && area(bubble,tip)>=tip.w*tip.h-0.01);
+        const blocks=[hero,skill,pauseButtonRect(w,h),...(bubble?[bubble]:[])];
         for (const [i,path] of paths.entries()) {
           if (path.op==='fillRect' && path.args[3]!>22 && (path.args[3]===36 || paths[i+1]?.args[2]===3)) {
             const [bx,by,bw,bh]=path.args;
@@ -123,7 +128,7 @@ for (const [w,h] of [...sizes,[320,320],[568,320]] as const) for (const night of
         if (crowded) {
           assert.match(shown,/撤离进度/);
           assert.match(shown,/100%/);
-          assert.ok(tip,tag);
+          if (!near) assert.ok(tip,tag);
           assert.equal(blocks.filter(b=>b.w===26).length,3,tag);
           blocks.push(...labels.filter(l=>/\dm$|还剩|100%/.test(l.text)));
         }

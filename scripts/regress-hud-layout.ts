@@ -1,7 +1,7 @@
 // v1.8.0：以实际画出的底板、正文和图形检查矮屏、镜头偏移、多指操作及边缘标记。
 import assert from 'node:assert/strict';
 import type { Rect } from '../src/ui/widgets';
-import { HUD, LEVELS, REWARD_BY_ID, applyReward, area, killEnemy, labels, paint, paths, pauseButtonRect, run, skillButtonRect, spawn } from './lib/hud';
+import { activeSkillTutorial, skillBubble, HUD, LEVELS, REWARD_BY_ID, applyReward, area, killEnemy, labels, paint, paths, pauseButtonRect, run, skillButtonRect, spawn } from './lib/hud';
 
 function panel(): Rect {
   // v1.8.0：按底板左沿的三像素色带定位，兼容紧凑与多行布局。
@@ -82,7 +82,7 @@ check('各关开局长句',()=>{
   }
 });
 
-// 同一颗石，按下、松开、再次按下。技能气泡边距按实际正文和两侧留白计算。
+// 同一颗石，按下、松开、再次按下。技能气泡可以换边，按最终底板计算。
 for (const [w,h,x,y,jx,jy] of [[375,667,180,636,160,547],[375,667,215,578,70,465],[667,375,180,108,160,206],[568,320,180,132,160,221],[480,320,190,270,150,196]] as const) {
   check('拾取 '+w,()=>{
     const world=run(), hud=new HUD();
@@ -100,7 +100,8 @@ for (const [w,h,x,y,jx,jy] of [[375,667,180,636,160,547],[375,667,215,578,70,465
       assert.ok(hint && skill);
       assert.equal(hud['gemTarget'],g);
       assert.equal(hud['gemTutUntil'],18);
-      const bubble={x:skill.x-14,y:skillButtonRect(w,h).y-44,w:skill.w+28,h:32};
+      const bubble=skillBubble();
+      assert.ok(bubble && area(bubble,skill)>=skill.w*skill.h-0.01);
       const blocks=[panel(),bubble,skillButtonRect(w,h)];
       if (stick) blocks.push({x:jx-56,y:jy-56,w:112,h:112},{x:stick.x-17,y:stick.y-17,w:34,h:34});
       for (const block of blocks) assert.equal(area(hint,block),0);
@@ -288,7 +289,9 @@ check('出身、摇杆、技能与拾取同屏',()=>{
     const hint=labels.find(l=>l.text==='走过去拾取');
     const skill=labels.find(l=>l.text.includes('按右下圆钮'));
     assert.ok(body && hint && skill);
-    const blocks=[{x:skill.x-14,y:skillButtonRect(w,h).y-44,w:skill.w+28,h:32},
+    const bubble=skillBubble();
+    assert.ok(bubble && area(bubble,skill)>=skill.w*skill.h-0.01);
+    const blocks=[bubble,
       {x:19,y:174,w:112,h:112},{x:x-17,y:213,w:34,h:34},{x:167,y:139,w:42,h:42}];
     separate(w,h,[panel(),body],blocks,'出身');
     separate(w,h,[hint],[panel(),...blocks],'拾取');
@@ -364,6 +367,7 @@ for (const [w,h] of [[320,320],[320,568],[375,667],[390,844],[844,390],[1280,800
   check('受保护广播 '+w+'×'+h,()=>{
     const world=run(24), hud=new HUD();
     world.time=120;
+    activeSkillTutorial(hud,world);
     world.player.y=-1700;
     world.storm.update(0.4,world);
     world.camera.snap(0,-1700);
@@ -379,7 +383,9 @@ for (const [w,h] of [[320,320],[320,568],[375,667],[390,844],[844,390],[1280,800
       if (stage==='首招') {
         const hint=labels.find(l=>l.text.includes('按右下圆钮'));
         assert.ok(hint);
-        blocks.push({x:hint.x-14,y:skillButtonRect(w,h).y-44,w:hint.w+28,h:32});
+        const bubble=skillBubble();
+        assert.ok(bubble && area(bubble,hint)>=hint.w*hint.h-0.01);
+        blocks.push(bubble);
       }
       const body=labels.filter(l=>l.alpha===1 && area(l,r)>0);
       const text=body.map(l=>l.text).join('');

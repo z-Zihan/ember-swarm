@@ -480,7 +480,9 @@ export class MutationScreen {
     const trade = mutationTradeoff(id);
     const bonus = mutationCreditBonus(id);
     const costText = trade.cost.length ? trade.cost.join('、') : '没有额外代价';
-    const gainText = [...trade.gain, `经验折算 +${Math.round(bonus * 100)}%`].join('、');
+    // v1.8.0：囤积自带的倍率乘在各异变档位加成的合计上。
+    const gainText = [...trade.gain, `经验折算 +${Math.round(bonus * 100)}%`].join('、')
+      + (id === 'hoarder' ? '，两项相乘' : '');
     const maxLines = 4;
     const rows = [
       { head: '代价', body: costText, headColor: '#ff9583', bodyColor: TOKENS.bone },

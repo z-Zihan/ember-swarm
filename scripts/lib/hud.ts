@@ -16,13 +16,38 @@ export const { BOSSES } = await load('systems/Bosses') as typeof import('../../s
 export const { applyReward, REWARD_BY_ID, updateRewards } = await load('systems/Rewards') as typeof import('../../src/systems/Rewards');
 export const { spawnSkillMinion } = await load('systems/SkillSystem') as typeof import('../../src/systems/SkillSystem');
 export const { killEnemy } = await load('systems/Combat') as typeof import('../../src/systems/Combat');
-export const { pauseButtonRect, skillButtonRect } = await load('systems/Input') as typeof import('../../src/systems/Input');
+// v1.8.0：在同一个输入模块切换左右手，验证预警避让。
+export const { pauseButtonRect, skillButtonRect, toggleJoystickRight } = await load('systems/Input') as typeof import('../../src/systems/Input');
 export const widgets = await load('ui/widgets') as typeof import('../../src/ui/widgets');
 // v1.8.0：战斗界面与武器、减闪开关必须来自同一个模块实例。
 export const motion = await load('render/motion') as typeof import('../../src/render/motion');
 export const { EVOLUTIONS, CATALOG_MAP, weaponDefOf } = await load('weapons/registry') as typeof import('../../src/weapons/registry');
-export const { updateStormGates, stormGateSide } = await load('systems/BossProps') as typeof import('../../src/systems/BossProps');
+// v1.8.0：在同一个世界实例上比较机关命中、地面占位及最终广播。
+export const { battleRadio, groundWarnings, coversGround, project } = await load('ui/battleSignals') as typeof import('../../src/ui/battleSignals');
+export const { updateJaws, updateFoldWalls, updateStormGates, stormGateSide } = await load('systems/BossProps') as typeof import('../../src/systems/BossProps');
 await loader.close();
+
+// v1.8.0：后期组合帧显式放入正在显示的教学，避免首播截止让原有布局断言失去覆盖。
+export function activeSkillTutorial(hud: InstanceType<typeof HUD>, world: InstanceType<typeof World>): void {
+  hud['tutUntil'] = world.time + 10;
+}
+
+// v1.8.0：独立求解的正向样例要求地面无遮挡。保留出圈状态、机关和口令，把圈边与机关放到镜头外。
+export function clearHintArea(world: InstanceType<typeof World>): void {
+  world.storm.radius = 1000;
+  for (const mark of [...world.sealSpots,...world.mintSeals]) mark.x = mark.owner.x;
+  for (const jaw of world.jaws) jaw.cx = jaw.owner.x;
+}
+
+// v1.8.0：直接读实画气泡底板，教学可换边、收边，不能从技能按钮的位置反推。
+export function skillBubble(): Rect | null {
+  const corner=paths.findLastIndex((v,i)=>v.op==='quadraticCurveTo' && paths[i+4]?.op==='quadraticCurveTo'
+    && paths[i+4]!.args[1]!-v.args[1]! === 32 && v.args[0]!-paths[i+4]!.args[0]!>100);
+  if (corner<0) return null;
+  const [right,topY]=paths[corner]!.args;
+  const left=paths[corner+4]!.args[0]!;
+  return {x:left,y:topY!,w:right!-left,h:32};
+}
 
 export const saved = new Map<string, string>();
 export function storage(blocked = false) {

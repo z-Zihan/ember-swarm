@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { emptyBaseLevels } from '../src/systems/BaseTree';
 import type { Rect } from '../src/ui/widgets';
-import { HUD, area, ctx, labels, paint, paths, pauseButtonRect, run, saved, skillButtonRect, spawn, widgets } from './lib/hud';
+import { activeSkillTutorial, clearHintArea, skillBubble, HUD, area, ctx, labels, paint, paths, pauseButtonRect, run, saved, skillButtonRect, spawn, widgets } from './lib/hud';
 
 let seed=1125;
 Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/2**32);
@@ -56,6 +56,7 @@ for(const level of [15,20,25]) for(const [w,h] of [[320,320],[320,350],[375,320]
   world.weapons[0]!.update=()=>{};
   world.player.x=70; world.player.invuln=300; world['updatePickups'](1/60);
   world.time=120; world.player.x=1750; world.storm.update(0.4,world);
+  activeSkillTutorial(hud,world);
   const a=spawn(world,0,1050);
   const advance=(n:number)=>{for(let i=0;i<n;i++) world.update(1/60,{x:0,y:0});};
   if(level===15) a.hp=a.maxHp/2;
@@ -64,6 +65,7 @@ for(const level of [15,20,25]) for(const [w,h] of [[320,320],[320,350],[375,320]
   advance(level===20?65:2);
   a.x=1050; b.x=2490; a.y=b.y=world.player.y=0; world.player.x=1750;
   world.skill.state.cooldownLeft=0; world.camera.snap(1750,0); world.camera.clearShake();
+  clearHintArea(world);
   const lines=level===15?['踩印顺序：'+world.sealPuzzle!.order.map(g=>'点杠叉'[g]).join(' → ')]
     :['少走几步，踩「免」字消掉步数',level===20?'灯亮时站到板影里':'守住轴心或跑出颚尖'];
   for(const card of [true,false]) {
@@ -84,14 +86,8 @@ for(const level of [15,20,25]) for(const [w,h] of [[320,320],[320,350],[375,320]
       for(const line of top) for(const warning of alert) assert.equal(area(line,warning),0,'顶栏叠警报 '+tag);
       assert.equal(!!hud.armory.box,card,'卡片 '+tag);
       const tip=label(/按右下圆钮/);
-      // 从圆角底板的右上、右下、左下三条曲线取边界，避免拿文字反推教学留白。
-      // v1.8.0：二次曲线调用的前两个参数是控制点坐标。
-      const corner=paths.findLastIndex((v,i)=>v.op==='quadraticCurveTo' && paths[i+4]?.op==='quadraticCurveTo'
-        && paths[i+4]!.args[1]!-v.args[1]! === 32 && v.args[0]!-paths[i+4]!.args[0]!>100);
-      assert.ok(corner>=0,tag);
-      const [right,topY]=paths[corner]!.args;
-      const left=paths[corner+4]!.args[0]!;
-      const bubble={x:left,y:topY!,w:right!-left,h:32};
+      const bubble=skillBubble();
+      assert.ok(bubble,tag);
       assert.ok(area(bubble,tip)>=tip.w*tip.h-0.01,tag);
       assert.equal(area(bubble,knob),0,'教学盖住摇杆 '+tag);
       const panel=paths.find((v,i)=>v.op==='fillRect' && v.args[2]!>40 && v.args[3]!>=14 && paths[i+1]?.args[2]===3
