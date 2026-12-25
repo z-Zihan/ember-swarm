@@ -33,6 +33,9 @@ interface NewNode {
 
 const pct = (v: number): string => `${Math.round(v * 100)}%`;
 
+// v1.8.0：基地和开局试射提示都明确指出空出来的是武器格。
+export const trialWeaponNote = (seconds: number): string => `${seconds} 秒，不占武器格`;
+
 /** 50 个新节点（效果文案与实现一致；原稿里依赖不存在机制的在实现时改成了同主题效果） */
 export const NEW_BASE_NODES: readonly NewNode[] = [
   // ── F 火工 ──
@@ -43,8 +46,9 @@ export const NEW_BASE_NODES: readonly NewNode[] = [
   { id: 'F3', branch: 'F', name: '尾针槽', max: 3, b: 240, prereq: [['F1']], effect: (r) => `主武器（第一格）每打 ${7 - r} 轮子弹，多射 1 枚尾针，伤害为首弹的 35%` },
   { id: 'F4', branch: 'F', name: '醒炉钟', max: 1, b: 420, prereq: [['F3']], effect: () => `关主登场时，清空主武器（第一格）的下轮冷却` },
   { id: 'F5', branch: 'F', name: '磨边台', max: 3, b: 160, prereq: [['F2']], effect: (r) => `环绕刃与回旋镖伤害 +${pct(0.06 * r)}` },
-  { id: 'F6', branch: 'F', name: '碎星夹', max: 2, b: 240, prereq: [['F2']], effect: (r) => `环绕刃首次碰到普通敌时把它推开 ${8 * r}，同一敌 4 秒内不重复` },
-  { id: 'F7', branch: 'F', name: '试射票', max: 2, b: 380, prereq: [['F4']], effect: (r) => `开局额外试用一把随机稀有武器 ${12 + 6 * r} 秒，不占格` },
+  // v1.8.0：击退随时间衰减，用余烬虫的宽度说明两档大致多推多远。
+  { id: 'F6', branch: 'F', name: '碎星夹', max: 2, b: 240, prereq: [['F2']], effect: (r) => `环绕刃和剑刃风暴把关主以外的敌人多推开约${r === 1 ? '半只' : '一只'}余烬虫宽，同一只 4 秒内只推一次` },
+  { id: 'F7', branch: 'F', name: '试射票', max: 2, b: 380, prereq: [['F4']], effect: (r) => `开局额外试用一把随机稀有武器 ${trialWeaponNote(12 + 6 * r)}` },
   { id: 'F8', branch: 'F', name: '火漆封名', max: 1, b: 650, prereq: [['F5'], ['damage']], effect: () => `主武器（第一格）升到满级 时送 1 次免费重掷` },
   // v1.8.0：柜子只给预览，碰到后仍可保留原武器。
   { id: 'F9', branch: 'F', name: '遗物军械柜', max: 1, b: 2400, prereq: [['F7'], ['F8']], effect: () => `开局脚边有军械柜，碰到先看随机传说武器和等级，再决定换不换主武器（第一格）（每局一次）` },
@@ -52,7 +56,8 @@ export const NEW_BASE_NODES: readonly NewNode[] = [
   { id: 'S1', branch: 'S', name: '厚帆布', max: 3, b: 100, effect: (r) => `最大生命 +${5 * r}` },
   { id: 'S2', branch: 'S', name: '缓冲跟', max: 3, b: 180, prereq: [['S1']], effect: (r) => `受击后的保护时间延长 ${(0.06 * r).toFixed(2)} 秒` },
   { id: 'S3', branch: 'S', name: '随身药格', max: 1, b: 260, prereq: [['S1']], effect: () => `开局自带一枚药贴：首次低于 40% 生命时自动回复 18` },
-  { id: 'S4', branch: 'S', name: '安全线', max: 3, b: 240, prereq: [['S2']], effect: (r) => `每局第一次低于 20% 生命时获得 ${4 * r} 点护盾，持续 5 秒` },
+  // v1.8.0：护盾可能提前耗尽，剩下的到时撤掉。
+  { id: 'S4', branch: 'S', name: '安全线', max: 3, b: 240, prereq: [['S2']], effect: (r) => `每局第一次低于 20% 生命时获得 ${4 * r} 点临时护盾，最多持续 5 秒` },
   { id: 'S5', branch: 'S', name: '遮风墙', max: 2, b: 320, prereq: [['S3']], effect: (r) => `关主 登场时在身后立一块挡弹板，持续 ${3 + r} 秒` },
   { id: 'S6', branch: 'S', name: '热水袋', max: 3, b: 140, prereq: [['S3']], effect: (r) => `宝箱额外回复 ${2 * r} 生命` },
   { id: 'S7', branch: 'S', name: '纸壳替身', max: 2, b: 450, prereq: [['S4']], effect: (r) => `每 90 秒内的第一次受击留下假人，吸引普通敌 ${1 + r} 秒` },

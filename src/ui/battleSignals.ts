@@ -20,6 +20,15 @@ export const SKILL_ACTION: Record<SkillKind, string> = {
   frenzy: '加快跑动和攻击', barrage: '向四周齐射', shield: '挡伤回血，别出圈', reflect: '弹回飞弹',
 };
 
+// v1.8.0：战斗看当下，结算看致死瞬间，两处共用首关爆发的适用条件和动作。
+export function canTeachBroodBurst(levelId: string | undefined, characterId: string | undefined, ready: boolean | undefined): boolean {
+  return levelId === 'l01' && characterId === 'survivor' && ready === true;
+}
+
+export function broodBurstAdvice(key?: string): string {
+  return `沿虫群外缘横走，贴身${key ? '按' + key : ''}放爆发`;
+}
+
 // v1.8.0：对照各关主第一阶段的招式，先说当下的动作，再留时间给原来的关卡台词。
 const ACTIONS: Partial<Record<Enemy['def']['kind'], string>> = {
   // v1.8.0：只有裂角坡能破卵。骸甲按当关的出怪表召人，两次登场都能用同一句。
@@ -224,7 +233,7 @@ export function battleRadio(world: World, boss: Enemy | undefined, start: number
     if (burstKey) {
       who ||= bossTitle(world, boss);
       requireLine(ACTIONS.emberbrood!);
-      requireLine(`沿虫群外缘横走，贴身按${burstKey}放爆发`);
+      requireLine(broodBurstAdvice(burstKey));
     }
     const action = operation(world, boss, ACTIONS[kind]);
     const live = (kind === 'sealpriest' && world.sealPuzzle) || (kind === 'keyduchess' && gate)

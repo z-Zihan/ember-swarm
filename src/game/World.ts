@@ -36,7 +36,7 @@ import { FloatingTexts } from '../render/FloatingText';
 import { ParticleSystem } from '../render/Particles';
 import type { SoundFx } from '../systems/Audio';
 import { BloodMoonDrain, canHitEnemy, damageEnemy, emitShards, killEnemy, tickBurn } from '../systems/Combat';
-import { computeRunCredits, type BaseLevels, type BaseNodeId } from '../systems/BaseTree';
+import { computeRunCredits, trialWeaponNote, type BaseLevels, type BaseNodeId } from '../systems/BaseTree';
 import { ChapterTracker } from '../systems/Chapters';
 import { ContractTracker, rollContract, type ContractId } from '../systems/Contracts';
 import { EVAC_COLOR, EvacBeacon } from '../systems/Evac';
@@ -456,7 +456,8 @@ export class World {
         this.weapons.push(weaponDefOf(pick.id as WeaponId).create());
         this.trialWeapon = { id: pick.id as WeaponId, left: 12 + 6 * f7 };
         this.refreshSynergies();
-        this.announce('试射票', `试用 ${pick.name}（${12 + 6 * f7} 秒，不占格）`, PALETTE.gold, 3);
+        // v1.8.0：用实际试用时长，和基地共用武器格说明。
+        this.announce('试射票', `试用 ${pick.name}（${trialWeaponNote(this.trialWeapon.left)}）`, PALETTE.gold, 3);
       }
     }
     // F9 遗物军械柜：碰到脚边的柜子再给出候选

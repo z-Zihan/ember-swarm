@@ -22,7 +22,8 @@ export const BENEFIT_ALL = '全部武器';
 export const ITEM_EFFECT_NAME: Readonly<Record<ItemEffectKey, string>> = {
   playerDamageMul: '伤害', playerSpeedMul: '移速', playerCooldownMul: '冷却', playerPickupMul: '拾取范围', playerHpMul: '生命上限',
   playerCritAdd: '暴击率', playerLifestealAdd: '吸血', playerArmorAdd: '护甲', playerRegenAdd: '生命再生',
-  xpGainMul: '经验收益', creditMul: '信用点收益', chestChanceMul: '宝箱出现率', healMul: '治疗量', dodgeAdd: '闪避率',
+  // v1.8.0：只提高经验折算出的信用点，存活时间和其他奖励不吃这个倍率。
+  xpGainMul: '经验收益', creditMul: '经验折算', chestChanceMul: '宝箱出现率', healMul: '治疗量', dodgeAdd: '闪避率',
   summonDamageMul: '随从伤害', summonSpeedMul: '随从移速', summonCountAdd: '召唤名额', turretDamageMul: '炮台伤害', turretFireRateMul: '炮台射击间隔',
   thornsMul: '反伤', meleeAreaMul: '近战范围', knockMul: '击退', projSpeedMul: '弹速', projSizeMul: '弹体大小', critDamageMul: '暴击伤害',
   burnMul: '灼烧', chillMul: '冰缓', zoneAreaMul: '区域范围',

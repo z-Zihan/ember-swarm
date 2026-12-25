@@ -40,11 +40,17 @@ export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
     const primary = itemPrimaryKey(item);
     const keys = [primary, ...(Object.keys(item.effects) as ItemEffectKey[]).filter(k => k !== primary)];
     // v1.8.0：有受益者仍可发牌。禁疗期间，吸血、再生、治疗量要等解约后才能用。
-    const groupsByKey = keys.map(key => ({key, targets: effectTargets(w, key)}));
+    // v1.8.0：自带暴击率时，同一批武器选后就能吃到暴伤。发牌的条件和权重仍按选前算。
+    const selfCrit = (item.effects.playerCritAdd ?? 0) > 0;
+    const groupsByKey = keys.map(key => ({
+      key, targets: effectTargets(w, key === 'critDamageMul' && selfCrit ? 'playerCritAdd' : key),
+    }));
     const active = groupsByKey.filter(group => group.targets.length);
     const blocked = (key: ItemEffectKey) => w.player.healBlocked &&
       (key === 'healMul' || key === 'playerLifestealAdd' || key === 'playerRegenAdd');
     const waiting = groupsByKey.filter(g => !g.targets.length || blocked(g.key)).map(({key}) => {
+      // v1.8.0：掉率到顶才会没有受益者，换武器也不能再提高掉率。
+      if (key === 'chestChanceMul') return '宝箱掉率已满';
       const when = blocked(key) ? '禁疗结束后' : `有${NEEDS_BY_KEY[key] ?? '适用武器'}后`;
       return `${when}，${ITEM_EFFECT_NAME[key]} ${effectText(key, item.effects[key]!)}`;
     });
@@ -71,7 +77,7 @@ export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
     const named = new Set<string>();
     const groups: string[] = [];
     for (const { targets } of active) for (const n of namesOf(targets)) if (!named.has(n)) { named.add(n); groups.push(n); }
-    const condition = o.needs?.includes('部分需要') ? `；${o.needs}` : '';
+    const condition = waiting.length && o.needs?.includes('部分需要') ? `；${o.needs}` : '';
     // 受益对象相同（或只有一个效果）时写「对象｜数值；数值」；对象不同时每段各自标明对象
     const sameTargets = segments.every(seg => namesOf(seg.targets).join() === namesOf(segments[0]!.targets).join());
     const text = sameTargets

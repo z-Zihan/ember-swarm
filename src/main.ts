@@ -826,6 +826,8 @@ class Game {
       mutations: world.mutations,
       evacuated: world.evacuated,
       levelCleared,
+      // v1.8.0：回放焰蛹教学要认本局关卡，不能用角色等级或关卡名猜。
+      levelId: world.level.id,
       levelName: world.level?.name,
       clearLine: world.level?.story?.clearLine,
       contract: { id: world.contract.id, done: world.contract.done, bonus: world.contract.bonus },

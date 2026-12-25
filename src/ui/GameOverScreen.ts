@@ -15,7 +15,7 @@ import { PASSIVE_DEFS } from '../systems/Passives';
 import { SYNERGIES } from '../systems/Synergies';
 import { availableEvolutions } from '../systems/Upgrades';
 import type { World } from '../game/World';
-import { SKILL_ACTION } from './battleSignals';
+import { broodBurstAdvice, canTeachBroodBurst, SKILL_ACTION } from './battleSignals';
 import { drawCreditIcon } from './icons';
 import { loadImage } from '../render/assets';
 import {
@@ -42,6 +42,8 @@ export interface RunSummary {
   evacuated?: boolean;
   /** 打掉本关全部关主即解锁 */
   levelCleared?: boolean;
+  // v1.8.0：只在确知是首关时回放焰蛹教学。
+  levelId?: string;
   levelName?: string;
   /** v1.3：这一关「通了什么」（story.clearLine），通关时写在简报里 */
   clearLine?: string;
@@ -106,12 +108,15 @@ function skillHint(s: RunSummary, touch: boolean): string {
 }
 
 // v1.8.0：类别和完整招式必须同时匹配。距离只用该机关命中时的记录。
-function moveAdvice(kind: string, by: string, farFrom?: string): string | undefined {
+function moveAdvice(kind: string, by: string, s: RunSummary): string | undefined {
   if (kind === 'contact') {
-    if (by === '焰蛹') return '别贴着焰蛹，离开虫卵，给自己留条退路';
+    // v1.8.0：致死时能放爆发才建议贴身，不能用演出结束时的冷却倒推。
+    if (by === '焰蛹') return canTeachBroodBurst(s.levelId, s.characterId, s.fatalContext?.skillReady)
+      ? broodBurstAdvice() + '，放完拉开' : '别贴着焰蛹，离开虫卵，给自己留条退路';
     if (by === '裂角兽 · 冲锋') return '看到裂角兽蓄力，往两侧躲开冲锋';
   }
   if (kind !== 'zone') return;
+  const farFrom = s.fatalContext?.farFrom;
   switch (by) {
     case '经纬寡妇 · 线扣': return '被挂住就快去碰白线头';
     case '秤腹仲裁者 · 步税': return '少走几步，有印就踩「免」字消掉步数';
@@ -172,7 +177,7 @@ function outcome(s: RunSummary) {
       case 'contact': cause = by === '余烬虫' ? '余烬虫贴身咬伤' : by || '近身受伤'; advice = '拖着走，别让虫贴上来'; break;
       default: cause = by || '受伤倒下';
     }
-    if (by) advice = moveAdvice(fatal.kind, by, s.fatalContext?.farFrom) ?? advice;
+    if (by) advice = moveAdvice(fatal.kind, by, s) ?? advice;
   }
   return { title, subtitle, cause, advice, accent: s.levelCleared ? TOKENS.signal : TOKENS.alarm,
     status: s.evacuated ? PALETTE.xp : dead ? TOKENS.alarm : TOKENS.boneDim };
@@ -450,7 +455,10 @@ export class GameOverScreen {
       if (i >= 0) this.selected = i;
     }
     const n = buttons.length;
-    if (input.pressedAny('ArrowUp', 'KeyW', 'ArrowLeft', 'KeyA')) this.selected = (this.selected + n - 1) % n;
+    // v1.8.0：回执关闭或入口撤回后先保留空焦点防连按，首次逆向选择从末项开始。
+    if (input.pressedAny('ArrowUp', 'KeyW', 'ArrowLeft', 'KeyA')) {
+      this.selected = this.selected < 0 ? n - 1 : (this.selected + n - 1) % n;
+    }
     if (input.pressedAny('ArrowDown', 'KeyS', 'ArrowRight', 'KeyD')) this.selected = (this.selected + 1) % n;
     const click = input.consumeClick();
     const i = click ? buttons.findIndex(r => contains(r, click)) : input.pressedAny('Enter','Space','NumpadEnter') ? this.selected : -1;

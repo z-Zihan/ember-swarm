@@ -3,7 +3,7 @@ import { effectFamily, itemOption, passiveOption, rewardOption, rollUpgrades, se
 import { LINKS } from '../src/systems/Links';
 import { SYNERGIES } from '../src/systems/Synergies';
 import { cardBenefit, combinationEffects } from '../src/systems/CardBenefit';
-import { ITEM_BY_ID, ITEM_DEFS } from '../src/systems/Items';
+import { ITEM_BY_ID, ITEM_DEFS, effectText, type ItemEffectKey } from '../src/systems/Items';
 import { ALL_WEAPON_IDS, CATALOG_MAP, MAX_WEAPON_SLOTS, weaponDefOf } from '../src/weapons/registry';
 import { createServer } from 'vite';
 import { CHARACTERS } from '../src/systems/Characters';
@@ -12,7 +12,7 @@ import { ALL_REWARDS } from '../src/systems/Rewards';
 import { computeModifiers } from '../src/systems/Passives';
 import { onVolley } from '../src/systems/PassiveHooks';
 import { Projectile } from '../src/entities/Projectile';
-import { emitsProjectile, effectTargets, itemNeeds } from '../src/systems/ItemBenefit';
+import { emitsProjectile, effectTargets, itemNeeds, ITEM_EFFECT_NAME } from '../src/systems/ItemBenefit';
 import { SkillSystem } from '../src/systems/SkillSystem';
 import type { World } from '../src/game/World';
 
@@ -337,6 +337,44 @@ assert.match(blockedReward('U04').required.join(''),/落箱时没禁疗.*12 生�
 assert.match(blockedReward('U13').required.join(''),/禁疗中不触发.*低于 25%/);
 assert.match(blockedReward('P22').required.join(''),/禁疗结束后/);
 assert.match(combinationEffects('wolf',null,'随队机修',true).hints.join(''),/解禁后回血/);
+
+// v1.8.0：逐件实选，独立按幸存者只有余烬飞弹时的攻击来源核对卡面。匮乏让钥匙也有收益。
+const missing = new Set<ItemEffectKey>(['turretDamageMul','turretFireRateMul','summonDamageMul','summonSpeedMul',
+  'summonCountAdd','thornsMul','meleeAreaMul','zoneAreaMul','burnMul','chillMul']);
+const selfCrit: string[] = [];
+for (const def of ITEM_DEFS) {
+  const run = new GameWorld(audio,['scarceLoot'],undefined,'scavenger','survivor',{levelIndex:Math.max(0,def.homeAct)*5});
+  for (const id of Object.keys(run.player.items)) delete run.player.items[id];
+  run.refreshItemMods();
+  const option = itemOption(def,0,itemNeeds(def,run));
+  const snapshot = cardBenefit(option,run);
+  const text = cardTextOf(option,run);
+  const lines = [text.headline,...text.required].map(line=>line.replace(/^现在/,''));
+  assert.equal(run.player.mods.critAdd,0);
+  assert.ok(option.apply(run),def.id);
+  const crit = run.player.mods.critAdd;
+  const keys = Object.keys(def.effects) as ItemEffectKey[];
+  assert.equal(lines.length,keys.length,def.id);
+  for (const key of keys) {
+    const now = !missing.has(key) && (key!=='critDamageMul' || crit>0);
+    const value = ITEM_EFFECT_NAME[key]+' '+effectText(key,def.effects[key]!);
+    const matches = lines.filter(line=>line===value || line.endsWith('后，'+value));
+    assert.equal(matches.length,1,def.id+' '+value);
+    assert.equal(matches[0]===value,now,def.id+' '+matches[0]);
+    if (key!=='critDamageMul') continue;
+    assert.equal(run.player.mods.critDamageMul,def.effects.critDamageMul);
+    assert.equal(crit,def.effects.playerCritAdd??0);
+    if (!crit) continue;
+    selfCrit.push(def.id);
+    assert.equal(snapshot.inactive,false);
+    assert.doesNotMatch(snapshot.line,/需要|尚无/);
+    assert.equal(text.need,undefined);
+    const next = cardTextOf(itemOption(def,1,itemNeeds(def,run)),run);
+    assert.match([next.headline,...next.required].join(''),/暴击伤害 .*→.*暴击率 .*→/);
+  }
+}
+assert.deepEqual(selfCrit,['i072','i131','i172','i193']);
+process.stdout.write(`道具卡逐件核对 ${ITEM_DEFS.length} 件，自带暴击率和暴伤 ${selfCrit.length} 件\n`);
 
 // v1.7.10 主行折行：没有标点的长句也要每行都放得下，不丢字、不压扁
 {

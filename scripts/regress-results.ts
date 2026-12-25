@@ -656,6 +656,11 @@ try {
     screen.update(1,inputAt(dismiss),390,844);
     assert(!saved.has(exported) && !s.submit.saved);
     assert.doesNotMatch(currentText(),/我已找到文件/);
+    // v1.8.0：未保存时关闭回执也要保护连按，方向键只遍历剩下的恢复操作。
+    assert.equal(screen.update(1,inputAt(undefined,'Enter'),390,844),null);
+    assert.equal(screen['selected'],-1);
+    screen.update(1,inputAt(undefined,mode==='连续'?'KeyW':'KeyA'),390,844);
+    assert.equal(screen['selected'],before.actions.length-1);
   }
   // v1.8.0：仓库和未保存本局走同一标记。一次读回异常不能断言写失败，也不能删除已有标记。
   for (const entry of ['仓库','本局']) for (const retry of [false,true]) {
@@ -694,7 +699,10 @@ try {
     assert.equal(results.layout(390,844).backup,null);
   }
   // v1.8.0：实际结算先导出再重试。待选时仍锁住所有新去向，同余额换档不能沿用旧回执。
-  for (const mode of ['待选','换档','找到','返回'] as const) {
+  const directions = ['ArrowLeft','ArrowUp','ArrowRight','ArrowDown'];
+  const cases = ['待选','换档','找到','返回'].flatMap(mode =>
+    (mode==='找到'||mode==='返回' ? directions : ['']).map(direction=>({mode,direction})));
+  for (const {mode,direction} of cases) {
     openVault();
     const rec={...original,levelProgress:{},base:{...original.base,F1:0}};
     const main=JSON.stringify(mode==='待选'?{...rec,evolutions:null,credits:rec.credits+1}:rec);
@@ -740,6 +748,17 @@ try {
         assert.equal(saved.get(exported),mode==='找到'?'1':undefined);
         assert.equal(!!results.layout(390,844).backup,mode==='返回');
         assert.doesNotMatch(currentText(),/我已找到文件/);
+        // v1.8.0：两种关闭方式都会清焦点，连按不能重开，逆向从新的末项开始。
+        sendKey('Enter');
+        assert.equal(game.fsm.state,'gameover');
+        assert.equal(screen['selected'],-1);
+        const remaining=screen['layout'](390,844);
+        assert.equal(remaining.buttons.at(-1),remaining.next);
+        sendKey(direction);
+        const reverse=direction==='ArrowLeft'||direction==='ArrowUp';
+        assert.equal(screen['selected'],reverse?remaining.buttons.length-1:0,mode+direction);
+        sendKey(reverse?'ArrowRight':'ArrowLeft');
+        assert.equal(screen['selected'],reverse?0:remaining.buttons.length-1);
       }
       press(screen['layout'](390,844).next!);
       assert.equal(game.fsm.state,'level');
@@ -978,7 +997,7 @@ const deaths: [string,string,string,(w:Battle)=>void][] = [
   }],
   ['blast','骸甲 · 重击','看到地上的红圈',w=>{spawn(w,'bonefort'); w.bosses.update(4,w);}],
   ['bullet','雷冠 · 扇射','迎面有弹丸',w=>{spawn(w,'thorncrown'); w.bosses.update(3,w); w['updateEnemyProjectiles'](dt);}],
-  ['contact','焰蛹','给自己留条退路',w=>{spawn(w,'emberbrood'); contact(w);}],
+  ['contact','焰蛹','沿虫群外缘横走，贴身放爆发，放完拉开',w=>{spawn(w,'emberbrood'); contact(w);}],
   ['contact','裂角兽 · 冲锋','往两侧躲开冲锋',w=>{
     const e=spawn(w,'charger');
     e.dashPhase='windup';
@@ -1040,6 +1059,31 @@ for (const mode of ['蓄力','停摆','眩晕']) {
 
 // v1.8.0：放过技能才中招、封印刚结束、烬环先结算、演出期间读数变化，都用死亡那一刻。
 const { applyReward, REWARD_BY_ID, weaponDefOf, EVOLUTIONS, CHARACTERS, CATALOG_MAP } = await import('./lib/hud');
+// v1.8.0：只回放首关幸存者接触焰蛹时能用的爆发，演出中的解封和冷却变化不算。
+for (const mode of ['就绪','斥候','封印','冷却','其他关']) {
+  const w = begin(mode==='斥候' ? 'scout' : 'survivor');
+  if (mode==='其他关') w.levelIndex=1;
+  if (mode==='封印') applyReward(REWARD_BY_ID.get('Q3')!,w);
+  if (mode==='冷却') w.skill.state.cooldownLeft=dt;
+  spawn(w,'emberbrood');
+  contact(w);
+  w.skill.state.cooldownLeft=mode==='就绪' ? 5 : 0;
+  w.rewards.pact=null;
+  const text = settle(w,'contact','焰蛹');
+  const burst = '沿虫群外缘横走，贴身放爆发，放完拉开';
+  const retreat = '别贴着焰蛹，离开虫卵，给自己留条退路';
+  for (const ink of [text,paint(results.summary,320,568)]) {
+    assert.equal(ink.includes(burst),mode==='就绪',mode+' '+ink);
+    assert.equal(ink.includes(retreat),mode!=='就绪',mode+' '+ink);
+  }
+  if (mode==='就绪') {
+    const s = results.summary;
+    assert.ok(paint({...s,fatalContext:undefined}).includes(retreat));
+    assert.ok(paint({...s,levelId:undefined}).includes(retreat));
+    assert.ok(!paint({...s,evacuated:true}).includes(burst));
+    assert.ok(!paint({...s,lastHurt:{kind:'bullet',by:'焰蛹'}}).includes(burst));
+  }
+}
 for (const mode of ['就绪','已放','封印','冷却','禁疗']) {
   const w=begin(mode==='禁疗'?'vampire':'survivor');
   if (mode==='已放') assert.ok(w.skill.cast(w));

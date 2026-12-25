@@ -112,7 +112,7 @@ try {
   assert.equal(saved.get('ember-swarm.muted'),'1');
   pass('S4-9 标题静音与触区通过');
 
-  const { passiveOption, rewardOption, rollUpgrades } = await load('systems/Upgrades') as typeof import('../src/systems/Upgrades');
+  const { itemOption, passiveOption, rewardOption, rollUpgrades } = await load('systems/Upgrades') as typeof import('../src/systems/Upgrades');
   Object.assign(game,{runCharacter:'scout',runContract:'scavenger'});
   game.startRun();
   const world = game.world;
@@ -134,6 +134,42 @@ try {
   }
   pass('S4-6 平板分栏、三四选一、桌面说明和第四键通过');
 
+  // v1.8.0：核对最终画布。主属性和副属性都可能是掉率，满掉率时其余收益仍要写清。
+  const { ITEM_BY_ID, ITEM_DEFS, itemLevelDesc } = await load('systems/Items') as typeof import('../src/systems/Items');
+  const { itemNeeds } = await load('systems/ItemBenefit') as typeof import('../src/systems/ItemBenefit');
+  const keys = [
+    ['i117','13','拾取范围 +18%'], ['i159','15','经验折算 +12%'],
+    ['i189','18','拾取范围 +28%'], ['i200','20','经验折算 +15%'],
+    ['i330','5.5','经验收益 +3.2%'], ['i334','7.2','经验收益 +4.2%'],
+    ['i336','4.8','经验收益 +3.7%'], ['i340','6.3','经验收益 +4.8%'],
+    ['i342','6.2','经验收益 +3.6%'], ['i348','5.5','经验收益 +4.2%'],
+  ] as const;
+  const mixed = ITEM_DEFS.filter(d=>d.effects.chestChanceMul && Object.keys(d.effects).length>1);
+  assert.deepEqual(mixed.map(d=>d.id),keys.map(([id])=>id));
+  const itemInk = (session: typeof world, id:string, w:number, h:number) => {
+    const def = ITEM_BY_ID.get(id)!;
+    const card = itemOption(def,session.player.items[id] ?? 0,itemNeeds(def,session));
+    levelUp.open([options[0]!,card,options[1]!],session);
+    levelUp.update(1,input(),w,h);
+    paint(()=>levelUp.draw(ctx,w,h,4));
+    return labels.filter(l=>l.alpha>0 && area(l,levelUp['rects'][1]!)>0).map(l=>l.text).join('');
+  };
+  for (const [mutation,chance] of [['',1],['scarceLoot',0.6],['lucky',1.5]] as const) {
+    const session = run(21,'survivor',mutation ? [mutation] : []);
+    for (const id of Object.keys(session.player.items)) delete session.player.items[id];
+    session.refreshItemMods();
+    assert.equal(session.difficulty.chestChanceMul,chance);
+    const scarce = chance < 1;
+    for (const [id,pct,other] of keys) for (const [w,h] of [[390,844],[320,568]] as const) {
+      const ink = itemInk(session,id,w,h);
+      assert.ok(ink.includes(scarce ? '宝箱出现率 +'+pct+'%' : '宝箱掉率已满'),id+' '+ink);
+      assert.ok(ink.includes(other),id+' '+ink);
+      assert.doesNotMatch(ink,/有适用武器后/);
+      assert.doesNotMatch(ink,scarce ? /掉率已满/ : /宝箱出现率/);
+    }
+  }
+  pass('10 件复合道具 × 满掉率、匮乏和幸运 × 两种尺寸，掉率和另一项收益均通过');
+
   // v1.8.0：核对实际提供给各界面的目录，不再给测试样例套用展示端替换。
   const { CONTRACT_DEFS } = await load('systems/Contracts') as typeof import('../src/systems/Contracts');
   assert.equal(CONTRACT_DEFS.fullKit.description,'首幕凑齐 4 件被动或道具，之后要 5 件道具或被动共 8 级');
@@ -143,6 +179,18 @@ try {
   const { BASE_NODE_DEFS, emptyBaseLevels } = await load('systems/BaseTree') as typeof import('../src/systems/BaseTree');
   for (const def of MUTATION_CATALOG) assert.doesNotMatch(def.name + def.desc, /Boss|尸群|尸潮/);
   for (const def of Object.values(BASE_NODE_DEFS)) assert.doesNotMatch(def.effect(1), /Boss|初武|升到 V/);
+  // v1.8.0：各档距离以余烬虫为参照，试射票开场提示和基地同样写明武器格。
+  for (const r of [1,2]) {
+    const width = r===1 ? '半只' : '一只';
+    assert.ok(BASE_NODE_DEFS.F6.effect(r).includes('约'+width+'余烬虫宽'));
+    const trial = run(0,'survivor',[],{...emptyBaseLevels(),F7:r});
+    assert.equal(trial.ownedWeaponCount,1);
+    assert.equal(trial.weapons.length,2);
+    const duration = trial.trialWeapon!.left+' 秒，不占武器格';
+    assert.ok(BASE_NODE_DEFS.F7.effect(r).includes(duration));
+    assert.ok(trial.banner?.line.includes(duration));
+  }
+  for (const r of [1,2,3]) assert.ok(BASE_NODE_DEFS.S4.effect(r).includes(4*r+' 点临时护盾，最多持续 5 秒'));
   assert.match(BASE_NODE_DEFS.F8.effect(1), /主武器（第一格）升到满级/);
   assert.match(BASE_NODE_DEFS.A7.effect(1), /重掷仍有四张/);
   assert.match(REWARD_BY_ID.get('P24')!.copy,/每场关主战期间/);
@@ -396,13 +444,31 @@ try {
   missile.update(1/60,frost);
   assert.deepEqual(frost.projectiles.map(p=>p.target?.x),[-60,-90]);
   const launcher = weaponDefOf(missile.id);
-  assert.match(launcher.summary,/最近.*飞弹，挨到的虫走慢/);
-  assert.match(launcher.describe(2,1),/最近.*飞弹/);
+  assert.match(launcher.summary,/通常朝近处的虫发射飞弹，挨到的虫走慢/);
+  assert.match(launcher.describe(2,1),/通常朝近处的虫发射飞弹/);
   const witch = new CharacterScreen();
   witch.open('frostwitch',LEVELS[0]!);
   witch.update(1,input(),390,844);
-  assert.match(paint(()=>witch.draw(ctx,390,844)),/开火方式.*最近.*飞弹，挨到的虫走慢/);
-  pass('霜巫首轮选敌、选角与武器说明通过');
+  assert.match(paint(()=>witch.draw(ctx,390,844)),/开火方式.*通常朝近处的虫发射飞弹，挨到的虫走慢/);
+  // v1.8.0：通用飞弹和余烬飞弹都会分火，也能优先打射程内的关主。
+  for (const hero of ['survivor','frostwitch']) {
+    const session = run(0,hero);
+    const enemies = [100,110,120].map(x=>session.spawnEnemy(session.enemyDefOf('charger'),x,0,1,1));
+    session.claimFocus({},enemies[0]!);
+    session['rebuildGrid']();
+    const weapon = session.weapons[0]!;
+    weapon.readyNow();
+    weapon.update(1/60,session);
+    assert.equal(session.projectiles[0]?.target?.x,110);
+    const boss = spawn(session,0,180);
+    session.time=0;
+    session['rebuildGrid']();
+    assert.equal(session.nearestEnemies(0,0,300,1,[])[0],boss);
+    witch.open(hero,LEVELS[0]!);
+    witch.update(1,input(),390,844);
+    assert.match(paint(()=>witch.draw(ctx,390,844)),/开火方式.*通常朝近处的虫发射飞弹/);
+  }
+  pass('霜巫、幸存者近敌分火、选角与武器说明通过');
   compact.reset();
   saved.delete('ember.quickPick');
   pass('S4-10 单挑契广播、'+rewards.length+' 张奖励卡、9 张特殊武器卡、7 把长说明武器、'+paired.length+' 张组合卡、2 张双行标题 × '+shortViews.length+' 种矮屏 × 封条、钉卡和无角键，文字互斥、重掷和确认键通过');
@@ -463,8 +529,23 @@ try {
   pass('S4-8 7 种尺寸 × 下一个与末行状态 4 种组合，滚动到底完整可见');
   pass('S4-8 成就到账、累计差额和总数通过');
 
-  const { ITEM_BY_ID } = await load('systems/Items') as typeof import('../src/systems/Items');
   for (const def of ITEM_BY_ID.values()) assert.doesNotMatch([def.desc,def.flavor,def.fieldUse].join(''), /炮塔|敲哪中/);
+  // v1.8.0：信用点乘区只覆盖经验折算，核对道具说明、各级升级卡、暂停清单和实际结算。
+  for (const def of ITEM_DEFS.filter(d=>d.effects.creditMul)) {
+    assert.match(def.desc,/经验折算/);
+    for (let lv=1;lv<=def.max;lv++) assert.match(itemLevelDesc(def,lv),/经验折算/);
+  }
+  const wallet = run();
+  for (const id of Object.keys(wallet.player.items)) delete wallet.player.items[id];
+  wallet.refreshItemMods();
+  wallet.time = 100;
+  wallet.player.totalXp = 200;
+  assert.equal(wallet.runCredits,200);
+  assert.match(itemInk(wallet,'i053',390,844),/经验折算 \+6%/);
+  assert.ok(itemOption(ITEM_BY_ID.get('i053')!,0).apply(wallet));
+  assert.equal(wallet.runCredits,206);
+  pause.open(true);
+  assert.match(paint(()=>pause.draw(ctx,wallet,390,844)),/巡线钱夹.*经验折算 \+6%/);
   const item = ITEM_BY_ID.get('i109')!;
   for (const id of Object.keys(world.player.items)) delete world.player.items[id];
   world.player.items.i109 = 1;
@@ -879,5 +960,13 @@ try {
   assert.match(workflow,/run: node -v/);
   assert.match(read('README.md'),/53 个节点.*6 个分支/);
   assert.match(read('README.md'),/ember-swarm\.records\.v1\.bak/);
+  // v1.8.0：只在确实换到可读备档、抢救出额外进度时才会要求选档。
+  const changes = read('CHANGELOG-v1.6.md').split('## v1.8.0')[1]!;
+  for (const text of [read('README.md'),changes]) {
+    assert.match(text,/改用能正常读取的备档.*被跳过的主档.*备档没有的进度或领奖记录/);
+  }
+  assert.match(read('README.md'),/个别坏掉的数值.*忽略.*不一定暂停保存/);
+  assert.match(changes,/仓库提示待选择时.*暂停自动保存.*仓库 → 存档/);
+  assert.match(changes,/霜巫.*通常朝近处的虫发射飞弹/);
   pass('S4-11 文档和门禁通过');
 } finally { await server.close(); }

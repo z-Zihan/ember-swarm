@@ -3,7 +3,8 @@ import { ArmoryCard } from './ArmoryCard';
 import { CONFIG } from '../game/config';
 
 import { clamp, formatTime } from '../game/math';
-import { BattleResults, battleRadio, crown, evacOrder, freeSpot, MARKER_SIZE, markerLabelWidth, planPointers, project, SKILL_ACTION, type Radio } from './battleSignals';
+import { BattleResults, battleRadio, canTeachBroodBurst, crown, evacOrder, freeSpot, MARKER_SIZE, markerLabelWidth, planPointers, project, SKILL_ACTION, type Radio } from './battleSignals';
+import { pactSkillLocked } from '../systems/Rewards';
 import type { Enemy } from '../entities/Enemy';
 import type { World } from '../game/World';
 import { PALETTE, rgba, TOKENS } from '../render/color';
@@ -149,8 +150,8 @@ export class HUD {
     // v1.8.0：实时口令和重要结果优先，待显示的失效说明排在普通插播前，按实际绘制计时。
     if (!world.ended && world.banner?.result) this.results.receive(world.banner.result);
     // v1.8.0：进入范围和技能转好不分先后。第一次同时满足才取代普通技能气泡。
-    const close = !world.ended && world.level.id === 'l01' && world.character.id === 'survivor'
-      && boss?.def.kind === 'emberbrood' && world.skill.state.ready && world.rewards.pact?.def.op !== 'pactSilence'
+    const close = !world.ended && boss?.def.kind === 'emberbrood'
+      && canTeachBroodBurst(world.level.id, world.character.id, world.skill.state.ready && !pactSkillLocked(world))
       && Math.hypot(p.x - boss.x, p.y - boss.y) <= 250;
     if (close) this.broodUntil ??= world.time + 4;
     else if (this.broodUntil !== null) this.broodUntil = 0;

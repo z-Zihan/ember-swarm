@@ -314,9 +314,10 @@ export function cardTextOf(opt: UpgradeOption, world: World | null): CardText {
       const waiting = snapshot?.waiting ?? [];
       const changes = [...facts, ...waiting];
       t.headline = changes.shift() ?? def.desc;
+      // v1.8.0：已有选后快照时只显示它的条件，不能再把抽牌时缺的暴击来源补回去。
+      if (snapshot) t.need = undefined;
       if (waiting.length) {
         if (facts.length) t.headline = '现在' + t.headline;
-        t.need = undefined;
         t.benefit = '';
       }
       t.required.push(...changes);

@@ -14,7 +14,7 @@ import { CATALOG_WEAPONS, type CatalogWeapon } from './catalog/weapons';
 import { V12_WEAPONS } from './catalog/weapons-v12';
 import { V12_SPRITE_IDS } from './catalog/weapons-v12-art';
 import { describeGeneric, GenericWeapon } from './catalog/GenericWeapon';
-import { ACT_MAKER, actByName, assignOrigins, describeWeapon, type WeaponOrigin } from './catalog/describe';
+import { ACT_MAKER, actByName, assignOrigins, describeWeapon, MISSILE_AIM, type WeaponOrigin } from './catalog/describe';
 import { RARITY_MUL, type Rarity } from './catalog/balance';
 import { buildWeightMul, type BuildPref } from '../systems/BuildPrefs';
 
@@ -37,7 +37,8 @@ export const WEAPON_DEFS: Readonly<Record<WeaponId, WeaponDef>> = {
     id: 'missile',
     name: '余烬飞弹',
     color: MISSILE_COLOR,
-    summary: '瞄准最近的敌人发射飞弹，直线飞行；装上被动「追踪仪」后才会转弯追踪',
+    // v1.8.0：开火时也会分火，飞行方式仍取决于追踪仪。
+    summary: `${MISSILE_AIM}，直线飞行；装上被动「追踪仪」后才会转弯追踪`,
     describe: (lv, from) => describeLevelUp(MISSILE_STATS, MISSILE_LABELS, lv, from),
     create: () => new MagicMissile(),
   },
