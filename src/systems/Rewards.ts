@@ -99,7 +99,7 @@ export const PASSIVE_REWARDS: readonly RewardDef[] = [
   R('P09', '铁屑磁扣', 1, 'magnetEveryFifth', [90], 0, '每捡 5 颗经验石，试着再吸来附近 1 颗', ['拾取']),
   R('P10', '分针匣', 2, 'chargeKeepOnInterrupt', [0.25], 0, '主动技能冷却加快 25%。', ['主动']),
   R('P11', '灰烬病历', 2, 'firstStatusDouble', [], 0, '对满血敌人的首个异常持续时间翻倍。', ['毒蚀']),
-  R('P12', '邮袋隔层', 2, 'storeConsumable', [30], 0, '每局第一件消耗品会被收纳，30 秒后自动再生效一次。', ['僚机']),
+  R('P12', '邮袋隔层', 2, 'storeConsumable', [30], 0, '每局首件可收纳的补给，30 秒后再用一次。药贴遇禁疗等解约。', ['僚机']),
   R('P13', '烫手纪念币', 3, 'eliteHotCoin', [5], 0, ([count]) => `精英掉一枚，${count} 秒内捡起，主武器（第一格）下一轮全部暴击`, ['直射']),
   R('P14', '备用灯丝', 1, 'beamGrace', [0.4], 0, '灼烧伤害 +40%。', ['光束', '毒蚀']),
   R('P15', '折返脚跟', 2, 'reversePhase', [135, 0.5], 6, '急转反向获得 0.5 秒穿身：穿过虫群不受接触伤害（子弹照旧）。', ['回旋']),
@@ -112,7 +112,8 @@ export const PASSIVE_REWARDS: readonly RewardDef[] = [
   R('P22', '补锅片', 3, 'healOverflowToShield', [12], 0, '治疗溢出量一半转盾，上限 12。', ['维修']),
   R('P23', '双栏账本', 3, 'skipWeaponReroll', [2], 0, '每次升级没选武器卡记一笔；两笔兑换 1 次免费重掷。', ['成型']),
   // v1.8.0：书签卡直接使用完整的关主战名称。
-  R('P24', '灰烬书签', 4, 'pinnedCard', [1], 0, '每场关主战期间可钉住 1 张未选卡（点卡右上角的钉），下次升级必定出现。', ['联动']),
+  // v1.8.0：下次发牌要复核条件，失效不消耗这场关主战的书签。
+  R('P24', '灰烬书签', 4, 'pinnedCard', [1], 0, '每场关主战期间可钉 1 张未选卡。下次升级还能选就会出现，失效退还书签。', ['联动']),
   R('P25', '影印胶卷', 4, 'skillEcho', [0.3], 12, '主动技能结束后原地复现一段冲击：周围 170 内的敌人受到伤害（12 秒内置冷却）。', ['主动']),
   R('P26', '脉搏校准器', 2, 'novaSingleRefund', [0.25], 0, '脉冲恰好命中一个敌人时返还 25% 冷却。', ['脉冲']),
   R('P27', '静电围裙', 3, 'staticApron', [10, 3, 0.5], 0, '每拾一枚经验存一电，满 10 电受击时向 3 敌放电。', ['拾取']),
@@ -208,7 +209,8 @@ export class RewardState {
   lowHpUsed = false;
   orbitTightenLeft = 0;
   storedUsed = false;
-  storedReplay: { def: RewardDef; at: number } | null = null;
+  // v1.8.0：到点后仍禁疗的药贴保留原定时间，另记解约发生在哪个模拟步。
+  storedReplay: { def: RewardDef; at: number; releasedAt?: number } | null = null;
   /** 双栏账本：未选武器卡的笔数 */
   skipTally = 0;
   /** A7 旧梦匣：本次升级多一张候选（四选一） */
@@ -219,26 +221,8 @@ export class RewardState {
   tailVolleys = 0;
   /** F8 火漆封名：免费重掷是否已发 */
   primeMaxGiven = false;
-  /** 灰烬书签：钉住的卡 + 是哪场 Boss 战钉的 */
-  private pin: import('./Upgrades').UpgradeOption | null = null;
-
-  private pinUntil = 0;
-
+  // v1.8.0：书签只由升级流程按卡键保管，这里只查询当下不能选的奖励。
   constructor(private readonly world?: World) {}
-
-  // v1.8.0：查看不消耗书签。下次选完卡即失效，期间按当前武器和封条复核
-  get pinned(): import('./Upgrades').UpgradeOption | null {
-    if (!this.pin) return null;
-    const key = this.pin.key;
-    if (!this.world) return this.unavailable(key) ? null : this.pin;
-    if (this.world.levelUpCount > this.pinUntil || this.world.banished.has(key)) return null;
-    if (key.startsWith('reward:') && this.owned.has(key.slice(7))) return null;
-    return this.pin;
-  }
-  set pinned(value: import('./Upgrades').UpgradeOption | null) {
-    this.pin = value;
-    this.pinUntil = (this.world?.levelUpCount ?? 0) + 1;
-  }
 
   unavailable(key: string): boolean {
     if (key === 'reward:P03') return true;
@@ -246,12 +230,12 @@ export class RewardState {
     // v1.8.0：抽卡、补位和书签都按当前装备复核风向袖标的受益对象
     if (key === 'reward:P17') return !this.world.weapons.some(benefitsFromSleeve);
     if (key === 'reward:P01' || key === 'reward:P26') return !refundTargets(this.world, key).length;
+    // v1.8.0：禁疗时不发即时药贴，邮袋里已有的药贴到点后等解约。
+    if (key === 'reward:U06') return this.world.player.healBlocked;
     if (key === 'reward:U07') return !longestCooldown(this.world.weapons);
     if (key === 'reward:Q6') return !!this.pact || !bossAlive(this.world);
     return !!this.pact && key.startsWith('reward:Q') && REWARD_BY_ID.has(key.slice(7));
   }
-
-  pinnedFrom: unknown = null;
 }
 
 /** 应用一个奖励（passive 记 owned；supply 立即生效；pact 设 pact） */
@@ -338,7 +322,12 @@ export function endPact(w: World, won = false): void {
   const p = w.player;
   // v1.8.0：解约当步恢复正常治疗，并按最新构筑还原生命比例
   rs.pact = null;
-  if (def.op === 'pactDuel') p.healBlocked = false;
+  if (def.op === 'pactDuel') {
+    // v1.8.0：签下活关主即禁疗，击破该目标或直接解约才解除。单挑契本身不限时。
+    p.healBlocked = false;
+    const replay = rs.storedReplay;
+    if (replay?.def.op === 'healNow' && w.time >= replay.at) replay.releasedAt = w.time;
+  }
   if (def.op === 'pactLightPack') {
     p.pactHpMul = 1;
     p.recalcStats(true);
@@ -404,12 +393,15 @@ export function updateRewards(dt: number, w: World): void {
     }
     removeWhere(w.emberPatches, (z) => z.life <= 0);
   }
-  // 邮袋隔层：收纳的消耗品到点重放
-  if (rs.storedReplay && w.time >= rs.storedReplay.at) {
-    const def = rs.storedReplay.def;
+  // v1.8.0：僚机可能在本步先击破解约。药贴等下一步，顿帧和局终演出都不推进局内时间。
+  const replay = rs.storedReplay;
+  const waitForHealing = replay?.def.op === 'healNow' && (p.healBlocked || w.ended || replay.releasedAt === w.time);
+  if (replay && w.time >= replay.at && !waitForHealing) {
+    const def = replay.def;
     rs.storedReplay = null;
-    // v1.8.0：重放时若已没有可重置的武器，不提示成功
-    if (replaySupply(def, w)) w.texts.add(p.x, p.y - 50, `邮袋隔层 · ${def.name}`, PALETTE.gold, 13);
+    // v1.8.0：重放成功才提示，顺延的药贴在解约信用点上方另起一行。
+    const offset = replay.releasedAt === undefined ? 50 : 88;
+    if (replaySupply(def, w)) w.texts.add(p.x, p.y - offset, `邮袋隔层 · ${def.name}`, PALETTE.gold, 13);
   }
   updatePassives(dt, w);
 }

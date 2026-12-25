@@ -81,10 +81,17 @@ export function originByName(name: string): WeaponOrigin {
   return { act: actByName(name), maker: '' };
 }
 
+// v1.8.0：判定、绘制和说明共用内圈半径与裂弹名单。
+export const STONE_INNER_RADIUS = 55;
+export const SPLIT_MISSILE_TEXT = '每轮首次命中后裂出两枚半伤追击弹';
+export function isSplitMissile(id: string): boolean {
+  return id === 'g_missile_12' || id === 'g_missile_41';
+}
+
 const FIELD_ACTION: Readonly<Record<string, string>> = {
   g_missile_01: '想先打远处的虫，飞镖飞得快、锁得远',
   g_missile_02: '灰蛾弹出手勤，配追踪仪拐弯更灵',
-  g_orbit_01: '石片个头大，拿外沿去蹭虫',
+  g_orbit_01: `1 片守内圈（半径 ${STONE_INNER_RADIUS}），其余扫外沿`,
   g_orbit_02: '铁屑片多转得快，适合贴身扫虫',
 };
 
@@ -118,7 +125,7 @@ function statLine(spec: DescribableSpec, lv: number): string {
     case 'bolt': s = `每 ${cd} 秒打 ${cnt} 枚`; break;
     case 'missile': s = `一轮 ${cnt} 枚`; break;
     // 环刃升级常常是「片数变多、单片伤害略降」，只写伤害会看成越升越弱
-    case 'orbit': s = `每圈 ${cnt} 片 · 半径 ${area}`; break;
+    case 'orbit': s = `每圈 ${cnt} 片 · ${spec.id === 'g_orbit_01' ? '外圈半径' : '半径'} ${area}`; break;
     case 'nova': s = `每 ${cd} 秒震一次，波及半径 ${area}`; break;
     case 'chain': s = `连跳 ${cnt} 次`; break;
     case 'beam': s = `射程 ${range}`; break;
@@ -138,7 +145,8 @@ function statLine(spec: DescribableSpec, lv: number): string {
 export function describeWeapon(spec: DescribableSpec, lv = 1): string {
   const mods = spec.modifiers.map((m) => MOD_PHRASE[m]).filter(Boolean);
   const head = mods.length ? `${actionOf(spec)}，${mods.join('，')}` : actionOf(spec);
-  return `${head}。${statLine(spec, lv)}`;
+  const split = isSplitMissile(spec.id) ? ` · ${SPLIT_MISSILE_TEXT}` : '';
+  return `${head}。${statLine(spec, lv)}${split}`;
 }
 
 // v1.8.0：只比较出手真正用到的字段。光束和光环按固定节拍结算，环刃也不读表里的冷却。
@@ -168,8 +176,9 @@ export function describeWeaponUpgrade(spec: DescribableSpec, toLevel: number, fr
   // v1.8.0：随从攻击、阵亡归队各有计时，这一项只表示多久检查一次补位。
   if (arch !== 'orbit' && arch !== 'beam' && arch !== 'aura') compare('cooldown', arch === 'summon' ? '补位检查' : '冷却', 's');
   if (arch === 'zone') compare('duration', '持续', 's');
-  if (['orbit','nova','zone','lob','aura'].includes(arch)) compare('area', '半径');
+  if (['orbit','nova','zone','lob','aura'].includes(arch)) compare('area', spec.id === 'g_orbit_01' ? '外圈半径' : '半径');
   else if (arch !== 'summon') compare('range', '射程');
+  if (isSplitMissile(spec.id)) parts.push(SPLIT_MISSILE_TEXT);
   return [...parts, actionOf(spec)].join(' · ');
 }
 

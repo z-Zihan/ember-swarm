@@ -586,11 +586,12 @@ export class HUD {
   private skillHints(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, knob: Block): (SkillHint | null)[] {
     if (world.ended || evacOrder(world, this.orderStart) || !this.shouldShowSkillTut(world, world.skill.state.ready)) return [null];
     const r = skillButtonRect(w, h);
-    const text = `被围时按右下圆钮，${SKILL_ACTION[world.character.skill.kind]} ↓`;
+    // v1.8.0：教学只有两行高度，技能短句里的逗号不能再拆出第三行。
+    const lines = ['被围时按右下圆钮', `${SKILL_ACTION[world.character.skill.kind]} ↓`];
+    const text = lines.join('，');
     const style: TextStyle = { size: 14, weight: 700, spacing: 0.02, align: 'center', color: TOKENS.ink };
     const tw = measureText(ctx, text, style);
     const tip = { text, style, x: Math.max(8, r.x + r.w / 2 - tw - 14), y: r.y - 44, w: tw + 28, h: 32 };
-    const lines = text.split('，');
     const width = Math.max(...lines.map(line => measureText(ctx, line, style))) + 28;
     const small = { ...tip, lines, x: w - width - 6, w: width };
     const options = [tip, small, { ...small, x: 6 }];

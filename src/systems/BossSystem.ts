@@ -64,7 +64,8 @@ export function bossStoryLine(spec: BossSpec, level: LevelDef | null): string {
 function firstMoveHint(kind: EnemyKind, level: string): string | undefined {
   switch (kind) {
     case 'broodmother': if (level === 'l03') return '踩掉脚边的卵'; break;
-    case 'bonefort': if (level === 'l10') return '援军到，离开重击圈'; break;
+    // v1.8.0：首招教学比召援早，满员时也可能没有援军。
+    case 'bonefort': if (level === 'l10') return '当心援军，离开重击圈'; break;
     case 'louverbeetle': if (level === 'l10') return '灯亮时站到板影里'; break;
     case 'keyduchess': if (level === 'l11') return '靠近女爵，分清内外圈'; break;
     case 'scalearbiter': if (level === 'l16' || level === 'l25') return '少走，踩税印清零'; break;

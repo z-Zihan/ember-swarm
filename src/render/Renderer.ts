@@ -607,8 +607,8 @@ export class Renderer {
     // v1.7.10：武器上层、命中粒子和飘字先画，不把它们的画笔状态带到角色层
     ctx.save();
     for (const w of world.weapons) if (w.layer === 'over' && !world.player.dead) w.draw(ctx, world);
-    // v1.8.0：离场武器只补绘在途攻击留下的圈，弹丸由世界统一绘制。
-    if (!world.player.dead) for (const w of world.inFlightWeapons()) w.drawGroundZones(ctx);
+    // v1.8.0：离场武器只补绘待爆落点、地面圈和碎片，弹丸由世界统一绘制。
+    if (!world.player.dead) for (const w of world.inFlightWeapons()) w.drawInFlight(ctx);
     world.particles.draw(ctx);
     // v1.8.0：世界字与飘字按实际镜头倍率换算字号下限。
     world.texts.draw(ctx, this.zoom);

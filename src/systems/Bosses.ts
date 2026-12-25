@@ -149,8 +149,8 @@ name: '骸甲',
     title: '走动的堡垒',
     def: ENEMY_DEFS.bonefort,
     intro: '沉重的脚步——骸甲来了',
-    // v1.8.0：援军来自当前关卡，并不一定是盾兵
-    phaseLines: ['援军到了，留神重击圈', '骸甲：碎甲暴怒'],
+    // v1.8.0：二段刚开始时还没有召援，满员时也可能召不出来
+    phaseLines: ['留意援军和重击圈', '骸甲：碎甲暴怒'],
     phases: [
       { hpAbove: 0.6, cycle: 9, timeline: [{ at: 1, move: { kind: 'summon', count: 4, kinds: ['shieldbearer'], spread: 100 } }, { at: 4, move: { kind: 'slam', radius: 220, damage: 28 } }] },
       { hpAbove: 0.3, cycle: 8, timeline: [{ at: 0.5, move: { kind: 'summon', count: 6, kinds: ['shieldbearer', 'brute'], spread: 140 } }, { at: 3, move: { kind: 'dash', windup: 0.7, duration: 0.6, speedMul: 3.6 } }, { at: 6, move: { kind: 'slam', radius: 260, damage: 30 } }] },

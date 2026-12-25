@@ -16,8 +16,8 @@ const loader = await createServer({ configFile: false, plugins: [{
     return src.slice(0,end) + 'export { Game };';
   },
 }], server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } });
-const [game, up, ui, widgets, main, inputs] = await Promise.all([
-  '/src/game/World.ts','/src/systems/Upgrades.ts','/src/ui/LevelUpScreen.ts','/src/ui/widgets.ts','/src/main.ts','/src/systems/Input.ts',
+const [game, up, ui, widgets, main, inputs, rewards] = await Promise.all([
+  '/src/game/World.ts','/src/systems/Upgrades.ts','/src/ui/LevelUpScreen.ts','/src/ui/widgets.ts','/src/main.ts','/src/systems/Input.ts','/src/systems/Rewards.ts',
 ].map(p=>loader.ssrLoadModule(p))).finally(()=>loader.close());
 const { World } = game! as typeof import('../src/game/World');
 const { rollUpgrades, markedKey, passiveOption } = up! as typeof import('../src/systems/Upgrades');
@@ -196,6 +196,67 @@ advance();
 assert.equal(run.levelUpCount,1);
 assert.equal(intro['previewRect'],null);
 
+// v1.8.0：同一局从角标到签约、热汤、下一手，额外验证手牌打开后才失效的提交。
+const { applyReward, REWARD_BY_ID } = rewards! as typeof import('../src/systems/Rewards');
+const randomBeforeDuel = Math.random;
+for (const path of ['签约', '邮袋', '失效', '满血', '差一点五']) {
+  let seed = 8894;
+  Math.random = () => (seed = Math.imul(seed,1664525) + 1013904223 >>> 0) / 2**32;
+  const w = new World(audio, [], undefined, undefined, 'survivor');
+  w.player.base = {...w.player.base!, E5:1};
+  w.time = 110;
+  w.levelUpCount = 7;
+  w.player.level = 10;
+  w.player.pendingLevelUps = 2;
+  w.player.hp = path === '满血' ? 100 : path === '差一点五' ? 98.5 : 60;
+  w.rewards.owned.add('P24');
+  w.spawner['spawnBoss'](w,3,'emberbrood');
+  const page = new LevelUpScreen();
+  page.onReroll = () => rollUpgrades(w);
+  page.open(rollUpgrades(w),w);
+  const cards = () => page['options'].map(o => o.key);
+  assert.deepEqual(cards().slice(1), ['reward:U06','reward:Q6']);
+  if (path === '邮袋') w.rewards.owned.add('P12');
+  const fsm = {state:'levelup',go(next:string){this.state=next;}};
+  const act = (code='', click:ReturnType<typeof center>|null=null) => {
+    const input = {isTouch:true,...keys(code),consumeClick:()=>click,clearClicks(){}};
+    main!.Game.prototype.update.call({input,renderer,world:w,levelUp:page,audio,fsm},0.7);
+  };
+  const soup = () => w.texts['ring'].filter(t=>t.life>0 && t.text.startsWith('热汤')).map(t=>t.text);
+  if (path === '满血' || path === '差一点五') {
+    act('Digit1');
+    assert.deepEqual(soup(),path === '满血' ? [] : ['热汤 +1.5']);
+    continue;
+  }
+  act();
+  act('',center(page['cornerRects'][1]!));
+  assert.equal(markedKey(w),'reward:U06');
+  if (path === '失效') {
+    applyReward(REWARD_BY_ID.get('Q6')!, w);
+    act('Digit2');
+    assert.deepEqual([w.levelUpCount,w.player.pendingLevelUps],[7,2]);
+  } else {
+    act('Digit3');
+    assert.deepEqual([w.levelUpCount,w.player.pendingLevelUps],[8,1]);
+  }
+  assert.equal(w.player.hp,60);
+  assert.ok(w.player.healBlocked);
+  assert.deepEqual(soup(),[]);
+  assert.equal(page['cornerMode'](),'pin');
+  for (const key of ['', 'KeyR']) {
+    w.rewards.rerolls = 1;
+    act(key);
+    assert.equal(cards().length,3);
+    assert.ok(!cards().includes('reward:U06'));
+    if (key) assert.equal(w.rewards.rerolls,0);
+  }
+  act('Digit1');
+  assert.equal(w.player.pendingLevelUps,path === '失效' ? 1 : 0);
+  assert.equal(fsm.state,path === '失效' ? 'levelup' : 'playing');
+  assert.equal(w.rewards.storedReplay,null);
+}
+Math.random = randomBeforeDuel;
+
 // 封条优先于钉卡。点角标外缘，移开、撤销、换手、再次点同一张，只有最后一次扣封条。
 world.boss=world.spawnEnemy(world.enemyDefOf('emberbrood'),200,0,1,1);
 world.rewards.owned.add('P24');
@@ -307,7 +368,7 @@ idle();
 pressSeal();
 assert.ok(world.banished.has(key));
 assert.equal(world.banishCount,1);
-assert.match(paint(),/钉住下次再见/);
+assert.match(paint(),/钉卡下次可选才出，失效退还/);
 seal();
 assert.equal(markedKey(world),screen['options'][0]!.key);
 seal();

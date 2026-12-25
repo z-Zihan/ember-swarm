@@ -27,7 +27,7 @@ import type { Ally } from '../../game/Ally';
 import { drawGlow } from '../../render/glow';
 import { drawSummonSprite } from '../../render/summonSprites';
 import { MAX_WEAPON_LEVEL, CooldownWeapon, type StatLabel, type WeaponId } from '../Weapon';
-import { describeWeaponUpgrade, type WeaponOrigin } from './describe';
+import { describeWeaponUpgrade, isSplitMissile, STONE_INNER_RADIUS, type WeaponOrigin } from './describe';
 
 export type Archetype =
   | 'bolt'
@@ -832,12 +832,12 @@ export class GenericWeapon extends CooldownWeapon {
 
   // v1.8.0：石片环固定一片护身，画面与命中共用轨道，范围加成仍作用于外圈
   private orbitRadius(slot: number, outer: number): number {
-    return this.id === 'g_orbit_01' && slot === 0 ? 55 : outer;
+    return this.id === 'g_orbit_01' && slot === 0 ? STONE_INNER_RADIUS : outer;
   }
 
   // v1.8.0：陨星锤和星陨纸鹤每轮共用一次裂弹，命中顺序可能与发射顺序不同
   private missileHit(range: number): NonNullable<Projectile['onHit']> {
-    if (this.id !== 'g_missile_12' && this.id !== 'g_missile_41') return this.boundOnHit;
+    if (!isSplitMissile(this.id)) return this.boundOnHit;
     let split = false;
     return (world, e, baseDmg, dealt, dx, dy, shot) => {
       this.boundOnHit(world, e, baseDmg, dealt, dx, dy, shot);
@@ -959,7 +959,7 @@ export class GenericWeapon extends CooldownWeapon {
   }
 
   // v1.8.0：持有和离场后的命中区域共用底色、边线、贴图和到期渐隐。
-  drawGroundZones(ctx: CanvasRenderingContext2D, fx = bulletColorOf(this.spec.color, this.spec.modifiers, this.spec.archetype, this.id)): void {
+  private drawGroundZones(ctx: CanvasRenderingContext2D, fx = bulletColorOf(this.spec.color, this.spec.modifiers, this.spec.archetype, this.id)): void {
     const s = this.spec;
     // 区域
     for (const z of this.zones) {
@@ -989,17 +989,7 @@ export class GenericWeapon extends CooldownWeapon {
     const p = world.player;
     // v1.6.1：局内特效贴图的颜色，与这把武器的子弹同色（灼烧偏橙、冰缓偏冰蓝）
     const fx = bulletColorOf(s.color, s.modifiers, s.archetype, this.id);
-    // 待爆
-    for (const b of this.pendingBlast) {
-      ctx.save();
-      ctx.globalAlpha = 0.5;
-      ctx.strokeStyle = s.color;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r * (1 - b.t / 0.35), 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
+    this.drawPendingBlasts(ctx);
     this.drawGroundZones(ctx, fx);
     // 脉冲
     for (const pu of this.pulses) {
@@ -1163,11 +1153,36 @@ export class GenericWeapon extends CooldownWeapon {
       drawEffectGlow(ctx, 'aura', fx, p.x, p.y, r, world.time * 0.35);
       ctx.restore();
     }
+    this.drawSplinters(ctx);
+  }
+
+  // v1.8.0：离场只画仍在结算的攻击。持有时保留落点、地面、武器本体、碎片的原顺序。
+  drawInFlight(ctx: CanvasRenderingContext2D): void {
+    this.drawPendingBlasts(ctx);
+    this.drawGroundZones(ctx);
+    this.drawSplinters(ctx);
+  }
+
+  private drawPendingBlasts(ctx: CanvasRenderingContext2D): void {
+    // 待爆
+    for (const b of this.pendingBlast) {
+      ctx.save();
+      ctx.globalAlpha = 0.5;
+      ctx.strokeStyle = this.spec.color;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r * (1 - b.t / 0.35), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawSplinters(ctx: CanvasRenderingContext2D): void {
     // 分裂弹
     for (const sp of this.splinters) {
       ctx.save();
       ctx.globalAlpha = Math.min(1, sp.life / 0.2);
-      ctx.fillStyle = s.color;
+      ctx.fillStyle = this.spec.color;
       ctx.fillRect(sp.x - 2, sp.y - 2, 4, 4);
       ctx.restore();
     }

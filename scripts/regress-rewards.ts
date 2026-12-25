@@ -18,12 +18,14 @@ const { ALL_REWARDS, applyReward, REWARD_BY_ID, updateRewards, endPact } = await
 const { rollMutationOffer } = await load('systems/Mutations') as typeof import('../src/systems/Mutations');
 const { levelEnemyPool } = await load('systems/Levels') as typeof import('../src/systems/Levels');
 const { cardBenefit } = await load('systems/CardBenefit') as typeof import('../src/systems/CardBenefit');
-const { rollUpgrades } = await load('systems/Upgrades') as typeof import('../src/systems/Upgrades');
+const { rollUpgrades, togglePin, markedKey, canPin, banishUpgrade } = await load('systems/Upgrades') as typeof import('../src/systems/Upgrades');
 const { ITEM_DEFS } = await load('systems/Items') as typeof import('../src/systems/Items');
 const { onVolley } = await load('systems/PassiveHooks') as typeof import('../src/systems/PassiveHooks');
 const { ALL_WEAPON_IDS, CATALOG_MAP, weaponDefOf } = await load('weapons/registry') as typeof import('../src/weapons/registry');
 const { CHARACTERS } = await load('systems/Characters') as typeof import('../src/systems/Characters');
 const { LINKS } = await load('systems/Links') as typeof import('../src/systems/Links');
+// v1.8.0：同时核对兜底卡实际显示的收益与提交结果。
+const { cardTextOf } = await load('ui/LevelUpScreen') as typeof import('../src/ui/LevelUpScreen');
 await server.close();
 
 const dt = 1 / 60;
@@ -47,12 +49,45 @@ function only(w: World, id: string) {
   w.addWeapon(id);
   return w.weapons[0]!;
 }
-function restrict(w: World, key: string) {
+function restrict(w: World, key: string, other?: string) {
   for (const id of ALL_WEAPON_IDS) w.banished.add('weapon:' + id);
   for (const item of ITEM_DEFS) w.banished.add('item:' + item.id);
   for (const id of Object.keys(w.player.passiveLevels)) w.banished.add('passive:' + id);
-  for (const r of ALL_REWARDS) if ('reward:' + r.id !== key) w.banished.add('reward:' + r.id);
+  for (const r of ALL_REWARDS) if ('reward:' + r.id !== key && 'reward:' + r.id !== other) w.banished.add('reward:' + r.id);
 }
+// v1.8.0：书签必须经本手点钉、选另一张、连升重建。重掷不能复用旧卡或提前退钉。
+const voucher = 'reward:U01';
+function pinAndDeal(w: World, key: string) {
+  take(w, 'P24');
+  spawn(w, 'emberbrood');
+  w.levelUpCount = 7;
+  const hand = rollUpgrades(w);
+  const old = hand.find(o => o.key === key);
+  const other = hand.find(o => o.key === voucher);
+  assert.ok(old && other, key + ' 和重签券同手');
+  togglePin(w, key);
+  assert.equal(markedKey(w), key);
+  assert.equal(other.apply(w), true);
+  assert.equal(canPin(w), false);
+  w.levelUpCount++;
+  const first = rollUpgrades(w).find(o => o.key === key);
+  assert.ok(first && first !== old);
+  assert.equal(first.slot, 'B');
+  assert.equal(old.apply(w), false);
+  const again = rollUpgrades(w).find(o => o.key === key);
+  assert.ok(again && again !== first);
+  assert.equal(again.slot, 'B');
+  assert.equal(first.apply(w), false);
+  assert.equal(canPin(w), false);
+  return again;
+}
+function expectRefund(w: World, key: string) {
+  assert.ok(!rollUpgrades(w).some(o => o.key === key));
+  assert.equal(canPin(w), true, key + ' 失效没退书签');
+  togglePin(w, voucher);
+  assert.equal(markedKey(w), voucher);
+}
+
 let groups = 0;
 function check(name: string, run: () => void) {
   try {
@@ -66,11 +101,17 @@ function check(name: string, run: () => void) {
 
 check('K2-1 撤牌与旧局', () => {
   const w = fresh();
+  // v1.8.0：奖励状态不能再另存一份完整手牌或过期时间。
+  for (const field of ['pinned', 'pin', 'pinUntil', 'pinnedFrom']) assert.ok(!(field in w.rewards), field);
   assert.ok(!ALL_REWARDS.some(r => r.id === 'P03'));
-  w.rewards.pinned = { ...rollUpgrades(w)[0]!, key: 'reward:P03' };
+  // v1.8.0：已撤下的卡不可能合法钉上，直接验证真实角标拒绝池外键。
+  take(w, 'P24');
+  spawn(w, 'emberbrood');
   restrict(w, 'reward:P03');
   assert.ok(!rollUpgrades(w).some(o => o.key === 'reward:P03'));
-  assert.equal(w.rewards.pinned, null);
+  togglePin(w, 'reward:P03');
+  assert.equal(markedKey(w), undefined);
+  assert.ok(canPin(w));
   take(w, 'P03');
   const boss = spawn(w, 'boss');
   assert.deepEqual([hit(w, boss), hit(w, boss)], [4, 20]);
@@ -140,6 +181,277 @@ check('K2-3 双王与兑现', () => {
   killEnemy(w, a);
   assert.deepEqual([w.rewards.pactCredits, w.rewards.pact, w.player.healBlocked], [80, null, false]);
 });
+// v1.8.0：当场签约和下一手失效都要复核，不能把临时禁疗写成永久封条。
+for (const bag of [false, true]) for (const submit of [false, true]) check('禁疗退还药贴书签 ' + bag + '/' + submit, () => {
+  const w = fresh(), key = 'reward:U06';
+  if (bag) take(w, 'P12');
+  restrict(w, key, voucher);
+  const old = pinAndDeal(w, key);
+  w.player.hp = 60;
+  take(w, 'Q6');
+  assert.ok(w.player.healBlocked);
+  if (submit) {
+    assert.equal(old.apply(w), false);
+    assert.ok(canPin(w));
+  }
+  expectRefund(w, key);
+  assert.ok(new Set(w.banished).has(key));
+  assert.deepEqual(rollUpgrades(w).map(o => o.key), [voucher]);
+  assert.equal(w.rewards.storedReplay, null);
+  const target = w.rewards.pact!.target!;
+  killEnemy(w, spawn(w, 'boss'));
+  assert.ok(w.banished.has(key));
+  killEnemy(w, target);
+  assert.ok(!w.player.healBlocked && !w.banished.has(key));
+  const patch = rollUpgrades(w).find(o => o.key === key)!;
+  assert.equal(old.apply(w), false);
+  assert.equal(patch.apply(w), true);
+  assert.equal(w.player.hp, 78);
+  assert.equal(w.rewards.storedUsed, bag);
+});
+check('邮袋旧药贴与禁疗期间的其他补给', () => {
+  const w = fresh();
+  const target = spawn(w, 'emberbrood');
+  w.player.hp = 42;
+  take(w, 'P12');
+  take(w, 'U06');
+  take(w, 'Q6');
+  restrict(w, 'reward:U04', 'reward:U13');
+  assert.deepEqual(rollUpgrades(w).map(o => o.key).sort(), ['reward:U04', 'reward:U13']);
+  w.time = 29;
+  updateRewards(dt, w);
+  assert.equal(w.player.hp, 60);
+  killEnemy(w, target);
+  w.time = 30;
+  updateRewards(dt, w);
+  updateRewards(dt, w);
+  assert.equal(w.player.hp, 78);
+  assert.equal(w.rewards.storedReplay, null);
+});
+
+// v1.8.0：临时占位的甘露不能挤掉普通补给或单独抽取的可用进化。
+check('禁疗只剩重签券，重掷和第四格也不填甘露', () => {
+  const w = fresh();
+  spawn(w, 'emberbrood');
+  take(w, 'Q6');
+  restrict(w, voucher, 'reward:U06');
+  w.rewards.extraOption = 1;
+  const before = w.rewards.rerolls;
+  const first = rollUpgrades(w), again = rollUpgrades(w);
+  for (const hand of [first, again]) assert.deepEqual(hand.map(o => o.key), [voucher]);
+  assert.equal(first[0]!.apply(w), false);
+  assert.equal(again[0]!.apply(w), true);
+  assert.equal(w.rewards.rerolls, before + 2);
+});
+for (const state of ['可用', '已封', '试射']) check('禁疗甘露与单独抽取的进化 · ' + state, () => {
+  const w = fresh();
+  while (!w.weapons[0]!.isMaxed) w.weapons[0]!.levelUp();
+  for (let i = 0; i < 3; i++) w.player.upgradePassive('power');
+  restrict(w, '');
+  spawn(w, 'emberbrood');
+  const random = Math.random;
+  try {
+    Math.random = () => 0.9;
+    assert.deepEqual(rollUpgrades(w).map(o => o.key), ['heal']);
+    take(w, 'Q6');
+    const key = 'evolve:missile_prime';
+    if (state === '已封') w.banished.add(key);
+    if (state === '试射') w.trialWeapon = { id: 'missile', left: 18 };
+    const hand = rollUpgrades(w);
+    assert.deepEqual(hand.map(o => o.key), [state === '可用' ? key : 'heal']);
+    assert.equal(hand[0]!.apply(w), true);
+    assert.equal(w.weapons[0]!.id, state === '可用' ? 'missile_prime' : 'missile');
+  } finally { Math.random = random; }
+});
+function trackTexts(w: World) {
+  const shown: string[] = [];
+  w.texts.add = (_x, _y, text) => { shown.push(text); };
+  return shown;
+}
+check('禁疗无替代仍能提交一张甘露，明示无收益且不报到账', () => {
+  const w = fresh();
+  w.player.hp = 60;
+  spawn(w, 'emberbrood');
+  take(w, 'Q6');
+  restrict(w, '');
+  w.banishPending = true;
+  const hand = rollUpgrades(w);
+  assert.deepEqual(hand.map(o => o.key), ['heal']);
+  const card = hand[0]!, text = cardTextOf(card, w);
+  assert.equal(text.headline, '禁疗中 · 现在不回血');
+  assert.equal(text.benefit, '');
+  assert.equal(banishUpgrade(w, card.key), false);
+  const shown = trackTexts(w);
+  assert.equal(card.apply(w), true);
+  assert.equal(card.apply(w), false);
+  assert.equal(w.player.hp, 60);
+  assert.deepEqual(shown, []);
+});
+check('甘露在签约和解约后重新发牌', () => {
+  const w = fresh();
+  const target = spawn(w, 'emberbrood');
+  restrict(w, '');
+  const before = rollUpgrades(w)[0]!;
+  take(w, 'Q6');
+  assert.equal(before.apply(w), false);
+  const during = rollUpgrades(w)[0]!;
+  killEnemy(w, target);
+  assert.equal(during.apply(w), false);
+  assert.equal(rollUpgrades(w)[0]!.apply(w), true);
+});
+check('甘露按原比例治疗，只报实际到账', () => {
+  for (const missing of [70, 0, 0.25, 0.001]) {
+    const w = fresh();
+    restrict(w, '');
+    w.player.hp -= missing;
+    const card = rollUpgrades(w)[0]!, shown = trackTexts(w);
+    assert.equal(cardTextOf(card, w).headline, '回复 40% 最大生命');
+    assert.equal(card.apply(w), true);
+    const gain = Math.min(missing, w.player.maxHp * 0.4);
+    close(w.player.hp, w.player.maxHp - missing + gain);
+    assert.deepEqual(shown, gain === 0 ? [] : [gain < 0.01 ? '不足 0.01' : '+' + gain]);
+  }
+});
+
+// v1.8.0：同一张已收纳的药贴跨过到点、解约和下一步，提示也只出现一次。
+function duePatch() {
+  const w = fresh();
+  w.player.hp = 42;
+  take(w, 'P12');
+  take(w, 'U06');
+  const target = spawn(w, 'emberbrood', 100);
+  take(w, 'Q6');
+  const stored = w.rewards.storedReplay;
+  assert.ok(stored && stored.def.id === 'U06' && stored.at === 30);
+  assert.ok(w.player.healBlocked && w.rewards.pact?.left === Infinity);
+  const shown = trackTexts(w);
+  const notices = () => shown.filter(t => t === '邮袋隔层 · 烫瓷药贴').length;
+  w.time = 30;
+  updateRewards(dt, w);
+  assert.equal(notices(), 0);
+  assert.equal(w.rewards.storedReplay, stored);
+  assert.equal(w.player.hp, 60);
+  return { w, target, stored, notices };
+}
+for (const path of ['击破', '解除', '有限计时到期']) check('到点禁疗顺延药贴 · ' + path, () => {
+  const { w, target, stored, notices } = duePatch();
+  take(w, 'U09');
+  endPact(w, true);
+  killEnemy(w, spawn(w, 'boss'));
+  w.time += 60;
+  updateRewards(dt, w);
+  assert.ok(w.player.healBlocked && w.rewards.speedBuffLeft < 8);
+  assert.equal(stored.at, 30);
+  assert.equal(w.rewards.storedReplay, stored);
+  if (path === '击破') killEnemy(w, target);
+  else if (path === '解除') endPact(w);
+  else {
+    // 单挑契本来不限时，单独覆盖统一计时入口。
+    w.rewards.pact!.left = dt;
+    updateRewards(dt, w);
+  }
+  assert.equal(w.player.healBlocked, false);
+  assert.equal(w.rewards.pactCredits, path === '击破' ? 80 : 0);
+  assert.equal(w.rewards.storedReplay, stored);
+  assert.deepEqual([w.player.hp, notices()], [60, 0]);
+  w.time += dt;
+  updateRewards(dt, w);
+  assert.deepEqual([w.player.hp, notices(), w.rewards.storedReplay], [78, 1, null]);
+  updateRewards(dt, w);
+  assert.deepEqual([w.player.hp, notices()], [78, 1]);
+});
+check('药贴等待期间再次签约，技能击破解约后等顿帧结束', () => {
+  const { w, target, stored, notices } = duePatch();
+  endPact(w);
+  take(w, 'Q6');
+  updateRewards(dt, w);
+  assert.equal(w.rewards.storedReplay, stored);
+  w['rebuildGrid']();
+  target.hp = 1;
+  w.skill.state.cooldownLeft = 0;
+  assert.ok(w.skill.cast(w));
+  assert.ok(target.dead && !w.player.healBlocked && w.hitstop > 0);
+  while (w.hitstop > 0) w.update(dt, still);
+  assert.deepEqual([w.player.hp, notices()], [60, 0]);
+  w.update(dt, still);
+  assert.deepEqual([w.player.hp, notices()], [78, 1]);
+});
+// v1.8.0：僚机在奖励结算之前出手，击破当步还不能重放，下一步要避开解约飘字。
+check('僚机先于奖励击破目标，下一步才补药贴', () => {
+  const { w, target, stored } = duePatch();
+  const positions = new Map<string, number>();
+  w.texts.add = (_x, y, text) => { positions.set(text, y); };
+  take(w, 'U10');
+  Object.assign(w.skill.passive.minions[0]!, { x: target.x, y: target.y });
+  target.hp = 1;
+  w['rebuildGrid']();
+  w.update(dt, still);
+  assert.ok(target.dead && !w.player.healBlocked);
+  assert.equal(w.rewards.storedReplay, stored);
+  assert.equal(w.player.hp, 60);
+  while (w.hitstop > 0) w.update(dt, still);
+  w.update(dt, still);
+  assert.equal(w.player.hp, 78);
+  assert.ok(positions.get('单挑契 · +80 信用点')! - positions.get('邮袋隔层 · 烫瓷药贴')! >= 32);
+});
+for (const end of ['阵亡', '撤离']) check('待补发药贴不进演出和下一局 · ' + end, () => {
+  const { w, notices } = duePatch();
+  endPact(w);
+  if (end === '阵亡') w.burnPlayer(10000);
+  else w.evacuated = true;
+  assert.ok(w.ended);
+  const hp = w.player.hp;
+  for (let i = 0; i < 60; i++) w.update(dt, still);
+  assert.deepEqual([w.player.hp, notices()], [hp, 0]);
+  const next = fresh();
+  assert.deepEqual([next.player.healBlocked, next.rewards.storedReplay, next.rewards.storedUsed], [false, null, false]);
+});
+check('禁疗不改变重签券、行军糖、空投和急救钟的收纳规则', () => {
+  for (const id of ['U09', 'U04', 'U13']) {
+    const w = fresh();
+    spawn(w, 'boss');
+    take(w, 'P12');
+    const rerolls = w.rewards.rerolls;
+    take(w, 'U01');
+    assert.deepEqual([w.rewards.rerolls, w.rewards.storedReplay], [rerolls + 2, null]);
+    take(w, id);
+    take(w, 'Q6');
+    w.rewards.speedBuffLeft = w.rewards.healOnLowLeft = 0;
+    w.airdropPending = null;
+    w.time = 30;
+    const shown = trackTexts(w);
+    updateRewards(dt, w);
+    assert.ok(w.player.healBlocked && !w.rewards.storedReplay);
+    assert.deepEqual(shown, ['邮袋隔层 · ' + REWARD_BY_ID.get(id)!.name]);
+    if (id === 'U09') assert.equal(w.rewards.speedBuffLeft, 8);
+    if (id === 'U04') assert.ok(w.airdropPending);
+    if (id === 'U13') assert.equal(w.rewards.healOnLowLeft, 8);
+  }
+});
+
+// v1.8.0：自爆和临终礼炮都不计击杀。跨过整笔、重复结算和封顶时核对两种挑战。
+for (const id of ['Q1', 'Q5']) check('自爆不记账 ' + id, () => {
+  const w = fresh();
+  take(w, id);
+  for (let i = 0; i < 15; i++) w['detonate'](spawn(w, 'bomber', 400));
+  assert.deepEqual([w.kills, w.rewards.pactKills, w.rewards.pactCredits], [0, 0, 0]);
+  for (let i = 1; i <= 135; i++) {
+    killEnemy(w, spawn(w, 'brute'), false);
+    const enemy = spawn(w, 'bomber');
+    killEnemy(w, enemy);
+    killEnemy(w, enemy);
+    assert.deepEqual([w.kills, w.rewards.pactKills, w.rewards.pactCredits],
+      [i, i, id === 'Q5' ? Math.min(120, Math.floor(i / 15) * 12) : 0]);
+  }
+  const last = fresh('survivor', { S8: 1 });
+  take(last, id);
+  for (let i = 0; i < 15; i++) spawn(last, 'brute', 40);
+  last['rebuildGrid']();
+  last.burnPlayer(10000);
+  assert.deepEqual([last.lastStandKills, last.baseBonus], [15, 60]);
+  assert.deepEqual([last.kills, last.rewards.pactKills, last.rewards.pactCredits], [0, 0, 0]);
+});
+
 check('K2-3 禁疗入口', () => {
   for (const id of ['vampire', 'survivor', 'witchdoctor', 'saint']) {
     const w = fresh(id, {}, ['regenerator']);
@@ -386,15 +698,15 @@ check('K2-8 选最长、初武、补位与钉卡', () => {
   b!.update(dt, w);
   w.onBossArrive();
   assert.ok(a!.remainingCooldown === 0 && b!.remainingCooldown! > 0);
-  restrict(w, 'reward:U07');
-  const opt = rollUpgrades(w).find(o => o.key === 'reward:U07');
-  assert.ok(opt);
-  assert.equal(cardBenefit(opt!, w).target, weaponDefOf('nova').name);
-  w.rewards.pinned = opt!;
+  restrict(w, 'reward:U07', voucher);
+  const opt = pinAndDeal(w, 'reward:U07');
+  assert.equal(cardBenefit(opt, w).target, weaponDefOf('nova').name);
   only(w, 'flamethrower');
   w.onBossArrive();
   assert.ok(!('cooldown' in w.weapons[0]!));
-  for (let i = 0; i < 3; i++) assert.ok(!rollUpgrades(w).some(o => o.key === 'reward:U07'));
+  assert.equal(opt.apply(w), false);
+  assert.ok(canPin(w));
+  expectRefund(w, opt.key);
 });
 check('K2-8 换位、临时武器失效与全就绪', () => {
   const w = fresh('survivor', { F4: 1 });
@@ -633,7 +945,7 @@ for (const [arch, id, count] of [['boomerang', 'P01', 41], ['nova', 'P26', 43]] 
     for (let i = 0; i < 500 && !opt; i++) opt = rollUpgrades(w).find(o => o.key === key);
     assert.ok(opt, key + ' 正常抽选');
     const card = opt;
-    restrict(w, key);
+    restrict(w, key, voucher);
     for (const weapon of [arch, ...all.map(spec => spec.id)]) {
       only(w, weapon);
       const benefit = cardBenefit(card, w);
@@ -646,17 +958,18 @@ for (const [arch, id, count] of [['boomerang', 'P01', 41], ['nova', 'P26', 43]] 
     w.addWeapon(arch);
     assert.equal(cardBenefit(card, w).target, weaponDefOf(first).name + ' 等 2 件');
     w.weapons.reverse();
-    const guaranteed = rollUpgrades(w).find(o => o.key === key);
+    const guaranteed = pinAndDeal(w, key);
     assert.ok(guaranteed);
     assert.equal(cardBenefit(guaranteed, w).target, weaponDefOf(arch).name + ' 等 2 件');
-    w.rewards.pinned = guaranteed;
     only(w, 'missile');
     assert.ok(cardBenefit(card, w).inactive);
-    assert.ok(!rollUpgrades(w).some(o => o.key === key));
+    expectRefund(w, key);
+    assert.equal(guaranteed.apply(w), false);
     only(w, first);
     const picked = rollUpgrades(w).find(o => o.key === key);
     assert.ok(picked);
-    picked.apply(w);
+    assert.equal(picked.apply(w), true);
+    w.levelUpCount++;
     assert.ok(w.rewards.owned.has(id));
     assert.ok(!rollUpgrades(w).some(o => o.key === key));
   });
@@ -932,26 +1245,28 @@ check('建议3 排除集合与钉卡', () => {
   const key = 'reward:U07';
   w.banished.add('weapon:grenade');
   const wp = w.weapons[0]!;
-  const pin = { ...rollUpgrades(w)[0]!, key };
-  w.rewards.pinned = pin;
   wp.readyNow();
   const copy = new Set(w.banished);
   assert.equal(w.banished.size, copy.size);
   for (const id of [key, 'reward:P03', 'reward:P01', 'reward:P26', 'reward:Q6', 'weapon:grenade']) {
     assert.ok(w.banished.has(id) && copy.has(id), id);
   }
-  assert.equal(w.rewards.pinned, null);
-  assert.equal(w.rewards.pinned, null);
   only(w, 'nova');
-  assert.equal(w.rewards.pinned, pin);
   assert.ok(!new Set(w.banished).has(key));
+  restrict(w, key, voucher);
+  const pin = pinAndDeal(w, key);
+  assert.equal(pin.apply(w), true);
   w.levelUpCount++;
-  assert.equal(w.rewards.pinned, pin);
-  w.levelUpCount++;
-  assert.equal(w.rewards.pinned, null);
-  w.rewards.pinned = pin;
-  w.banished.add(key);
-  assert.equal(w.rewards.pinned, null);
+  assert.equal(w.weapons[0]!.remainingCooldown, 0);
+  assert.ok(!rollUpgrades(w).some(o => o.key === key));
+  assert.ok(!canPin(w), '兑现后不能再钉');
+  const next = fresh();
+  restrict(next, key, voucher);
+  const sealed = pinAndDeal(next, key);
+  next.banishPending = true;
+  assert.ok(banishUpgrade(next, key));
+  assert.equal(sealed.apply(next), false);
+  expectRefund(next, key);
 });
 
 // v1.8.0：把角色描述中的概率、距离和作用范围落实到实际伤害和波纹
@@ -1040,15 +1355,27 @@ check('R1 单持目录镖抽选、补位与钉卡', () => {
     // 只留袖标作为补位候选。没有受益武器时，整手应只剩兜底治疗
     const fallback = () => assert.deepEqual(rollUpgrades(w).map(o => o.key), ['heal'], id);
     fallback();
-    w.rewards.pinned = card;
-    assert.equal(w.rewards.pinned, null, id);
-    fallback();
     assert.ok(cardBenefit(card, w).inactive, id);
     assert.ok(!cardBenefit({ ...card, key: 'reward:P16' }, w).inactive, id);
     w.addWeapon('missile');
-    assert.equal(w.rewards.pinned, card);
     assert.ok(rollUpgrades(w).some(o => o.key === sleeveKey), id);
   }
+});
+// v1.8.0：单持镖不能钉袖标，先在有射手时钉住，再撤下射手，检查重抽与旧卡提交两路。
+for (const submit of [false, true]) check('袖标退钉 ' + submit, () => {
+  const w = fresh();
+  restrict(w, sleeveKey, voucher);
+  const old = pinAndDeal(w, sleeveKey);
+  only(w, 'g_boomerang_11');
+  if (submit) {
+    assert.equal(old.apply(w), false);
+    assert.ok(canPin(w));
+  }
+  expectRefund(w, sleeveKey);
+  w.addWeapon('missile');
+  assert.ok(rollUpgrades(w).some(o => o.key === sleeveKey));
+  assert.equal(old.apply(w), false);
+  assert.ok(canPin(w));
 });
 check('R1 试用到期与旧袖标', () => {
   const w = fresh('gunslinger');

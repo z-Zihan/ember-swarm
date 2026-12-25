@@ -12,7 +12,7 @@ const [game, up, ui, rewards, registry, items] = await Promise.all([
   '/src/systems/Rewards.ts', '/src/weapons/registry.ts', '/src/systems/Items.ts',
 ].map(p => loader.ssrLoadModule(p))).finally(() => loader.close());
 const { World } = game! as typeof import('../src/game/World');
-const { rollUpgrades, availableEvolutions, effectFamily, settleHand } = up! as typeof import('../src/systems/Upgrades');
+const { rollUpgrades, markedKey, canPin, availableEvolutions, effectFamily, settleHand } = up! as typeof import('../src/systems/Upgrades');
 const { LevelUpScreen } = ui! as typeof import('../src/ui/LevelUpScreen');
 const { applyReward, REWARD_BY_ID, ALL_REWARDS } = rewards! as typeof import('../src/systems/Rewards');
 const { ALL_WEAPON_IDS, weaponRarity } = registry! as typeof import('../src/weapons/registry');
@@ -86,7 +86,9 @@ test('钉卡只保留键，下一次重建；重掷仍有，选后同一关主�
   const h = draw(h => h.some(start));
   const old = h.find(start)!;
   corner('pin', old);
-  assert.equal(w.rewards.pinned, null);
+  // v1.8.0：角标暂选只留键，确认前不占机会。
+  assert.equal(markedKey(w), old.key);
+  assert.ok(canPin(w));
   upgrade(w, h.find(o => o !== old)!);
   w.getWeapon('missile')!.levelUp();
   assert.equal(draw().find(start)?.tag, 'Lv 2 → 3');

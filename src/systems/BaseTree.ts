@@ -64,7 +64,8 @@ export const NEW_BASE_NODES: readonly NewNode[] = [
   { id: 'E4', branch: 'E', name: '旧物置换', max: 3, b: 240, prereq: [['E2']], effect: (r) => `每局第一次放逐返 ${15 * r} 信用点` },
   { id: 'E5', branch: 'E', name: '加餐票', max: 1, b: 360, prereq: [['E3']], effect: () => `每 4 次升级送一碗热汤：回复 6 生命` },
   { id: 'E6', branch: 'E', name: '合约公章', max: 2, b: 300, prereq: [['E4']], effect: (r) => `每局达成地图合约时追加 ${10 * r} 信用点` },
-  { id: 'E7', branch: 'E', name: '体面撤离', max: 1, b: 650, prereq: [['E5'], ['slots']], effect: () => `中章胜利额外得 80 信用点（继续远征也保留）` },
+  // v1.8.0：购买前和已购行共用说明，按烬神奖励的有效局和撤离条件写。
+  { id: 'E7', branch: 'E', name: '体面撤离', max: 1, b: 650, prereq: [['E5'], ['slots']], effect: () => `第 15 关有效局，击破烬神并成功撤离，额外得 80 信用点` },
   { id: 'E8', branch: 'E', name: '周转金', max: 1, b: 1000, prereq: [['E6'], ['E7']], effect: () => `每天第一场有效结算额外送 100 信用点` },
   // ── T 技工 ──
   { id: 'T1', branch: 'T', name: '随身扳手', max: 3, b: 100, effect: (r) => `僚机攻击间隔 -${pct(0.04 * r)}` },

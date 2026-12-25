@@ -262,14 +262,15 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
     world.baseBonus += 45;
     world.texts.add(enemy.x, enemy.y - enemy.radius - 26, '幸运币 +45', '#ffd878', 13);
   }
-  // 红线账本：挑战期间每 15 杀记 12 信用点
-  const rs = world.rewards;
-  if (rs.pact?.def.op === 'pactRedLine') { rs.pactKills++; if (rs.pactKills % (rs.pact.def.args[2] ?? 15) === 0 && rs.pactCredits < (rs.pact.def.args[4] ?? 120)) rs.pactCredits += rs.pact.def.args[3] ?? 12; }
-  if (rs.pact?.def.op === 'pactOverdrive') rs.pactKills++;
   if (!dropLoot) {
     // 自爆不算击杀，也不掉落，表现由调用方负责
     return;
   }
+  // v1.8.0：两种挑战都只记实际击杀，排除自爆和临终礼炮。
+  // 红线账本：挑战期间每 15 杀记 12 信用点
+  const rs = world.rewards;
+  if (rs.pact?.def.op === 'pactRedLine') { rs.pactKills++; if (rs.pactKills % (rs.pact.def.args[2] ?? 15) === 0 && rs.pactCredits < (rs.pact.def.args[4] ?? 120)) rs.pactCredits += rs.pact.def.args[3] ?? 12; }
+  if (rs.pact?.def.op === 'pactOverdrive') rs.pactKills++;
   world.kills++;
   world.registerKill();
   // 烫手纪念币 P13 / 开裂瓷釉 P18

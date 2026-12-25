@@ -91,3 +91,5 @@ jobs:
       # v1.8.0：仓库读文件失败、跨页刷新和小屏基地完整余额
       - run: node_modules/.bin/tsx scripts/regress-warehouse.ts
       - run: node_modules/.bin/tsx scripts/regress-base-balance.ts
+      # v1.8.0：离场攻击、关主故事与技能教学要核对实际画笔
+      - run: node_modules/.bin/tsx scripts/regress-battle-review.ts

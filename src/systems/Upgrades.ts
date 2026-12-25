@@ -34,6 +34,8 @@ export interface UpgradeOption {
   readonly art?: string;
   // v1.8.0：发出的卡在提交时核对起始等级，失效返回 false，调用方保留本次升级。
   readonly fromLevel?: number;
+  // v1.8.0：只有甘露记录发牌时的禁疗状态，提交前若有变化就换牌。
+  readonly healBlocked?: boolean;
   apply(world: World): boolean | void;
   /** v1.0：稀有度（1-5），缺省 1 */
   readonly rarity?: 1 | 2 | 3 | 4 | 5;
@@ -453,19 +455,23 @@ function evolveOption(evo: EvolutionDef): UpgradeOption {
   };
 }
 
-/** 全部升满后的兜底选项 */
-function healOption(): UpgradeOption {
+// v1.8.0：各槽暂用甘露占位，整手补完仍无牌可选时才展示。
+function healOption(healBlocked = false): UpgradeOption {
   return {
     key: 'heal',
     kind: 'heal',
+    healBlocked,
     title: '余烬甘露',
     tag: '恢复',
-    description: `回复 ${HEAL_RATIO * 100}% 最大生命`,
+    description: healBlocked ? '禁疗中 · 现在不回血' : `回复 ${HEAL_RATIO * 100}% 最大生命`,
     color: PALETTE.heal,
     icon: 'heal',
     apply: (w) => {
       const healed = w.player.heal(w.player.maxHp * HEAL_RATIO);
-      w.texts.add(w.player.x, w.player.y - 24, `+${Math.round(healed)}`, PALETTE.heal, 16);
+      if (healed > 0) {
+        const amount = healed < 0.01 ? '不足 0.01' : '+' + Number(healed.toFixed(2));
+        w.texts.add(w.player.x, w.player.y - 24, amount, PALETTE.heal, 16);
+      }
     },
   };
 }
@@ -617,8 +623,9 @@ function rewardAllowed(world: World, r: RewardDef): boolean {
 }
 
 function currentOption(world: World, key: string, boost = false): UpgradeOption | undefined {
+  // v1.8.0：甘露是最后一张可提交的牌，不进封条池。
+  if (key === 'heal') return healOption(world.player.healBlocked);
   if (world.banished.has(key)) return;
-  if (key === 'heal') return healOption();
   if (key.startsWith('reward:')) {
     const r = REWARD_BY_ID.get(key.slice(7));
     return r && rewardAllowed(world, r) ? rewardOption(r, 'B') : undefined;
@@ -667,7 +674,7 @@ function deal(turn: UpgradeTurn, cards: UpgradeOption[], count: number): Upgrade
       if (turns.get(w) !== turn || w.ended || w.levelUpCount !== turn.serial || turn.hand !== hand || !hand.has(card.key)) return false;
       const live = currentOption(w, card.key, card.kind === 'boost');
       if (turn.pin && turn.pin.key !== card.key && !currentOption(w, turn.pin.key)) refundPin(turn);
-      if (!live || live.kind !== card.kind || live.fromLevel !== card.fromLevel) {
+      if (!live || live.kind !== card.kind || live.fromLevel !== card.fromLevel || live.healBlocked !== card.healBlocked) {
         if (turn.pin?.key === card.key) refundPin(turn);
         return false;
       }
@@ -1115,6 +1122,11 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
   }
   const rest = [...all, ...rewards.map(r => ({ value: rewardOption(r, 'B'), weight: 1 }))];
   const settled = settleHand(result, rest, inactive, locked, count + extra.length, rules, high, linked);
+  // v1.8.0：补位池不含单独抽取的进化。禁疗且只剩甘露时，优先给仍合法的进化。
+  if (world.player.healBlocked && settled.length === 1 && settled[0]!.kind === 'heal') {
+    const evo = evolutions.length ? evolutions[Math.floor(Math.random() * evolutions.length)] : undefined;
+    settled[0] = evo ? { ...evolveOption(evo), slot: 'A' } : healOption(true);
+  }
   return deal(turn, settled, count);
 }
 

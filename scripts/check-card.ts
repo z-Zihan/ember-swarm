@@ -321,7 +321,7 @@ assert.match(hound.body,/补位检查 6s → 4.56s/);
 const byLabel = {
   伤害: 'damage', 单片伤害: 'damage', 片数: 'count', 飞弹数: 'count', 弹数: 'count', 连跳: 'count',
   炮台数: 'count', 随从数: 'count', 圈数: 'count', 投掷数: 'count', 镖数: 'count',
-  冷却: 'cooldown', 补位检查: 'cooldown', 射程: 'range', 半径: 'area', 持续: 'duration',
+  冷却: 'cooldown', 补位检查: 'cooldown', 射程: 'range', 半径: 'area', 外圈半径: 'area', 持续: 'duration',
 } as const;
 const arches = new Set<string>();
 let comparisons = 0;
@@ -335,6 +335,8 @@ for (const spec of CATALOG_MAP.values()) {
     for (const s of parts.filter(t => t.includes('→'))) {
       const m = /^([^ ]+) ([\d.]+)s?\s*→\s*([\d.]+)s?$/.exec(s);
       assert.ok(m, spec.name + ' ' + s);
+      // v1.8.0：只有石片环的范围升级只改变外圈。
+      if (spec.id === 'g_orbit_01' && m[1]!.includes('半径')) assert.equal(m[1], '外圈半径');
       const key = byLabel[m[1] as keyof typeof byLabel];
       assert.ok(key, s);
       const values = spec.stats[key];

@@ -231,7 +231,16 @@ try {
     { ...summon, title: '试制型万蜕虫后出巡辇' },
     { ...rewards.find(c=>c.key==='reward:U13')!, title: '巡渠人随身携带的急救钟' },
   ];
-  const deck = [...rewards,...long,...twoLines];
+  // v1.8.0：新武器、普通升级和跨两级金卡都要保留特殊机制，紧凑时也不能被角键挤掉。
+  const special = (['g_orbit_01','g_missile_12','g_missile_41'] as const).flatMap(icon => {
+    const def = weaponDefOf(icon);
+    const first = {key:'weapon:'+icon,kind:'weapon' as const,icon,title:def.name,tag:'新武器',description:def.summary,color:def.color,apply(){}};
+    return [first,...[2,3].map(fromLevel => ({
+      ...first, kind:fromLevel === 2 ? 'boost' as const : 'weapon' as const, fromLevel,
+      tag:'Lv '+fromLevel+' → 4', description:def.describe(4,fromLevel),
+    }))];
+  });
+  const deck = [...rewards,...long,...twoLines,...special];
   const session = run();
   spawn(session);
   session.rewards.rerolls = 1;
@@ -249,6 +258,7 @@ try {
       else compact.replaceHand(cards);
       compact.update(1,input(),w,h);
       paint(()=>compact.draw(ctx,w,h,4));
+      if (mark === '钉') assert.ok(labels.some(l => l.text.includes('下次可选才出，失效退还')));
       const corners = mark ? compact['cornerRects'].map(r=>r!) : [];
       const controls = [compact['rerollRect']!,compact['confirmRect']!,...corners];
       assert.ok(controls.length===(mark?6:2) && controls.every(r=>r && r.w>=44 && r.h>=44));
@@ -270,6 +280,19 @@ try {
         }
         const text = lines.map(l=>l.text).join('');
         const copy = cardTextOf(card,session);
+        if (card.key === 'reward:P24') {
+          assert.match(text,/下次升级.*还能选.*出现.*失效.*退还/);
+          assert.doesNotMatch(text,/必定出现/);
+        }
+        if (card.icon === 'g_orbit_01') {
+          if (card.tag === '新武器') assert.match(text,/1 片守内圈.*55.*外圈半径 118/);
+          else assert.match(text,/外圈半径 118 → 165.2/);
+        }
+        if (card.icon === 'g_missile_12' || card.icon === 'g_missile_41') {
+          assert.match(card.description,/每轮首次命中.*两枚半伤追击弹/);
+          assert.match(text,/每轮首次命中.*两枚半伤追击弹/);
+          assert.equal(text.match(/半伤追击弹/g)?.length,1);
+        }
         assert.ok(text.includes(card.title),card.key+' '+text);
         for (const line of [copy.headline,...copy.required]) assert.ok(text.includes(line),card.key+' '+text);
         if (corner && w===320) {
@@ -286,7 +309,7 @@ try {
   }
   compact.reset();
   saved.delete('ember.quickPick');
-  pass('S4-10 单挑契广播、'+rewards.length+' 张奖励卡、7 把长说明武器、2 张双行标题 × '+shortViews.length+' 种矮屏 × 封条、钉卡和无角键，文字互斥、重掷和确认键通过');
+  pass('S4-10 单挑契广播、'+rewards.length+' 张奖励卡、9 张特殊武器卡、7 把长说明武器、2 张双行标题 × '+shortViews.length+' 种矮屏 × 封条、钉卡和无角键，文字互斥、重掷和确认键通过');
   pass('S4-10 两种窄屏、六张奖励卡、关卡、合约、撤离与武器文案通过');
 
   const { SaveScreen } = await load('ui/SaveScreen') as typeof import('../src/ui/SaveScreen');

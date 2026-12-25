@@ -11,12 +11,13 @@ import { pauseButtonRect, skillButtonRect } from '../systems/Input';
 import type { SkillKind } from '../systems/Characters';
 import { drawText, measureText, type Rect } from './widgets';
 
+// v1.8.0：极寒只减速，圣盾挡不住圈外的烬烧。
 export const SKILL_ACTION: Record<SkillKind, string> = {
   nova: '震开虫群', blink: '闪到前方', fortify: '减伤并反击', meteor: '叫来火雨',
-  freeze: '冻住虫群', chain: '放连锁闪电', heal: '打虫回血', turret: '架起炮台',
+  freeze: '减慢虫群', chain: '放连锁闪电', heal: '打虫回血', turret: '架起炮台',
   summon: '叫来狼群', execute: '收掉残血小虫', pull: '把虫聚到一起', slowTime: '让虫群慢下来',
   bomb: '引爆周围一圈', rally: '扩大攻击范围', vanish: '藏起身形', dash: '冲出虫群',
-  frenzy: '加快跑动和攻击', barrage: '向四周齐射', shield: '无敌并回血', reflect: '弹回飞弹',
+  frenzy: '加快跑动和攻击', barrage: '向四周齐射', shield: '挡伤回血，别出圈', reflect: '弹回飞弹',
 };
 
 // v1.8.0：对照各关主第一阶段的招式，先说当下的动作，再留时间给原来的关卡台词。
@@ -243,6 +244,9 @@ export function battleRadio(world: World, boss: Enemy | undefined, start: number
     if (share) add(b.line);
     if (!who) { who = result.who; color = result.color; }
   }
+  // v1.8.0：脚印等持续口令可能覆盖整个登场期。只把同一位关主仍有效的故事附在末尾，
+  // 不加入必须项，整段排不下时沿用原有的指令和结果布局。
+  if (owner && b?.cue === 'arrival' && world.banner && world.bosses.sourceOf(world.banner) === owner) add(b.line);
   if (lines.length) {
     const instructions = lines.length > 1 || owner || held || evacuating || result ? lines : undefined;
     const shorter = essential.length && essential.length < lines.length ? essential : undefined;

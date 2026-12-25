@@ -1,7 +1,7 @@
 // v1.8.0：检查实际画出的完整标题、余额、状态或回执，以及同屏的升级、目标两块触区。
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
-import { area, ctx, labels, saved } from './lib/hud';
+import { area, ctx, labels, saved, run, spawn, killEnemy } from './lib/hud';
 import { game } from './lib/shell';
 import type { BaseScreen } from '../src/ui/BaseScreen';
 
@@ -52,3 +52,42 @@ for (const [w, h] of [[320,568], [375,667], [390,844]] as const) {
   }
 }
 process.stdout.write('基地标题、完整余额、状态与回执、升级与目标不重叠 ' + cases + ' 组通过\n');
+
+// v1.8.0：在购买前后读实际画出的说明，再用相同两份改装核对击破与撤离的差额。
+const seed = { ...game.records, runs: 5, credits: 650, base: { ...game.records.base, slots:1, E1:1, E3:1, E5:1 } };
+saved.clear();
+saved.set('ember-swarm.records.v1', JSON.stringify(seed));
+const before = readBaseRecords()!;
+const after = purchaseBaseNode('E7',0,before)!;
+assert.equal(after.base.E7,1);
+for (const rec of [before,after]) for (const [width,height] of [[320,568],[375,667],[390,844]] as const) {
+  base.open('E');
+  base['time'] = 1;
+  base['scroll'] = 1e4;
+  labels.length = 0;
+  base.draw(ctx,width,height,rec);
+  const index = base['nodes']().findIndex(n => n.id === 'E7');
+  const box = base['visibleRects']()[index]!;
+  assert.ok(Math.abs(area(box,base['listRect']!) - box.w*box.h) < 0.01);
+  const lines = labels.filter(l => l.alpha > 0 && area(l,box) > 0);
+  const text = lines.map(l => l.text).join('').replaceAll(' ','');
+  assert.match(text,/体面撤离.*第15关有效局，击破烬神并成功撤离，额外得80信用点/);
+  assert.ok(text.includes(rec === before ? '升级650' : '已满级'));
+}
+for (const stage of [5,15,25]) for (const [seconds,kills] of [[59,0],[60,0],[30,20]] as const) {
+  const earnings = [before,after].map(rec => {
+    const w = run(stage-1,'survivor',[],rec.base);
+    w.time = seconds;
+    const deputy = spawn(w);
+    killEnemy(w,spawn(w,1));
+    killEnemy(w,deputy);
+    w.kills = kills;
+    const missed = w.runCredits;
+    w['updateEvac'](10);
+    assert.ok(w.evacuated);
+    return [missed,w.runCredits] as const;
+  });
+  const won = stage === 15 && (seconds >= 60 || kills >= 20);
+  assert.deepEqual(earnings[1]!.map((n,i) => n - earnings[0]![i]!), [0,won ? 80 : 0]);
+}
+process.stdout.write('体面撤离购买前后 6 张画面、3 关 9 组结算差额通过\n');

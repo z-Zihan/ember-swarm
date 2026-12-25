@@ -541,8 +541,12 @@ class Game {
         world.levelUpCount++;
         // E5 加餐票：每 4 次升级送一碗热汤（回 6）
         if (world.levelUpCount % 4 === 0 && world.base('E5') > 0) {
-          world.player.heal(6);
-          world.texts.add(world.player.x, world.player.y - 44, '热汤 +6', '#8fd0a8', 13);
+          // v1.8.0：禁疗和满血时不报到账，治疗加成和剩余血量都以实际回复为准。
+          const healed = world.player.heal(6);
+          if (healed > 0) {
+            const amount = healed < 0.01 ? '不足 0.01' : '+' + Number(healed.toFixed(2));
+            world.texts.add(world.player.x, world.player.y - 44, `热汤 ${amount}`, '#8fd0a8', 13);
+          }
         }
         // F8 火漆封名：初武升到 V 送 1 次免费重掷
         const w0 = world.weapons[0];

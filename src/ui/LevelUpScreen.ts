@@ -1,6 +1,7 @@
 import { reducedMotion } from '../render/motion';
 import { cardBenefit } from '../systems/CardBenefit';
 import { ACT_NAMES } from '../systems/Levels';
+import { isSplitMissile, SPLIT_MISSILE_TEXT } from '../weapons/catalog/describe';
 import { ORBIT_PRIME, ORBIT_STATS } from '../weapons/OrbitBlades';
 import { RARITY_NAME, RARITY_COLOR, REWARD_BY_ID } from '../systems/Rewards';
 import { clamp, easeOutCubic } from '../game/math';
@@ -57,6 +58,8 @@ const STAGGER = 0.07;
 /** 协同提示在简介中的分隔标记（与 Upgrades.withSynergyHint 约定一致） */
 const SYNERGY_MARK = '⚡ 协同 → ';
 
+// v1.8.0：窄屏与普通页头都说明下一手的条件和退还规则。
+const PIN_HINT = '钉卡下次可选才出，失效退还';
 const PICK_KEYS: readonly (readonly string[])[] = [
   ['Digit1', 'Numpad1'],
   ['Digit2', 'Numpad2'],
@@ -277,7 +280,8 @@ function weaponParts(opt: UpgradeOption, description: string): string[] {
 export function cardTextOf(opt: UpgradeOption, world: World | null): CardText {
   const hit = CARD_TEXT.get(opt);
   if (hit) return hit;
-  const snapshot = world ? cardBenefit(opt, world) : null;
+  // v1.8.0：禁疗时仅存的甘露可以选，但不能再标主角当前受益。
+  const snapshot = world && !opt.healBlocked ? cardBenefit(opt, world) : null;
   const t: CardText = {
     q: qualityOf(opt), ...splitSynergy(opt.description), headline: '', required: [],
     need: snapshot?.inactive ? snapshot.line.split('｜')[0] : opt.needs,
@@ -296,6 +300,8 @@ export function cardTextOf(opt: UpgradeOption, world: World | null): CardText {
     if (orbit) {
       t.headline = `片数 ${orbit.count[0]}，单片伤害 ${Math.round(orbit.damage[0]!)}`;
       t.body = t.body.replace(/每圈 \d+ 片 · /, '');
+      // v1.8.0：两条轨道的区别和特殊追击机制都要给窄卡预留整句。
+      if (opt.icon === 'g_orbit_01') t.required.push(t.body);
     } else {
       t.headline = newWeaponLine(t.body, facts);
       if (t.headline && t.body.startsWith(t.headline)) t.body = t.body.slice(t.headline.length).replace(/^[\s。．.，,·、；;]+/, '');
@@ -326,9 +332,10 @@ export function cardTextOf(opt: UpgradeOption, world: World | null): CardText {
     const main = keyChange(facts.length ? facts : parts);
     t.headline = main.replace(/\s*→\s*/g, ' → ');
     const details = [...new Set([...facts, ...parts])].filter(s => s !== main);
-    t.required.push(...details.filter(s => /^(片数|单片伤害) /.test(s)));
+    t.required.push(...details.filter(s => /^(片数|单片伤害|外圈半径) /.test(s)));
     t.body = details.join(' · ');
   }
+  if (isSplitMissile(opt.icon)) t.required.push(SPLIT_MISSILE_TEXT);
   if (t.need) t.required.unshift(t.need);
   if (t.need && !t.body.includes(t.need)) t.body = [t.need, t.body].filter(Boolean).join(' · ');
   CARD_TEXT.set(opt, t);
@@ -667,7 +674,7 @@ export class LevelUpScreen {
       const title = this.first ? '经验满了 · 已暂停 · 选 1 张' : `${this.world?.character?.name ?? '主角'}升级 · 选择强化`;
       const mode = this.cornerMode();
       const line = mode === 'banish' ? this.sealing ? `确认封掉 ${this.sealing.title}` : '封掉后本局不再抽到它'
-        : mode === 'pin' ? '钉住下次再见' : this.touch ? quickPickEnabled() ? '点卡立即选' : '先点选 · 再确认' : '按数字键选择';
+        : mode === 'pin' ? PIN_HINT : this.touch ? quickPickEnabled() ? '点卡立即选' : '先点选 · 再确认' : '按数字键选择';
       const style: TextStyle = { size: 15, weight: 700, align: 'left', color: TOKENS.bone, alpha: fade };
       drawText(ctx, title, left, top - 40, fitTextStyle(ctx, title, width, style, 11));
       drawText(ctx, line, left, top - 19, fitTextStyle(ctx, line, width, { ...style, size: 13, color: TOKENS.signal }, 11));
@@ -687,7 +694,7 @@ export class LevelUpScreen {
       size: 13, weight: 600, align: 'left', color: TOKENS.boneDim, alpha: fade,
     });
     const mode = this.cornerMode();
-    const prompt = mode === 'pin' ? '钉住下次再见' : mode === 'banish'
+    const prompt = mode === 'pin' ? PIN_HINT : mode === 'banish'
       ? this.sealing ? `确认封掉 ${this.sealing.title}` : '封掉后本局不再抽到它' : '';
     const hint = this.previewRect ? quickPickEnabled() ? '已暂停 · 点卡立即选' : '先点选 · 再确认' : '';
     const infoX = short ? labelX : left;
