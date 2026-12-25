@@ -234,11 +234,25 @@ try {
 function exportTask(click: () => void) {
   const screen = game.saveScreen as unknown as import('../src/ui/SaveScreen').SaveScreen;
   const download = screen['downloadBackup'];
-  let task: Promise<unknown> | undefined;
-  screen['downloadBackup'] = id => task = download.call(screen, id);
+  const tasks: Promise<void>[] = [];
+  screen['downloadBackup'] = id => {
+    const task = download.call(screen, id);
+    tasks.push(task);
+    return task;
+  };
   try { click(); } finally { screen['downloadBackup'] = download; }
-  assert.ok(task, '未开始导出');
-  return task;
+  assert.equal(tasks.length,1,'一次操作只应发起一次仓库下载任务');
+  return tasks[0]!;
+}
+// v1.8.0：等结算页本次下载和回执处理全部结束，不能按时间猜测异步任务完成。
+async function exportRun(button: Rect) {
+  const count=files.length;
+  screen.update(1,inputAt(button),390,844);
+  const task=screen['busy'];
+  assert.ok(task,'未开始导出本局');
+  await task;
+  assert.equal(files.length,count+1,'每次导出本局应恰好下载一份文件');
+  assert(!saved.has(exported));
 }
 // v1.8.0：已进入仓库后再次换档，导出必须验证文件里的记录，不能标成已备份。
 game.update(1);
@@ -255,11 +269,26 @@ saved.clear();
 const vault=game.saveScreen;
 const originalDocument=document;
 const digest=crypto.subtle.digest.bind(crypto.subtle);
-const files: Array<Pick<Blob,'text'>>=[];
+const files: Array<Pick<Blob,'text'> | undefined>=[];
 const original={...game.records,runs:9,credits:1370,levelProgress:{l01:1}};
 let onDownload: (()=>void) | undefined;
 function tap(r?: Rect, code?: string) {
   return vault.update(0.3,inputAt(r,code),390,844);
+}
+// v1.8.0：下载、预览与标记分开验证。取消并行预览后仍能确认刚才下载的文件。
+const receipt = () => (vault as typeof vault & { receipt: { filename: string } | null }).receipt;
+function foundFile() {
+  assert.equal(saved.get(exported),undefined,'下载请求不能关闭提醒');
+  screen.open(base);
+  assert(results.layout(390,844).backup,'未确认时下次首通仍有提醒');
+  if (vault.pending) tap(vault.cancelRect);
+  tap();
+  const button = (vault as typeof vault & { foundRect: Rect | null }).foundRect;
+  assert(button && receipt());
+  tap(button);
+  assert.equal(saved.get(exported),'1','找到文件后关闭提醒');
+  screen.open(base);
+  assert.equal(results.layout(390,844).backup,null);
 }
 function openVault(fromResult=true) {
   saved.clear();
@@ -281,8 +310,9 @@ async function choose(records: string | File | null=stale) {
     createElement:(tag:string)=>tag==='input'?picker:{
       href:'',remove(){},click(this:{href:string}){
         const blob=resolveObjectURL(this.href);
-        assert.ok(blob);
+        // v1.8.0：无效地址也要占一次下载，不能被随后的正确文件掩盖。
         files.push(blob);
+        assert.ok(blob);
         onDownload?.();
       },
     },
@@ -315,11 +345,12 @@ function holdExport() {
   };
   const task=exportTask(()=>tap(vault.exportRect));
   assert.ok(settled);
+  const hash=settled;
   return async (fail=false)=>{
     release(fail);
-    if (fail) await assert.rejects(task,/摘要失败/);
-    else await task;
-    await new Promise(resolve=>setImmediate(resolve));
+    // v1.8.0：摘要失败由备份校验接住，未过期的任务仍会交付一份仅供留存的原文。
+    if (fail) await assert.rejects(hash,/摘要失败/);
+    await task;
   };
 }
 function noDownload() {
@@ -364,8 +395,8 @@ try {
       await holdExport()();
       assert.equal(files.length,1,mode+' 未下载当前档案');
       await checkDownload(vault.cachedRecords);
-      assert.match(message(),/已导出备份/);
-      assert.equal(saved.get(exported),'1');
+      assert.match(receipt()?.filename ?? '',/^embersave-\d{4}-\d{2}-\d{2}\.json$/);
+      foundFile();
       transfers++;
     }
   }
@@ -429,7 +460,8 @@ try {
       assert.equal(files.length,1);
       assert.ok(!saved.has(exported));
     } else noDownload();
-    assert.doesNotMatch(message(),/已导出/);
+    assert.doesNotMatch(message(),/已导出|已请求下载/);
+    assert(!receipt());
     if (mode.includes('覆盖') || mode==='取消恢复') assert.match(message(),/存档已变/);
     transfers++;
   }
@@ -481,7 +513,7 @@ try {
       await holdExport()();
       assert.equal(files.length,1);
       await checkDownload(second);
-      assert.equal(saved.get(exported),'1');
+      foundFile();
       choices++;
     }
     // 最新一次失败、同档或取消时，旧选择也不能再弹出。预览和取消不应终止正常导出。
@@ -503,7 +535,9 @@ try {
       await finishDownload();
       assert.equal(files.length,1,mode+' 不应取消原档导出');
       await checkDownload(original);
-      assert.equal(saved.get(exported),'1');
+      // v1.8.0：下载完成的回调也不能撤回或替换并行选中的预览。
+      assert.deepEqual(preview(),mode==='预览中导出完成'?second:null,mode+' 下载完成后');
+      foundFile();
       assert.equal(saved.has(key+'.pre-import'),false);
       choices++;
     }
@@ -536,7 +570,8 @@ try {
     await holdExport()();
     noDownload();
     assert.match(message(),/存档已变，未导出备份/);
-    assert.doesNotMatch(message(),/已导出/);
+    assert.doesNotMatch(message(),/已导出|已请求下载/);
+    assert(!receipt());
     transfers++;
   }
   // v1.8.0：异常难度奖凭据会触发存档层的保守处理。不能只把画面记录传给导出绕过它。
@@ -558,8 +593,162 @@ try {
   await holdExport()();
   assert.equal(files.length,1);
   await checkDownload({...vault.cachedRecords,bestKills:20});
-  assert.equal(saved.get(exported),'1');
+  foundFile();
   transfers++;
+
+  // v1.8.0：同样的摘要错误在本机未换档时只留原文，不发可导入的回执。
+  openVault();
+  await holdExport()(true);
+  assert.equal(files.length,1);
+  assert.equal(JSON.parse(await files[0]!.text()).main,saved.get(key));
+  assert.match(message(),/仅供留存.*不能导入/);
+  assert(!receipt() && !saved.has(exported));
+
+  // v1.8.0：回执、原操作、首通和改装入口共用一份触区表，逐个核对边界、画字和键盘顺序。
+  const receiptSizes=[...sizes,[320,320]] as const;
+  function receiptLayout(w:number,h:number) {
+    labels.length=0;
+    screen.draw(ctx,w,h);
+    const text=labels.map(l=>l.text).join('|');
+    const {actions,backup,workshop,next,found,dismiss,buttons}=screen['layout'](w,h);
+    assert(found && dismiss);
+    assert.deepEqual(buttons,[...actions,backup,workshop,next,found,dismiss].filter(Boolean));
+    assert.match(text,/下载列表.*embersave-.*\.json.*导入备份.*我已找到文件.*返回战报/);
+    assert.doesNotMatch(text,/…/);
+    for (const r of buttons) {
+      assert(r.h>=44 && r.w>=44 && r.x>=0 && r.y>=0 && r.x+r.w<=w && r.y+r.h<=h);
+      for (const q of buttons) if (r!==q) assert.equal(area(r,q),0);
+      assert(labels.some(l=>area(l,r)>0));
+      for (const l of labels) if (area(l,r)) assert(area(l,r)>=l.w*l.h-1,JSON.stringify([w,h,r,l]));
+    }
+    for (const l of labels) {
+      assert(l.x>=0 && l.x+l.w<=w && l.y>=0 && l.y+l.h<=h);
+      for (const other of labels) if (l!==other) assert.equal(area(l,other),0,JSON.stringify([w,h,l,other]));
+    }
+    return text;
+  }
+  // v1.8.0：另一页回退后通第 3 关，导出的是本局的 1、3 关。保留所有恢复操作，关闭回执不等于文件已找到。
+  for (const mode of ['连续','缺关','留存'] as const) {
+    saved.clear();
+    files.length=0;
+    const records = structuredClone(base.submit.records);
+    if (mode==='缺关') records.levelProgress.l03=1;
+    if (mode==='留存') { records.base.F1=0; records.base.F2=1; }
+    const s:RunSummary={...base,submit:{...base.submit,records,saved:false,status:'regressed'}};
+    paint(s);
+    const before=results.layout(390,844);
+    await exportRun(before.actions[1]!);
+    assert.equal(files.length,1);
+    assert(!saved.has(exported));
+    if (mode==='留存') {
+      assert.match(currentText(),/仅供留存.*不能导入/);
+      assert.doesNotMatch(currentText(),/我已找到文件/);
+      continue;
+    }
+    await checkDownload(records);
+    assert.deepEqual(results.layout(390,844).actions,before.actions);
+    for (const [w,h] of receiptSizes) {
+      const text=receiptLayout(w,h);
+      assert.match(text,/下载列表.*embersave-.*\.json.*导入备份.*我已找到文件.*返回战报.*重试保存.*导出本局.*放弃保存并返回标题/);
+      assert.equal(text.match(/第 2 关没有通关记录/g)?.length ?? 0,mode==='缺关'?1:0,text);
+    }
+    const dismiss=(results.layout(390,844) as ReturnType<typeof results.layout> & {dismiss:Rect}).dismiss;
+    screen.update(1,inputAt(dismiss),390,844);
+    assert(!saved.has(exported) && !s.submit.saved);
+    assert.doesNotMatch(currentText(),/我已找到文件/);
+  }
+  // v1.8.0：仓库和未保存本局走同一标记。一次读回异常不能断言写失败，也不能删除已有标记。
+  for (const entry of ['仓库','本局']) for (const retry of [false,true]) {
+    openVault();
+    if (entry==='仓库') {
+      await holdExport()();
+      tap();
+    } else {
+      paint({...base,submit:{...base.submit,saved:false,status:'failed'}});
+      await exportRun(results.layout(390,844).actions[1]!);
+    }
+    assert.equal(files.length,1);
+    assert(!saved.has(exported));
+    await checkDownload(entry==='仓库'?vault.cachedRecords:base.submit.records);
+    const confirm=()=>entry==='仓库' ? tap((vault as typeof vault & {foundRect:Rect}).foundRect)
+      : screen.update(1,inputAt((results.layout(390,844) as ReturnType<typeof results.layout> & {found:Rect}).found),390,844);
+    const read=localStorage.getItem;
+    let refused=false;
+    localStorage.getItem=k=>{
+      if (k===exported && !refused && saved.get(k)==='1') { refused=true; throw Error('仅拒绝第一次读回'); }
+      return read(k);
+    };
+    try { confirm(); } finally { localStorage.getItem=read; }
+    assert(refused);
+    assert.equal(saved.get(exported),'1');
+    const notice=entry==='仓库'?message():currentText();
+    assert.match(notice,/无法核实/);
+    assert.doesNotMatch(notice,/仍会提醒|已关闭/);
+    if (retry) {
+      confirm();
+      if (entry==='仓库') assert.match(message(),/已关闭/);
+      else assert.doesNotMatch(currentText(),/我已找到文件/);
+    }
+    assert.equal(saved.get(exported),'1');
+    assert.doesNotMatch(paint(base),/仓库 → 存档/);
+    assert.equal(results.layout(390,844).backup,null);
+  }
+  // v1.8.0：实际结算先导出再重试。待选时仍锁住所有新去向，同余额换档不能沿用旧回执。
+  for (const mode of ['待选','换档','找到','返回'] as const) {
+    openVault();
+    const rec={...original,levelProgress:{},base:{...original.base,F1:0}};
+    const main=JSON.stringify(mode==='待选'?{...rec,evolutions:null,credits:rec.credits+1}:rec);
+    saved.set(key,main);
+    saved.set(backupKey,JSON.stringify(rec));
+    saved.set('ember.baseTarget','F1');
+    if (mode!=='待选') localStorage.setItem=()=>{throw Error('拒写');};
+    const s=finish();
+    storage();
+    assert.equal(s.submit.status,mode==='待选'?'choice':'failed');
+    paint({...s,dead:true,evacuated:false,characterId:'survivor',lastHurt:{kind:'zone',by:'封瓷祭主 · 解印超时'},
+      fatalContext:{skillReady:true,healBlocked:false,farFrom:'封瓷祭主'},recipe:'余烬飞弹 5 级 · 余烬核心还差 1 级'});
+    const pending=screen['layout'](390,844);
+    await exportRun(pending.actions[1]!);
+    await checkDownload(s.submit.records);
+    const before=screen['layout'](390,844);
+    assert(!before.next && !before.workshop && !before.backup);
+    for (const [w,h] of receiptSizes) {
+      const text=receiptLayout(w,h);
+      assert.match(text,/解印超时.*靠近祭主.*震开虫群.*配方.*本局未保存/);
+      if (mode==='待选') assert.match(text,/仓库 → 存档.*选进度.*只含备份/);
+    }
+    if (mode==='换档') saved.set(key,JSON.stringify({...rec,bestKills:rec.bestKills+1000}));
+    press(before.actions[0]!);
+    const after=screen['layout'](390,844);
+    assert(!saved.has(exported));
+    if (mode==='待选') {
+      assert.equal(s.submit.status,'choice');
+      assert(!after.next && !after.workshop && !after.backup);
+      assert.deepEqual([saved.get(key),saved.get(backupKey),saved.get(key+'.corrupt')],[main,JSON.stringify(rec),undefined]);
+      press(after.actions[2]!);
+      press(after.actions[2]!);
+    } else {
+      assert(s.submit.saved && after.next && after.workshop && after.backup);
+      if (mode==='换档') assert(!after.found && !after.dismiss);
+      else {
+        for (const [w,h] of receiptSizes) {
+          assert.match(receiptLayout(w,h),/下一关已解锁.*解印超时.*震开虫群.*配方.*热机床.*我已找到文件.*仓库 → 存档/);
+        }
+        sendKey('ArrowLeft');
+        if (mode==='找到') sendKey('ArrowLeft');
+        sendKey('Enter');
+        assert.equal(saved.get(exported),mode==='找到'?'1':undefined);
+        assert.equal(!!results.layout(390,844).backup,mode==='返回');
+        assert.doesNotMatch(currentText(),/我已找到文件/);
+      }
+      press(screen['layout'](390,844).next!);
+      assert.equal(game.fsm.state,'level');
+      sendKey('Escape');
+    }
+    assert.equal(game.fsm.state,'menu');
+  }
+  process.stdout.write('复核 3 仓库与本局写后一次拒读、直接首通和重试首通通过\n');
+  process.stdout.write('SA1、SA2 首通提醒、本局连续与断档下载、仅供留存、待选保护、重试后回执与新入口 '+receiptSizes.length+' 种尺寸通过\n');
 } finally {
   Object.assign(globalThis,{document:originalDocument});
   crypto.subtle.digest=digest;

@@ -1,7 +1,7 @@
 import { resultExit } from '../game/StateMachine';
 import { clamp, easeOutCubic, formatTime } from '../game/math';
 import { ACHIEVEMENT_BY_ID } from '../systems/Achievements';
-import { downloadSave, retrySave, type RunSubmitResult } from '../game/save';
+import { BACKUP_ERRORS, BACKUP_FOUND, confirmBackupFound, downloadSave, retrySave, sameRecord, type DownloadReceipt, type RunSubmitResult } from '../game/save';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/heroSprites';
 import type { Input } from '../systems/Input';
@@ -142,7 +142,9 @@ function ratingOf(s: RunSummary): { name: string; sub: string } {
 // v1.8.0：提交失败和回读不符都要提示，解锁文案、去向和首通入口一同收起。
 function saveWarning(s: RunSummary): string {
   if (!s.submit.saved) {
-    return s.submit.status === 'uncertain' ? '保存未确认，建议先导出本局'
+    // v1.8.0：备档仍能玩，但在仓库选择以前不能保存本局。
+    return s.submit.status === 'choice' ? '本局未保存，请到「仓库 → 存档」选进度'
+      : s.submit.status === 'uncertain' ? '保存未确认，建议先导出本局'
       : s.submit.status === 'future' ? '存档版本较新，本局未保存，请更新游戏'
       : s.submit.status === 'regressed' ? '存档与开局时不一致，本局结果已保留' : '本局未保存，结果暂时留在本页';
   }
@@ -201,7 +203,11 @@ export class GameOverScreen {
   private recovery: MenuItem<RecoveryAction>[] = [];
   get records(): RunSubmitResult['records'] | undefined { return this.summary?.submit.records; }
 
-  private busy = false;
+  // v1.8.0：下载、留存提示和回执共用同一个任务，完成前不接受重试或离开。
+  private busy: Promise<void> | null = null;
+  // v1.8.0：本局文件可能是唯一能带走的进度，下载说明保留到返回战报或选择下一步。
+  private receipt: DownloadReceipt | null = null;
+  private downloadId = 0;
   private notice = '';
   private discardUntil = 0;
   private summary: RunSummary | null = null;
@@ -236,6 +242,8 @@ export class GameOverScreen {
   // v1.8.0：重试会重新结算，账目、首通、成就和恢复动作都按最新回执重建。
   private refreshResult(sub: RunSubmitResult): void {
     this.selected = this.discardUntil = 0;
+    this.receipt = null;
+    this.downloadId++;
     this.notice = '';
     if (this.summary) this.summary.unconfirmed = false;
     this.recovery = [];
@@ -258,7 +266,7 @@ export class GameOverScreen {
     // v1.8.0：仓库导出的是已保存的数据。提交失败时不引导玩家去备份旧进度。
     if (sub.saved && sub.firstClear && this.summary?.levelCleared) {
       try {
-        this.showBackupNote = localStorage.getItem('ember-swarm.backup.exported') !== '1';
+        this.showBackupNote = localStorage.getItem(BACKUP_FOUND) !== '1';
       } catch {
         this.showBackupNote = true;
       }
@@ -267,6 +275,8 @@ export class GameOverScreen {
 
   // v1.8.0：读回不符就收起入口，初始化失败则保留原触区供重试。两条路径都不重新提交。
   saveChanged(): void {
+    this.receipt = null;
+    this.downloadId++;
     if (this.summary) this.summary.unconfirmed = true;
     // 跨页变化可能发生在按下与松手之间，不能把重开按钮移到原备份入口下面。
     if (this.showBackupNote) this.keepCardHeight = true;
@@ -371,25 +381,39 @@ export class GameOverScreen {
     const foot = recovering ? { x, y: menuY - 36, w: iw, h: 34 } : null;
     const col = split ? (iw - gap * 2) / 2 : iw;
     const end = (foot?.y ?? menuY) - gap;
-    const backup = this.showBackupNote ? { x: x + iw - col, y: end - MIN_TOUCH, w: col, h: MIN_TOUCH } : null;
+    // v1.8.0：回执页必须保留结果、致死建议、技能、配方、保存警告和全部操作。
+    // 宽屏左边放结果与去向，右边放回执。窄屏上下排，战绩、武器和账目详情由「返回战报」展开。
+    const sideReceipt = !!this.receipt && split && !slim;
     // v1.8.0：先占满 44 的入口、存档警告和金额，再排结果、建议、战绩和武器。
     // 极矮窄屏把标题与撤离合成两行，改装键挪到左列底部。详情和评级只能使用余量。
     const s = this.summary;
     const enabled = s && !saveWarning(s);
     const canNext = enabled && s.levelCleared && !s.lastLevel;
-    const baseLeft = tiny && !!backup;
+    const canWorkshop = enabled && (this.goal || this.offerBase);
+    const routeW = this.receipt && slim ? this.showBackupNote && canWorkshop ? (iw - gap) / 2 : iw : col;
+    const routeX = sideReceipt ? x : x + iw - routeW;
+    const backup = this.showBackupNote ? { x: routeX, y: end - MIN_TOUCH, w: routeW, h: MIN_TOUCH } : null;
+    const baseLeft = (tiny || (!!this.receipt && slim)) && !!backup;
     const under = backup ? backup.y - gap : end;
-    const workshop = enabled && (this.goal || this.offerBase)
-      ? { x: baseLeft ? x : x + iw - col, y: (baseLeft ? end : under) - MIN_TOUCH, w: col, h: MIN_TOUCH } : null;
+    const workshop = canWorkshop
+      ? { x: baseLeft ? x : routeX, y: (baseLeft ? end : under) - MIN_TOUCH, w: routeW, h: MIN_TOUCH } : null;
     const accountEnd = workshop && !baseLeft ? workshop.y - gap : under;
+    const receiptW = sideReceipt ? col : iw;
+    const found = this.receipt ? { x: x + iw - receiptW, y: (sideReceipt ? end : accountEnd) - MIN_TOUCH,
+      w: (receiptW - gap) / 2, h: MIN_TOUCH } : null;
+    const dismiss = found && { ...found, x: found.x + found.w + gap };
     const available = (split ? end : accountEnd) - y;
     const rows = Math.ceil(this.weapons.length / (slim ? 1 : 2));
     const weaponH = (rows + 1) * (dense ? 15 : available < 450 ? 19 : 23) + 4;
     const statH = tiny || (dense && available < 250) ? 20 : slim ? 70 : available < 330 || dense ? 44 : 58;
     const headMax = s?.evacuated ? 144 : 202;
     const limit = available - statH - weaponH - gap - (split ? 0 : 132);
-    const headH = tiny ? 94 : Math.min(headMax, split ? limit : Math.max(148,limit), slim ? available - 206 : Infinity);
+    const headH = tiny ? 94 : found
+      ? Math.min(headMax, sideReceipt ? accountEnd - y : Math.max(148, found.y - y - 150))
+      : Math.min(headMax, split ? limit : Math.max(148,limit), slim ? available - 206 : Infinity);
     const head = { x, y, w: slim ? iw : col, h: headH };
+    const receiptY = sideReceipt ? y : y + headH;
+    const receiptBox = found && { x: found.x, y: receiptY, w: receiptW, h: found.y - receiptY };
     const next = canNext ? { x, y: tiny ? y : y + (headH < 180 ? 17 : 23),
       w: tiny ? Math.round(iw / 2) : head.w, h: MIN_TOUCH } : null;
     const stats = { x, y: y + headH, w: col, h: statH };
@@ -400,8 +424,10 @@ export class GameOverScreen {
     if (backup) buttons.push(backup);
     if (workshop) buttons.push(workshop);
     if (next) buttons.push(next);
+    // v1.8.0：回执是可选操作，排在原有去向之后，弹出时不抢走键盘焦点。
+    if (found && dismiss) buttons.push(found, dismiss);
     return { card, head, stats, weapons, account, backup, retry: actions[0]!, exit: actions[1]!, actions, foot, slim,
-      tiny, workshop, next, buttons };
+      tiny, workshop, next, buttons, receiptBox, found, dismiss };
   }
 
   update(dt: number, input: Input, w: number, h: number): GameOverAction | null {
@@ -413,7 +439,11 @@ export class GameOverScreen {
       return null;
     }
     // v1.8.0：旋转后按新触区判定，键盘和点击走相同的出口。默认回车仍重试。
-    const { buttons, backup, next, workshop } = this.layout(w,h);
+    const { buttons, backup, next, workshop, found, dismiss } = this.layout(w,h);
+    // v1.8.0：只认按下时的回执、尺寸和按钮，异步下载、重试或转屏后旧触点不能确认新文件。
+    const id = this.downloadId;
+    input.tapTarget = this.recovery.length || found
+      ? point => [id, w, h, !!found, buttons.findIndex(r => contains(r, point))].join('/') : null;
     if (input.mouseMoved) {
       const i = buttons.findIndex(r => contains(r, input.mouse));
       if (i >= 0) this.selected = i;
@@ -423,6 +453,25 @@ export class GameOverScreen {
     if (input.pressedAny('ArrowDown', 'KeyS', 'ArrowRight', 'KeyD')) this.selected = (this.selected + 1) % n;
     const click = input.consumeClick();
     const i = click ? buttons.findIndex(r => contains(r, click)) : input.pressedAny('Enter','Space','NumpadEnter') ? this.selected : -1;
+    const button = buttons[i];
+    if (button && (button === found || button === dismiss)) {
+      if (click?.bounds && (!contains(button, click.bounds.min) || !contains(button, click.bounds.max))) return null;
+      this.discardUntil = 0;
+      if (button === found) {
+        // v1.8.0：读回失败时保留按钮供重试，不承诺下次首通的提醒状态。
+        const status = confirmBackupFound();
+        if (status !== 'confirmed') {
+          this.notice = BACKUP_ERRORS[status];
+          return null;
+        }
+        if (this.showBackupNote) this.keepCardHeight = true;
+        this.showBackupNote = false;
+      }
+      this.receipt = null;
+      this.notice = '';
+      this.selected = -1;
+      return null;
+    }
     const sub = this.summary?.submit;
     if (sub && !sub.saved) {
       const choice = this.recovery[i]?.action;
@@ -435,14 +484,29 @@ export class GameOverScreen {
         this.notice = '';
         if (choice === 'save') {
           // v1.8.0：重算后余额、奖励来源、首通提醒和可用操作都可能改变。
+          // v1.8.0：同一局重试成功后仍可确认已下载的文件。只忽略这次重算产生的新成就时间差。
+          const { records, newAchievements } = sub;
+          const receipt = this.receipt;
           retrySave(sub);
           this.refreshResult(sub);
+          if (receipt && sub.saved) {
+            const achievements = { ...sub.records.achievements };
+            for (const key of newAchievements) {
+              if (sub.newAchievements.includes(key)) achievements[key] = records.achievements[key]!;
+            }
+            if (sameRecord(records, { ...sub.records, achievements })) this.receipt = receipt;
+          }
           if (sub.status === 'failed') this.notice = '仍未保存，请先导出本局';
         } else {
-          this.busy = true;
-          void downloadSave(sub.records).then(() => {
-            this.notice = '已请求下载，请检查备份文件';
-          }).catch(() => { this.notice = '导出失败，请重试'; }).finally(() => { this.busy = false; });
+          const id = ++this.downloadId;
+          this.receipt = null;
+          this.busy = downloadSave(sub.records, receipt => {
+            if (id === this.downloadId) this.receipt = receipt;
+          }).then(usable => {
+            if (!usable && id === this.downloadId) this.notice = '仅供留存、本版不能导入，请勿清除本机数据';
+          }).catch(() => {
+            if (id === this.downloadId) this.notice = '导出失败，请重试';
+          }).finally(() => { this.busy = null; });
         }
       }
       return null;
@@ -451,7 +515,7 @@ export class GameOverScreen {
     if (i === 1) return resultExit(this.summary?.levelCleared).action;
     if (next && buttons[i] === next) return 'next';
     if (workshop && buttons[i] === workshop) return 'workshop';
-    return i === 2 && backup ? 'save' : null;
+    return backup && button === backup ? 'save' : null;
   }
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
@@ -459,7 +523,8 @@ export class GameOverScreen {
     if (!s) return;
     const fade = clamp(this.time / 0.35, 0, 1);
     dimScreen(ctx, w, h, 0.72 * fade);
-    const { card, head, stats, weapons, account, backup, retry, exit, actions, foot, slim, tiny, workshop, next, buttons } = this.layout(w,h);
+    const { card, head, stats, weapons, account, backup, retry, exit, actions, foot, slim, tiny, workshop, next, buttons,
+      receiptBox, found, dismiss } = this.layout(w,h);
     const result = outcome(s);
     drawPanel(ctx, card, null, fade, 0.98);
     drawRule(ctx, head.x, card.y + 3, card.w - 2 * (head.x - card.x), result.accent, fade);
@@ -473,16 +538,25 @@ export class GameOverScreen {
         : measureText(ctx,full,{size:14,weight:700}) <= inner.w ? [full] : parts.map(part => part.replace('回基地升级', '升级'));
       lines.forEach((text,i) => line(ctx, inner, lines.length === 1 ? 22 : 13 + 18*i, text, 14, TOKENS.signal, fade, 700, 'center'));
     }
-    this.drawStats(ctx, s, stats, slim, fade);
-    this.drawWeapons(ctx, weapons, slim, fade);
-    this.drawAccount(ctx, s, account, fade, !!workshop && !!this.goal);
+    if (this.receipt && receiptBox && found && dismiss) {
+      this.drawReceipt(ctx, receiptBox, this.receipt, fade);
+      drawActionButton(ctx, found, '我已找到文件', 'secondary', fade,
+        { size: 14, hovered: this.showHints && this.selected === buttons.indexOf(found) });
+      drawActionButton(ctx, dismiss, '返回战报', 'secondary', fade,
+        { size: 14, hovered: this.showHints && this.selected === buttons.indexOf(dismiss) });
+    } else {
+      this.drawStats(ctx, s, stats, slim, fade);
+      this.drawWeapons(ctx, weapons, slim, fade);
+      this.drawAccount(ctx, s, account, fade, !!workshop && !!this.goal);
+    }
     if (backup) this.drawBackup(ctx, backup, fade);
     const hints = this.showHints;
     if (foot) {
-      const reminder = s.submit.status === 'uncertain' ? '请重新打开游戏查看存档'
+      const reminder = s.submit.status === 'choice' ? '导出本局只含备份和本局进度，请先留好文件'
+        : s.submit.status === 'uncertain' ? '请重新打开游戏查看存档'
         : s.submit.status === 'unreadable' ? '刷新会丢失本局，请先重试，不要刷新页面'
         : '刷新会丢失本局，请先重试或导出，不要刷新页面';
-      line(ctx, foot, 8, this.notice || saveWarning(s), 13, PALETTE.hp, fade);
+      line(ctx, foot, 8, this.receipt ? saveWarning(s) : this.notice || saveWarning(s), 13, PALETTE.hp, fade);
       line(ctx, foot, 25, reminder, 13, PALETTE.hp, fade);
       this.recovery.forEach((item, i) => {
         const label = item.action === 'leave' && this.time < this.discardUntil ? '确认放弃本局进度' : item.label;
@@ -498,6 +572,22 @@ export class GameOverScreen {
     drawActionButton(ctx, exit, resultExit(s.levelCleared).label, 'secondary', fade, {
       hovered: hints && this.selected === 1, arrow: hints && this.selected === 1,
     });
+  }
+
+  // v1.8.0：回执按实际缺关行数留位。极矮屏先去掉标题，再合并下载说明，保留文件名和错误反馈。
+  private drawReceipt(ctx: CanvasRenderingContext2D, r: Rect, receipt: DownloadReceipt, a: number): void {
+    const { filename, lines, gaps, hint } = receipt;
+    const compact = r.h < (lines.length + gaps.length + 1) * 17;
+    const intro = compact ? ['下载列表里找 ' + filename, lines[2]!] : lines;
+    const title = r.h >= (intro.length + gaps.length + 2) * 24;
+    const rows = [...(title ? ['本局备份'] : []), ...intro, ...gaps, this.notice || hint];
+    const step = Math.min(34, r.h / rows.length);
+    const first = (r.h - step * (rows.length - 1)) / 2;
+    drawRule(ctx, r.x, r.y, r.w, TOKENS.steel, a);
+    rows.forEach((text, i) => line(ctx, r, first + i * step, text,
+      title && !i ? 20 : compact ? 13 : 15,
+      text.includes(filename) ? TOKENS.signal : gaps.includes(text) || text === this.notice ? TOKENS.alarm : TOKENS.bone,
+      a, 600, 'center'));
   }
 
   // v1.8.0：亮边和箭头标明去向，键盘聚焦与按住共用高亮。

@@ -1077,7 +1077,8 @@ for (const bad of [{ ...overflow, credits: -1 }, { ...overflow, runs: '坏' }]) 
   assert.equal(read().credits, bad.credits === -1 ? 0 : max + 200);
 }
 assert(!(await incoming(overflow)).ok);
-const overFile = { ...overflow, achievements: {}, evolutions: [] };
+// v1.8.0：累计量仍可按旧版封顶，角色映射越界则须单独拒绝。
+const overFile = { ...overflow, charRuns: { survivor: max }, achievements: {}, evolutions: [] };
 const rawText = [3, overFile.bestTime, overFile.bestKills, overFile.runs, overFile.credits, overFile.evacs, '',
   JSON.stringify(overFile.base, Object.keys(overFile.base).sort()), '', overFile.totalKills, overFile.totalBosses,
   overFile.totalCredits, '', 'survivor=' + overFile.charRuns.survivor, 'l01=1,l02=1'].join('|');
@@ -1090,6 +1091,9 @@ unsafeText[4] = String(unsafe);
 const unsafeFile = { app: 'ember-swarm', version: 10, records: { ...overFile, credits: unsafe },
   digest: createHash('sha256').update(unsafeText.join('|')).digest('hex') };
 assert.deepEqual(await save.importSave(JSON.stringify(unsafeFile)), { ok: false, reason: 'bad_values' });
+const overMapDigest = createHash('sha256').update(rawText.replace('survivor=' + max, 'survivor=' + (max + 1))).digest('hex');
+assert.deepEqual(await save.importSave(JSON.stringify({ app: 'ember-swarm', version: 10,
+  records: { ...overFile, charRuns: overflow.charRuns }, digest: overMapDigest })), { ok: false, reason: 'bad_values' });
 const checked = await overImport();
 assert(checked.ok && checked.records.credits === max && checked.records.totalCredits === max);
 overFile.credits++;
@@ -1137,22 +1141,34 @@ async function download(click: () => void) {
   const downloads: (Blob | undefined)[] = [];
   const digest = crypto.subtle.digest;
   const tasks: Promise<ArrayBuffer>[] = [];
+  // v1.8.0：同时等页面任务和它触发的所有摘要，后续追加的下载也要计数。
+  const requests: Promise<void>[] = [];
+  const backup = ui.downloadBackup;
   Object.defineProperty(globalThis, 'document', { configurable: true, value: {
     body: { appendChild() {} },
     createElement: () => ({ href: '', remove() {}, click() { downloads.push(resolveObjectURL(this.href)); } }),
   } });
   try {
+    ui.downloadBackup = (id: number) => {
+      const request = backup.call(ui, id);
+      requests.push(request);
+      return request;
+    };
     crypto.subtle.digest = (...args) => {
       const task = digest.call(crypto.subtle, ...args);
       tasks.push(task);
       return task;
     };
     click();
+    if (resultScreen.busy) requests.push(resultScreen.busy);
+    assert.equal(requests.length, 1, '一次操作只应发起一次下载任务');
+    await requests[0];
     for (const task of tasks) {
       await task;
       await new Promise(resolve => setImmediate(resolve));
     }
   } finally {
+    ui.downloadBackup = backup;
     crypto.subtle.digest = digest;
     Reflect.deleteProperty(globalThis, 'document');
   }
@@ -1169,6 +1185,11 @@ const downloaded = await download(() => ui.update(0.3, {
 }, 390, 844));
 assert.equal(downloaded.credits, 999);
 assert.deepEqual(downloaded, change.records);
+// v1.8.0：导入后导出当前档，只有明确确认找到文件才关闭首通提醒。
+const exportMarker = 'ember-swarm.backup.exported';
+assert(!db.has(exportMarker));
+ui.update(5, { pressedAny: () => false, consumeClick: () => ui.foundRect }, 390, 844);
+assert.equal(db.get(exportMarker), '1');
 assert.equal(JSON.parse(db.get(pre)!).credits, 140);
 
 // v1.8.0：结算页直接下载未确认的本局，重试后再标为可用，不把拒写的旧主档拿来导出。
@@ -1191,6 +1212,12 @@ assert.deepEqual(await download(() => {
   assert.equal(resultScreen.discardUntil, 0);
 }), unsaved.records);
 assert(!unsaved.saved && !resultScreen.busy);
+assert(!db.has(exportMarker));
+const found = resultScreen.layout(390, 844).found;
+assert(found);
+resultScreen.update(0.3, { pressedAny: () => false, consumeClick: () => found }, 390, 844);
+assert.equal(db.get(exportMarker), '1');
+assert(!unsaved.saved);
 assert.equal(choose(2), null);
 resultScreen.update(3.1, { pressedAny: () => false, consumeClick: () => null }, 390, 844);
 assert.equal(choose(2), null);
@@ -1329,7 +1356,7 @@ for (const tier of [1, 2]) {
   assert.deepEqual(await save.importSave(JSON.stringify(file)), { ok: false, reason: 'bad_digest' });
 }
 // v1.8.0：符合旧规则的陌生键也要保留，且不影响本关的首奖。
-const unknown = await incoming({ runs: 1, credits: 1, charRuns: { tier_l26_1: 1, tier_l01_0: 2 }, levelProgress: { l26: 9 } });
+const unknown = await incoming({ runs: 1, credits: 1, charRuns: { tier_l26_1: 1, tier_l01_0: 2 }, levelProgress: { l26: 3 } });
 assert(unknown.ok && unknown.records.charRuns.tier_l26_1 === 1 && unknown.records.levelProgress.l26 === 3);
 assert(!(await incoming({ runs: 1, credits: 1, charRuns: { tier_l01_1: 0 } })).ok);
 // v1.8.0：A6。合法正整数也可能超出首奖允许的两种状态。
@@ -1353,3 +1380,173 @@ for (const [tier, amount] of [[1, 0], [2, 300], [2, 0]] as const) assert.equal(r
 
 
 process.stdout.write('存档通过：S1c-1～7、N22～N29、A6、A7，主备择优、四入口双写验收、回退与重试、导入、旧档退款与首奖\n');
+
+// v1.8.0：半损主档里的任一项都可能是唯一的进度。用相同局数和余额拆开比较每个字段。
+const corrupt = main + '.corrupt';
+const spare = { ...a, runs: 2, credits: 300, charRuns: { survivor: 2 } };
+const recent = { ...spare, runs: 6, credits: 700, levelProgress: { l01: 2, l02: 1 }, charRuns: { survivor: 6, tier_l01_1: 2 } };
+function damagedPair(record: object, backup: object = spare) {
+  reset(backup);
+  db.set(main, JSON.stringify({ ...record, evolutions: null }));
+  return { main: db.get(main)!, bak: db.get(bak)! };
+}
+for (const delta of [
+  { runs: 3 }, { credits: 301 }, { bestTime: 0.1 }, { bestKills: 1 }, { totalCredits: 1 }, { totalKills: 1 },
+  { totalBosses: 1 }, { evacs: 1 }, { daily: '2026-01-01' }, { levelProgress: { l01: 2 } },
+  { levelProgress: { old: 1 } }, { charRuns: { survivor: 3 } }, { charRuns: { old: 1 } },
+  { charRuns: { tier_l01_1: 1 } }, { charRuns: { tier_l01_1: 2 } }, { charRuns: { tier_l01_2: 2 } },
+  { achievements: { other: 1 } }, { achievements: { firstRun: 112 } }, { base: { F1: 1 } },
+  { evolutions: ['missile_prime'], base: null },
+]) {
+  reset(spare);
+  db.set(main, JSON.stringify({ ...spare, evolutions: null, ...delta }));
+  assert.deepEqual(read(), spare);
+  assert.equal(run().status, 'choice', JSON.stringify(delta));
+  assert.deepEqual(writes, []);
+}
+const replayHard = () => save.submitRun(1, 0, [], 0, false, 1, { levelClear: { levelId: 'l01', tier: 1 } }, read());
+for (const side of ['main', 'bak'] as const) {
+  const raw = damagedPair(recent);
+  assert.deepEqual([read(), save.peekRecords()], [spare, spare]);
+  const pending = replayHard();
+  assert.equal(pending.tierBonus, 0);
+  save.retrySave(pending);
+  assert.equal(pending.tierBonus, 0);
+  assert.equal(pending.status, 'choice');
+  assert.equal(save.purchaseBaseNode('damage', 0, spare), undefined);
+  assert.equal(save.purchaseBaseNode('damage'), undefined);
+  const imp = await incoming(importable);
+  assert(imp.ok);
+  assert.equal(save.applyImport(imp), 'backup');
+  assert.deepEqual(writes, []);
+  assert.deepEqual(pairRaw(), [raw.main, raw.bak]);
+  assert.equal(save.resolveDamage(raw, side), true);
+  assert.deepEqual(JSON.parse(db.get(corrupt)!), raw);
+  assert.equal(db.get(main), db.get(bak));
+  assert.deepEqual([read().runs, read().credits], side === 'main' ? [6, 700] : [2, 300]);
+  assert.equal(read().charRuns.tier_l01_1, 2);
+  assert.deepEqual(read().evolutions, []);
+  save.retrySave(pending);
+  assert(pending.saved);
+  assert.equal(pending.tierBonus, 0);
+  assert.equal(replayHard().tierBonus, 0);
+}
+for (const action of ['结算','重试','购买','导入','恢复','放弃']) {
+  for (const failAt of ['写入','读取','内容','换档','成功']) {
+    reset(spare);
+    fail.add(main); fail.add(bak);
+    const retry = run();
+    const raw = damagedPair(action === '恢复' || action === '放弃' ? recent : { ...spare, credits: 100 });
+    const preview = await incoming(importable);
+    assert(preview.ok);
+    assert.equal(writes.length, 0);
+    if (failAt === '写入') fail.add(corrupt);
+    if (failAt === '读取') throwRead = k => k === corrupt;
+    interrupt = k => {
+      if (k === corrupt && failAt === '内容') db.set(corrupt, '{}');
+      if (k === corrupt && failAt === '换档') db.set(bak, JSON.stringify({ version: 5 }));
+    };
+    const accepted = action === '购买' ? !!save.purchaseBaseNode('damage', 0, spare)
+      : action === '导入' ? save.applyImport(preview) === 'confirmed'
+      : action === '重试' ? (save.retrySave(retry), retry.saved)
+      : action === '结算' ? run().saved : save.resolveDamage(raw, action === '恢复' ? 'main' : 'bak');
+    assert.equal(accepted, failAt === '成功', action + failAt);
+    const attempted: string[] = writes.slice();
+    if (accepted) {
+      assert.deepEqual(JSON.parse(db.get(corrupt)!), raw);
+      assert(attempted.indexOf(corrupt) >= 0 && attempted.indexOf(corrupt) < attempted.indexOf(main));
+      assert.equal(db.get(main), db.get(bak));
+    } else {
+      assert(!attempted.includes(main) && !attempted.includes(bak));
+      assert.equal(db.get(main), raw.main);
+    }
+  }
+}
+process.stdout.write('半损主档逐项比较、冷启动、领奖、两种选择、六入口留存故障通过\n');
+
+// v1.8.0：双损坏只能用已核对的原文恢复。预览、确认和写入途中分别打断。
+for (const fault of ['主拒读','备拒读','主新版','备新版','换原文','拒存','读回','改留存','拒主写','拒备写','正常']) {
+  reset();
+  db.set(main, '{'); db.set(bak, '[');
+  const raw = { main: '{', bak: '[' };
+  const preview = await incoming(importable);
+  assert(preview.ok);
+  assert.equal(save.applyImport(preview), 'backup');
+  assert.deepEqual(writes, []);
+  if (fault === '拒存') fail.add(corrupt);
+  if (fault === '读回') throwRead = k => k === corrupt;
+  const prepared = save.prepareRecovery(raw);
+  assert.equal(prepared, fault !== '拒存' && fault !== '读回');
+  if (!prepared) { assert.deepEqual(pairRaw(), ['{','[']); continue; }
+  assert.deepEqual(JSON.parse(db.get(corrupt)!), raw);
+  if (fault === '主拒读' || fault === '备拒读') throwRead = k => k === (fault === '主拒读' ? main : bak);
+  if (fault === '主新版' || fault === '备新版') db.set(fault === '主新版' ? main : bak, '{"version":5}');
+  if (fault === '换原文') db.set(main, '{{');
+  if (fault === '改留存') db.set(corrupt, '{}');
+  if (fault === '拒主写') fail.add(main);
+  if (fault === '拒备写') fail.add(bak);
+  const before = pairRaw();
+  assert.equal(save.resolveDamage(raw, preview), fault === '正常', fault);
+  if (!['正常','拒主写','拒备写'].includes(fault)) assert.deepEqual(writes, [corrupt],fault);
+  if (fault !== '正常') assert.deepEqual(pairRaw(), before);
+  else assert.deepEqual([read().credits, db.get(bak)], [910, db.get(main)]);
+}
+process.stdout.write('双损坏专用恢复、权限、新版、换档、留存和单侧拒写通过\n');
+
+// v1.8.0：文件逐项检查边界，历史键不例外。本机读数仍按原有规则处理。
+for (const [field,id,limit] of [
+  ['charRuns','survivor',max], ['charRuns','retired',max], ['charRuns','tier_l01_1',2],
+  ['achievements','firstRun',8_640_000_000_000_000], ['achievements','oldBadge',8_640_000_000_000_000],
+  ['levelProgress','l01',3], ['levelProgress','ghost',3], ['base','damage',tree.baseNodeMaxLevel('damage')],
+] as const) {
+  const record = (value: number) => ({ version: 1, runs: 1, credits: 1, [field]: { [id]: value } });
+  assert((await incoming(record(limit))).ok, field + id);
+  for (const n of [limit + 1, 1e30]) assert.deepEqual(await incoming(record(n)), { ok: false, reason: 'bad_values' }, field + id + n);
+}
+reset({ achievements: { oldBadge: 1e30 }, charRuns: { survivor: 1e30 }, levelProgress: { ghost: 1e30 } });
+assert.deepEqual([read().achievements.oldBadge,read().charRuns.survivor,read().levelProgress.ghost], [1e30,1e30,3]);
+process.stdout.write('文件四类映射八格上限、安全整数与本机容错通过\n');
+
+// v1.8.0：低版本补奖在结算以前发生。备档也通了困难却没有凭据时，不能遮住主档已结清的事实。
+for (const side of ['main','bak'] as const) {
+  const prior = { ...spare, version: 3, levelProgress: { l01: 2 } };
+  const raw = damagedPair({ ...prior, charRuns: { survivor: 2, tier_l01_1: 2 } }, prior);
+  assert.equal(read().credits, 300);
+  const retry = replayHard();
+  assert.equal(retry.status, 'choice');
+  assert.equal(retry.tierBonus, 0);
+  assert.equal(retry.balanceBefore, 300);
+  assert(save.resolveDamage(raw, side));
+  assert.equal(read().credits, 300);
+  assert.equal(replayHard().tierBonus, 0);
+}
+// v1.8.0：同等进度、主档已领、备档待领，和已领但主档的其他计数更小都不能回退。
+for (const tier of [1,2]) {
+  const id = 'tier_l01_' + tier;
+  damagedPair({ ...spare, credits: 1, runs: 1, charRuns: { [id]: 2 } }, { ...spare, charRuns: { [id]: 1 } });
+  const held = save.submitRun(1,0,[],0,false,1,{ levelClear:{levelId:'l01',tier} });
+  assert.equal(held.status,'choice');
+  assert.equal(held.tierBonus,0);
+}
+
+// v1.8.0：留存失败不替换原来的导入前快照。两次写之间出现新版时保留新原文。
+const smaller = { ...spare, credits: 150 };
+damagedPair(smaller);
+const subset = await incoming(importable);
+assert(subset.ok);
+db.set(pre, '上一次导入前的记录');
+fail.add(corrupt);
+assert.equal(save.applyImport(subset), 'backup');
+assert.equal(db.get(pre), '上一次导入前的记录');
+for (const stage of ['原文变动','留存变动']) {
+  const raw = damagedPair(smaller);
+  interrupt = k => {
+    if (k === main) db.set(stage === '原文变动' ? bak : corrupt, '{"version":6}');
+  };
+  assert.equal(run().status, 'uncertain');
+  assert.equal(db.get(bak), stage === '原文变动' ? '{"version":6}' : raw.bak);
+}
+// v1.8.0：领款记录即使藏在损坏容器旁边，也按现有的保守结清规则处理。
+damagedPair({ ...spare, charRuns: { tier_l01_1: 1.5 } }, { ...spare, charRuns: { tier_l01_1: 1 } });
+assert.equal(replayHard().tierBonus,0);
+process.stdout.write('旧档补奖、主备之间换档和导入前快照保护通过\n');

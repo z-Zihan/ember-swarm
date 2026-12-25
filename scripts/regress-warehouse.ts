@@ -7,7 +7,8 @@ import { game, inputAt } from './lib/shell';
 import type { Rect } from '../src/ui/widgets';
 
 const loader = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } });
-const { readImportFile } = await loader.ssrLoadModule('/src/game/save.ts') as typeof import('../src/game/save');
+const { Input } = await loader.ssrLoadModule('/src/systems/Input.ts') as typeof import('../src/systems/Input');
+const { readImportFile, downloadSave } = await loader.ssrLoadModule('/src/game/save.ts') as typeof import('../src/game/save');
 const { SaveScreen } = await loader.ssrLoadModule('/src/ui/SaveScreen.ts') as typeof import('../src/ui/SaveScreen');
 await loader.close();
 
@@ -15,7 +16,7 @@ const key = 'ember-swarm.records.v1';
 const bak = key + '.bak';
 const original = { ...game.records, runs: 5, credits: 140, achievements: { firstRun: 1 } };
 saved.set(key, JSON.stringify(original));
-let vault = game.saveScreen as typeof game.saveScreen & { tabRects: Rect[]; scroll: number };
+let vault = game.saveScreen as typeof game.saveScreen & { tabRects: Rect[]; scroll: number; foundRect: Rect | null };
 (game as typeof game & { openSave(): void }).openSave();
 assert.equal(game.fsm.state, 'save');
 const tap = (rect?: Rect) => vault.update(0.3, Object.assign(inputAt(rect), { wheelY: 0, dragDY: 0 }), 390, 844);
@@ -45,14 +46,16 @@ tap();
 // v1.8.0：在真实下载落点读取文件，选择器是否打开与导入是否落盘分开验证。
 const files: Array<Pick<Blob, 'text'>> = [];
 let onDownload: (() => void) | undefined;
+let filename = '';
 let pickerClicks = 0;
-function select(file: File | null) {
+function select(file: File | null, rect?: Rect) {
   let read: Promise<void> | undefined;
   const picker = { files: [file], onchange: async () => {}, click() { pickerClicks++; read = this.onchange(); } };
   Object.assign(globalThis, { document: {
     body: { appendChild() {} },
     createElement: (tag: string) => tag === 'input' ? picker : tag === 'canvas' ? { getContext: () => ctx } : {
-      href: '', remove() {}, click(this: { href: string }) {
+      href: '', remove() {}, click(this: { href: string; download: string }) {
+        filename = this.download;
         const blob = resolveObjectURL(this.href);
         assert.ok(blob);
         files.push(blob);
@@ -60,7 +63,7 @@ function select(file: File | null) {
       },
     },
   } });
-  tap(vault.importRect);
+  tap(rect ?? vault.importRect);
   return read;
 }
 function choose(file: File | null) {
@@ -161,7 +164,7 @@ for (const fail of [false, true]) {
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(files.length, 0);
   assert.ok(!saved.has('ember-swarm.backup.exported'));
-  assert.doesNotMatch(draw(), /已导出|导出失败/);
+  assert.doesNotMatch(draw(), /已导出|已请求下载|我已找到文件|导出失败/);
 }
 await choose(file);
 storage(true);
@@ -235,8 +238,13 @@ async function download() {
   };
   try {
     tap(vault.exportRect);
-    for (const task of tasks) await task;
-    await new Promise(resolve => setImmediate(resolve));
+    // v1.8.0：下载前会用导入器再验摘要，等上一轮回调发起的所有任务结束。
+    let count = 0;
+    do {
+      count = tasks.length;
+      await Promise.all(tasks);
+      await new Promise(resolve => setImmediate(resolve));
+    } while (tasks.length !== count);
   } finally { crypto.subtle.digest = digest; }
   return files[0] && JSON.parse(await files[0].text());
 }
@@ -245,8 +253,8 @@ async function locked(raw?: Record<string, string>) {
   const data = await download();
   assert.deepEqual(data,raw);
   assert.equal(files.length,raw ? 1 : 0);
-  assert.equal(saved.get(marker),raw ? '1' : undefined);
-  if (!raw) assert.doesNotMatch(draw(),/已导出/);
+  assert.equal(saved.get(marker),undefined);
+  assert.doesNotMatch(draw(),/已导出|已请求下载|我已找到文件/);
   assert.equal(select(file),undefined);
   assert.equal(vault.pending,null);
   assert.deepEqual([saved.get(key), saved.get(bak), saved.get(key+'.pre-import')],savedBefore);
@@ -256,8 +264,14 @@ async function ordinary(rec: typeof game.records) {
   assert.equal(files.length,1);
   assert.equal(data.version,11);
   assert.deepEqual(data.records,{...rec,version:3});
+  assert.equal(saved.get(marker),undefined,'请求下载不能关闭提醒');
+  assert.match(draw(),/已请求下载.*下载列表.*传到新设备.*导入备份.*我已找到文件/);
+  assert.match(filename,/^embersave-\d{4}-\d{2}-\d{2}\.json$/);
+  assert(draw().includes(filename));
+  assert(vault.foundRect);
+  tap(vault.foundRect);
   assert.equal(saved.get(marker),'1');
-  assert.match(draw(),/已导出备份/);
+  assert.doesNotMatch(draw(),/我已找到文件/);
   await choose(file);
   assert.equal(preview()?.credits,600);
   draw();
@@ -321,13 +335,13 @@ for (const restored of ['新版','普通','清空','新版备档','两份新版'
   if (restored === '新版' || restored === '两份新版') saved.set(key,next);
   if (restored === '新版备档' || restored === '两份新版') saved.set(bak,newer);
   notify(restored === '清空' ? null : restored === '新版备档' ? bak : key);
-  assert.doesNotMatch(draw(),/读不到存档|已导出/);
+  assert.doesNotMatch(draw(),/读不到存档|已导出|已请求下载|我已找到文件/);
   if (restored === '普通' || restored === '清空') await ordinary(restored === '普通' ? latest : empty);
   else await locked(Object.fromEntries(saved));
 }
-for (const receipt of ['已导出','已取消','预览'] as const) {
+for (const receipt of ['已请求下载','已取消','预览'] as const) {
   fresh(normal);
-  if (receipt === '已导出') assert.equal((await download()).records.credits,1002);
+  if (receipt === '已请求下载') assert.equal((await download()).records.credits,1002);
   else {
     await choose(file);
     draw();
@@ -354,7 +368,7 @@ for (const receipt of ['已导出','已取消','预览'] as const) {
   saved.set(key,JSON.stringify(latest));
   notify();
   assert.match(draw(),/2,222/);
-  assert.doesNotMatch(draw(),/读不到存档|已导出|已取消|重新选择文件/);
+  assert.doesNotMatch(draw(),/读不到存档|已导出|已请求下载|我已找到文件|已取消|重新选择文件/);
 }
 process.stdout.write('新版拒读后 5 种恢复、普通回执与预览期间拒读及连续通知通过\n');
 
@@ -473,7 +487,7 @@ for (const afterClick of [false,true]) {
   onDownload = undefined;
   assert.equal(files.length,afterClick ? 1 : 0);
   assert.equal(saved.has(marker),false);
-  assert.doesNotMatch(draw(),/已导出/);
+  assert.doesNotMatch(draw(),/已导出|已请求下载|我已找到文件/);
   assert.match(draw(),/读不到存档/);
 }
 process.stdout.write('主备单侧拒读、双损坏、选档到确认与重试、下载前后核对通过\n');
@@ -486,8 +500,390 @@ for (const main of [normal,newer,undefined,broken]) {
   if (main === broken) saved.set(key,normal);
   assert.equal(await download(),undefined);
   assert.equal(saved.has(marker),false);
-  assert.doesNotMatch(draw(),/已导出|读不到存档/);
+  assert.doesNotMatch(draw(),/已导出|已请求下载|我已找到文件|读不到存档/);
   if (main === newer) await locked({[key]:newer});
   else await ordinary(main ? { ...original, credits: 1002 } : empty);
 }
 process.stdout.write('普通、新版、空档和损坏恢复后的主动核对均不会直接下载\n');
+
+// v1.8.0：在下载端截取实际文件。正常文件回喂同一选择器，残片的原文不能算作迁移备份。
+const orphan = { ...original, credits: 850, base: { ...original.base, F2: 1 } };
+const rawOrphan = JSON.stringify(orphan);
+fresh(rawOrphan, normal);
+const archive = await download();
+assert.equal(saved.has(marker), false);
+assert.equal(archive.main, rawOrphan);
+assert.equal(archive.bak, normal);
+assert.match(draw(), /仅供留存.*本版不能导入/);
+assert.doesNotMatch(draw(), /我已找到文件/);
+assert(!vault.foundRect);
+assert.match(await files[0]!.text(), /仅供留存、本版不能导入/);
+assert(!(await readImportFile(new File([await files[0]!.text()], '留存.json'))).ok);
+files.length = 0;
+await downloadSave(orphan);
+assert.match(await files[0]!.text(), /仅供留存、本版不能导入/);
+assert.deepEqual(JSON.parse(await files[0]!.text()).run, orphan);
+fresh(JSON.stringify({ ...orphan, base: { ...orphan.base, F1: 1 } }));
+await download();
+const actual = new File([await files[0]!.text()], '实存.json');
+fresh(normal);
+await choose(actual);
+draw();
+tap(vault.confirmRect);
+assert.equal(vault.cachedRecords.credits, 850);
+const huge = { ...original, charRuns: Object.fromEntries(Array.from({ length: 130000 }, (_, i) => [String(i).padStart(32,'x'),1])) };
+files.length = 0;
+await downloadSave(huge);
+assert.match(await files[0]!.text(), /仅供留存、本版不能导入/);
+process.stdout.write('仓库及本局下载文件回读、缺前置和排版后超过字节上限的留存通过\n');
+
+// v1.8.0：专用恢复不能借用锁定的普通导入；文件迟到、确认前变动和取消都不得写主备。
+const recover = (candidate: File) => {
+  const button = (vault as typeof vault & { recoverRect: Rect }).recoverRect;
+  assert(button);
+  const read = select(candidate, button);
+  assert(read);
+  return read;
+};
+for (const stage of ['文件损坏','拒读','换档','确认时变化','取消','正常']) {
+  fresh('{','[');
+  await locked();
+  assert.match(draw(), /从文件恢复/);
+  const task = recover(stage === '文件损坏' ? new File(['{'],'坏.json') : file);
+  if (stage === '拒读') deny(bak);
+  if (stage === '换档') saved.set(key, newer);
+  await task;
+  if (['拒读','换档','文件损坏'].includes(stage)) {
+    assert.equal(vault.pending, null);
+    assert(!saved.has(key+'.corrupt'));
+  } else {
+    assert.equal(preview()?.credits, 600);
+    assert.deepEqual(JSON.parse(saved.get(key+'.corrupt')!), { main:'{', bak:'[' });
+    assert.match(draw(), /覆盖/);
+    if (stage === '确认时变化') saved.set(bak,'[[');
+    tap(stage === '取消' ? vault.cancelRect : vault.confirmRect);
+  }
+  if (stage === '正常') {
+    assert.equal(JSON.parse(saved.get(key)!).credits, 600);
+    assert.equal(saved.get(key),saved.get(bak));
+    assert.match(draw(), /已恢复/);
+  } else {
+    assert.equal(saved.get(key),stage === '换档' ? newer : '{');
+    assert.equal(saved.get(bak),stage === '确认时变化' ? '[[' : '[');
+  }
+}
+process.stdout.write('双损坏专用恢复、取消与主备变动通过\n');
+
+// v1.8.0：模拟按下、转屏、松手，直接走真实输入队列，不派发取消事件。
+for (const mode of ['转屏298','转屏337','转回','移出','换预览','原位','鼠标'] as const) {
+  fresh(normal);
+  await choose(file);
+  const target = Object.assign(new EventTarget(), { getBoundingClientRect: () => ({ left:0, top:0, width:844, height:844 }) });
+  const input = new Input(target as unknown as HTMLElement);
+  input.joystickEnabled = false;
+  const frame = (w = 390,h = 844) => vault.update(0.3,input,w,h);
+  frame();
+  const rotate = mode.startsWith('转屏');
+  const x = rotate ? 240 : vault.confirmRect.x + 2;
+  const y = rotate ? Number(mode.slice(2)) : vault.confirmRect.y + 10;
+  const send = (type: string, clientX = x) => target.dispatchEvent(Object.assign(new Event(type),
+    { pointerType: mode === '鼠标' ? 'mouse' : 'touch', pointerId: 1, button: 0, clientX, clientY: y }));
+  send('pointerdown');
+  if (rotate || mode === '转回') { frame(844,390); assert.equal(input.pointerDown,null); }
+  if (mode === '转回') frame();
+  if (mode === '换预览') {
+    vault.open();
+    tap();
+    await choose(file);
+    frame();
+  }
+  assert.equal(saved.get(key), normal);
+  send('pointerup', mode === '移出' ? x - 4 : x);
+  if (rotate) frame(844,390);
+  else frame();
+  assert.equal(JSON.parse(saved.get(key)!).credits, mode === '原位' || mode === '鼠标' ? 600 : 1002, mode);
+}
+process.stdout.write('真实输入转屏双坐标、转回、抬手越界、同值换预览、触屏和鼠标通过\n');
+
+// v1.8.0：页签、两份进度、后果与操作必须同时放得下，不能因备用布局或提示挤掉确认键。
+function decisionLayout(expected: RegExp, confirming: boolean, damaged = false) {
+  for (const [w,h] of [[320,320],[320,398],[320,510],[375,667],[390,844],[844,390],[1280,800]] as const) {
+    labels.length = 0;
+    vault.draw(ctx,w,h);
+    assert.match(labels.map(l => l.text).join('|'),expected);
+    const buttons = [...vault.tabRects,...(confirming ? [vault.confirmRect,vault.cancelRect] : [vault.exportRect,vault.importRect])];
+    if (vault.foundRect) buttons.push(vault.foundRect);
+    if (damaged && !confirming) buttons.push((vault as typeof vault & { recoverRect: Rect }).recoverRect);
+    for (const r of [...buttons,...labels]) {
+      assert(r.x >= 0 && r.y >= 0 && r.x+r.w <= w && r.y+r.h <= h, JSON.stringify([w,h,r]));
+    }
+    for (const r of buttons) {
+      assert(r.h >= 44 && r.w >= 44);
+      for (const other of buttons) if (r !== other) assert.equal(area(r,other),0);
+      for (const l of labels) if (area(r,l)) {
+        assert(l.y >= r.y && l.y + l.h <= r.y + r.h && l.x >= r.x && l.x + l.w <= r.x + r.w, JSON.stringify([w,h,l,r]));
+      }
+    }
+    for (const l of labels) for (const other of labels) {
+      // 字影与同一行正文相差一个像素。
+      if (l === other || (l.text === other.text && l.x === other.x && Math.abs(l.y - other.y) === 1)) continue;
+      assert.equal(area(l,other),0,JSON.stringify([w,h,l,other]));
+    }
+  }
+  draw();
+}
+for (const primary of [true,false]) {
+  const high = { ...latest, credits:999999999999, runs:999999999999 };
+  const mainRaw = JSON.stringify({ ...high, evolutions:null });
+  const bakRaw = JSON.stringify({ ...high, credits:999999999998, runs:999999999998 });
+  fresh(mainRaw,bakRaw);
+  decisionLayout(/受损的主档.*999999999999 ?局.*正在使用的备份.*999999999998 ?局.*不会保存.*选用主档.*选用备份/,false);
+  tap(primary ? vault.exportRect : vault.importRect);
+  decisionLayout(primary ? /读不出的部分会清空.*确认用主档.*取消/ : /放弃主档.*确认用备份.*取消/,true);
+  tap(vault.cancelRect);
+  assert(!saved.has(key+'.corrupt'));
+  tap(primary ? vault.exportRect : vault.importRect);
+  saved.set(bak, newer);
+  tap(vault.confirmRect);
+  assert.equal(saved.get(key), mainRaw);
+  assert.equal(saved.get(bak), newer);
+  assert(!saved.has(key+'.corrupt'));
+  fresh(mainRaw,bakRaw);
+  tap(primary ? vault.exportRect : vault.importRect);
+  tap(vault.confirmRect);
+  assert.equal(vault.cachedRecords.credits,primary ? high.credits : high.credits-1);
+  assert.deepEqual(JSON.parse(saved.get(key+'.corrupt')!),{main:mainRaw,bak:bakRaw});
+}
+fresh('{','[');
+decisionLayout(/两份存档都损坏.*从文件恢复.*普通导入已停用/,false,true);
+await recover(file);
+decisionLayout(/600 信用点.*原文都已留存.*覆盖.*确认覆盖并恢复.*取消/,true,true);
+process.stdout.write('七种尺寸的两种选择、两种确认、双损坏恢复布局与确认前新版保护通过\n');
+
+// v1.8.0：离开不确认、拒写、原档静默变化都不能误关提醒。确认只记本机偏好，不写进度。
+for (const stage of ['离开','拒写','主档','备档','新版','拒读','通知']) {
+  fresh(normal, normal);
+  await download();
+  vault.update(10, inputAt(), 390, 844);
+  assert.match(draw(), /我已找到文件/);
+  const found = vault.foundRect!;
+  assert(!saved.has(marker));
+  if (stage === '离开') {
+    assert.equal(vault.update(0.3,inputAt(undefined,'Escape'),390,844),'back');
+    vault.open();
+    tap();
+  } else if (stage === '拒写') {
+    const write = localStorage.setItem;
+    for (const throws of [true,false]) {
+      localStorage.setItem = () => { if (throws) throw Error('拒写'); };
+      try { tap(found); } finally { localStorage.setItem = write; }
+      assert(!saved.has(marker));
+      assert.match(draw(),/仍会提醒/);
+    }
+    tap(found);
+    assert.equal(saved.get(marker),'1');
+    assert.deepEqual([saved.get(key),saved.get(bak)],[normal,normal]);
+    continue;
+  } else if (stage === '拒读') deny(bak);
+  else if (stage === '新版') saved.set(bak,newer);
+  else if (stage === '通知') notify();
+  else saved.set(stage === '备档' ? bak : key, JSON.stringify({...JSON.parse(normal),levelProgress:{l01:1}}));
+  tap(found);
+  assert(!saved.has(marker),stage);
+  assert.doesNotMatch(draw(),/我已找到文件/);
+}
+process.stdout.write('SA1 下载名称、可选确认、跨页失效、拒读和标记拒写重试通过\n');
+
+// v1.8.0：按实际关序找缺口，历史键不计。导出文件、普通预览、坏档恢复预览逐一核对，确认后仍保留缺口。
+for (const [levelProgress, expected] of [
+  [{l01:1,l02:2,l03:3,l04:0,ghost:1},''],
+  [{l01:1,l02:0,l03:1},'通到第 3 关，第 2 关没有通关记录'],
+  [{l01:1,l02:1,l04:2},'通到第 4 关，第 3 关没有通关记录'],
+  [Object.fromEntries(Array.from({length:13},(_,i)=>['l'+String(2*i+1).padStart(2,'0'),1])),'2,4,6,8,10,12,14,16,18,20,22,24'],
+  [{l04:1},'通到第 4 关，第 1-3 关没有通关记录'],
+  [{l02:1,l04:1,l07:1,l10:1,l13:1,l16:1,l19:1,l22:1,l25:1},'1,3,5-6,8-9,11-12,14-15,17-18,20-21,23-24'],
+] as const) {
+  const cleared = Object.entries(levelProgress).filter(([,n])=>n>0).map(([id])=>id).sort();
+  const count = cleared.length;
+  const contiguous = Object.fromEntries(Array.from({length:count},(_,i)=>['l'+String(i+1).padStart(2,'0'),1]));
+  const checkGaps = () => {
+    const text = draw();
+    assert.equal(text.match(/没有通关记录/g)?.length ?? 0,expected ? 1 : 0,text);
+    if (expected) {
+      assert(text.includes(expected),text);
+      for (const w of [320,390]) {
+        labels.length = 0;
+        vault.draw(ctx,w,320);
+        const list = labels.find(l=>l.text === expected);
+        assert(list && list.x >= 32 && list.x + list.w <= w - 32,text);
+      }
+      draw();
+    }
+  };
+  fresh(JSON.stringify({...original,levelProgress}));
+  const exported = await download();
+  checkGaps();
+  decisionLayout(/我已找到文件/,false);
+  const candidate = new File([await files[0]!.text()],filename);
+  await choose(candidate);
+  assert.match(draw(), /完全相同/);
+  assert(!saved.has(marker));
+  fresh(JSON.stringify({...original,levelProgress:contiguous,credits:expected ? original.credits : 100}));
+  await choose(candidate);
+  checkGaps();
+  decisionLayout(expected ? /四项数量相同/ : /用文件替换/,true);
+  tap(vault.confirmRect);
+  assert.deepEqual(JSON.parse(saved.get(key)!).levelProgress,exported.records.levelProgress);
+  if (expected) assert.deepEqual(Object.keys(exported.records.levelProgress).filter(k=>exported.records.levelProgress[k]>0).sort(),
+    cleared);
+  fresh('{','[');
+  await recover(candidate);
+  checkGaps();
+  decisionLayout(/确认覆盖并恢复/,true);
+}
+process.stdout.write('SA2 连续、单缺口、多缺口、同数量不同档、恢复预览及原样导入通过\n');
+
+// v1.8.0：余额会因购买下降。两边摘要也可能完全相同，确认时要逐项说明从放弃的那份到所选副本的变化。
+for (const primary of [true,false]) for (const spent of [true,false]) {
+  const damaged = { ...original, version:4, credits:700, runs:6, evolutions:null,
+    levelProgress:spent ? {l01:1} : {l01:1,l02:1}, base:{ damage:spent ? 0 : 3 } };
+  const using = { ...original, version:4, credits:spent ? 600 : 700, runs:spent ? 7 : 6,
+    levelProgress:{l01:spent ? 1 : 2,l02:1}, base:{damage:1}, charRuns:spent ? {} : {tier_l01_1:2} };
+  const a=JSON.stringify(damaged), b=JSON.stringify(using);
+  fresh(a,b);
+  assert.doesNotMatch(draw(),/较新|较早|更新的存档/);
+  decisionLayout(/受损的主档.*正在使用的备份.*选用主档.*选用备份/,false);
+  tap(primary ? vault.exportRect : vault.importRect);
+  decisionLayout(primary ? /放弃备份.*主档.*覆盖两份.*确认用主档/ : /放弃主档.*备份.*覆盖两份.*确认用备份/,true);
+  const text=draw();
+  if (spent) {
+    assert.match(text,primary ? /第 2 关.*普通 → 未通关/ : /第 2 关.*未通关 → 普通/);
+    assert.match(text,primary ? /淬火核心.*1 级 → 0 级/ : /淬火核心.*0 级 → 1 级/);
+    assert.match(text,primary ? /信用点.*600 → 700/ : /信用点.*700 → 600/);
+    assert.doesNotMatch(text,/第 1 关/);
+  } else {
+    assert.match(text,primary ? /第 1 关.*困难 → 普通/ : /第 1 关.*普通 → 困难/);
+    assert.match(text,primary ? /淬火核心.*1 级 → 3 级/ : /淬火核心.*3 级 → 1 级/);
+    assert.doesNotMatch(text,/第 2 关|信用点|局数|难度奖.*失去/);
+  }
+  assert.deepEqual([saved.get(key),saved.get(bak),saved.get(key+'.corrupt')],[a,b,undefined]);
+  tap(vault.confirmRect);
+  const selected=primary ? damaged : using;
+  const restored=JSON.parse(saved.get(key)!);
+  assert.equal(restored.credits,selected.credits);
+  assert.equal(restored.runs,selected.runs);
+  assert.deepEqual(restored.levelProgress,selected.levelProgress);
+  assert.equal(restored.base.damage,selected.base.damage);
+  if (!spent) assert.equal(restored.charRuns.tier_l01_1,2);
+  assert.equal(saved.get(key),saved.get(bak));
+  assert.deepEqual(JSON.parse(saved.get(key+'.corrupt')!),{main:a,bak:b});
+}
+
+// v1.8.0：主备共有的已领奖凭据不会被舍弃。仅凭据不同也要能确认，不能虚报进度变动。
+const duplicate = { ...original, version:4, levelProgress:{l01:2} };
+fresh(JSON.stringify({...duplicate,evolutions:null,charRuns:{tier_l01_1:2}}),JSON.stringify(duplicate));
+tap(vault.importRect);
+assert.match(draw(),/可保存的进度相同/);
+assert.doesNotMatch(draw(),/第 1 关|信用点|局数/);
+tap(vault.confirmRect);
+assert.equal(JSON.parse(saved.get(key)!).charRuns.tier_l01_1,2);
+
+// v1.8.0：关卡、基地、余额、成就、角色、进化和统计叠在一起时，逐页列完再允许提交，不能丢掉后几项。
+const manyLevels=Object.fromEntries(Array.from({length:25},(_,i)=>['l'+String(i+1).padStart(2,'0'),2]));
+const manyA=JSON.stringify({...original,version:4,evolutions:null,credits:999999999999});
+const manyB=JSON.stringify({...original,version:4,credits:999999999998,levelProgress:manyLevels,base:{damage:3,slots:1},
+  achievements:{firstBoss:1},charRuns:{survivor:4},evolutions:['missile_prime'],totalKills:123});
+const target=Object.assign(new EventTarget(),{getBoundingClientRect:()=>({left:0,top:0,width:844,height:844})});
+const input=new Input(target as unknown as HTMLElement);
+input.joystickEnabled=false;
+for (const [w,h] of [[320,320],[320,568],[390,844],[844,390]] as const) {
+  fresh(manyA,manyB);
+  vault.update(0.3,input,w,h);
+  const press=(rect:Rect,dt=0.4)=>vault.update(dt,inputAt(rect),w,h);
+  press(vault.exportRect);
+  const pages:string[]=[];
+  for (let i=0;i<20;i++) {
+    labels.length=0;
+    vault.draw(ctx,w,h);
+    const text=labels.map(l=>l.text).join('|');
+    pages.push(text);
+    assert.match(text,/放弃备份.*覆盖两份.*取消/);
+    for (const l of labels) {
+      assert(l.x>=0 && l.x+l.w<=w && l.y>=0 && l.y+l.h<=h,JSON.stringify([w,h,l]));
+      for (const other of labels) if (l!==other && l.text!==other.text) assert.equal(area(l,other),0,JSON.stringify([w,h,l,other]));
+    }
+    assert(!saved.has(key+'.corrupt'));
+    if (!text.includes('下一页')) break;
+    press(vault.confirmRect);
+    press(vault.confirmRect,0.07);
+  }
+  assert.match(pages.at(-1)!,/确认用主档/);
+  const all=pages.join('|');
+  for (let i=1;i<=25;i++) assert(all.includes('第 '+i+' 关'),all);
+  for (const item of ['淬火核心','扩容背包','成就','幸存者','进化','累计击杀','999999999998 → 999999999999']) assert(all.includes(item),all);
+  press(vault.confirmRect);
+  assert.equal(JSON.parse(saved.get(key)!).credits,999999999999);
+}
+
+// v1.8.0：实际触点队列，两方向 × 触屏、鼠标。连按和提前按住等解锁均不能穿过确认保护。
+const doubleMain=JSON.stringify({...original,evolutions:null,credits:700});
+const doubleBak=JSON.stringify({...original,credits:100});
+for (const [w,h,x,y,side] of [[320,568,175,463,'bak'],[390,844,110,463,'main']] as const) {
+  for (const pointerType of ['touch','mouse']) {
+    fresh(doubleMain,doubleBak);
+    const frame=(dt:number)=>vault.update(dt,input,w,h);
+    const send=(type:string)=>target.dispatchEvent(Object.assign(new Event(type),{pointerType,pointerId:1,button:0,clientX:x,clientY:y}));
+    const click=()=>{send('pointerdown');send('pointerup');frame(0.001);};
+    frame(0.3);
+    click();
+    frame(0.074);
+    click();
+    const untouched=()=>assert.deepEqual([saved.get(key),saved.get(bak),saved.get(key+'.corrupt')],[doubleMain,doubleBak,undefined]);
+    untouched();
+    send('pointerdown'); frame(0.5); send('pointerup'); frame(0.01);
+    untouched();
+    click();
+    assert.equal(JSON.parse(saved.get(key)!).credits,side==='main'?700:100);
+    assert.equal(saved.get(key),saved.get(bak));
+    assert.deepEqual(JSON.parse(saved.get(key+'.corrupt')!),{main:doubleMain,bak:doubleBak});
+  }
+  // v1.8.0：在两帧之间按下并松开，和主循环一样在消费后清空本帧按键。
+  const press=(code:string,dt=0.016)=>{
+    for (const type of ['keydown','keyup']) window.dispatchEvent(Object.assign(new Event(type),{code,key:code,repeat:false}));
+    const action=vault.update(dt,input,390,844);
+    input.endFrame();
+    return action;
+  };
+  fresh(doubleMain,doubleBak);
+  const [digit,numpad,arrow]=side==='main'?['Digit1','Numpad1','ArrowLeft']:['Digit2','Numpad2','ArrowRight'];
+  press(digit);
+  decisionLayout(/Enter 确认用.*Esc 取消/,true);
+  assert.equal(press('Escape',0.02),null);
+  decisionLayout(/正在使用的备份.*1 选用主档.*2 选用备份/,false);
+  // v1.8.0：双向选档、翻页和最后确认共用保护期。跨过 280 毫秒的那一帧不能追认提前按下的键。
+  for (const [main,backup,paged] of [[doubleMain,doubleBak,false],[manyA,manyB,true]] as const) {
+    for (const [select,code] of [[digit,'Enter'],[numpad,'NumpadEnter'],[arrow,'Space']] as const) {
+      fresh(main,backup);
+      press(select);
+      assert.equal(draw().includes('下一页'),paged);
+      const untouched=()=>assert.deepEqual([saved.get(key),saved.get(bak),saved.get(key+'.corrupt')],[main,backup,undefined]);
+      for (let page=1; ; page++) {
+        const text=draw();
+        const next=text.includes('下一页');
+        if (next) assert(text.includes('下一页 '+page+'/'),text);
+        else assert.match(text,side==='main'?/确认用主档/:/确认用备份/);
+        press(code,0.075);
+        untouched();
+        press(code,0.210);
+        untouched();
+        assert.equal(draw(),text);
+        press(code);
+        if (!next) break;
+      }
+      assert.equal(JSON.parse(saved.get(key)!).credits,JSON.parse(side==='main'?main:backup).credits);
+      assert.equal(saved.get(key),saved.get(bak));
+      assert.deepEqual(JSON.parse(saved.get(key+'.corrupt')!),{main,bak:backup});
+    }
+  }
+}
+process.stdout.write('复核 1、2 双向取舍、同摘要、凭据、长列表与两坐标连按、跨时长按、三键单页和分页跨帧保护、重新确认通过\n');

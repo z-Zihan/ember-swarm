@@ -182,14 +182,20 @@ function validFields(d: Record<string, unknown>, source: 'file' | 'historical' |
       if (!validId(id)) return false;
       if (!positiveInt(value) && (key === 'achievements' || value !== 0)) return false;
       if (key === 'charRuns' && awardKeys.has(id) && value !== 1 && value !== 2) return false;
-      if (source === 'file' && key === 'levelProgress' && levelIds.has(id) && value > 3) return false;
+      // v1.8.0：在文件原值上验上限。成就用毫秒时间，只有旧版带关卡摘要的记录可留第四档。
+      if (source !== 'normalized') {
+        if (!Number.isSafeInteger(value)) return false;
+        if (key === 'achievements' && value > 8_640_000_000_000_000) return false;
+        if (key === 'charRuns' && value > MAX_COUNT) return false;
+        if (key === 'levelProgress' && value > (source === 'historical' && levelIds.has(id) ? 4 : 3)) return false;
+      }
     }
   }
   return true;
 }
 
 // v1.8.0：读完旧字段再套用现行档位上限和背包退款。零档仍是未通关。
-function upgrade(raw: Record<string, unknown>, r: Records): Records {
+function upgrade(raw: Record<string, unknown>, r: Records, paid?: Set<string>): Records {
   for (const [id, tier] of Object.entries(r.levelProgress)) r.levelProgress[id] = Math.min(3, tier);
   const slots = Math.min(CONFIG.base.slots.prices.length, Math.floor(readCount(isObject(raw.base) ? raw.base.slots : 0)));
   if (slots > r.base.slots) {
@@ -202,6 +208,8 @@ function upgrade(raw: Record<string, unknown>, r: Records): Records {
       if (!levelIds.has(id) || progress < 2) continue;
       const tier = progress >= 3 ? 2 : 1;
       const key = awardKey(id, tier);
+      // v1.8.0：另一份原文已经结清时，升级旧档也不能先补一次再去比较。
+      if (paid?.has(key)) r.charRuns[key] = 2;
       if (Object.hasOwn(r.charRuns, key)) continue;
       if (tier === 2) r.charRuns[awardKey(id, 1)] ??= 2;
       const bonus = tier === 2 ? 300 : 150;
@@ -282,7 +290,34 @@ function parseRecords(data: unknown, recover = false) {
     const value = readCount(item);
     if (value !== 1 && value !== 2) unverified.push(id);
   }
-  return { records: upgrade(raw, r), unverified };
+  return { raw, records: r, unverified };
+}
+
+// v1.8.0：只按内容查缺项。余额会被消费，不能单独用来判定整档先后。历史键也逐个核对。
+function hasExtra(main: Records, bak: Records): boolean {
+  return regressed(main, bak) || main.credits > bak.credits || main.totalCredits > bak.totalCredits
+    || main.bestTime > bak.bestTime || main.bestKills > bak.bestKills
+    || main.evolutions.some(id => !bak.evolutions.includes(id))
+    || Object.entries(main.achievements).some(([id, time]) => bak.achievements[id] !== time)
+    || Object.entries(main.charRuns).some(([id, n]) => !Object.hasOwn(bak.charRuns, id) || n > bak.charRuns[id]!)
+    || (main.daily !== undefined && main.daily !== bak.daily
+      && (!validDay(main.daily) || !validDay(bak.daily) || main.daily > bak.daily));
+}
+
+type RawPair = { main: string | null; bak: string | null };
+const CORRUPT_KEY = STORAGE_KEY + '.corrupt';
+function unchanged(raw: RawPair): boolean {
+  try { return localStorage.getItem(STORAGE_KEY) === raw.main && localStorage.getItem(BACKUP_KEY) === raw.bak; }
+  catch { return false; }
+}
+
+// v1.8.0：留存必须逐字读回，且留存期间两份原文都不能变。
+function archive(raw: RawPair, verifyOnly = false, main = raw.main): boolean {
+  try {
+    const text = JSON.stringify(raw);
+    if (!verifyOnly) localStorage.setItem(CORRUPT_KEY, text);
+    return localStorage.getItem(CORRUPT_KEY) === text && unchanged({ main, bak: raw.bak });
+  } catch { return false; }
 }
 
 function readLocal(keepCorrupt = true, verify = false) {
@@ -304,18 +339,35 @@ function readLocal(keepCorrupt = true, verify = false) {
   }
   const main = read(STORAGE_KEY);
   const bak = read(BACKUP_KEY);
-  const records = parseRecords(main.data) ?? parseRecords(bak.data);
+  const primary = parseRecords(main.data);
+  const records = primary ?? parseRecords(bak.data);
+  const raw = { main: main.raw, bak: bak.raw };
   const newer = Object.keys(future).length ? future : null;
   // v1.8.0：验收时留存受损凭据的原文，普通读档仍以所选副本为准。
   const damagedAward = verify && !!records?.unverified.length;
   if (keepCorrupt && readable && (!records || damagedAward) && !newer && (main.raw !== null || bak.raw !== null)) {
-    try {
-      localStorage.setItem(STORAGE_KEY + '.corrupt', JSON.stringify({ main: main.raw, bak: bak.raw }));
-    } catch { readable = false; }
+    if (!archive(raw)) readable = false;
   }
-  // v1.8.0：只在主备均未通过检查时按原顺序抢救。抢救结果不能充当写后读回成功的证据。
-  const current = records ?? parseRecords(main.data, true) ?? parseRecords(bak.data, true);
-  return { records: current?.records ?? empty(), unverified: current?.unverified ?? [], found: !!records, readable,
+  // v1.8.0：仍优先用完整备档，抢救值不能作为写后验收的证据。先比较原始凭据，再比迁移后的进度。
+  const rescued = primary ? null : parseRecords(main.data, true);
+  const current = records ?? rescued ?? parseRecords(bak.data, true);
+  const skipped = records && rescued ? rescued : null;
+  let choice: Records | null = null;
+  let paid: Set<string> | undefined;
+  if (skipped && records) {
+    const mainRecord = skipped.records;
+    const backup = records.records;
+    const extra = hasExtra(mainRecord, backup) || skipped.unverified.some(id => backup.charRuns[id] !== 2);
+    paid = new Set([...skipped.unverified, ...records.unverified]);
+    for (const id of awardKeys) {
+      if (mainRecord.charRuns[id] === 2 || backup.charRuns[id] === 2) paid.add(id);
+    }
+    upgrade(skipped.raw, mainRecord, paid);
+    upgrade(records.raw, backup, paid);
+    if (extra || hasExtra(mainRecord, backup)) choice = mainRecord;
+  } else if (current) upgrade(current.raw, current.records);
+  const damaged = !current && main.raw !== null && bak.raw !== null;
+  return { raw, skipped, choice, paid, damaged, records: current?.records ?? empty(), unverified: current?.unverified ?? [], found: !!records, readable,
     absent: main.raw === null && bak.raw === null, future: newer };
 }
 
@@ -335,12 +387,14 @@ export function hasFutureSave(): boolean {
 // v1.8.0：仓库一次只读取得主备状态和新版原文，避免核对后再次取原文时拒读，误下普通空档。
 export function readWarehouse() {
   const local = readLocal(false);
-  if (!local.readable) return { kind: 'unavailable' } as const;
+  if (!local.readable) return { kind: 'unavailable', damaged: null } as const;
   if (local.future) return { kind: 'future', raw: local.future } as const;
-  if (!local.found && !local.absent) return { kind: 'unavailable' } as const;
+  if (!local.found && !local.absent) return { kind: 'unavailable', damaged: local.damaged && unchanged(local.raw) ? local.raw : null } as const;
   // 沿用导出时对异常难度奖凭据的处理，不能只靠画面上规整过的数值证明备份无误。
   const exportRecords = local.unverified.length ? writableMaps(local.records, local.unverified) : local.records;
-  return { kind: 'ordinary', records: local.records, exportRecords } as const;
+  // v1.8.0：仓库只展示两种选择实际会写入的差异，避免误报会丢失已领凭据。
+  const options = local.choice ? { main: recoveryRecord(local, 'main'), bak: recoveryRecord(local, 'bak') } : null;
+  return { kind: 'ordinary', records: local.records, exportRecords, raw: local.raw, choice: local.choice, options } as const;
 }
 
 // v1.8.0：缺省和零档描述同一进度。导出、保存、回退和预览按照相同的关卡内容比较。
@@ -379,11 +433,16 @@ function writableMaps(records: Records, unverified: readonly string[] = []): Rec
 
 // v1.8.0：沿用 v1.7.13 的同步双写。失败的那份原样保留，主备可能不一致，之后仍优先读有效主档。
 // 不回滚也不删除。多个标签页或新旧版本共用这两个键，读回只能确认当时的结果，不能保证并发一致性。
-function persist(records: Records): { status: 'confirmed' | 'uncertain' | 'failed'; actual: Records | null } {
+function persist(records: Records, local: ReturnType<typeof readLocal>, archived = false): { status: 'confirmed' | 'uncertain' | 'failed'; actual: Records | null } {
   if (!validFields({ ...records }, 'normalized')) return { status: 'failed', actual: null };
+  // v1.8.0：即使主档是备档的子集，也要先留下可核对的原件。
+  if (local.choice || (local.skipped && !archive(local.raw, archived))) return { status: 'failed', actual: null };
   const json = JSON.stringify(records);
   let wrote = false;
   for (const key of [STORAGE_KEY, BACKUP_KEY]) {
+    if (key === BACKUP_KEY && local.skipped && !archive(local.raw, true, wrote ? json : local.raw.main)) {
+      return { status: wrote ? 'uncertain' : 'failed', actual: null };
+    }
     try {
       localStorage.setItem(key, json);
       wrote = true;
@@ -392,8 +451,66 @@ function persist(records: Records): { status: 'confirmed' | 'uncertain' | 'faile
   if (!wrote) return { status: 'failed', actual: null };
   // v1.8.0：四条写入路径统一验收整份规整后的记录。只要写成过一份，就不能再次累计本局。
   const after = readLocal(true, true);
-  const actual = after.readable && after.found && !after.unverified.length && !after.future ? after.records : null;
+  const actual = after.readable && after.found && !after.choice && !after.unverified.length && !after.future ? after.records : null;
   return { status: actual && sameRecord(actual, records) ? 'confirmed' : 'uncertain', actual };
+}
+
+// v1.8.0：损坏现场没有可用的导入前记录，保留两份原串，不用空记录覆盖上一次导入前快照。
+export function prepareRecovery(raw: RawPair): boolean {
+  const local = readLocal(false);
+  return local.readable && !local.future && local.damaged && local.raw.main === raw.main && local.raw.bak === raw.bak
+    && unchanged(raw) && archive(raw);
+}
+
+// v1.8.0：保留实际结清凭据。不能把另一份在内存中刚算出的历史补奖当成已领。
+function keepPayments(records: Records, local: ReturnType<typeof readLocal>): void {
+  if (!local.choice || !local.paid) return;
+  for (const id of local.paid) records.charRuns[id] = 2;
+  for (const day of [local.choice.daily, local.records.daily]) {
+    if (validDay(day) && (!records.daily || records.daily < day)) records.daily = day;
+  }
+}
+
+// v1.8.0：预览与落盘沿用同一份选档规则。两处都在核实存在冲突后才取主档。
+function recoveryRecord(local: ReturnType<typeof readLocal>, choice: 'main' | 'bak'): Records {
+  const records = choice === 'main' ? writableMaps(local.choice!, local.skipped?.unverified)
+    : writableMaps(local.records, local.unverified);
+  keepPayments(records, local);
+  return records;
+}
+
+// v1.8.0：专用确认只认原来的两份原文。先写主档再核对，失败时只撤回仍是自己写下的内容。
+export function resolveDamage(raw: RawPair, choice: 'main' | 'bak' | ImportPreview): boolean {
+  const local = readLocal(false);
+  if (!local.readable || local.future || raw.main === null || raw.bak === null
+    || local.raw.main !== raw.main || local.raw.bak !== raw.bak) return false;
+  let records: Records;
+  if (typeof choice === 'string') {
+    if (!local.choice) return false;
+    if (!archive(raw)) return false;
+    records = recoveryRecord(local, choice);
+  } else {
+    if (!local.damaged || choice.future || !archive(raw, true)) return false;
+    records = choice.records;
+  }
+  if (!validFields({ ...records }, 'normalized')) return false;
+  const text = JSON.stringify(records);
+  const written: [string, string][] = [];
+  try {
+    localStorage.setItem(STORAGE_KEY, text);
+    written.push([STORAGE_KEY, raw.main]);
+    if (archive(raw, true, text)) {
+      localStorage.setItem(BACKUP_KEY, text);
+      written.push([BACKUP_KEY, raw.bak]);
+      if (unchanged({ main: text, bak: text })) return true;
+    }
+  } catch { /* 下面仅在原文仍能核实时撤回 */ }
+  for (const [key, before] of written) {
+    try {
+      if (localStorage.getItem(key) === text) localStorage.setItem(key, before);
+    } catch { /* 无法重读或撤回时，原件仍保存在损坏留存里 */ }
+  }
+  return false;
 }
 
 /** 把任意值规整为现行武器 id；无法识别时返回 null */
@@ -442,7 +559,7 @@ export interface RunSubmitResult {
   input: RunInput;
   // v1.8.0：开局进度只用于结算和重试时的回退检查，不写入存档。
   opening: Records;
-  status: 'confirmed' | 'failed' | 'regressed' | 'future' | 'unreadable' | 'uncertain';
+  status: 'confirmed' | 'failed' | 'regressed' | 'future' | 'unreadable' | 'uncertain' | 'choice';
   firstClear: boolean;
   tierBonus: number;
   tierDeferred: boolean;
@@ -542,7 +659,12 @@ function settleRun(input: RunInput, opening?: Records): RunSubmitResult {
       earned: 0, guarantee: 0, bossesKilled, balanceBefore: records.credits };
   }
   // v1.8.0：先规整再结算，让画面、导出和双写使用同一份结果。
+  // v1.8.0：待选择时只能导出本局，不能从旧备档再次领走已经结清的奖励。
   const prev = writableMaps(local.records, local.unverified);
+  if (local.choice) {
+    keepPayments(prev, local);
+    Object.assign(prev.achievements, local.choice.achievements);
+  }
   const today = todayKey();
   const levelProgress = { ...prev.levelProgress };
   const charRuns = addCharRun(prev.charRuns, run.characterId);
@@ -602,7 +724,8 @@ function settleRun(input: RunInput, opening?: Records): RunSubmitResult {
   };
   // 成就：用「本局结束后的累计值」判定，达成的立即发信用点
   const { ids: newIds, credits: achievementCredits } = grantAchievements(records, { ...run, time, kills, evacuated, bossesKilled });
-  const status = local.future ? 'future' : opening && regressed(opening, local.records) ? 'regressed' : persist(records).status;
+  const status = local.future ? 'future' : local.choice ? 'choice'
+    : opening && regressed(opening, local.records) ? 'regressed' : persist(records, local).status;
   return {
     input, opening: opening ?? prev, status, saved: status === 'confirmed',
     firstClear, tierBonus, tierDeferred, records,
@@ -633,7 +756,7 @@ export function readBaseRecords(allowEmpty = false): Records | null {
 export function purchaseBaseNode(id: BaseNodeId, quotedLevel?: number, quote?: Records): Records | null | undefined {
   // v1.8.0：带报价时先只读，连受损原文也不写。用真正参与扣款的记录核对，不能沿用派发时的读数。
   const local = readLocal(quote === undefined);
-  if (local.future || !local.readable) return undefined;
+  if (local.future || !local.readable || local.choice) return undefined;
   if (quote && ((!local.found && !local.absent) || !sameRecord(quote, local.records))) return undefined;
   // v1.8.0：购买也会判成就，沿用结算的零值处理。
   const prev = writableMaps(local.records, local.unverified);
@@ -644,7 +767,7 @@ export function purchaseBaseNode(id: BaseNodeId, quotedLevel?: number, quote?: R
   const records = { ...prev, credits: prev.credits - price,
     achievements: { ...prev.achievements }, base: { ...prev.base, [id]: lv + 1 } };
   grantAchievements(records, {});
-  const { status, actual } = persist(records);
+  const { status, actual } = persist(records, local);
   if (status === 'confirmed') return actual;
   return undefined;
 }
@@ -681,15 +804,38 @@ function canonicalV2(r: Records, withLevels = true): string {
 
 // v1.8.0：旧版验摘要前把版本号写成 3。文件使用双方共有的第三版字段，仍用第十一版文件标明已结算。
 export async function exportSave(current?: Records): Promise<ExportFile> {
+  return buildExport(current, sha256);
+}
+
+async function buildExport(current: Records | undefined, digest: typeof sha256): Promise<ExportFile> {
   const { records: source, unverified } = current ? { records: current, unverified: [] } : readLocal();
   // v1.8.0：本机兼容旧版小数和日期字符串，文件仍只接受整数击杀和有效日期。
   const records = { ...writableMaps(source, unverified), version: 3 };
   records.bestKills = Math.floor(records.bestKills);
   if (!validDay(records.daily)) delete records.daily;
-  return { app: 'ember-swarm', version: EXPORT_VERSION, exportedAt: new Date().toISOString(), records, digest: await sha256(canonicalV2(records)) };
+  return { app: 'ember-swarm', version: EXPORT_VERSION, exportedAt: new Date().toISOString(), records, digest: await digest(canonicalV2(records)) };
+}
+
+// v1.8.0：只按现有关卡的顺序提示缺口。历史键不代表下一关，零档位不算通关，不补写进度。
+function levelGaps(records: Records): string[] {
+  const cleared = LEVELS.map(level => (records.levelProgress[level.id] ?? 0) > 0);
+  const last = cleared.lastIndexOf(true);
+  // v1.8.0：连续缺关用区间。25 关最分散时用半角分隔，窄屏也能列全。
+  const missing: string[] = [];
+  for (let i = 0; i < last; i++) {
+    if (cleared[i]) continue;
+    const start = i;
+    while (i + 1 < last && !cleared[i + 1]) i++;
+    missing.push(start === i ? String(i + 1) : `${start + 1}-${i + 1}`);
+  }
+  if (!missing.length) return [];
+  const reached = `通到第 ${last + 1} 关，`;
+  return missing.length === 1 ? [`${reached}第 ${missing[0]} 关没有通关记录`]
+    : [reached + '以下关卡没有通关记录', missing.join(',')];
 }
 
 export type ImportPreview = {
+  gaps: string[];
   ok: true;
   records: Records;
   current: Records;
@@ -702,9 +848,9 @@ export type ImportPreview = {
 export type ImportResult = ImportPreview
   | { ok: false; reason: 'too_large' | 'read_failed' | 'bad_json' | 'bad_format' | 'bad_digest' | 'bad_values' };
 
-function preview(records: Records, future = false, current = loadRecords()): ImportPreview {
+function preview(records: Records, future: boolean, current: Records): ImportPreview {
   const cleared = (r: Records): number => Object.values(r.levelProgress).filter((v) => v > 0).length;
-  return { ok: true, records, current, future, before: current.credits, after: records.credits,
+  return { ok: true, records, current, future, gaps: levelGaps(records), before: current.credits, after: records.credits,
     same: !future && sameRecord(records, current),
     diff: {
       levels: [cleared(current), cleared(records)],
@@ -726,6 +872,15 @@ export async function readImportFile(file: File): Promise<ImportResult> {
 }
 
 export async function importSave(text: string): Promise<ImportResult> {
+  const result = await validateFile(text);
+  if (!result.ok) return result;
+  const local = readLocal(false);
+  if (!local.readable) return { ok: false, reason: 'read_failed' };
+  return preview(result.records, result.future, local.records);
+}
+
+// v1.8.0：导入和下载共用字节上限、原始字段与摘要校验。校验本身不读取或写入存档。
+async function validateFile(text: string, digest = sha256): Promise<Exclude<ImportResult, ImportPreview> | Pick<ImportPreview, 'ok' | 'records' | 'future'>> {
   if (text.length > MAX_BYTES || new TextEncoder().encode(text).length > MAX_BYTES) return { ok: false, reason: 'too_large' };
   let file: unknown;
   try { file = JSON.parse(text); }
@@ -745,7 +900,7 @@ export async function importSave(text: string): Promise<ImportResult> {
     if (isObject(raw.achievements)) for (const id of Object.keys(raw.achievements)) {
       if (ACHIEVEMENT_BY_ID.has(id)) info.achievements[id] = 1;
     }
-    return preview(info, true);
+    return { ok: true, records: info, future: true };
   }
   // v1.8.0：格式一没有完整摘要，预览前拒绝会被悄悄丢弃的零项和未知进化。
   if (format === 1) {
@@ -769,52 +924,118 @@ export async function importSave(text: string): Promise<ImportResult> {
   if (version === SAVE_VERSION || format >= 10 || 'digest' in file) {
     if (typeof file.digest !== 'string') return { ok: false, reason: 'bad_digest' };
     if (version === SAVE_VERSION || compatible) {
-      if (file.digest !== await sha256(canonicalV2({ ...rec, version }))) return { ok: false, reason: 'bad_digest' };
+      if (file.digest !== await digest(canonicalV2({ ...rec, version }))) return { ok: false, reason: 'bad_digest' };
     } else {
       // v1.8.0：按原始版本、原始背包和余额验旧摘要，避免退款改变验算结果。
       // v1.0.0 的基地只有三项，v1.0.8 的摘要尚无关卡字段。按文件当年的键集合验算。
       const old = { ...empty(), ...raw, version } as Records;
-      if (file.digest !== await sha256(canonicalV2(old, 'levelProgress' in raw))) {
-        if (Object.values(old.levelProgress).some((tier) => tier > 3) || file.digest !== await sha256(canonicalV1(old))) return { ok: false, reason: 'bad_digest' };
+      if (file.digest !== await digest(canonicalV2(old, 'levelProgress' in raw))) {
+        if (Object.values(old.levelProgress).some((tier) => tier > 3) || file.digest !== await digest(canonicalV1(old))) return { ok: false, reason: 'bad_digest' };
         // v1.8.0：当年的摘要未含 daily，保留已验证的合法日期，避免当天再次发放周转金。
         const legacy = readFileRecords({ version, ...(old.daily ? { daily: old.daily } : {}), bestTime: old.bestTime, bestKills: old.bestKills, runs: old.runs,
           credits: old.credits, evacs: old.evacs, evolutions: old.evolutions, base: old.base });
-        return legacy ? preview(legacy) : { ok: false, reason: 'bad_values' };
+        return legacy ? { ok: true, records: legacy, future: false } : { ok: false, reason: 'bad_values' };
       }
     }
   }
-  return preview(rec);
+  return { ok: true, records: rec, future: false };
 }
 
 // v1.8.0：预览过期时先重看差额。导入前备份须能原样读回，替换后再核对整份进度。
 export function applyImport(pending: ImportPreview): 'confirmed' | 'failed' | 'backup' | 'future' | ImportPreview {
   if (pending.future) return 'failed';
-  const local = readLocal();
+  const local = readLocal(false);
   if (local.future) return 'future';
-  if (!local.readable) return 'backup';
+  if (!local.readable || local.choice || (!local.found && !local.absent)) return 'backup';
   if (!sameProgress(pending.current, local.records)) return preview(pending.records, false, local.records);
+  // v1.8.0：留存失败也不能动上次的导入前快照。真正替换前再核对一次。
+  if (local.skipped && !archive(local.raw)) return 'backup';
   const before = JSON.stringify(local.records);
   try {
     localStorage.setItem(PRE_IMPORT_KEY, before);
     if (localStorage.getItem(PRE_IMPORT_KEY) !== before) return 'backup';
   } catch { return 'backup'; }
-  return persist(pending.records).status === 'confirmed' ? 'confirmed' : 'failed';
+  if (!unchanged(local.raw)) return 'backup';
+  return persist(pending.records, local, true).status === 'confirmed' ? 'confirmed' : 'failed';
+}
+
+// v1.8.0：按实际下载的排版验文件。不能迁移时只交付原文，文件名与内容都标明用途。
+export const ARCHIVE_ONLY = '仅供留存、本版不能导入';
+export async function prepareBackup(records: Records, raw?: RawPair) {
+  // v1.8.0：仅本次下载复用相同内容的摘要。回读规整结果不同就重新计算，导入外部文件不共享。
+  const hashes = new Map<string, Promise<string>>();
+  const digest = (content: string) => {
+    const hash = hashes.get(content) ?? sha256(content);
+    hashes.set(content, hash);
+    return hash;
+  };
+  try {
+    const file = await buildExport(records, digest);
+    const text = JSON.stringify(file, null, 2);
+    const result = await validateFile(text, digest);
+    if (result.ok && !result.future && sameRecord({ ...file.records, version: SAVE_VERSION }, result.records)) {
+      return { records: file.records, usable: true, text };
+    }
+  } catch { /* 摘要计算失败时也只留原文 */ }
+  return { records, usable: false, text: JSON.stringify({ 说明: ARCHIVE_ONLY, ...(raw ?? { run: records }) }, null, 2) };
+}
+
+// v1.8.0：下载请求不代表文件已经到手。只有玩家确认后才记住关闭首通提醒的选择。
+export const BACKUP_FOUND = 'ember-swarm.backup.exported';
+// v1.8.0：本次写入可能失败，也可能已经写入却无法读回。以实际标记为准，不能撤销先前的选择。
+export const BACKUP_ERRORS = {
+  failed: '没能记住选择，首通时仍会提醒',
+  unknown: '无法核实提醒设置，请再试一次',
+};
+export function confirmBackupFound(): 'confirmed' | keyof typeof BACKUP_ERRORS {
+  try { localStorage.setItem(BACKUP_FOUND, '1'); }
+  catch { /* 可能已有关闭标记，仍要核对 */ }
+  try {
+    return localStorage.getItem(BACKUP_FOUND) === '1' ? 'confirmed' : 'failed';
+  } catch { return 'unknown'; }
+}
+
+export function downloadReceipt(filename: string, records: Records) {
+  return {
+    filename, gaps: levelGaps(records),
+    lines: ['已请求下载，请在下载列表里找', filename, '传到新设备后，点「导入备份」'],
+    hint: '点「我已找到文件」可关闭首通备份提醒',
+  };
+}
+export type DownloadReceipt = ReturnType<typeof downloadReceipt>;
+
+export function downloadText(text: string, usable = true): string {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `embersave-${usable ? '' : ARCHIVE_ONLY + '-'}${new Date().toISOString().slice(0, 10)}.json`;
+  try {
+    document.body.appendChild(a);
+    a.click();
+    return a.download;
+  } finally {
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 /** 下载导出文件（浏览器） */
-export async function downloadSave(records?: Records): Promise<void> {
-  // v1.8.0：旧客户端不重编码未知结构。仓库导出保留键名及每份未来记录的完整原文。
-  const raw = records ? null : readLocal(false).future;
-  const file = raw ?? await exportSave(records);
-  const blob = new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `embersave-${new Date().toISOString().slice(0, 10)}.json`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+export async function downloadSave(records?: Records, onReady?: (receipt: DownloadReceipt) => void): Promise<boolean> {
+  let file: Awaited<ReturnType<typeof prepareBackup>>;
+  if (!records) {
+    const current = readWarehouse();
+    if (current.kind === 'unavailable') throw Error('读不到存档');
+    if (current.kind === 'ordinary' && current.choice) throw Error('请先选择存档');
+    if (current.kind === 'future') {
+      downloadText(JSON.stringify(current.raw, null, 2), false);
+      return false;
+    }
+    file = await prepareBackup(current.exportRecords, current.raw);
+    if (!unchanged(current.raw)) throw Error('存档已变');
+  } else file = await prepareBackup(records);
+  const filename = downloadText(file.text, file.usable);
+  if (file.usable) onReady?.(downloadReceipt(filename, file.records));
+  return file.usable;
 }
 
 /** 从本地文件系统选择 .json 导入（浏览器） */
