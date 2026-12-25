@@ -753,6 +753,8 @@ class Game {
     this.resetFpsSampling();
     this.applyPerfLevel(0);
     this.hud.reset();
+    // v1.8.0：技能和各模拟子步产生的结果都交到本局的界面，避免下一步先覆盖横幅。
+    world.onBattleResult = result => this.hud.results.receive(result);
     // 新开一局：章节背景从第 1 章直接显示，不要从上一局的章节交叉淡入
     this.renderer.resetBiome();
     this.audio.play('select');
@@ -825,6 +827,8 @@ class Game {
       this.menuCamY = this.world.camera.y;
     }
     this.levelUp.reset();
+    if (this.world) this.world.onBattleResult = undefined;
+    this.hud.results.reset();
     this.hud.armory.reset();
     this.world = null;
     clearBossWhiteCache();

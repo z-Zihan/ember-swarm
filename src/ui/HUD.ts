@@ -4,7 +4,7 @@ import { fieldText } from './reviewCopy';
 import { CONFIG } from '../game/config';
 
 import { clamp, formatTime } from '../game/math';
-import { battleRadio, crown, evacOrder, freeSpot, MARKER_SIZE, markerLabelWidth, planPointers, project, SKILL_ACTION, type Radio } from './battleSignals';
+import { BattleResults, battleRadio, crown, evacOrder, freeSpot, MARKER_SIZE, markerLabelWidth, planPointers, project, SKILL_ACTION, type Radio } from './battleSignals';
 import type { Enemy } from '../entities/Enemy';
 import type { World } from '../game/World';
 import { PALETTE, rgba, TOKENS } from '../render/color';
@@ -19,7 +19,7 @@ import { MAX_WEAPON_LEVEL } from '../weapons/Weapon';
 import { drawMutationIcon, drawUpgradeIcon } from './icons';
 import { drawIconArt } from './iconArt';
 import { drawSkillArt } from './skillArt';
-import { RARITY_HEX, TYPE, drawRule, drawSlotFrame, drawTag, drawText, ellipsize, fitTextStyle, measureText, roundPath, setFontScale, tagSize, wrapText, type TextStyle, type Rect } from './widgets';
+import { RARITY_HEX, TYPE, drawRule, drawSlotFrame, drawTag, drawText, ellipsize, fitTextStyle, measureText, roundPath, setFontScale, tagSize, textBounds, wrapText, type TextStyle, type Rect } from './widgets';
 
 const PAD = 20;
 /** v1.7.8：窄屏 HUD 的左右边距；合约明细按战斗时间停留（秒） */
@@ -83,10 +83,19 @@ export function noticeBlocked(world: World, overlay: boolean): boolean {
   return overlay || evacOrder(world) || !!world.banner || stormSignal(world) > 0;
 }
 
-interface SkillHint extends Rect { text: string; style: TextStyle }
+// v1.8.0：候选只记录几何和绘制参数，整组通过后才落笔，试排不能重复消费时间或输入。
+interface Warning extends Rect { paint: (y: number) => void }
+interface Clock { y: number; boxes: Rect[]; paint: () => void; end: number }
+type Block = Rect | null;
+function intersects(a: Rect, b: Block): boolean {
+  return !!b && a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+interface SkillHint extends Rect { lines?: string[]; text: string; style: TextStyle }
 
 export class HUD {
   readonly armory = new ArmoryCard();
+  readonly results = new BattleResults();
   /** 平滑显示的 HP 比例（掉血时有"延迟扣除"的白条效果） */
   private displayHp = 1;
   private lagHp = 1;
@@ -113,6 +122,7 @@ export class HUD {
   draw(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, dt: number, overlay = false, input?: Input): void {
     // 暂停 / 升级 / 结算屏盖在上面时不画 HUD：菜单自带标题与数据，HUD 的计时、血条会透出来
     // 和菜单标题行叠字（360 宽的升级屏最明显）
+    if (world.ended) this.results.reset();
     if (overlay) {
       this.armory.hide();
       return;
@@ -142,7 +152,8 @@ export class HUD {
       this.earlyBeacon = null;
     }
     // v1.8.0：实时口令和重要结果优先，待显示的失效说明排在普通插播前，按实际绘制计时。
-    const channel = battleRadio(world, boss, this.orderStart);
+    if (!world.ended && world.banner?.result) this.results.receive(world.banner.result);
+    const channel = battleRadio(world, boss, this.orderStart, this.results.current);
     const radio = channel?.instant ? channel : this.armory.feedback ?? channel;
     const hpRatio = clamp(p.hp / p.maxHp, 0, 1);
     this.displayHp += (hpRatio - this.displayHp) * Math.min(1, dt * 20);
@@ -151,107 +162,216 @@ export class HUD {
     this.drawLowHpVignette(ctx, w, h, hpRatio, world.time);
     this.drawXpBar(ctx, world, w);
     // v1.8.0：警报与撤离进度先占位，章节、虫潮表和额外横幅只能用上方的余量。
-    const warning = this.drawStormWarning(ctx, world, w, h);
-    const progress = world.evac ? this.drawEvacProgress(ctx, world, world.evac, w, h) : null;
-    const ceiling = Math.min(warning?.y ?? h, progress?.y ?? h);
+    const joy = input?.joystick;
+    const knob = joy ? { x: joy.x - 17, y: joy.y - 17, w: 34, h: 34 } : null;
     const narrow = w < 640;
     const pending = this.armory.pending;
-    let eventRect: Rect | null = null;
-    if (!narrow && (this.gotGemUntil <= world.time || warning)) eventRect = this.drawEventStatus(ctx, world, w, ceiling);
-    const bossTop = boss ? this.drawBossBar(ctx, boss, bosses.length, w, h) : null;
-    const notice = world.links.notice(dt, pending || !!radio || noticeBlocked(world, false));
-    if (notice) drawText(ctx, notice, w / 2, h - 112, { size: 14, color: TOKENS.signal, weight: 700, shadow: true });
+    const bossTop = boss ? this.drawBossBar(ctx, boss, bosses.length, w, h, knob) : null;
+    // v1.8.0：撤离口令读完后，普通播报与联动可以接在击破结果下面，空间不足只保留结果。
+    const sharing = !!world.evac && !boss && radio?.instructions?.length === 1 && radio.line === this.results.current?.line;
+    const notice = world.links.notice(dt, pending || (!!radio && !sharing) || noticeBlocked(world, false));
+    if (notice && sharing) {
+      radio.essential = [radio.line];
+      radio.instructions = [radio.line, notice];
+    }
     // v1.8.0：广播、指针和教学共用本帧的主角与控件占位，脚环和向上跳动的精灵都算在内。
     const pos = project(world, p, w, h, zoom);
     const guard = Math.ceil(32 * zoom + 3);
     const hero = { x: pos.x - guard, y: pos.y - guard, w: guard * 2, h: guard * 2 };
-    const tip = input?.isTouch ? this.skillHint(ctx, world, w, h) : null;
-    const joy = input?.joystick;
     const stick = joy ? { x: joy.ox - JOY_RADIUS, y: joy.oy - JOY_RADIUS, w: 2 * JOY_RADIUS, h: 2 * JOY_RADIUS } : null;
-    // v1.8.0：广播和指针都必须让开警报、撤离进度与技能教学，换位置时仍使用同一帧的占位。
-    const knob = joy ? { x: joy.x - 17, y: joy.y - 17, w: 34, h: 34 } : null;
-    // v1.8.0：主角和脚环、危险警报、撤离进度、操作、教学、关主条和整组导航优先。
-    // 即时指令与导航一同试排，军械柜只能占余位，整卡放不下就压成单排；播报、装备和连杀最后排，不能盖住触区。
-    let card: Rect | null = null;
+    // v1.8.0：按绘制入口分级，菜单覆盖时跳过本层。必须项先占位，次要项只用余量。
+    // 必须项
+    // · 世界层 drawPlayer 的主角、脚环和朝向。drawXpBar 的经验条，drawNarrowHud / drawVitals 的血条、
+    //   低血提示及生命数值，clock 的计时、安全区状态和倒计时。drawBossBar 的角标或皇冠、姓名、人数、百分比和血条。
+    // · stormWarnings 的撤入指令、距离和伤害，drawStormHint 的方向，drawEvacProgress 的状态、秒数和进度条。
+    // · drawTouch 的暂停键和摇杆头，drawSkillButton 的图标或替身、就绪或冷却和教学气泡，
+    //   drawGemTut 的拾取指引和箭头、拾取后标签。ArmoryCard.draw 的卡框、标题、武器等级、按键和两按钮。
+    // · planPointers 的屏外关主和信标底盘、皇冠或门、箭头、距离，drawRadio 的即时口令、重要结果和失效说明。
+    // 次要项
+    // · 窄屏或宽屏顶栏的等级、身份、经验数，drawTimer 的波次及关主预告，drawKills 的击杀、drawCombo 的连杀，
+    //   两种合约进度、drawChapter 的章节、drawIntensityMeter 的虫潮表及百分比。
+    // · drawNarrowObjective / drawEventStatus 的关卡、事件与章节横幅和分隔线、血月、挑战计时与进度、金卡。
+    // · 武器与被动图标、槽框和等级刻度、协同、联动通知，空投与箱子导航，drawMutations 的图标、边框和「异变」。
+    // · 摇杆外圈、拾取高亮、近圈说明、频道信号条与故事署名、drawWarn 大字和分隔线。
+    // · 低血暗角是底色。伤害、治疗、机关和奖励飘字由世界层先画，不参与前景排版。
+    const skill = skillButtonRect(w, h), pause = pauseButtonRect(w, h);
     const picked = this.gotGemUntil > world.time && !world.ended && !stormSignal(world);
     const receipt = picked && pending ? { x: 8, y: 77, w: w - 16, h: 22 } : null;
-    const plan = (rect: Rect | null, panel = card) => planPointers(ctx, world, bosses, w, h, zoom, rect,
-      eventRect, progress, warning, hero, tip, bossTop, knob, panel);
-    if (pending) {
-      const gate = world.stormGate;
-      const center = gate && project(world, gate.owner, w, h, zoom);
-      const field = gate && center && { ...center, inner: gate.innerRadius * zoom, outer: gate.outerRadius * zoom, side: gate.side };
-      const blocks = [hero, warning, progress, tip, pauseButtonRect(w, h), skillButtonRect(w, h), eventRect, knob, receipt];
-      card = this.armory.layout(w, h, bossTop ?? h - 6, blocks, field, rect => {
-        if (!radio?.instant) return !!plan(null, rect);
-        return !!this.drawRadio(ctx, radio, w, h, bossTop, hero,
-          [warning, progress, tip, rect, receipt], [stick, knob, eventRect], r => !!plan(r, rect), true);
-      });
-      if (card) this.armory.draw(ctx, card);
-      else this.armory.hide();
+    const tips = input?.isTouch ? this.skillHints(ctx, world, w, h, knob) : [null];
+    const warnings = this.stormWarnings(ctx, world, w, h, knob, hero);
+    const bar = world.evac && this.evacPanel(world, w, h);
+    const bars: Block[] = bar ? [bar, { ...bar, y: Math.floor(hero.y - bar.h) }, { ...bar, y: 54 }, { ...bar, y: 77 },
+      { ...bar, y: Math.ceil(hero.y + hero.h) }, { ...bar, y: Math.ceil(hero.y + hero.h) + 18 }] : [null];
+    // v1.8.0：三枚导航和摇杆同时截断横排时，进度仍显示状态、秒数和进度条。
+    if (bar && knob && (pending || knob.y < hero.y)) {
+      const compact = { x: 6, w: Math.min(bar.w, pause.x - 12), h: 22 };
+      for (const y of [32, 77, Math.floor(hero.y) - compact.h, Math.ceil(knob.y + knob.h), Math.ceil(hero.y + hero.h)]) {
+        bars.push({ ...compact, y });
+      }
     }
-    // v1.8.0：矮横屏让装备和紧凑卡共用顶栏，给两枚冠和撤离标记留出左右两侧。
-    const strip = !!card && (card.y < 106 || picked || (!narrow && h < 600));
-    if (narrow || strip) this.drawNarrowHud(ctx, world, w, h, hpRatio, ceiling, strip);
+    const gate = world.stormGate;
+    const center = gate && project(world, gate.owner, w, h, zoom);
+    const field = gate && center && { ...center, inner: gate.innerRadius * zoom, outer: gate.outerRadius * zoom, side: gate.side };
+    const bottom = bossTop ?? h - 6;
+    const fits = (box: Block, blocks: Block[]) => !box || (box.x >= 0 && box.y >= 0 && box.x + box.w <= w
+      && box.y + box.h <= bottom && !blocks.some(b => intersects(box, b)));
+    const normal = this.clock(ctx, world, w, h, false, knob);
+    let compact: Clock | undefined;
+    const event = !narrow && (this.gotGemUntil <= world.time || stormSignal(world))
+      ? this.drawEventStatus(ctx, world, w, Math.min(warnings[0]?.y ?? h, bar?.y ?? h), true) : null;
+    const withPointers = !!(boss || world.evac || world.events.crate || world.chests.length);
+    const attempt = (withCard: boolean, message: Radio | null, rim: Block, strip: boolean, tight = false) => {
+      const clock = strip ? (compact ??= this.clock(ctx, world, w, h, true, knob)) : normal;
+      const header = [...clock.boxes, { x: 0, y: 0, w, h: strip ? clock.y + 12 : narrow ? 54 : 76 }];
+      // 第二行右侧可能展开合约进度。用本行的实际标签高度占位，不能在试排后补到教学上。
+      if (!strip && narrow) {
+        const { h: height } = tagSize(ctx, '合约', { size: TYPE.body });
+        header.push({ x: clock.end, y: Math.round(clock.y - height / 2), w: w - clock.end, h: height });
+      }
+      const eventRect = !strip && event && fits(event, [hero, knob]) ? event : null;
+      const fixed = [hero, pause, skill, knob, receipt, eventRect, ...header];
+      for (const progress of bars) {
+        if (!fits(progress, fixed)) continue;
+        for (const warning of warnings) {
+          if (!fits(warning, [...fixed, progress])) continue;
+          for (const tip of tips) {
+            if (!fits(tip, [...fixed, progress, warning])) continue;
+            // 镜头追赶迫使进度离开原位时，广播和指针优先留出原警报的展开空间，避免来回跳位。
+            const unfold = !tight && !withCard && progress && progress !== bar && (!knob || knob.y > hero.y);
+            const lane = unfold && warning ? warnings[0] ?? null : null;
+            const blocks = [warning, progress, tip, ...fixed, lane];
+            const trial = (card: Block) => {
+              const pointers = (rect: Block) => planPointers(ctx, world, bosses, w, h, zoom, bossTop, progress, [...blocks, card, rect], tight);
+              const panel = message && this.drawRadio(ctx, message, w, h, bossTop, hero,
+                [...blocks, card, rim], boss || world.evac ? r => !!pointers(r) : undefined);
+              if (message && !panel) return null;
+              const paintPointers = withPointers ? pointers(panel?.spot ?? null) : null;
+              if (withPointers && !paintPointers) return null;
+              return { card, warning, progress, tip, clock, strip, eventRect, panel, paintPointers };
+            };
+            // 卡片和广播都可能改变剩余空位。只有最后选中的卡位才可以交给输入层。
+            if (withCard) {
+              const candidates = new Map<Rect, NonNullable<ReturnType<typeof trial>>>();
+              const card = this.armory.layout(w, h, bottom, blocks, field, r => {
+                const plan = trial(r);
+                if (plan) candidates.set(r, plan);
+                return !!plan;
+              });
+              if (card) return candidates.get(card)!;
+            } else {
+              const plan = trial(null);
+              if (plan) return plan;
+            }
+          }
+        }
+      }
+      return null;
+    };
+    // v1.8.0：逐级遍历所有位置。全文 → 必要口令和结果 → 淡色外圈、普通广播让位。
+    const essential = radio?.essential ? { ...radio, instructions: radio.essential } : radio;
+    const tryRows = (withCard: boolean, message: Radio | null, rim: Block) => {
+      const strip = (withCard && (picked || h < (narrow ? 520 : 600))) || (knob && knob.y < (narrow ? normal.y + 11 : 106))
+        || normal.boxes.some(r => intersects(r, hero));
+      return attempt(withCard, message, rim, strip) ?? (!strip ? attempt(withCard, message, rim, true) : null);
+    };
+    const solve = (withCard: boolean) => tryRows(withCard, radio, stick)
+      ?? (essential !== radio ? tryRows(withCard, essential, stick) : null)
+      ?? (stick ? tryRows(withCard, essential, null) : null)
+      // 常规边缘用尽，紧凑导航还可用顶栏和血条旁的空隙。再无解才轮到普通消息让位。
+      ?? (withPointers ? attempt(withCard, essential, null, true, true) : null)
+      ?? (radio && !radio.instant ? tryRows(withCard, null, null) : null);
+    // 全部卡位受阻时保留原预览，下帧重排。受阻结果不计时，不能占用摇杆或创建虚假触区。
+    const layout = (pending && solve(true)) || solve(false) || attempt(false, null, null, true, true);
+    if (!layout) {
+      // 容器缩到连最小控件都容纳不下时不启用卡片，保留输入、血量及时间，尺寸恢复即重新求解。
+      this.armory.hide();
+      this.drawNarrowHud(ctx, world, w, h, hpRatio, 0, true, compact!);
+      if (input?.isTouch) {
+        this.drawTouch(ctx, input, w, h);
+        this.drawSkillButton(ctx, world, w, h, null);
+      }
+      return;
+    }
+    const { card, warning, progress, tip, clock, strip, eventRect, panel, paintPointers } = layout;
+    warning?.paint(warning.y);
+    if (progress && world.evac) this.drawEvacProgress(ctx, world, world.evac, progress);
+    if (card) this.armory.draw(ctx, card);
+    else this.armory.hide();
+    const radioRect = panel?.spot ?? null;
+    const occupied: Rect[] = card ? [card] : [];
+    paintPointers?.(occupied);
+    const ceiling = Math.min(warning?.y ?? h, progress?.y ?? h, radioRect?.y ?? h, tip?.y ?? h, knob?.y ?? h, ...occupied.map(r => r.y));
+    if (narrow || strip) this.drawNarrowHud(ctx, world, w, h, hpRatio, ceiling, strip, clock);
     else {
       this.drawVitals(ctx, world, hpRatio, w);
       this.drawTimer(ctx, world, w, !!boss);
-      this.drawStormCountdown(ctx, world, w);
+      clock.paint();
       this.drawContract(ctx, world, w);
       this.drawChapter(ctx, world, w);
       if (ceiling > METER_Y + METER_H / 2) this.drawIntensityMeter(ctx, world, w, dt);
       this.drawKills(ctx, world, w);
+      if (eventRect) this.drawEventStatus(ctx, world, w, Math.min(warnings[0]?.y ?? h, bar?.y ?? h));
     }
-    if (!card || (narrow ? card.y + card.h < h - 150 || card.y > h - 130 : card.x + card.w < w - 126 || card.y > 110)) {
-      this.drawMutations(ctx, world, w, h);
+    // v1.8.0：装饰性大字和联动最后才放，不能再从顶栏、警报或教学上方穿过。
+    const used = [hero, pause, skill, knob, warning, progress, tip, radioRect, eventRect, ...clock.boxes, ...occupied];
+    if (radio?.warn && panel && !warning && !progress && !card && h >= 520) {
+      this.drawWarn(ctx, fieldText(radio.warn), radio.color, radio.time, w, h, used);
     }
-    let paintPointers: ReturnType<typeof planPointers> = null;
-    const reserve = (rect: Rect) => {
-      const paint = plan(rect);
-      if (!paint) return false;
-      paintPointers = paint;
-      return true;
-    };
-    // v1.8.0：拿到第一颗经验石的教学不能与紧凑卡共用第二行，提前给它留位。
-    const radioRect = radio ? this.drawRadio(ctx, radio, w, h, bossTop, hero,
-      [warning, progress, tip, card, receipt], [stick, knob, eventRect], boss || world.evac ? reserve : undefined) : null;
+    if (notice && !sharing) {
+      const style = { size: 14, color: TOKENS.signal, weight: 700, shadow: true };
+      const box = textBounds(ctx, notice, w / 2, h - 112, style);
+      const spot = freeSpot(box, { x: 4, y: 80, w: w - 8, h: bottom - 80 }, used);
+      if (spot) {
+        used.push(spot);
+        drawText(ctx, notice, w / 2 + spot.x - box.x, h - 112 + spot.y - box.y, style);
+      }
+    }
+    panel?.paint();
+    if (radioRect && this.results.current) this.results.markRead(dt);
     if (radioRect && radio === this.armory.feedback) this.armory.markRead(dt);
-    // v1.8.0：先保护主角与脚环、警报、进度、操作与教学、关主血条和导航。边界说明最后压缩自己。
-    const occupied: Rect[] = card ? [card] : [];
-    if (boss || world.evac || world.events.crate || world.chests.length) (paintPointers ?? plan(radioRect))?.(occupied);
     if (!world.ended && !stormSignal(world)) {
       if (this.gemTutUntil > world.time) {
         const gem = this.drawGemTut(ctx, world, w, h, zoom, hero, radioRect, [stick, knob, tip, ...occupied]);
-        if (gem) occupied.push(gem);
+        if (gem) { occupied.push(gem); used.push(gem); }
       }
       if (this.gotGemUntil > world.time) {
         const msg = '捡到了，绿条满就升级';
         const opts = { size: 14, bg: PALETTE.xp, variant: 'outline' } as const;
         const tw = tagSize(ctx, msg, opts).w;
         const x = narrow ? (h < 520 && w < 440 ? N_PAD : (pauseButtonRect(w, h).x - tw) / 2) : (w - tw) / 2;
-        drawTag(ctx, msg, x, receipt ? receipt.y + 11 : narrow ? 44 : 106, opts);
+        const cy = receipt ? receipt.y + 11 : narrow ? 44 : 106;
+        used.push({ x, y: cy - 11, w: tw, h: 22 });
+        drawTag(ctx, msg, x, cy, opts);
       }
     }
     // v1.8.0：主角、警报、撤离、控件、教学、导航和关主血条必须完整。装备、协同和连杀最后排，
     // 共用本帧的实际占位。空间不足时只收紧或省去冲突的次要项，不回退到被占用的位置。
     if (!narrow) {
-      const blocks = [hero, warning, progress, tip, pauseButtonRect(w, h), skillButtonRect(w, h),
-        knob, radioRect, eventRect, ...occupied];
+      const gear: Rect[] = [];
       const fits: FitsHud = (x, y, width, height) => {
         if (x < 0 || y < 0 || x + width > w || y + height > (bossTop ?? h)) return false;
-        for (const b of blocks) {
+        for (const b of used) {
           if (b && x < b.x + b.w + 2 && x + width + 2 > b.x && y < b.y + b.h + 2 && y + height + 2 > b.y) return false;
         }
+        if (stick || world.mutations.length) gear.push({ x, y, w: width, h: height });
         return true;
       };
       this.drawWeapons(ctx, world, fits, strip ? card : null);
       this.drawPassives(ctx, world, h, fits);
       this.drawSynergies(ctx, world, fits);
       if (!strip) this.drawCombo(ctx, world, w, h, fits);
+      used.push(...gear);
     }
-    this.drawStormHint(ctx, world, w, h, hero, bossTop, [warning, progress, tip, knob, radioRect, eventRect, ...occupied]);
+    const hint = this.drawStormHint(ctx, world, w, h, hero, bossTop, [warning, progress, tip, knob, radioRect, eventRect, ...occupied], used);
+    if (hint) used.push(hint);
+    // v1.8.0：导航落笔后才知道图文的最终位置。外圈与异变整行只能使用所有必须项之外的空位。
+    const top = strip ? clock.y + 12 : narrow ? (ceiling > clock.y + 36 ? 104 : 78) : 88;
+    const ring = stick && { x: stick.x - 1, y: stick.y - 1, w: stick.w + 2, h: stick.h + 2 };
+    const rim = ring && ring.y >= top && fits(ring, used.filter(r => r !== knob));
+    if (rim) used.push(ring);
+    if (world.mutations.length) this.drawMutations(ctx, world, w, h, top, bottom, used);
     if (input?.isTouch) {
-      this.drawTouch(ctx, input, w, h);
+      this.drawTouch(ctx, input, w, h, !!rim);
       this.drawSkillButton(ctx, world, w, h, tip);
     }
   }
@@ -303,22 +423,24 @@ export class HUD {
   }
 
   /** 触屏控件：左侧虚拟摇杆（按下时显示，刻意做淡避免遮挡视线）+ 右上角暂停按钮 */
-  private drawTouch(ctx: CanvasRenderingContext2D, input: Input, w: number, h: number): void {
+  private drawTouch(ctx: CanvasRenderingContext2D, input: Input, w: number, h: number, rim = false): void {
     const joy = input.joystick;
     if (joy) {
       ctx.save();
-      // 外圈：细线 + 极淡填充
-      ctx.globalAlpha = 0.16;
-      ctx.strokeStyle = TOKENS.bone;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(joy.ox, joy.oy, JOY_RADIUS, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.globalAlpha = 0.05;
-      ctx.fillStyle = TOKENS.bone;
-      ctx.beginPath();
-      ctx.arc(joy.ox, joy.oy, JOY_RADIUS, 0, Math.PI * 2);
-      ctx.fill();
+      if (rim) {
+        // 外圈：细线 + 极淡填充
+        ctx.globalAlpha = 0.16;
+        ctx.strokeStyle = TOKENS.bone;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(joy.ox, joy.oy, JOY_RADIUS, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 0.05;
+        ctx.fillStyle = TOKENS.bone;
+        ctx.beginPath();
+        ctx.arc(joy.ox, joy.oy, JOY_RADIUS, 0, Math.PI * 2);
+        ctx.fill();
+      }
       // 摇杆头：小实心圆 + 细描边
       ctx.globalAlpha = 0.55;
       ctx.fillStyle = TOKENS.signal;
@@ -462,13 +584,21 @@ export class HUD {
   }
 
   // v1.8.0：只占实际绘制的气泡，同一帧只结算一次教学状态。
-  private skillHint(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): SkillHint | null {
-    if (world.ended || evacOrder(world, this.orderStart) || !this.shouldShowSkillTut(world, world.skill.state.ready)) return null;
+  private skillHints(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, knob: Block): (SkillHint | null)[] {
+    if (world.ended || evacOrder(world, this.orderStart) || !this.shouldShowSkillTut(world, world.skill.state.ready)) return [null];
     const r = skillButtonRect(w, h);
     const text = `被围时按右下圆钮，${SKILL_ACTION[world.character.skill.kind]} ↓`;
     const style: TextStyle = { size: 14, weight: 700, spacing: 0.02, align: 'center', color: TOKENS.ink };
     const tw = measureText(ctx, text, style);
-    return { text, style, x: Math.max(8, r.x + r.w / 2 - tw - 14), y: r.y - 44, w: tw + 28, h: 32 };
+    const tip = { text, style, x: Math.max(8, r.x + r.w / 2 - tw - 14), y: r.y - 44, w: tw + 28, h: 32 };
+    const lines = text.split('，');
+    const width = Math.max(...lines.map(line => measureText(ctx, line, style))) + 28;
+    const small = { ...tip, lines, x: w - width - 6, w: width };
+    const options = [tip, small, { ...small, x: 6 }];
+    if (knob) options.push({ ...small, x: knob.x - width - 2 }, { ...small, y: knob.y - 34 },
+      { ...small, y: knob.y + knob.h + 2 });
+    options.push({ ...small, y: r.y - 33 }, { ...small, y: tip.y - 34 }, { ...small, x: 6, y: r.y - 33 });
+    return options;
   }
 
   /** 触屏技能按钮：右下角圆形，就绪时琥珀光、冷却时扇形遮罩 */
@@ -503,6 +633,9 @@ export class HUD {
       ctx.fill();
     }
     if (ready) {
+      // v1.8.0：已解码的技能图带烘焙辉光，沿刚画出的圆盘裁剪，不伸进上方气泡或指令。
+      ctx.save();
+      ctx.clip();
       // 图标：有专属技能图（public/skills/<角色>.webp）就画图；没加载好时回落到主角色的小人
       if (!drawSkillArt(ctx, world.character.id, cx, cy - 5, rad * 0.7, world.character.color)) {
         ctx.fillStyle = world.character.color;
@@ -514,6 +647,7 @@ export class HUD {
         ctx.arc(cx, cy - 4, rad * 0.2, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.restore();
       drawText(ctx, '可用', cx, cy + 16, { size: 14, weight: 800, spacing: 0.2, align: 'center', color: TOKENS.bone });
     } else {
       // Codex：冷却时中央画整数秒
@@ -527,7 +661,8 @@ export class HUD {
       ctx.fillStyle = TOKENS.signal;
       ctx.fill();
       ctx.restore();
-      drawText(ctx, tip.text, tip.x + tip.w / 2, tip.y + 17, tip.style);
+      if (tip.lines) tip.lines.forEach((line, i) => drawText(ctx, line, tip.x + tip.w / 2, tip.y + 8 + 16 * i, tip.style));
+      else drawText(ctx, tip.text, tip.x + tip.w / 2, tip.y + 17, tip.style);
       ctx.save();
     } else if (!ready && this.tutUntil !== 0 && !this.tutSeen) {
       // 放过一次了：记下来，以后不再教
@@ -539,31 +674,49 @@ export class HUD {
       ctx.strokeStyle = world.character.coreColor;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(cx, cy, rad + 4, 0, Math.PI * 2);
+      // v1.8.0：就绪描边也要落在技能按钮占位内。
+      ctx.arc(cx, cy, rad + 3.5, 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.restore();
   }
 
-  /** 计时器右侧：距下次烬环收缩的倒计时（收缩中 / 已稳定时切换文案） */
-  private drawStormCountdown(ctx: CanvasRenderingContext2D, world: World, w: number): void {
+  // v1.8.0：先确定计时、安全区文字和字形边界。卡片占上排时两项并入血量行，
+  // 卡片收起时重新试排正常的第二行；不允许在警报已画完后恢复一行文字。
+  private clock(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, strip: boolean, knob: Block): Clock {
     const storm = world.storm;
     const next = storm.nextShrinkIn;
     const soon = storm.shrinking || (next !== null && next <= STORM_SOON);
     const value = storm.shrinking ? '收缩中' : next === null ? '已稳定' : formatTime(Math.ceil(next));
+    const label = soon && !storm.shrinking ? '安全区将缩' : '安全区';
     const color = soon ? PALETTE.hp : TOKENS.bone;
-    // 存活时间（30px 等宽 5 字符）右侧留白后放置
-    const x = w / 2 + 62;
-    drawText(ctx, soon && !storm.shrinking ? '安全区将缩' : '安全区', x, 45, { ...LABEL, size: 14, spacing: 0, color: soon ? PALETTE.hp : TOKENS.steel });
-    drawText(ctx, value, x, 60, {
-      size: 14,
-      weight: 600,
-      mono: !storm.shrinking && next !== null,
-      align: 'left',
-      color,
-      shadow: true,
-      alpha: storm.shrinking && !reducedMotion ? 0.65 + 0.35 * Math.abs(Math.sin(world.time * 6)) : 1,
-    });
+    const alpha = storm.shrinking && !reducedMotion ? 0.65 + 0.35 * Math.abs(Math.sin(world.time * 6)) : 1;
+    const time = formatTime(world.time);
+    const pause = pauseButtonRect(w, h);
+    const y = strip ? (knob && knob.y < 25 ? Math.ceil(knob.y + knob.h + 12) : Math.min(16, (knob?.y ?? 28) - 11))
+      : Math.max(48, pause.y + pause.h + 12);
+    const boxes: Rect[] = [], draws: (() => void)[] = [];
+    const put = (text: string, x: number, cy: number, style: TextStyle) => {
+      const box = textBounds(ctx, text, x, cy, style);
+      boxes.push(box);
+      draws.push(() => drawText(ctx, text, x, cy, style));
+      return box.x + box.w;
+    };
+    let end: number;
+    if (w < 640 || strip) {
+      const tight = strip && w < 380;
+      const start = put(strip && w >= 640 ? `LV ${world.player.level} · ${time}` : time, tight ? 6 : N_PAD, y,
+        { size: tight ? 12 : strip ? 14 : 20, weight: 600, mono: true, align: 'left', color: TOKENS.bone, shadow: true });
+      end = put((tight ? '安全区' : label) + ' ' + value, start + (tight ? 4 : 14), y, { ...LABEL, size: tight ? 12 : TYPE.body,
+        spacing: tight ? 0 : 0.02, mono: !storm.shrinking && next !== null, color, alpha });
+    } else {
+      put(time, w / 2, 52, { size: 30, weight: 600, mono: true, spacing: 0.04, color: TOKENS.bone, shadow: true });
+      const x = w / 2 + 62;
+      put(label, x, 45, { ...LABEL, size: 14, spacing: 0, color: soon ? PALETTE.hp : TOKENS.steel });
+      end = put(value, x, 60, { size: 14, weight: 600, mono: !storm.shrinking && next !== null,
+        align: 'left', color, shadow: true, alpha });
+    }
+    return { y, boxes, end, paint: () => draws.forEach(draw => draw()) };
   }
 
   /** 烬环倒计时右侧：本局合约（小标签 + 名称与进度；达成转金色、失败转灰） */
@@ -597,23 +750,28 @@ export class HUD {
    * 撤离进度条（屏幕中上方）：标签 + 状态（坚守中 / 离开信标·进度暂停）+ 绿色进度条 + 已坚守秒数。
    * 撤离成功后满条停留到结算。
    */
-  private drawEvacProgress(ctx: CanvasRenderingContext2D, world: World, evac: EvacBeacon, w: number, h: number): Rect {
+  // v1.8.0：试排和实画共用整块进度底板。
+  private evacPanel(world: World, w: number, h: number): Rect {
     const bw = Math.min(EVAC_BAR_W, w - 32);
-    const x = Math.round(w / 2 - bw / 2);
-    // v1.8.0：进圈时让出门牌上方，镜头经过信标时用底板隔开世界文字。
     const y = Math.round(h * (w < 640 && h >= 520 && !stormSignal(world) ? 0.27 : EVAC_BAR_Y));
+    return { x: Math.round(w / 2 - bw / 2) - 6, y: y - 23, w: bw + 12, h: EVAC_BAR_H + 28 };
+  }
+
+  private drawEvacProgress(ctx: CanvasRenderingContext2D, world: World, evac: EvacBeacon, panel: Rect): void {
+    const compact = panel.h < 36;
+    const x = panel.x + 6, y = panel.y + (compact ? 17 : 23), bw = panel.w - 12;
+    const cy = y - (compact ? 9 : 12), height = compact ? 4 : EVAC_BAR_H;
     ctx.fillStyle = rgba(TOKENS.ink, 0.92);
-    const panel = { x: x - 6, y: y - 23, w: bw + 12, h: EVAC_BAR_H + 28 };
     ctx.fillRect(panel.x, panel.y, panel.w, panel.h);
     const done = world.evacuated;
     const inside = evac.inside || done;
-    drawText(ctx, '撤离进度', x, y - 12, { ...LABEL, spacing: 0.06, size: 14, color: EVAC_COLOR });
+    drawText(ctx, '撤离进度', x, cy, { ...LABEL, spacing: 0.06, size: 14, color: EVAC_COLOR });
     // v1.8.0：仅在撤离口令有效时引导进圈。部署和顿帧时 inside 尚未更新，脚下已经是信标时不催人走。
     const enter = !inside && !world.bossesAlive().length && evacOrder(world, this.orderStart)
       && Math.hypot(world.player.x - evac.x, world.player.y - evac.y) > evac.radius;
     const status = done ? '撤离成功' : world.player.dead ? '未能撤离' : inside ? '正在守信标'
-      : enter ? '进绿圈守信标' : '离开光圈 · 进度暂停';
-    drawText(ctx, status, x + 70, y - 12, {
+      : enter ? '进绿圈守信标' : compact ? '进度暂停' : '离开光圈 · 进度暂停';
+    drawText(ctx, status, x + 70, cy, {
       size: 14,
       weight: 600,
       spacing: 0.1,
@@ -623,7 +781,7 @@ export class HUD {
       shadow: true,
     });
     const hold = evac.holdTime;
-    drawText(ctx, `${Math.floor(evac.progress)} / ${hold}s`, x + bw, y - 12, {
+    drawText(ctx, `${Math.floor(evac.progress)} / ${hold}s`, x + bw, cy, {
       size: 14,
       mono: true,
       align: 'right',
@@ -631,16 +789,15 @@ export class HUD {
       shadow: true,
     });
     ctx.fillStyle = rgba(TOKENS.ink, 0.7);
-    ctx.fillRect(x, y, bw, EVAC_BAR_H);
+    ctx.fillRect(x, y, bw, height);
     ctx.fillStyle = inside ? EVAC_COLOR : rgba(EVAC_COLOR, 0.45);
-    ctx.fillRect(x, y, Math.round(bw * evac.ratio), EVAC_BAR_H);
+    ctx.fillRect(x, y, Math.round(bw * evac.ratio), height);
     ctx.strokeStyle = rgba(TOKENS.bone, 0.24);
     ctx.lineWidth = 1;
-    ctx.strokeRect(x + 0.5, y + 0.5, bw - 1, EVAC_BAR_H - 1);
+    ctx.strokeRect(x + 0.5, y + 0.5, bw - 1, height - 1);
     // 每 10 秒一道刻度
     ctx.fillStyle = rgba(TOKENS.ink, 0.9);
-    for (let i = 1; i < hold / 10; i++) ctx.fillRect(x + Math.round((bw * i * 10) / hold), y, 1, EVAC_BAR_H);
-    return panel;
+    for (let i = 1; i < hold / 10; i++) ctx.fillRect(x + Math.round((bw * i * 10) / hold), y, 1, height);
   }
 
   /** 计时器左侧：当前章节（「第 N 章」小标签 + 章节短字，章节色），与右侧烬环倒计时对称 */
@@ -744,9 +901,9 @@ export class HUD {
   }
 
   /** 玩家在烬环外：屏幕上方脉动警示 + 距安全区距离 */
-  private drawStormWarning(ctx: CanvasRenderingContext2D, world: World, w: number, h: number): Rect | null {
+  private stormWarnings(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, knob: Block, hero: Rect): (Warning | null)[] {
     const storm = world.storm;
-    if (stormSignal(world) <= 0) return null;
+    if (stormSignal(world) <= 0) return [null];
     const p = world.player;
     const alpha = reducedMotion ? 1 : storm.warn * (0.7 + 0.3 * Math.abs(Math.sin(world.time * 6)));
     const y = h * 0.3;
@@ -762,27 +919,40 @@ export class HUD {
       alpha: reducedMotion ? 1 : storm.warn,
       shadow: true,
     };
-    // v1.8.0：撤离条上方放不下两行时，保留距离、伤害和动作，左右排成一行。
-    if (world.evac && y + 32 > Math.round(h * EVAC_BAR_Y) - 23) {
-      const action = '出圈！立即撤入安全区';
-      const report = w < 375 ? `距安全区 ${out}m·每秒烬烧${STORM_BURN_PCT}%生命` : distance;
-      const size = w < 375 ? 12 : 14;
-      const a = { ...style, size, spacing: 0 };
-      const b = { ...detail, size, spacing: 0 };
-      const aw = measureText(ctx, action, a);
-      const bw = measureText(ctx, report, b);
-      const width = aw + 10 + bw;
-      const x = (w - width) / 2;
-      drawText(ctx, action, x + aw / 2, y - 9, a);
-      drawText(ctx, report, x + aw + 10 + bw / 2, y - 9, b);
-      return { x, y: y - 18, w: width, h: 18 };
-    }
-    drawText(ctx, title, w / 2, y, style);
+    // v1.8.0：两行、紧凑一行和摇杆上下两侧都只是候选，外层用同一组矩形验证。
     const tw = measureText(ctx, title, style);
-    drawRule(ctx, w / 2 - tw / 2 - 12, y - 18, tw + 24, PALETTE.hp, alpha);
-    drawText(ctx, distance, w / 2, y + 22, detail);
     const width = Math.max(tw + 24, measureText(ctx, distance, detail));
-    return { x: (w - width) / 2, y: y - 19, w: width, h: 51 };
+    const full: Warning = { x: (w - width) / 2, y: y - 19, w: width, h: 51, paint: top => {
+      drawText(ctx, title, w / 2, top + 19, style);
+      drawRule(ctx, w / 2 - tw / 2 - 12, top + 1, tw + 24, PALETTE.hp, alpha);
+      drawText(ctx, distance, w / 2, top + 41, detail);
+    } };
+    const action = '出圈！立即撤入安全区';
+    const report = w < 375 ? `距安全区 ${out}m·每秒烬烧${STORM_BURN_PCT}%生命` : distance;
+    const size = w < 375 ? 12 : 14;
+    const a = { ...style, size, spacing: 0 };
+    const b = { ...detail, size, spacing: 0 };
+    const aw = measureText(ctx, action, a);
+    const bw = measureText(ctx, report, b);
+    const span = aw + 10 + bw, x = (w - span) / 2;
+    const small: Warning = { x, y: y - 18, w: span, h: 18, paint: top => {
+      drawText(ctx, action, x + aw / 2, top + 9, a);
+      drawText(ctx, report, x + aw + 10 + bw / 2, top + 9, b);
+    } };
+    const choices = [full, small];
+    if (knob) choices.push({ ...small, y: Math.ceil(knob.y + knob.h) + 1 }, { ...small, y: Math.floor(knob.y) - 19 });
+    choices.push({ ...small, y: 77 }, { ...small, y: Math.round(h * EVAC_BAR_Y) - 42 });
+    // 贴着上沿的摇杆或追赶中的镜头可能截断整行，保留动作和伤害并排到暂停键左侧。
+    const half = Math.max(aw, bw);
+    const folded = (left: number, top: number): Warning => ({ x: left, y: top, w: half, h: 32, paint: () => {
+      drawText(ctx, action, left + half / 2, top + 8, a);
+      drawText(ctx, report, left + half / 2, top + 24, b);
+    } });
+    choices.push({ ...small, y: 54 }, { ...small, y: Math.ceil(hero.y + hero.h) });
+    const obstacle = knob && knob.y < hero.y ? knob : hero;
+    const left = obstacle.x + obstacle.w / 2 < w / 2 ? w - half - 6 : 6;
+    for (const top of [54, 77, 90, 32, Math.floor(hero.y - 32)]) choices.push(folded(left, top));
+    return choices;
   }
 
   /** 顶部贯穿的细经验条：琥珀填充 + 每 10% 一道刻度 */
@@ -805,15 +975,16 @@ export class HUD {
    * 第 1 行：等级、血量、临时连杀角标，右侧留给暂停键。
    * 第 2 行：计时、烬环、合约；第 3 行留给当前机制，没有目标时留空。
    */
-  private drawNarrowHud(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, hpRatio: number, ceiling: number, strip: boolean): void {
+  private drawNarrowHud(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, hpRatio: number, ceiling: number, strip: boolean, clock: Clock): void {
     const p = world.player;
     const crit = hpRatio <= 0.35;
     const pb = pauseButtonRect(w, h);
     const rightLimit = pb.x - 8;
-    const y1 = strip ? 17 : 22;
+    const y1 = strip ? clock.y : 22;
 
     // v1.7.8：从两端排版，只让中间的分段血条伸缩，不让 HP 或连杀伸进暂停键。
-    const tw = drawTag(ctx, strip ? (w >= 640 ? `LV ${p.level} · ` : '') + formatTime(world.time) : `LV ${p.level}`, N_PAD, y1, { size: TYPE.body, mono: true });
+    clock.paint();
+    const tw = strip ? clock.end - N_PAD : drawTag(ctx, `LV ${p.level}`, N_PAD, y1, { size: TYPE.body, mono: true });
     let hpRight = rightLimit;
     // v1.8.0：窄横屏也要保留总击杀，和连杀分开标识。
     if (!strip && h < 520 && w < 440) {
@@ -823,10 +994,10 @@ export class HUD {
     }
     const hpText = `${crit && reducedMotion ? '低血' : crit ? '! HP' : 'HP'} ${Math.max(0, Math.ceil(p.hp))}/${p.maxHp}`;
     const hpStyle: TextStyle = {
-      size: TYPE.body, weight: 700, mono: true, align: 'right', color: crit ? PALETTE.hp : TOKENS.bone, shadow: true,
+      size: strip && w < 380 ? 12 : TYPE.body, weight: 700, mono: true, align: 'right', color: crit ? PALETTE.hp : TOKENS.bone, shadow: true,
       alpha: crit && !reducedMotion ? 0.65 + 0.35 * Math.abs(Math.sin(world.time * 5)) : 1,
     };
-    const barX = N_PAD + tw + 8;
+    const barX = N_PAD + tw + (strip ? 4 : 8);
     // v1.8.0：为低血文字和数字留足宽度，连杀先收紧字号，再省掉标签。
     if (world.combo >= 5 && (this.armory.box || h < 520 || !(world.banner?.warn && world.banner.time < WARN_DURATION))) {
       const room = hpRight - barX - measureText(ctx, hpText, hpStyle) - 8;
@@ -861,22 +1032,7 @@ export class HUD {
     if (strip) return;
     // v1.7.8：第二行在暂停键下沿以下，可以用足整行；按实测文字宽度给合约留位。
     const y2 = Math.max(y1 + 26, pb.y + pb.h + 12);
-    const timeText = formatTime(world.time);
-    const timeStyle: TextStyle = { size: 20, weight: 600, mono: true, align: 'left', color: TOKENS.bone, shadow: true };
-    drawText(ctx, timeText, N_PAD, y2, timeStyle);
-    const stormX = N_PAD + measureText(ctx, timeText, timeStyle) + 14;
-    const storm = world.storm;
-    const snext = storm.nextShrinkIn;
-    const soon = storm.shrinking || (snext !== null && snext <= STORM_SOON);
-    const sval = storm.shrinking ? '收缩中' : snext === null ? '已稳定' : formatTime(Math.ceil(snext));
-    const stText = `安全区${soon && !storm.shrinking ? '将缩' : ''} ${sval}`;
-    const stormStyle: TextStyle = {
-      ...LABEL, size: TYPE.body, spacing: 0.02, mono: !storm.shrinking && snext !== null,
-      color: soon ? PALETTE.hp : TOKENS.bone,
-      alpha: storm.shrinking && !reducedMotion ? 0.65 + 0.35 * Math.abs(Math.sin(world.time * 6)) : 1,
-    };
-    drawText(ctx, stText, stormX, y2, stormStyle);
-    this.drawNarrowContract(ctx, world, stormX + measureText(ctx, stText, stormStyle) + 12, w - N_PAD, y2);
+    this.drawNarrowContract(ctx, world, clock.end + 12, w - N_PAD, y2);
     if (y2 + 36 < ceiling) this.drawNarrowObjective(ctx, world, w, y2 + 26);
   }
 
@@ -1090,24 +1246,24 @@ export class HUD {
    * 计时器下方：事件横幅（触发后 3 秒），横幅之外逐行显示持续状态：
    * 血月潮剩余时间 / 军械挑战倒计时与进度 / 剩余强化金卡次数。
    */
-  private drawEventStatus(ctx: CanvasRenderingContext2D, world: World, w: number, ceiling: number): Rect | null {
+  private drawEventStatus(ctx: CanvasRenderingContext2D, world: World, w: number, ceiling: number, measure = false): Rect | null {
     const ev = world.events;
     // v1.8.0：有警报时只排放得下的行，不把章节副标题叠在撤离条或距离数字上。
     if (ceiling <= EVENT_BANNER_Y + 14) return null;
     // 事件横幅优先；章节横幅复用同一样式，在没有事件横幅时显示
     const banner = ev.banner ?? world.chapters.banner;
-    if (banner && ceiling > EVENT_BANNER_Y + 40) return this.drawEventBanner(ctx, banner, w);
+    if (banner && ceiling > EVENT_BANNER_Y + 40) return this.drawEventBanner(ctx, banner, w, measure);
     let y = EVENT_BANNER_Y;
     if (ev.bloodMoonActive) {
-      this.drawCenteredTag(ctx, `血月潮 · ${Math.ceil(ev.bloodMoonLeft)}s`, w, y, BLOOD_MOON_COLOR, TOKENS.bone);
+      if (!measure) this.drawCenteredTag(ctx, `血月潮 · ${Math.ceil(ev.bloodMoonLeft)}s`, w, y, BLOOD_MOON_COLOR, TOKENS.bone);
       y += EVENT_ROW_H;
     }
     if (ev.challenge && y + 18 < ceiling) {
-      this.drawChallenge(ctx, ev.challenge, w, y, world.time);
+      if (!measure) this.drawChallenge(ctx, ev.challenge, w, y, world.time);
       y += EVENT_ROW_H + 6;
     }
     if (world.challengeBoostRemaining > 0 && y + 12 < ceiling) {
-      this.drawCenteredTag(ctx, `强化金卡 ×${world.challengeBoostRemaining}`, w, y, PALETTE.gold, TOKENS.ink);
+      if (!measure) this.drawCenteredTag(ctx, `强化金卡 ×${world.challengeBoostRemaining}`, w, y, PALETTE.gold, TOKENS.ink);
       y += EVENT_ROW_H;
     }
     return y > EVENT_BANNER_Y ? { x: w / 2 - 130, y: EVENT_BANNER_Y - 12, w: 260, h: y - EVENT_BANNER_Y } : null;
@@ -1149,46 +1305,44 @@ export class HUD {
     ctx.fillRect(bx, by, Math.round(CHALLENGE_BAR_W * clamp(c.kills / c.goal, 0, 1)), 3);
   }
 
-  /** 右上角击杀下方：本局异变的小角标（图标 + 异变色描边） */
-  private drawMutations(ctx: CanvasRenderingContext2D, world: World, w: number, h?: number): void {
+  // v1.8.0：窄屏文字在右，宽屏在左。先移动整排，放不下才收掉文字，仍然受阻就让位。
+  private drawMutations(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, top: number, bottom: number, used: Block[]): void {
     const ids = world.mutations;
-    if (ids.length === 0) return;
-    if (w < 640 && h !== undefined) {
-      // 手机：放在左侧、摇杆区上方（y = 屏高 - 150），不遮挡顶部 HUD
-      const size = 20;
-      const y = h - 150;
-      ids.forEach((id, i) => {
-        const def = mutationDefOf(id);
-        const x = N_PAD + i * (size + 4);
-        ctx.fillStyle = rgba(TOKENS.ink, 0.6);
-        ctx.fillRect(x, y, size, size);
-        ctx.strokeStyle = rgba(def.color, 0.6);
-        ctx.lineWidth = 1;
-        ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
-        if (!drawIconArt(ctx, id, x + size / 2, y + size / 2, size - 6)) drawMutationIcon(ctx, id, x + size / 2, y + size / 2, 6, def.color);
-      });
-      drawText(ctx, '异变', N_PAD + ids.length * (size + 4) + 2, y + size / 2, { ...LABEL, size: 9, spacing: 0.2, align: 'left', color: TOKENS.steel });
-      return;
-    }
-    const size = MUTATION_SLOT;
-    const right = w - PAD;
+    const narrow = w < 640;
+    const size = narrow ? 20 : MUTATION_SLOT;
+    const span = ids.length * (size + 4) - 4;
+    const style: TextStyle = { ...LABEL, size: narrow ? 9 : 10, spacing: narrow ? 0.2 : 0.3,
+      align: narrow ? 'left' : 'right', color: TOKENS.steel };
+    const label = textBounds(ctx, '异变', 0, 0, style);
+    const extra = narrow ? 6 + label.x + label.w : 10 - label.x;
+    const left = narrow ? 6 : Math.floor(w / 2);
+    const bounds = { x: left, y: top, w: w - left - 6, h: bottom - top };
+    // 矢量回退图标的柔光还会向外延伸一像素。
+    const place = (width: number) => freeSpot({
+      x: (narrow ? N_PAD : w - PAD - width) - 1, y: (narrow ? h - 150 : MUTATION_ROW_Y) - 1,
+      w: width + 2, h: size + 2,
+    }, bounds, used);
+    const row = place(span + extra);
+    const spot = row ?? place(span);
+    if (!spot) return;
+    const start = spot.x + 1 + (!narrow && row ? extra : 0);
+    const y = spot.y + 1;
     ids.forEach((id, i) => {
       const def = mutationDefOf(id);
-      const x = right - (ids.length - i) * (size + 4) + 4;
-      const y = MUTATION_ROW_Y;
+      const x = start + i * (size + 4);
       ctx.fillStyle = rgba(TOKENS.ink, 0.6);
       ctx.fillRect(x, y, size, size);
       ctx.strokeStyle = rgba(def.color, 0.6);
       ctx.lineWidth = 1;
       ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
-      if (!drawIconArt(ctx, id, x + size / 2, y + size / 2, size - 6)) drawMutationIcon(ctx, id, x + size / 2, y + size / 2, 6.5, def.color);
+      const cx = x + size / 2, cy = y + size / 2;
+      if (!drawIconArt(ctx, id, cx, cy, size - 6)) drawMutationIcon(ctx, id, cx, cy, narrow ? 6 : 6.5, def.color);
     });
-    const labelX = right - ids.length * (size + 4) - 6;
-    drawText(ctx, '异变', labelX, MUTATION_ROW_Y + size / 2, { ...LABEL, size: 10, spacing: 0.3, align: 'right', color: TOKENS.steel });
+    if (row) drawText(ctx, '异变', narrow ? start + span + 6 : start - 10, y + size / 2, style);
   }
 
   /** 事件横幅：彩色角标 + 字距标题 + 说明，上下细线，淡入淡出 */
-  private drawEventBanner(ctx: CanvasRenderingContext2D, b: EventBanner, w: number): Rect {
+  private drawEventBanner(ctx: CanvasRenderingContext2D, b: EventBanner, w: number, measure: boolean): Rect {
     const alpha = Math.min(clamp(b.time / 0.2, 0, 1), clamp((b.duration - b.time) / 0.4, 0, 1));
     // 入场时字距由宽收紧
     const spacing = 0.2 + 0.3 * (1 - clamp(b.time / 0.3, 0, 1));
@@ -1197,18 +1351,18 @@ export class HUD {
     const subStyle: TextStyle = { size: 14, weight: 500, spacing: 0.04, color: TOKENS.bone, alpha, shadow: true };
     // 窄屏：顶都被 HUD 占满，横幅下移到协同标签下方；副标题按宽度换行
     const y = narrow ? 214 : EVENT_BANNER_Y + 6;
-    drawText(ctx, b.title, w / 2, y, titleStyle);
+    if (!measure) drawText(ctx, b.title, w / 2, y, titleStyle);
     let bottom = y + 24;
     if (narrow) {
       const lines = wrapText(ctx, b.sub, w - 48, 14).slice(0, 3);
       lines.forEach((line, i) => drawText(ctx, line, w / 2, y + 22 + i * 16, { ...subStyle, align: 'center' }));
       bottom = y + 22 + lines.length * 16 - 4;
     } else {
-      drawText(ctx, b.sub, w / 2, bottom, subStyle);
+      if (!measure) drawText(ctx, b.sub, w / 2, bottom, subStyle);
     }
     const rw = Math.min(w - 32, Math.max(measureText(ctx, b.title, titleStyle), narrow ? 0 : measureText(ctx, b.sub, subStyle)) + 32);
-    drawRule(ctx, w / 2 - rw / 2, y - 18, rw, b.color, alpha);
-    drawRule(ctx, w / 2 - rw / 2, bottom + 14, rw, b.color, alpha);
+    if (!measure) drawRule(ctx, w / 2 - rw / 2, y - 18, rw, b.color, alpha);
+    if (!measure) drawRule(ctx, w / 2 - rw / 2, bottom + 14, rw, b.color, alpha);
     return { x: (w - rw) / 2, y: y - 18, w: rw, h: bottom + 14 - (y - 18) };
   }
 
@@ -1228,14 +1382,6 @@ export class HUD {
     drawTag(ctx, tagText, left, 22, { size: 11, mono: true, bg: bossSoon ? PALETTE.boss : TOKENS.signal });
     drawText(ctx, label, left + tagW + 10, 22, labelStyle);
 
-    drawText(ctx, formatTime(world.time), w / 2, 52, {
-      size: 30,
-      weight: 600,
-      mono: true,
-      spacing: 0.04,
-      color: TOKENS.bone,
-      shadow: true,
-    });
   }
 
   /** 右上角：击杀角标 + 等宽计数 */
@@ -1260,7 +1406,7 @@ export class HUD {
    */
   private drawStormHint(
     ctx: CanvasRenderingContext2D, world: World, w: number, h: number,
-    hero: Rect, bossTop: number | null, occupied: (Rect | null)[],
+    hero: Rect, bossTop: number | null, occupied: Block[], used?: Block[],
   ): Rect | null {
     const R = world.storm.radius;
     const p = world.player;
@@ -1307,6 +1453,7 @@ export class HUD {
     ctx.restore();
     // 长句、短句都放不下时只保留方向，不覆盖前面排好的内容。
     blocks.push(arrow);
+    used?.push(arrow);
     const style = { size: 14, weight: 600, spacing: 0.04 };
     const place = (label: string) => {
       const width = measureText(ctx, label, style) + 20;
@@ -1328,12 +1475,11 @@ export class HUD {
   }
 
   // v1.8.0：横竖屏均从技能触区反推血条右沿。先收掉关主角标，再压缩间距，保住全名和百分比。
-  private drawBossBar(ctx: CanvasRenderingContext2D, boss: Enemy, count: number, w: number, h: number): number {
+  private drawBossBar(ctx: CanvasRenderingContext2D, boss: Enemy, count: number, w: number, h: number, knob: Block): number {
     const ratio = clamp(boss.hp / boss.maxHp, 0, 1);
     const x = Math.max(w < 360 ? N_PAD : 40, Math.round((w - 560) / 2));
     const right = Math.min(w - x, skillButtonRect(w, h).x - 10);
     const bw = right - x;
-    const y = h - 34;
     const rate = `${Math.ceil(ratio * 100)}%`;
     const percent: TextStyle = { size: 14, mono: true, align: 'right', color: TOKENS.bone, weight: 800, shadow: true };
     const nameStyle: TextStyle = { ...LABEL, size: 14, spacing: 0.05, color: TOKENS.bone };
@@ -1341,11 +1487,20 @@ export class HUD {
     const tag = { size: 14, bg: PALETTE.boss, mono: true };
     const rx = right - measureText(ctx, rate, percent) - 10;
     const space = rx - x - measureText(ctx, boss.def.name, nameStyle) - measureText(ctx, remain, nameStyle);
-    let offset = 26;
-    if (space >= tagSize(ctx, '关主', tag).w + 18) offset = drawTag(ctx, '关主', x, y - 14, tag) + 8;
+    const badge = tagSize(ctx, '关主', tag).w;
+    const tagged = space >= badge + 18;
+    const offset = tagged ? badge + 8 : 26;
+    const stacked = space < offset + 6;
+    // v1.8.0：数字与血条整组移动，优先保留原高度，摇杆正压在底部时移到它上方。
+    const above = stacked ? 46 : 26;
+    let y = h - 34;
+    if (knob && intersects({ x, y: y - above, w: bw, h: above + 6 }, knob)) {
+      const lower = Math.ceil(knob.y + knob.h + above);
+      y = lower + 6 <= h ? lower : Math.floor(knob.y - 6);
+    }
+    if (tagged) drawTag(ctx, '关主', x, y - 14, tag);
     else crown(ctx, x + 10, y - 14);
     drawText(ctx, boss.def.name, x + offset, y - 14, nameStyle);
-    const stacked = space < offset + 6;
     drawText(ctx, remain, rx, stacked ? y - 35 : y - 14, { ...nameStyle, align: 'right' });
     drawText(ctx, rate, right, y - 14, percent);
     ctx.fillStyle = rgba(TOKENS.ink, 0.7);
@@ -1359,14 +1514,14 @@ export class HUD {
     ctx.fillStyle = rgba(TOKENS.ink, 0.9);
     for (let i = 1; i < 4; i++) ctx.fillRect(x + Math.round((bw * i) / 4), y, 1, 6);
     // v1.8.0：人数另起一行时才多留一行高度，计入文字、角标和阴影。
-    return y - (stacked ? 46 : 26);
+    return y - above;
   }
 
   // v1.8.0：关键指令首帧全亮、整句显示；普通台词保留逐字效果。返回整块占位供教学和方位标记避让。
   private drawRadio(
     ctx: CanvasRenderingContext2D, b: Radio, w: number, h: number,
-    bossTop: number | null, hero: Rect, protectedAreas: (Rect | null)[], occupied: (Rect | null)[], fits?: (r: Rect) => boolean, measureOnly = false,
-  ): Rect | null {
+    bossTop: number | null, hero: Rect, blocks: Block[], fits?: (r: Rect) => boolean,
+  ): { spot: Rect; paint: () => void } | null {
     const t = b.time;
     const alpha = b.instant ? 1 : Math.min(clamp(t / 0.25, 0, 1), clamp((b.duration - t) / 0.5, 0, 1));
     // v1.8.0：固定播报、动态挑战与即时指令在测量和逐字显示前统一用词。
@@ -1374,7 +1529,6 @@ export class HUD {
     // 仍先占位，受保护的广播先压缩留白与署名，按完整正文的实际行数整体避让。
     const messages = (b.instructions ?? [b.line]).map(fieldText);
     const speaker = fieldText(b.who);
-    if (!measureOnly && b.warn && !protectedAreas[0] && !protectedAreas[1] && !this.armory.box) this.drawWarn(ctx, fieldText(b.warn), b.color, t, w, h);
     const size = w < 640 || h < 520 ? 15 : 18;
     const body: TextStyle = { size, weight: b.instant ? 700 : 500, align: 'left', color: TOKENS.bone, alpha };
     const who: TextStyle = { size: b.instant ? 14 : 12, weight: 600, spacing: 0.1, color: b.color, shadow: true, alpha, align: 'left' };
@@ -1384,7 +1538,6 @@ export class HUD {
     const available = h < 360 && !hasBoss ? skill.x - 46 : w - 56;
     const preferred = h < 520 ? Math.min(340, available) : available;
     const bottom = Math.min(h * 0.78 + (w < 640 ? 0 : (size + 8) / 2), h - (h < 520 ? 100 : 148));
-    const required = [hero, skill, pauseButtonRect(w, h), ...protectedAreas];
     // v1.8.0：矮屏两侧各留一枚带距离的门或冠。紧凑底板在技能左侧时，至少留出一枚冠的宽度。
     const edge = hasBoss && h < 400 ? 74 : 0;
     const narrow = Math.min(preferred, skill.x - (hasBoss ? MARKER_SIZE + 30 : 46), w - 2 * edge - 12);
@@ -1420,34 +1573,30 @@ export class HUD {
       // 摇杆头隔开边缘空位时，在较宽的一侧让出三位数距离或整枚横向箭头的宽度。
       ?? (fits ? layout(Math.max(60, side - markerLabelWidth(ctx, '000m')), true, blocks)
         ?? layout(Math.max(60, side - MARKER_SIZE), true, blocks) : null);
-    const result = fit([...required, ...occupied]) ?? fit(required);
-    if (!result && b.essential) {
-      // v1.8.0：必须项已占位，长故事放不下时只保留所有有效的操作指令。
-      return this.drawRadio(ctx, { ...b, instructions: b.essential, essential: undefined }, w, h,
-        bossTop, hero, protectedAreas, occupied, fits, measureOnly);
-    }
+    // v1.8.0：降级由整组试排控制，单个广播不再自行撤掉约束。
+    const result = fit(blocks);
     if (!result) return null;
-    if (measureOnly) return result.spot;
-    const { spot, lines, lh, head, from, pad, style } = result;
-    const top = spot.y + head, left = spot.x;
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = rgba(TOKENS.ink, 0.78);
-    ctx.fillRect(left, spot.y, spot.w, spot.h);
-    ctx.fillStyle = b.color;
-    ctx.fillRect(left, spot.y, 3, spot.h);
-    ctx.restore();
-    if (head) {
-      this.drawSignalBars(ctx, left + pad, top - 10, b.color, t, alpha);
-      drawText(ctx, from, left + pad + 22, top - 10, who);
-    }
-    let remain = b.instant ? Infinity : Math.max(0, Math.floor((t - TYPE_DELAY) * TYPE_CPS));
-    for (let i = 0; i < lines.length && remain > 0; i++) {
-      const line = Array.from(lines[i] ?? '');
-      drawText(ctx, line.slice(0, remain).join(''), left + pad, top + (i + 0.5) * lh, style);
-      remain -= line.length;
-    }
-    return spot;
+    return { spot: result.spot, paint: () => {
+      const { spot, lines, lh, head, from, pad, style } = result;
+      const top = spot.y + head, left = spot.x;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = rgba(TOKENS.ink, 0.78);
+      ctx.fillRect(left, spot.y, spot.w, spot.h);
+      ctx.fillStyle = b.color;
+      ctx.fillRect(left, spot.y, 3, spot.h);
+      ctx.restore();
+      if (head) {
+        this.drawSignalBars(ctx, left + pad, top - 10, b.color, t, alpha);
+        drawText(ctx, from, left + pad + 22, top - 10, who);
+      }
+      let remain = b.instant ? Infinity : Math.max(0, Math.floor((t - TYPE_DELAY) * TYPE_CPS));
+      for (let i = 0; i < lines.length && remain > 0; i++) {
+        const line = Array.from(lines[i] ?? '');
+        drawText(ctx, line.slice(0, remain).join(''), left + pad, top + (i + 0.5) * lh, style);
+        remain -= line.length;
+      }
+    } };
   }
 
   /** 呼叫方标签前的信号格：通话中逐格跳动 */
@@ -1464,7 +1613,7 @@ export class HUD {
   }
 
   /** 警报横幅：字距由宽收紧入场 → 短暂闪烁 → 停留 → 淡出，上下各一道细线 */
-  private drawWarn(ctx: CanvasRenderingContext2D, text: string, color: string, t: number, w: number, h: number): void {
+  private drawWarn(ctx: CanvasRenderingContext2D, text: string, color: string, t: number, w: number, h: number, used: Block[]): void {
     if (t >= WARN_DURATION) return;
     const k = t / WARN_DURATION;
     let alpha = 1;
@@ -1476,6 +1625,9 @@ export class HUD {
     const style: TextStyle = { size, weight: 700, spacing, color, alpha, shadow: true };
     const tw = measureText(ctx, text, style);
     const y = h * 0.21;
+    const rect = { x: (w - tw) / 2 - 12, y: y - size / 2 - 11, w: tw + 24, h: size + 22 };
+    if (rect.x < 0 || used.some(b => intersects(rect, b))) return;
+    used.push(rect);
     drawText(ctx, text, w / 2, y, style);
     drawRule(ctx, w / 2 - tw / 2 - 12, y - size * 0.5 - 10, tw + 24, color, alpha);
     drawRule(ctx, w / 2 - tw / 2 - 12, y + size * 0.5 + 9, tw + 24, color, alpha);
@@ -1512,6 +1664,7 @@ export class HUD {
 
   reset(): void {
     this.armory.reset();
+    this.results.reset();
     this.displayHp = 1;
     this.lagHp = 1;
     this.meterTimer = 0;

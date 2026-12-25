@@ -29,6 +29,8 @@ interface Runtime {
   phaseIndex: number;
   /** 时间轴内已触发的 at 集合（本周期） */
   fired: Set<number>;
+  // v1.8.0：界面按实际出过的招式结束预告，换阶段或进入下一轮不把它重置。
+  readonly cast: Set<BossMove['kind']>;
   cycleT: number;
   /** 待落的雨点 / 延迟重击（Renderer 画预警圈） */
   readonly rain: { kind: 'slam' | 'rain'; x: number; y: number; r: number; dmg: number; t: number; slow?: number }[];
@@ -71,6 +73,36 @@ function firstMoveHint(kind: EnemyKind, level: string): string | undefined {
 
 export class BossSystem {
   private readonly runtimes = new Map<Enemy, Runtime>();
+  // v1.8.0：教学、转阶段和排队的口令都跟随实际施法者。广播合并后仍可独立校验。
+  private readonly sources = new WeakMap<Banner, Enemy>();
+
+  sourceOf(banner: Banner): Enemy | undefined {
+    return this.sources.get(banner);
+  }
+
+  hasCast(boss: Enemy, move: BossMove['kind']): boolean {
+    return this.runtimes.get(boss)?.cast.has(move) ?? false;
+  }
+
+  // v1.8.0：跨阶段的同名招式不能靠历史施放记录判断，连发之间也可能暂时没有在途弹。
+  hasUpcoming(boss: Enemy, move: BossMove['kind']): boolean {
+    const rt = this.runtimes.get(boss);
+    if (!rt) return false;
+    if (move === 'storm' && rt.stormQueue.length) return true;
+    return rt.spec.phases[rt.phaseIndex]!.timeline.some(step => step.move.kind === move && !rt.fired.has(step.at));
+  }
+
+  hasLanding(boss: Enemy): boolean {
+    return !!this.runtimes.get(boss)?.rain.length;
+  }
+
+  private notify(world: World, boss: Enemy, ...args: Parameters<World['announce']>): void {
+    const current = world.banner, queued = current?.next;
+    world.announce(...args);
+    const notice = world.banner !== current ? world.banner : current?.next !== queued ? current?.next : null;
+    if (notice) this.sources.set(notice, boss);
+  }
+
   /** 当前 Boss 的阶段（供 HUD 画阶段点） */
   readonly phaseOf = new Map<Enemy, number>();
 
@@ -107,11 +139,11 @@ export class BossSystem {
     const lesson = hint || (world.level.id === 'l15' && spec.kind === 'sealpriest')
       || (world.level.id === 'l12' && spec.kind === 'weaverwidow');
     const previous = world.banner;
-    world.announce(`${spec.name} · ${spec.faction} · ${spec.title}`, bossStoryLine(spec, world.spawner.level),
+    this.notify(world, boss, `${spec.name} · ${spec.faction} · ${spec.title}`, bossStoryLine(spec, world.spawner.level),
       PALETTE.boss, 5.5, hint ?? `${spec.name} 降临`, undefined, lesson ? 'lesson' : 'arrival');
     const intro = world.banner === previous ? null : world.banner;
     this.runtimes.set(boss, {
-      boss, spec, intro, weftTaught: false, phaseIndex: 0, fired: new Set(), cycleT: 0,
+      boss, spec, intro, weftTaught: false, phaseIndex: 0, fired: new Set(), cast: new Set(), cycleT: 0,
       rain: [], stormQueue: [], phaseShift: 0,
     });
     world.camera.shake(0.8);
@@ -123,7 +155,7 @@ export class BossSystem {
     if (!rt || rt.weftLesson || rt.weftTaught || world.level.id !== 'l12' || world.ended) return;
     const previous = world.banner;
     const story = previous === rt.intro ? rt.intro : null;
-    world.announce(rt.spec.name, story?.line ?? '跑到亮起来的那一头就能解扣。', PALETTE.gold, 3, '快去碰白线头', undefined, 'lesson');
+    this.notify(world, line.owner, rt.spec.name, story?.line ?? '跑到亮起来的那一头就能解扣。', PALETTE.gold, 3, '快去碰白线头', undefined, 'lesson');
     if (world.banner && world.banner !== previous) rt.weftLesson = { line, notice: world.banner, story };
   }
 
@@ -175,7 +207,7 @@ export class BossSystem {
         ? '解扣的时间更短了' : spec.phaseLines[Math.min(idx - 1, spec.phaseLines.length - 1)];
       if (line) {
         const previous = world.banner?.next;
-        world.announce(spec.name, line, spec.def.color, 3.5, 'Boss 变化');
+        this.notify(world, boss, spec.name, line, spec.def.color, 3.5, 'Boss 变化');
         if (world.banner?.next !== previous) rt.pendingPhase = world.banner?.next;
       }
       world.camera.shake(0.5);
@@ -240,6 +272,8 @@ export class BossSystem {
   private fire(rt: Runtime, move: BossMove, world: World): void {
     const { boss, spec } = rt;
     const p = world.player;
+    // v1.8.0：女爵距离不合适会跳过开门，只有真实开门才结束预告。
+    if (move.kind !== 'gate') rt.cast.add(move.kind);
     switch (move.kind) {
       case 'summon': {
         // v1.3：召的是本关已经到场的虫（虫群沿旧线搬家）；本关一种都没到时才回退到脚本里写死的种类
@@ -362,13 +396,14 @@ export class BossSystem {
         // 定向曝光：1.5s 预警后每 0.75s 灼烧不在影内者
         world.exposure = { owner: boss, angle: (move.angle * Math.PI) / 180, t: 0, tick: 0, left: 1.5 + move.duration };
         // v1.8.0：车场登场时已讲过板影，后续仍保留实际光照预警
-        if (world.level.id !== 'l10') world.announce('百叶圣甲', '灯亮——站到板影里', PALETTE.gold, 1.5);
+        if (world.level.id !== 'l10') this.notify(world, boss, '百叶圣甲', '灯亮——站到板影里', PALETTE.gold, 1.5);
         break;
       }
       case 'gate': {
         // v1.8.0：女爵在屏外出生，玩家靠近后才发指令，转阶段也不抢占上一轮的时间
         const outerRadius = 250;
         if (world.stormGate || distSq(p.x, p.y, boss.x, boss.y) > outerRadius ** 2) break;
+        rt.cast.add(move.kind);
         world.stormGate = {
           owner: boss, innerRadius: outerRadius / 2, outerRadius, side: move.side, t: 2.4,
           angle: (move.centerAngle * Math.PI) / 180, width: move.width,
@@ -388,7 +423,7 @@ export class BossSystem {
           intro.time = 0;
           intro.duration = world.stormGate.t;
           rt.intro = null;
-        } else world.announce('环钥女爵', instruction, PALETTE.gold, world.stormGate.t, undefined, 'gate');
+        } else this.notify(world, boss, '环钥女爵', instruction, PALETTE.gold, world.stormGate.t, undefined, 'gate');
         break;
       }
       case 'weft': {
@@ -416,8 +451,10 @@ export class BossSystem {
         world.duty = { owner: boss, left: move.seconds, allow: move.allow, walked: 0, lastX: p.x, lastY: p.y };
         // v1.8.0：首招已讲过清零，后续只报本轮时限，不盖掉登场故事
         if (world.level.id === 'l16' || world.level.id === 'l25') {
-          world.texts.add(p.x, p.y - 44, `步税 · ${move.seconds} 秒内少走`, PALETTE.hp, 14);
-        } else world.announce('仲裁者', `${move.seconds} 秒内少走`, PALETTE.hp, 1.5);
+          // v1.8.0：提前击破、同一步替换步税时，两层飘字都立刻撤下。
+          const duty = world.duty;
+          world.texts.add(p.x, p.y - 44, `步税 · ${move.seconds} 秒内少走`, PALETTE.hp, 14, () => world.duty === duty);
+        } else this.notify(world, boss, '仲裁者', `${move.seconds} 秒内少走`, PALETTE.hp, 1.5);
         break;
       }
       case 'seal': {
@@ -436,7 +473,7 @@ export class BossSystem {
         const sequence = order.map(g => ['点', '杠', '叉'][g]).join(' → ');
         if (world.level.id === 'l15' && rt.intro && world.banner === rt.intro && rt.intro.time < LESSON_SECONDS) {
           rt.intro.warn = `踩印顺序 ${sequence}`;
-        } else world.announce('祭主', `踩印顺序：${sequence}`, PALETTE.gold, 3, undefined, undefined, 'order');
+        } else this.notify(world, boss, '祭主', `踩印顺序：${sequence}`, PALETTE.gold, 3, undefined, undefined, 'order');
         break;
       }
       case 'jaw': {

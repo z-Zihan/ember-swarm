@@ -68,6 +68,14 @@ export interface ArmoryOffer {
   readonly next: ArmoryWeapon;
 }
 
+// v1.8.0：在横幅合并或被后续子步替换前交给界面，阅读计时只属于界面。
+export interface BattleResult {
+  readonly who: string;
+  readonly line: string;
+  readonly color: string;
+  readonly duration: number;
+}
+
 /** 无线电呼叫字幕（波次、Boss 等），HUD 以打字机效果逐字显示 */
 export interface Banner {
   /** 呼叫方标签，如「避难所呼叫」 */
@@ -82,6 +90,7 @@ export interface Banner {
   // v1.8.0：首招与击破可以同屏，读完再接最近的普通消息
   cue?: 'lesson' | 'arrival' | 'defeat' | 'order';
   holdUntil?: number;
+  result?: BattleResult;
   next?: Banner;
   time: number;
   duration: number;
@@ -264,6 +273,7 @@ export class World {
   /** 顿帧剩余时间：大于 0 时冻结模拟，强化打击感 */
   hitstop = 0;
   banner: Banner | null = null;
+  onBattleResult?: (result: BattleResult) => void;
   /** v1.3 出身幕开局：homeLine 广播的倒计时；null = 本局不播（不在出身幕出勤，或已播过） */
   private homeLineDelay: number | null = null;
   /** v1.3 出身幕开局送出的那件本幕普通道具（名字，用于浮字提示） */
@@ -540,7 +550,7 @@ export class World {
     // v1.8.0：同屏的登场故事已经点明剩下的关主
     const teaching = this.banner?.cue === 'lesson' && this.banner.time < LESSON_SECONDS;
     const next = this.boss && !teaching ? `还剩${this.boss.def.name}。` : '';
-    this.announce('幸存者回报', line + next, PALETTE.gold, deployed ? 2 : 4, cleared ? '关主已清' : undefined, deployed ? 'cleared' : undefined, 'defeat');
+    this.announce('幸存者回报', line + next, PALETTE.gold, deployed ? 2 : 4, cleared ? '关主已清' : undefined, deployed ? 'cleared' : undefined, 'defeat', line);
 
     const t5 = this.base('T5');
     if (t5 > 0) this.regenBee = { left: 4, perSec: t5 };
@@ -955,7 +965,10 @@ export class World {
     this.blasts.push({ x, y, radius, damage, color, time: delay, maxTime: delay });
   }
 
-  announce(who: string, line: string, color: string, duration: number, warn?: string, stage?: Banner['stage'], cue?: Banner['cue']): void {
+  announce(who: string, line: string, color: string, duration: number, warn?: string, stage?: Banner['stage'], cue?: Banner['cue'], resultLine?: string): void {
+    // v1.8.0：只转交关门和击破的事实，不把后续故事或「还剩谁」缓存成结果。
+    const result = resultLine ? { who, line: resultLine, color, duration: cue === 'defeat' && !stage ? DEFEAT_SECONDS : duration } : undefined;
+    if (result) this.onBattleResult?.(result);
     // v1.8.0：波次、挑战和转阶段共用这里；关门或女爵死亡会先撤掉门再播结果
     if (this.banner?.stage === 'gate') {
       if (this.stormGate && !stage) return;
@@ -963,7 +976,7 @@ export class World {
     // v1.8.0：所有普通插播共用一处优先级，不能在同一子步把首招和故事一起冲掉
     const current = this.banner;
     const holdUntil = cue === 'lesson' ? LESSON_SECONDS : cue === 'defeat' ? DEFEAT_SECONDS : undefined;
-    const incoming: Banner = { who, line, color, warn, time: 0, duration, stage, cue, holdUntil };
+    const incoming: Banner = { who, line, color, warn, time: 0, duration, stage, cue, holdUntil, result };
     if (!stage && !this.evacuated && current?.holdUntil && current.time < current.holdUntil) {
       if (!cue) {
         current.next = incoming;
@@ -973,6 +986,7 @@ export class World {
       if ((current.cue === 'defeat' && cue === 'lesson') || (current.cue === 'lesson' && cue === 'defeat')) {
         const lesson = cue === 'lesson' ? incoming : current;
         const report = cue === 'defeat' ? incoming : current;
+        lesson.result = report.result;
         lesson.line = report.line + lesson.line;
         lesson.holdUntil = Math.max(LESSON_SECONDS, lesson.time + DEFEAT_SECONDS);
         lesson.next ??= report.next;

@@ -85,3 +85,10 @@ jobs:
       - run: node_modules/.bin/tsx scripts/regress-armory.ts
       # v1.8.0：核对机关、首招教学和各类插播并发时实际画出的口令
       - run: node_modules/.bin/tsx scripts/regress-battle-orders.ts
+      # v1.8.0：首招与机关结束、横幅实际可读时长和摇杆避让
+      - run: node_modules/.bin/tsx scripts/regress-battle-lifecycle.ts
+      # v1.8.0：顶栏和摇杆参与整组排版，排队横幅也要按本帧出招核对
+      - run: node_modules/.bin/tsx scripts/regress-battle-placement.ts
+      - run: node_modules/.bin/tsx scripts/regress-battle-phase.ts
+      # v1.8.0：从画布收集每一笔，检查异变和未登记的内容也不会遮住必须项
+      - run: node_modules/.bin/tsx scripts/regress-battle-ink.ts

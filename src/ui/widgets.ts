@@ -281,6 +281,23 @@ export function drawText(ctx: CanvasRenderingContext2D, text: string, x: number,
   ctx.restore();
 }
 
+// v1.8.0：界面试排与实画共用字体、字距补偿和基线，计入字形越界和下移一像素的投影。
+export function textBounds(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, style: TextStyle): Rect {
+  ctx.save();
+  const spacing = applyFont(ctx, style);
+  const align = style.align ?? 'center';
+  ctx.textAlign = align;
+  ctx.textBaseline = style.baseline ?? 'middle';
+  const m = ctx.measureText(text);
+  ctx.restore();
+  const fraction = align === 'center' ? 0.5 : align === 'right' || align === 'end' ? 1 : 0;
+  const left = Math.max(m.actualBoundingBoxLeft ?? 0, m.width * fraction);
+  const right = Math.max(m.actualBoundingBoxRight ?? 0, m.width * (1 - fraction));
+  const ascent = m.actualBoundingBoxAscent ?? fontPixels(style.size) / 2;
+  const descent = m.actualBoundingBoxDescent ?? fontPixels(style.size) / 2;
+  return { x: x + spacing * fraction - left, y: y - ascent, w: left + right, h: ascent + descent + (style.shadow ? 1 : 0) };
+}
+
 /** 相对绘制基线的实测字形下沿。 */
 export function textDescent(ctx: CanvasRenderingContext2D, text: string, style: TextStyle): number {
   ctx.save();

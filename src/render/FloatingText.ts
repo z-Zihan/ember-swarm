@@ -9,6 +9,8 @@ interface FloatText {
   size: number;
   life: number;
   maxLife: number;
+  // v1.8.0：机关提前结束时不再画提示，保持环形缓冲原有的回收顺序。
+  visible?: () => boolean;
   /** 合并伤害：归属的敌人（null 为普通飘字，不参与合并）、通道、累计值、变色阈值 */
   owner: object | null;
   channel: number;
@@ -85,8 +87,9 @@ export class FloatingTexts {
     return this.size;
   }
 
-  add(x: number, y: number, text: string, color: string, size = 13): void {
+  add(x: number, y: number, text: string, color: string, size = 13, visible?: () => boolean): void {
     const t = this.alloc();
+    t.visible = visible;
     t.x = x + (Math.random() - 0.5) * 10;
     t.y = y;
     t.vy = -60;
@@ -203,6 +206,7 @@ export class FloatingTexts {
     ctx.fillStyle = 'rgba(0,0,0,0.82)';
     for (let i = 0; i < this.size; i++) {
       const t = this.ring[(this.head + i) % this.max] as FloatText;
+      if (t.visible && !t.visible()) continue;
       const k = t.life / t.maxLife;
       const pop = k > 0.8 ? 1 + (k - 0.8) * 2 : 1;
       ctx.globalAlpha = Math.min(1, k * 2.5);
@@ -216,6 +220,7 @@ export class FloatingTexts {
     let lastColor = '';
     for (let i = 0; i < this.size; i++) {
       const t = this.ring[(this.head + i) % this.max] as FloatText;
+      if (t.visible && !t.visible()) continue;
       const k = t.life / t.maxLife;
       // 出现时略微放大再回落，更有"弹"的感觉（量化到 2px）
       const pop = k > 0.8 ? 1 + (k - 0.8) * 2 : 1;

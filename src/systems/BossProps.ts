@@ -185,7 +185,9 @@ export function updateStormGates(w: World, dt: number): void {
     }
     // v1.8.0：先解除指令保护，让落脚结果接管播报
     w.stormGate = null;
-    w.announce('环钥女爵', ok ? '落脚正确' : '错侧 · 受罚', ok ? PALETTE.gold : PALETTE.hp, 2);
+    // v1.8.0：关门结果交给界面保留，普通横幅仍走原来的优先级。
+    const result = ok ? '落脚正确' : '错侧 · 受罚';
+    w.announce('环钥女爵', result, ok ? PALETTE.gold : PALETTE.hp, 2, undefined, undefined, undefined, result);
   }
 }
 

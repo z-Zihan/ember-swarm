@@ -1,10 +1,10 @@
 // v1.8.0：战斗提示只读本帧的场上对象，既不改广播槽，也不依赖最后登记的关主。
 import type { Enemy } from '../entities/Enemy';
 import { clamp } from '../game/math';
-import type { Banner, World } from '../game/World';
+import type { Banner, BattleResult, World } from '../game/World';
 import { PALETTE, TOKENS, rgba } from '../render/color';
 import { stormGateSide } from '../systems/BossProps';
-import { BOSSES } from '../systems/Bosses';
+import { BOSSES, type BossMove } from '../systems/Bosses';
 import { EVAC_COLOR } from '../systems/Evac';
 import { pauseButtonRect, skillButtonRect } from '../systems/Input';
 import type { SkillKind } from '../systems/Characters';
@@ -107,16 +107,110 @@ function bossTitle(world: World, boss: Enemy): string {
   return `${spec.name} · ${deputy ? '副将 1/2' : spec.faction} · ${spec.title}`;
 }
 
-export function battleRadio(world: World, boss: Enemy | undefined, start: number): Radio | null {
+// v1.8.0：以首个实际出手的招式为界。未出手时可以预告，之后操作只由场上状态提供。
+// 税印预告由开始计税接管，剪颚在仍能命中时同时保留第一招的动作句。
+const FIRST_MOVE: Partial<Record<Enemy['def']['kind'], BossMove['kind']>> = {
+  emberbrood: 'eggs', broodmother: 'eggs', bonefort: 'slam', icegiant: 'slam',
+  thorncrown: 'aimed', boss: 'dash', bloodlord: 'pull', embergod: 'storm',
+  foldbeast: 'fold', tracemoth: 'trace', louverbeetle: 'light', keyduchess: 'gate',
+  weaverwidow: 'weft', sealpriest: 'seal', scalearbiter: 'duty', jawemperor: 'jaw',
+};
+
+// v1.8.0：每次绘制按施法者重建口令。登场动作、首招大字、故事夹带的操作和
+// 阶段预告（含排队恢复）都走这里。实际出手后交给场上机关，不能直接重放原句。
+function operation(world: World, enemy: Enemy, text: string | undefined, move = FIRST_MOVE[enemy.def.kind], phase = false): string | undefined {
+  if (!text || !move || enemy.dead || enemy.hp <= 0) return;
+  const bosses = world.bosses;
+  if (phase) return bosses.hasUpcoming(enemy, move) ? text : undefined;
+  if (!bosses.hasCast(enemy, move) && bosses.currentPhase(enemy) === 0) return text;
+  if (text === ACTIONS[enemy.def.kind]) {
+    if (move === 'jaw' && world.jaws.some(j => j.owner === enemy && !j.hit)) return text;
+    if (move === 'slam' && bosses.hasLanding(enemy)) return text;
+  }
+  return undefined;
+}
+
+// v1.8.0：阶段正文按用途拆开。实时口令只从 liveOrders 生成，尤其跳过开门不能说「门开了」。
+// 纯说明保留，复合预告逐招判断，未登记的操作不从旧字符串直接放行。
+function phaseText(world: World, source: Enemy, line: string): string | undefined {
+  const phase = world.bosses.currentPhase(source);
+  const kind = source.def.kind;
+  if (kind === 'weaverwidow' && line === '解扣的时间更短了') return line;
+  if (world.bosses.bossSpec(source)?.phaseLines[phase - 1] !== line) return;
+  const upcoming = (move: BossMove['kind'], text = line) => operation(world, source, text, move, true);
+  switch (kind) {
+    case 'embergod':
+    case 'boss': {
+      if (phase === 1) return kind === 'boss' ? line : upcoming('rain');
+      const ring = kind === 'boss' ? 'ring' : 'storm';
+      const volley = upcoming(ring, ring === 'storm' ? '小心连发弹环' : '小心弹环');
+      const dash = upcoming('dash', '小心冲锋');
+      return volley && dash ? line : volley ?? dash;
+    }
+    case 'icegiant':
+    case 'bonefort': return phase === 1 ? upcoming('slam') : line;
+    case 'bloodlord': return phase === 1 ? upcoming('pull') ?? '血侯会自己回血' : line;
+    case 'weaverwidow': return phase === 1 ? line : undefined;
+    case 'scalearbiter': return phase === 1 ? line : undefined;
+    case 'thorncrown': return phase === 1 ? upcoming('rain') : line;
+    case 'emberbrood': return phase === 2 ? upcoming('rain') : line;
+    case 'jawemperor':
+    case 'broodmother':
+    case 'louverbeetle': return line;
+    default: return;
+  }
+}
+
+function currentBanner(world: World): Banner | null {
   const b = world.banner;
-  if (world.ended) return world.evacuated ? b : null;
+  if (!b || b.cue === 'order' || b.stage === 'gate') return null;
+  const source = world.bosses.sourceOf(b);
+  if (!source) return b.warn === 'Boss 变化' || b.cue === 'lesson' || b.cue === 'arrival' ? null : b;
+  if (source.dead || source.hp <= 0) return null;
+  if (b.cue !== 'lesson' && b.cue !== 'arrival') {
+    const line = b.warn === 'Boss 变化' && phaseText(world, source, b.line);
+    return line ? { ...b, line } : null;
+  }
+  // 结果有独立的阅读时间。踩印顺序和挂扣指引只取本帧对象，登场故事继续播。
+  let line = b.result ? b.line.replace(b.result.line, '') : b.line;
+  if (source.def.kind === 'broodmother' && !operation(world, source, '先打卵')) line = line.replace('，先打卵！', '。');
+  if (b.warn === '快去碰白线头' && line === '跑到亮起来的那一头就能解扣。') return null;
+  const warn = b.warn === '快去碰白线头' || b.warn?.startsWith('踩印顺序') ? undefined : operation(world, source, b.warn);
+  return { ...b, warn, line };
+}
+
+// v1.8.0：事件和原横幅共享同一个结果对象。试排、暂停和没有位置时都不扣时间。
+export class BattleResults {
+  private readonly seen = new WeakSet<BattleResult>();
+  private readonly pending: { result: BattleResult; left: number }[] = [];
+
+  receive(result: BattleResult): void {
+    if (this.seen.has(result)) return;
+    this.seen.add(result);
+    this.pending.unshift({ result, left: result.duration });
+  }
+
+  get current(): BattleResult | undefined { return this.pending[0]?.result; }
+
+  markRead(dt: number): void {
+    const first = this.pending[0];
+    if (first && (first.left -= dt) <= 1e-9) this.pending.shift();
+  }
+
+  reset(): void { this.pending.length = 0; }
+}
+
+export function battleRadio(world: World, boss: Enemy | undefined, start: number, result?: BattleResult): Radio | null {
+  const b = currentBanner(world);
+  if (world.ended) return world.evacuated && !b?.stage ? b : null;
   const lines: string[] = [];
   const owner = boss && liveOrders(world, lines);
   const gate = world.stormGate;
   const evacuating = !boss && world.evac && (evacOrder(world, start) || b?.stage === 'evac');
   const held = b?.cue === 'lesson' && b.time < (b.holdUntil ?? 0);
-  const result = b?.who === '环钥女爵' && !gate && (b.line === '错侧 · 受罚' || b.line === '落脚正确');
   let who = owner ? bossTitle(world, owner) : '';
+  // v1.8.0：近身开门时故事在署名里，站位仍只读当前这道门。
+  if (gate && owner === gate.owner && world.banner?.stage === 'gate' && world.bosses.sourceOf(world.banner) === owner) who = world.banner.who;
   let color: string = owner ? PALETTE.gold : PALETTE.boss;
   const add = (line: string) => { if (!lines.includes(line)) lines.push(line); };
   if (evacuating && world.evac) {
@@ -127,38 +221,45 @@ export function battleRadio(world: World, boss: Enemy | undefined, start: number
   }
   // v1.8.0：能一起排下就保留故事和动作句。极矮屏先留齐实战口令，不让长故事挤掉整块。
   const essential = lines.slice();
-  // v1.8.0：首招与副将机关并排。挂扣和开印后优先说具体操作，关门当帧先交代结果。
-  if (boss && !result) {
+  const requireLine = (line: string) => {
+    add(line);
+    if (!essential.includes(line)) essential.push(line);
+  };
+  if (boss) {
     const kind = boss.def.kind;
-    const specific = (kind === 'sealpriest' && (world.sealPuzzle || b?.cue === 'order' || b?.warn?.startsWith('踩印顺序') || boss.stun > 0))
-      || (kind === 'keyduchess' && gate) || (kind === 'scalearbiter' && world.duty)
-      || (kind === 'weaverwidow' && world.weftHook.line);
-    const action = ACTIONS[kind];
-    if (action && !specific && (boss.age < 2.5 || (kind === 'bonefort' && boss.age < 5.5))) {
-      add(action);
-      if ((kind === 'emberbrood' || kind === 'bonefort') && !essential.includes(action)) essential.push(action);
+    const action = operation(world, boss, ACTIONS[kind]);
+    const live = (kind === 'sealpriest' && world.sealPuzzle) || (kind === 'keyduchess' && gate)
+      || (kind === 'scalearbiter' && world.duty) || (kind === 'weaverwidow' && world.weftHook.line);
+    if (action && !live
+      && (boss.age < 2.5 || (kind === 'bonefort' && boss.age < 5.5))) {
+      if (kind === 'emberbrood' || kind === 'bonefort' || (kind === 'jawemperor' && held && !owner)) requireLine(action);
+      else add(action);
       who ||= bossTitle(world, boss);
     }
-    if (world.bosses.pendingRain().length) {
-      const dodge = lines.find(line => line.includes('红圈')) ?? '快离开地上的红圈';
-      add(dodge);
-      if (!essential.includes(dodge)) essential.push(dodge);
-      who ||= bossTitle(world, boss);
+    for (const enemy of world.bossesAlive()) {
+      if (!world.bosses.hasLanding(enemy)) continue;
+      requireLine(lines.find(line => line.includes('红圈')) ?? '快离开地上的红圈');
+      who ||= bossTitle(world, enemy);
     }
   }
-  // v1.8.0：首印顺序可能也留在登场大字里，机关结束后不能从旧大字或排队横幅再播。
-  if (b && (held || b.cue === 'defeat' || b.stage === 'cleared' || b.stage === 'evac' || result || (gate && b.stage === 'gate'))) {
-    if (b.warn && !b.warn.startsWith('踩印顺序')) add(b.warn);
-    if (b.stage !== 'gate') add(b.line);
-    if (!who || b.stage === 'gate') who = b.who;
+  if (b && (held || b.stage === 'cleared' || b.stage === 'evac')) {
+    if (b.warn) requireLine(b.warn);
+    if (b.cue !== 'defeat') add(b.line);
+    if (!who) who = b.who;
     if (!owner && !evacuating) color = b.color;
+  }
+  if (result) {
+    const share = !lines.length && world.evac && !boss && b && !b.result && !b.cue;
+    requireLine(result.line);
+    if (share) add(CALLS.get(b.line) ?? b.line);
+    if (!who) { who = result.who; color = result.color; }
   }
   if (lines.length) {
     const instructions = lines.length > 1 || owner || held || evacuating || result ? lines : undefined;
     const shorter = essential.length && essential.length < lines.length ? essential : undefined;
     return { who, line: lines[0]!, color, instructions, essential: shorter, time: b?.time ?? 0, duration: b?.duration ?? 0, instant: true };
   }
-  if (!b || b.cue === 'order' || b.stage === 'gate' || ((boss || world.evac) && b.who === '避难所 · 撤离频道')) return null;
+  if (!b || b.cue === 'defeat' || (b.result && !b.cue) || ((boss || world.evac) && b.who === '避难所 · 撤离频道')) return null;
   const line = CALLS.get(b.line) ?? b.line;
   if (b.cue === 'lesson' || b.cue === 'arrival') return { ...b, line, warn: undefined, instant: true };
   return line === b.line ? b : { ...b, line };
@@ -217,11 +318,12 @@ export function freeSpot(box: Rect, bounds: Rect, blocks: readonly (Rect | null)
   // v1.8.0：广播的最近空位还要容得下整组导航，失败就继续检查其它边界。
   const first = { ...box, x: x0, y: y0 };
   if (free(x0, y0) && (!fits || fits(first))) return first;
-  const xs = [x0, bounds.x, right], ys = [y0, bounds.y, bottom];
+  // v1.8.0：顶栏和整组控件共用边界时，重复坐标只试一次，避免反复求同一组导航。
+  const xs = new Set([x0, bounds.x, right]), ys = new Set([y0, bounds.y, bottom]);
   for (const b of blocks) {
     if (!b) continue;
-    xs.push(Math.floor(b.x - box.w), Math.ceil(b.x + b.w));
-    ys.push(Math.floor(b.y - box.h), Math.ceil(b.y + b.h));
+    xs.add(Math.floor(b.x - box.w)).add(Math.ceil(b.x + b.w));
+    ys.add(Math.floor(b.y - box.h)).add(Math.ceil(b.y + b.h));
   }
   let best = Infinity, result: Rect | null = null;
   for (const x of xs) for (const y of ys) {
@@ -283,8 +385,7 @@ function drawMarker(ctx: CanvasRenderingContext2D, kind: Marker, x: number, y: n
 // v1.8.0：先排完屏外关主和撤离门，全部放得下才返回绘制函数。试排不落笔，箱子只用最终空位。
 export function planPointers(
   ctx: CanvasRenderingContext2D, world: World, bosses: readonly Enemy[], w: number, h: number, zoom: number,
-  radio: Rect | null, event: Rect | null, progress: Rect | null,
-  warning: Rect | null, hero: Rect, tip: Rect | null, bossTop: number | null, knob: Rect | null, card: Rect | null,
+  bossTop: number | null, progress: Rect | null, blocks: (Rect | null)[], tight: boolean,
 ): ((occupied: Rect[]) => void) | null {
   const crate = world.events.crate;
   const cx = w / 2, cy = h / 2;
@@ -292,7 +393,6 @@ export function planPointers(
   const bottom = Math.min(h - (bosses.length || h < 520 ? 96 : 40), (bossTop ?? h) - 30);
   const pause = pauseButtonRect(w, h), skill = skillButtonRect(w, h);
   // v1.8.0：沿边、向内和紧凑排布都要保护同一组内容，已画标记按整个图文框占位。
-  const blocks = [radio, progress, warning, hero, tip, event, knob, card];
   const placed: (Rect & { angle: number; kind: Marker; label: string; cy: number; wrap: boolean })[] = [];
   function place(target: Point, kind: Marker, compact = false): boolean {
     const { x: sx, y: sy } = project(world, target, w, h, zoom);
@@ -337,8 +437,9 @@ export function planPointers(
     const reach = (along: number, across: number) => Math.ceil(Math.max(13, 22 * along, 14 * along + 5 * across)) + 1;
     const horizontal = reach(cos, Math.abs(sin));
     const vertical = reach(sin > 0.65 ? sin : -sin, cos);
-    const bounds = { x: 0, y: 96, w, h: bottom + 30 - 96 };
-    const avoid = [pause, skill, ...blocks, ...placed];
+    const start = tight ? 0 : 96;
+    const bounds = { x: 0, y: start, w, h: (tight ? bossTop ?? h : bottom + 30) - start };
+    const avoid = [...blocks, ...placed];
     for (const wrap of kind === 'gate' ? [false, true] : [false]) {
       const lines = wrap ? label.split(' ') : [label];
       const bw = Math.max(2 * horizontal, ...lines.map(line => markerLabelWidth(ctx, line)));

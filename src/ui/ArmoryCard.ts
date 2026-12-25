@@ -160,10 +160,12 @@ export class ArmoryCard {
     const title = y + (tight ? 8 : 16);
     ctx.save();
     roundPath(ctx, x, y, w, h, 8);
+    // v1.8.0：卡片紧挨顶栏或口令时，按钮柔光和外框描边不能溢出已确认的卡位。
+    ctx.clip();
     ctx.fillStyle = rgba(TOKENS.ink, tight ? 0.8 : 0.94);
     ctx.fill();
     ctx.strokeStyle = rgba(PALETTE.gold, 0.75);
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 2;
     ctx.stroke();
     drawText(ctx, '军械柜', left, title, { align: 'left', weight: 800, size: tight ? 14 : 16, color: PALETTE.gold });
     const keyX = right - drawKey(ctx, 'Enter', right, title + 2, { align: 'right' });
