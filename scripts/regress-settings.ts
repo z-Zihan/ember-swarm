@@ -112,7 +112,7 @@ try {
   assert.equal(saved.get('ember-swarm.muted'),'1');
   pass('S4-9 标题静音与触区通过');
 
-  const { passiveOption, rewardOption } = await load('systems/Upgrades') as typeof import('../src/systems/Upgrades');
+  const { passiveOption, rewardOption, rollUpgrades } = await load('systems/Upgrades') as typeof import('../src/systems/Upgrades');
   Object.assign(game,{runCharacter:'scout',runContract:'scavenger'});
   game.startRun();
   const world = game.world;
@@ -140,7 +140,7 @@ try {
   assert.equal(CONTRACT_DEFS.eliteHunter.description,'本局打倒 3 只精英，带特殊能力的也算');
   assert.equal(CONTRACT_DEFS.scavenger.description,'本局击杀 300 只');
   const { MUTATION_CATALOG } = await load('systems/MutationCatalog') as typeof import('../src/systems/MutationCatalog');
-  const { BASE_NODE_DEFS } = await load('systems/BaseTree') as typeof import('../src/systems/BaseTree');
+  const { BASE_NODE_DEFS, emptyBaseLevels } = await load('systems/BaseTree') as typeof import('../src/systems/BaseTree');
   for (const def of MUTATION_CATALOG) assert.doesNotMatch(def.name + def.desc, /Boss|尸群|尸潮/);
   for (const def of Object.values(BASE_NODE_DEFS)) assert.doesNotMatch(def.effect(1), /Boss|初武|升到 V/);
   assert.match(BASE_NODE_DEFS.F8.effect(1), /主武器（第一格）升到满级/);
@@ -240,7 +240,24 @@ try {
       tag:'Lv '+fromLevel+' → 4', description:def.describe(4,fromLevel),
     }))];
   });
-  const deck = [...rewards,...long,...twoLines,...special];
+  // v1.8.0：六行武器说明、协同和多项联动同时挤进矮卡，提示也要避开角键。
+  const paired = [
+    { ...summon, description: summon.description+'　联动 → 旧城霓虹 / 联动 → 末站检票' },
+    { ...long[0]!, description: long[0]!.description+'　联动 → 白汽开锅 / 联动 → 冰上签名 / 联动 → 霜路留痕 / 联动 → 坏消息 / 联动 → 以毒换药 / 联动 → 拆线' },
+    { ...long[0]!, key:'weapon:orbit', icon:'orbit', title:weaponDefOf('orbit').name,
+      description:weaponDefOf('orbit').summary+'　⚡ 协同 → 刃舞　联动 → 护星 / 联动 → 扫街卫星' },
+    // v1.8.0：在同一手里逼出最紧的多效果排版，核对联动不会盖住内轨或裂弹说明。
+    { ...long[1]!, description: long[1]!.description+'　联动 → 白汽开锅 / 联动 → 串灯 / 联动 → 回执 / 联动 → 末站检票 / 联动 → 坏消息 / 联动 → 以毒换药' },
+    { ...special[0]!, description: special[0]!.description+'　联动 → 护星 / 联动 → 扫街卫星' },
+    { ...special[3]!, description: special[3]!.description+'　联动 → 回执 / 联动 → 请踩这里 / 联动 → 红心验章' },
+  ];
+  const missing: string[] = [];
+  // v1.8.0：只合并紧挨着绘制的同字同尺寸、下移一像素的投影。重复出现的正文仍逐行检查。
+  const withoutShadows = (rows: typeof labels) => rows.filter((row,k)=>{
+    const next = rows[k+1];
+    return !(next && row.text===next.text && row.x===next.x && row.w===next.w && row.h===next.h && row.y===next.y+1);
+  });
+  const deck = [...rewards,...long,...twoLines,...special,...paired];
   const session = run();
   spawn(session);
   session.rewards.rerolls = 1;
@@ -270,16 +287,20 @@ try {
         const button = corner && labels.find(l=>l.alpha>0 && l.text===mark && area(l,corner)>0);
         if (corner) assert.ok(button);
         const rows = labels.filter(l=>l.alpha>0 && area(l,box)>0 && l!==button);
-        // v1.8.0：只合并紧挨着绘制的同字同尺寸、下移一像素的投影。重复出现的正文仍逐行检查。
-        const lines = rows.filter((row,k)=>{
-          const next = rows[k+1];
-          return !(next && row.text===next.text && row.x===next.x && row.w===next.w && row.h===next.h && row.y===next.y+1);
-        });
+        const lines = withoutShadows(rows);
         for (const [k,line] of lines.entries()) for (const other of lines.slice(k+1)) {
           assert.equal(area(line,other),0,JSON.stringify([w,h,card.key,line,other]));
         }
         const text = lines.map(l=>l.text).join('');
         const copy = cardTextOf(card,session);
+        // v1.8.0：最矮的四选一也要同时保住格数、整句机制和角键。
+        if (card.tag === '新武器') assert.match(text,/选后武器 2\/4/);
+        if (card===paired[0]) assert.match(text,/光束聚焦可追打、减速/);
+        if (card===paired[1]) assert.match(text,/炸开点火/);
+        if (card===paired[2]) assert.match(text,/配烬木回旋镖.*范围.*冷却.*短暂无敌.*聚拢经验石/);
+        if (card===paired[3] && !/炸开点火.*追打.*掉经验石.*减速.*传火.*回血/.test(text)) missing.push(text);
+        if (card===paired[4] && !/短暂无敌.*聚拢经验石/.test(text)) missing.push(text);
+        if (card===paired[5] && !/掉经验石.*追打.*炸开/.test(text)) missing.push(text);
         if (card.key === 'reward:P24') {
           assert.match(text,/下次升级.*还能选.*出现.*失效.*退还/);
           assert.doesNotMatch(text,/必定出现/);
@@ -307,9 +328,84 @@ try {
       }
     }
   }
+  // v1.8.0：三选一也会比四选一矮。用实际抽出的手牌核对最终画布，再提交验证联动。
+  const comboViews = [[320,420],[375,440],[320,320],[320,419],[320,460],[390,844],[375,667],[320,568],[844,390]] as const;
+  for (const hero of ['survivor','scout']) {
+    const world = run(0,hero,[],{...emptyBaseLevels(),L2:1,T7:1});
+    world.buildPref = 'free';
+    const draw = (id: string, pick: number) => {
+      world.player.level = 2 + world.levelUpCount;
+      world.player.pendingLevelUps = 1;
+      const rand = Math.random, seq = [0.1,pick,0.6];
+      try {
+        Math.random = () => seq.shift() ?? 0.5;
+        const cards = rollUpgrades(world);
+        assert.equal(cards.length,3);
+        assert.equal(cards[0]!.icon,id);
+        return cards;
+      } finally { Math.random = rand; }
+    };
+    const arc = hero==='survivor';
+    if (!arc) {
+      for (const [id,pick] of [['arc',0.021484375],['g_boomerang_39',0.91162109375]] as const) {
+        assert.ok(draw(id,pick)[0]!.apply(world));
+        world.levelUpCount++;
+      }
+    }
+    const cards = arc ? draw('arc',0.01525) : draw('g_zone_30',0.5234375);
+    const expected = arc ? /冷却 -15%.*追打.*选后武器 2\/4/ : /炸开点火.*掉经验石.*减速.*选后武器 4\/4/;
+    spawn(world);
+    for (const mark of ['封','钉','']) {
+      world.banishPending = mark==='封';
+      if (mark==='钉') world.rewards.owned.add('P24');
+      else world.rewards.owned.delete('P24');
+      compact.open(cards,world);
+      for (const [w,h] of comboViews) {
+        // 初发、连升走打开，重掷、失效换手走替换。旋转时保留同一批卡。
+        for (const replace of [false,true]) {
+          if (replace) compact.replaceHand(cards);
+          compact.update(1,input(),w,h);
+          paint(()=>compact.draw(ctx,w,h,4));
+          const box = compact['rects'][0]!, corner = compact['cornerRects'][0]!;
+          const controls = [compact['rerollRect']!,compact['confirmRect']!];
+          separate(w,h,[...compact['rects'],...controls]);
+          if (mark) {
+            assert.ok(corner.w>=44 && corner.h>=44 && labels.some(l=>l.alpha>0 && l.text===mark && area(l,corner)>0));
+          }
+          const rows = labels.filter(l=>l.alpha>0 && l.text!==mark && area(l,box)>0);
+          const ink = rows.map(l=>l.text).join('');
+          if (!expected.test(ink)) missing.push([w,h,mark,replace,ink].join(' '));
+          const lines = withoutShadows(rows);
+          separate(w,h,mark ? [...lines,corner] : lines);
+          for (const l of lines) assert.ok(l.h>=10.5 && Math.abs(area(l,box)-l.w*l.h)<0.01,ink);
+        }
+      }
+    }
+    assert.ok(cards[0]!.apply(world));
+    assert.deepEqual(world.links.active.map(l=>l.def.id),arc ? ['stringLights'] : ['steam','receipt','frostSign']);
+  }
+  assert.deepEqual(missing,[]);
+  pass('三选一协同和多联动 × '+comboViews.length+' 种尺寸 × 3 种角键 × 打开和换手，画布与激活效果通过');
+
+  // v1.8.0：左侧两只近敌、右侧五只远敌，首轮目标与选角、新武器、升级说明一致。
+  const frost = run(0,'frostwitch');
+  for (const x of [-60,-90,120,125,130,135,140]) frost.spawnEnemy(frost.enemyDefOf('brute'),x,0,1,1);
+  frost['rebuildGrid']();
+  const missile = frost.weapons[0]!;
+  missile.readyNow();
+  missile.update(1/60,frost);
+  assert.deepEqual(frost.projectiles.map(p=>p.target?.x),[-60,-90]);
+  const launcher = weaponDefOf(missile.id);
+  assert.match(launcher.summary,/最近.*飞弹，挨到的虫走慢/);
+  assert.match(launcher.describe(2,1),/最近.*飞弹/);
+  const witch = new CharacterScreen();
+  witch.open('frostwitch',LEVELS[0]!);
+  witch.update(1,input(),390,844);
+  assert.match(paint(()=>witch.draw(ctx,390,844)),/开火方式.*最近.*飞弹，挨到的虫走慢/);
+  pass('霜巫首轮选敌、选角与武器说明通过');
   compact.reset();
   saved.delete('ember.quickPick');
-  pass('S4-10 单挑契广播、'+rewards.length+' 张奖励卡、9 张特殊武器卡、7 把长说明武器、2 张双行标题 × '+shortViews.length+' 种矮屏 × 封条、钉卡和无角键，文字互斥、重掷和确认键通过');
+  pass('S4-10 单挑契广播、'+rewards.length+' 张奖励卡、9 张特殊武器卡、7 把长说明武器、'+paired.length+' 张组合卡、2 张双行标题 × '+shortViews.length+' 种矮屏 × 封条、钉卡和无角键，文字互斥、重掷和确认键通过');
   pass('S4-10 两种窄屏、六张奖励卡、关卡、合约、撤离与武器文案通过');
 
   const { SaveScreen } = await load('ui/SaveScreen') as typeof import('../src/ui/SaveScreen');

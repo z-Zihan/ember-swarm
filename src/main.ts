@@ -675,7 +675,8 @@ class Game {
     // 进入前重读存档，保证与 localStorage 一致（多标签页等情况）
     if (this.base.awaitingCheck) this.refreshBase(verified);
     else this.records = verified ?? loadRecords();
-    this.base.open(undefined, target);
+    // v1.8.0：标题、选关与结算进基地都按当前主角的初始武器说明适用性。
+    this.base.open(undefined, target, CHARACTER_BY_ID.get(this.runCharacter)?.startWeapon);
     this.audio.play('select');
     this.fsm.go('base');
   }
@@ -762,7 +763,8 @@ class Game {
     this.mutation.open(rollMutationOffer(undefined, lv), this.runContract, defaultPref);
     const difficulty = difficultyOf(this.runTier);
     this.mutation.runLabel = `第 ${this.runLevel + 1} 关 · ${lv.name}`;
-    this.mutation.difficultyLabel = `${difficulty.name} / 难度 ×${difficulty.creditMul.toFixed(2)}`;
+    // v1.8.0：把档位交给异变页，和所选异变一起列出经验折算倍率。
+    this.mutation.difficulty = difficulty;
     this.audio.play('select');
     this.fsm.go('mutation');
   }

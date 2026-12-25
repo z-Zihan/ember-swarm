@@ -7,8 +7,11 @@ import type { TitleScreen } from '../src/ui/TitleScreen';
 import type { LevelScreen } from '../src/ui/LevelScreen';
 import type { MutationScreen } from '../src/ui/MutationScreen';
 import type { BaseScreen } from '../src/ui/BaseScreen';
-import { area, ctx, labels, paths, saved, sizes, storage, LEVELS, CHARACTERS, CharacterScreen } from './lib/hud';
+import { area, ctx, labels, paths, saved, sizes, storage, LEVELS, CHARACTERS, CharacterScreen, weaponDefOf } from './lib/hud';
 import { game, resize } from './lib/shell';
+
+import { BASE_NODE_DEFS, baseNodePrice } from '../src/systems/BaseTree';
+import { creditMultiplier } from '../src/systems/Mutations';
 
 const { title, levelScreen: level, base, mutation } = game as unknown as {
   title: TitleScreen; levelScreen: LevelScreen; base: BaseScreen; mutation: MutationScreen;
@@ -123,6 +126,63 @@ level.open(0,{});
 choose();
 assert.match(paint(()=>level.draw(ctx,390,844)),/已过 0 \/ 3 档/);
 
+// v1.8.0：首次绘制、换幕、变矮、进度改变和手动滚动分开验。整行都要在裁剪区内。
+for (const [w,h] of [...views,[390,390],[320,339],[320,340]] as const) {
+  const visible=(idx:number)=>{
+    const text=paint(()=>level.draw(ctx,w,h));
+    const r=level['rows'][idx%5]!;
+    assert.equal(level['selected'],idx);
+    assert.ok(r.y>=level['listTop'] && r.y+r.h<=level['listBottom'],JSON.stringify([w,h,idx,r]));
+    const lines=labels.filter(l=>l.y>=r.y && l.y+l.h<=r.y+r.h && l.alpha>0);
+    separate(w,h,[...level['tierRects'],level['startRect']!,level['baseRect']!,r]);
+    return {text,lines,r};
+  };
+  // v1.8.0：所有关卡的规则都要放得下，不能只让短句通过。
+  for (const [i,def] of LEVELS.entries()) {
+    level.open(i,progress);
+    level.update(1,input(),w,h);
+    const {lines,r}=visible(i);
+    const rule=lines.find(l=>l.text.includes(def.rule));
+    assert.ok(rule && rule.x>=r.x && rule.x+rule.w<=r.x+r.w,JSON.stringify([w,h,i,rule,r]));
+    for (const other of lines) if (rule!==other) assert.equal(area(rule,other),0,JSON.stringify([w,h,i,rule,other]));
+  }
+  level.open(1,{l01:1});
+  visible(1);
+  level.open(24,progress);
+  visible(24);
+  level.update(1,input(),w,h);
+  const {text,lines,r}=visible(24);
+  assert.ok(lines.some(l=>l.text.includes(LEVELS[24]!.rule) && l.x+l.w<=r.x+r.w),text);
+  if (w>=640 || h>=340) assert.match(text,/经验换信用点 ×2.20/);
+  if (h===667 || h===568) {
+    assert.ok(!lines.some(l=>l.text===LEVELS[24]!.story.brief));
+    assert.equal(level.update(1,input(center(r)),w,h),null);
+    assert.ok(visible(24).lines.some(l=>l.text===LEVELS[24]!.story.brief));
+  }
+  if (r.h===96) assert.ok(lines.some(l=>l.text===LEVELS[24]!.story.brief));
+  level.update(1,input(center(level['actRects'][1]!)),w,h);
+  visible(9);
+  level.update(1,input(undefined,'PageDown'),w,h);
+  visible(14);
+  level.update(1,input(undefined,'ArrowUp'),w,h);
+  visible(13);
+  level.open(24,progress);
+  level.draw(ctx,390,900);
+  visible(24);
+  if (level['maxScroll']>0) {
+    level.update(1,input(undefined,undefined,900,{x:50,y:level['listTop']+10}),w,h);
+    level.draw(ctx,w,h);
+    level.refresh({...progress});
+    level.draw(ctx,w,h);
+    assert.equal(level['scroll'],0,'手动翻回第一行后不能吸回去');
+  }
+  level.open(24,{});
+  visible(24);
+  level.refresh(progress);
+  visible(24);
+}
+report('FB3、FB8 首帧、返回、旋转、进度刷新、行内故事与手动滚动通过');
+
 // v1.8.0：三处历史误触坐标、裁剪边界与详情起手越界，最后一排也必须能点。
 for (const [w,h] of views) {
   const s=new CharacterScreen();
@@ -130,6 +190,9 @@ for (const [w,h] of views) {
   const update=(i:Input)=>s.update(1,i,w,h);
   update(input());
   const text=paint(()=>s.draw(ctx,w,h));
+  // v1.8.0：矮屏仍能一起读到技能、初始武器和出手方式。
+  assert.ok(text.includes(weaponDefOf('missile').summary.split('；')[0]!),w+'×'+h+' '+text);
+  assert.match(text,/余烬爆发.*冷却/);
   if (w===390 && h===844) assert.match(text,/上推看其余主角 · 20 位.*回老家 · 开局送普通道具/);
   const d=s['detailRect'];
   update(input(undefined,undefined,-160,{x:d.x+30,y:d.y+40}));
@@ -150,6 +213,10 @@ for (const [w,h] of views) {
 const hero=new CharacterScreen();
 hero.open('survivor',LEVELS[0]!);
 hero.update(1,input(),390,844);
+// v1.8.0：只替换空属性，武器出手句与卡片共源。
+const initial=paint(()=>hero.draw(ctx,390,844));
+assert.ok(initial.includes(weaponDefOf('missile').summary.split('；')[0]!));
+assert.doesNotMatch(initial,/无属性修正/);
 hero['hasGift']=false;
 assert.doesNotMatch(paint(()=>hero.draw(ctx,390,844)),/开局送/);
 hero.open('survivor',LEVELS[5]!);
@@ -160,6 +227,7 @@ hero.update(1,input({...inside,bounds:{min:inside,max:{x:inside.x,y:490}}}),390,
 assert.equal(hero.selected,'survivor');
 hero.update(1,input(inside),390,844);
 assert.equal(hero.selected,CHARACTERS[1]!.id);
+assert.match(paint(()=>hero.draw(ctx,390,844)),/属性.*移速/);
 report('S4-3 详情、拖动起点与裁剪边界通过');
 
 for (const [w,h] of views) {
@@ -193,7 +261,15 @@ for (const [w,h] of views) {
   check();
   click(mutation['rects'][0]);
   assert.equal(mutation.selected.length,1);
-  assert.match(draw(),/携 1 项出发/);
+  // v1.8.0：按卡片的经验折算和真实出发倍率核对，合约在按钮上方且不压偏好。
+  const chosen=draw();
+  assert.match(chosen,/携 1 项出发/);
+  assert.match(chosen.replaceAll('|',''),/经验折算 \+\d+%/);
+  assert.ok(chosen.includes('经验换信用点 ×'+creditMultiplier(mutation.selected).toFixed(2)),chosen);
+  assert.doesNotMatch(chosen,/难度 ×|异变 ×|信用点 \+\d+%/);
+  const auto=labels.find(l=>l.text.includes('自动接取'))!;
+  assert.ok(auto && auto.y+auto.h<mutation['button'].y,chosen);
+  separate(w,h,[auto,mutation['button'],mutation['prefToggle']!,mutation['cardView']]);
   assert.equal(paths.filter(p=>p.op==='fillRect' && p.args[2]===18 && p.args[3]===18).length,1,'一张已选');
   click(mutation['rects'][0]);
   assert.equal(mutation.selected.length,0);
@@ -225,6 +301,24 @@ for (const [w,h] of views) {
   const text=paint(()=>mutation.draw(ctx,w,h));
   assert.doesNotMatch(text,/…/,w+' 异变详情');
   assert.match(text.replaceAll('|',''),/敌人生命 \+40%、敌人伤害 \+30%、敌人移速 \+15%/);
+}
+// v1.8.0：囤积自带单独的折算倍率。最长合约和展开偏好也不能压按钮或丢字。
+for (const [w,h] of views) {
+  mutation.open(['hoarder','apocalypse','bloodMoon'],'fullKit');
+  mutation.update(1,input(),w,h);
+  mutation.update(1,input(center(mutation['prefToggle']!)),w,h);
+  const text=paint(()=>mutation.draw(ctx,w,h)).replaceAll('|','');
+  assert.match(text,/经验折算 ×1.30/);
+  assert.match(text,/经验折算 \+25%/);
+  assert.doesNotMatch(text,/信用点 \+\d+%|×1.00|…/);
+  // 记录画布不模拟列表裁剪，单独收集合约实画，与真实按键做交叠检查。
+  paint(()=>mutation['drawContract'](ctx,w,1,w<640));
+  const contract=labels.slice();
+  assert.ok(contract.every(l=>l.y>=mutation['prefHit'][0]!.y+44 && l.y+l.h<=mutation['button'].y));
+  const lines=contract.map(l=>l.text).join('');
+  assert.match(lines,/自动接取/);
+  assert.match(lines,/满编出发.*首幕.*被动共.*级/);
+  separate(w,h,[...contract,...mutation['prefHit'],mutation['button']]);
 }
 report('S4-5 异变开关、偏好和固定出发通过');
 
@@ -293,6 +387,27 @@ game.runLevel=0;
 step();
 report('S4-2 锁关、三档、跨页换档通过');
 
+// v1.8.0：通过真实选角与标题入口传当前武器，不能固定取幸存者。
+for (const i of [0,2,1,0]) {
+  step(undefined,'KeyC');
+  step();
+  const c=(game as unknown as {characterScreen:InstanceType<typeof CharacterScreen>}).characterScreen;
+  step(center(c['cells'][i]!));
+  step(center(c['startRect']!));
+  step();
+  step(center(title['baseRect']!));
+  assert.equal(game.fsm.state,'base');
+  step();
+  const text=paint(()=>base.draw(ctx,390,844,records)).replaceAll('|','');
+  assert.ok(text.includes(BASE_NODE_DEFS.F1.name+' '+baseNodePrice('F1',0)),text);
+  assert.ok(text.includes(weaponDefOf(CHARACTERS[i]!.startWeapon).name+(i===2?'不适用':'适用')),text);
+  assert.match(text,/全程武器伤害/);
+  assert.match(text,/每打 6 轮.*尾针.*35%/);
+  assert.match(text,/关主登场.*清空.*冷却/);
+  assert.equal(records.base.F1,0);
+  step(undefined,'Escape');
+  step();
+}
 step(center(title['baseRect']!));
 assert.equal(game.fsm.state,'base');
 for (const [w,h] of views) {

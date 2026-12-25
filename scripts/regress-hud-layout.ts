@@ -50,6 +50,19 @@ const openings: Record<string,string> = {
   l19:'找绿光的源头，妨愈虫在给别的虫回血', l23:'先找绿光，妨愈虫在给别的虫回血，再打远程',
   l24:'虫一拨接一拨，往空地走',
 };
+// v1.8.0：逐条核对实际机制与开局口令，避免把经验折算扩大到整笔结算。
+for (const [n,rule,tip] of [
+  [5,/杂兵血量 \+10%/,/杂兵/],[7,/移速 -5%.*虚化/,/虚化/],
+  [15,/经验折算 \+20%/,/经验折算 \+20%/],[18,/零散.*词缀.*×1.6/,/零散.*词缀/],
+  [23,/护盾兵.*妨愈虫/,/妨愈虫/],[25,/经验折算 \+50%/,/经验折算 \+50%/],
+] as const) {
+  const level=LEVELS[n-1]!;
+  assert.match(level.rule,rule);
+  assert.match(level.tip,tip);
+  assert.doesNotMatch(level.sub+level.rule+level.tip,/全远程阵|厚甲|甲厚|幻影绕后|信用点 \+/);
+}
+assert.doesNotMatch(LEVELS[11]!.story.brief,/爬起|打不死/);
+assert.match(LEVELS[12]!.sub,/虚化/);
 check('各关开局长句',()=>{
   for (const [i,level] of LEVELS.entries()) {
     const world=run(i), hud=new HUD();

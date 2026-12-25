@@ -4,7 +4,9 @@ import type { UpgradeOption } from './Upgrades';
 import { ITEM_ADD_KEYS, ITEM_BY_ID, effectText, itemBonuses, type ItemEffectKey } from './Items';
 import { benefitsFromSleeve, effectTargets, emitsProjectile, ITEM_EFFECT_NAME, NEEDS_BY_KEY, itemPrimaryKey, refundTargets, weaponArch } from './ItemBenefit';
 import { computeModifiers, PASSIVE_IDS, type PassiveId } from './Passives';
-import { CATALOG_MAP, EVOLUTIONS, weaponDefOf } from '../weapons/registry';
+import { LINKS, type LinkDef } from './Links';
+import { SYNERGIES } from './Synergies';
+import { CATALOG_MAP, EVOLUTIONS, MAX_WEAPON_SLOTS, weaponDefOf } from '../weapons/registry';
 
 /** 发牌时的受益快照；缺对象才进备用池，不拿技能冷却或等候触发当作缺对象。 */
 export interface CardBenefit {
@@ -13,6 +15,9 @@ export interface CardBenefit {
   /** v1.7.10 卡面分开排「谁受益」和「改了什么」，不从 line 反拆角色名或数值。 */
   target?: string;
   changes?: string[];
+  // v1.8.0：只供卡面排序，发牌和补位仍只看原有的 inactive。
+  waiting?: string[];
+  slots?: string;
 }
 
 export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
@@ -34,9 +39,17 @@ export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
   if (o.key.startsWith('item:') && item) {
     const primary = itemPrimaryKey(item);
     const keys = [primary, ...(Object.keys(item.effects) as ItemEffectKey[]).filter(k => k !== primary)];
-    const active = keys.map(key => ({key, targets: effectTargets(w, key)})).filter(group => group.targets.length);
+    // v1.8.0：有受益者仍可发牌。禁疗期间，吸血、再生、治疗量要等解约后才能用。
+    const groupsByKey = keys.map(key => ({key, targets: effectTargets(w, key)}));
+    const active = groupsByKey.filter(group => group.targets.length);
+    const blocked = (key: ItemEffectKey) => w.player.healBlocked &&
+      (key === 'healMul' || key === 'playerLifestealAdd' || key === 'playerRegenAdd');
+    const waiting = groupsByKey.filter(g => !g.targets.length || blocked(g.key)).map(({key}) => {
+      const when = blocked(key) ? '禁疗结束后' : `有${NEEDS_BY_KEY[key] ?? '适用武器'}后`;
+      return `${when}，${ITEM_EFFECT_NAME[key]} ${effectText(key, item.effects[key]!)}`;
+    });
     const first = active[0];
-    if (!first) return no(NEEDS_BY_KEY[primary] ?? '可用武器');
+    if (!first) return { ...no(NEEDS_BY_KEY[primary] ?? '可用武器'), waiting };
     const bonuses = itemBonuses(w.player.items);
     // 每个生效的效果各写一段「谁：什么数值 前 → 后」，数值写法与卡片说明一致（点 / %）
     const segments = active.map(({ key, targets }) => {
@@ -47,7 +60,7 @@ export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
       const neutral = add ? before === 0 : before === 1;
       const value = neutral ? effectText(key, after) : `${effectText(key, before)} → ${effectText(key, after)}`;
       const change = `${ITEM_EFFECT_NAME[key]} ${value}`;
-      return { targets, change, text: `道具${change}` };
+      return { key, targets, change, text: `道具${change}` };
     });
     // 一组受益对象的名字：武器写名字（多把写「等 N 件」），其余是角色
     const namesOf = (ids: readonly string[]): string[] => {
@@ -68,7 +81,7 @@ export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
       inactive: false,
       line: sameTargets ? `当前受益：${groups.join('、')}｜${text}${condition}` : `当前受益：${text}${condition}`,
       target: groups.join('、'),
-      changes: segments.map(seg => seg.change),
+      changes: segments.filter(seg => !blocked(seg.key)).map(seg => seg.change), waiting,
     };
   }
   if (o.key.startsWith('weapon:') || o.kind === 'evolve') {
@@ -79,7 +92,11 @@ export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
     }
     const benefit = yes([o.title], `等级 ${from} → ${from + (o.kind === 'boost' ? 2 : 1)}`);
     // v1.7.10 新武器取自己的一级参数，原简介（包括协同 / 联动提示）不动。
-    if (o.tag === '新武器') { benefit.changes = [weaponDefOf(o.icon).describe(1)]; benefit.target = '本局新增的武器'; }
+    if (o.tag === '新武器') {
+      benefit.changes = [weaponDefOf(o.icon).describe(1)];
+      // v1.8.0：试射不占格，升级和进化不增加格数。
+      benefit.slots = `选后武器 ${w.ownedWeaponCount + 1}/${MAX_WEAPON_SLOTS}`;
+    }
     else benefit.target = o.title;
     return benefit;
   }
@@ -136,4 +153,47 @@ export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
     }
     default: return yes([hero]);
   }
+}
+
+// v1.8.0：联动表的飘字是故事。按实际触发事件和效果编号提供卡片短句，同一事件只写一次。
+const triggers: Partial<Record<LinkDef['on'], string>> = {
+  hitStatus: '冰火相遇', pierceSecond: '穿透第二只', lastHit: '末次命中', returnHit: '回程命中',
+  pushedIntoZone: '击退冰缓虫', shieldAbsorb: '护盾挡伤', beamFocus: '光束聚焦', summonFifth: '僚机攻击',
+  bladeChill: '刃镖打中冰缓虫', killWhileChilled: '击杀冰缓虫', shieldBreak: '破盾',
+  pickupNearStatus: '在冰缓或着火的虫旁捡经验石',
+};
+const effects: Readonly<Record<string, string>> = {
+  steam: '炸开点火', stringLights: '追打', receipt: '掉经验石', stepHere: '炸开', satellite: '短暂无敌',
+  neon: '追打', mech: '回血', frostSign: '减速', badNews: '传火', echo: '炸开', liveWire: '炸开',
+  bullseye: '追打', sweeper: '聚拢经验石', lastStop: '减速', shieldGift: '炸开', poisonMed: '回血',
+  frostTrail: '缠住目标', staticApron: '电击', screwLoose: '追打', grounded: '炸开点火',
+};
+
+// 只解释这张牌上已有的提示，沿用发牌端的候选集合和次序。
+export function combinationEffects(id: string, synergy: string | null, links: string | null, healBlocked = false) {
+  const hints: string[] = [];
+  for (const name of synergy?.split(' / ') ?? []) {
+    const pair = SYNERGIES.find(s => s.name === name);
+    const other = pair?.weapons.find(w => w !== id);
+    if (pair && other) hints.push(`配${weaponDefOf(other).name} · ${pair.desc.split('：').at(-1)}`);
+  }
+  const grouped = new Map<string, Set<string>>();
+  for (const name of links?.split(' / ') ?? []) {
+    const def = LINKS.find(l => l.name === name);
+    const trigger = def && triggers[def.on];
+    const effect = def && effects[def.id];
+    if (!trigger || !effect) continue;
+    const actions = grouped.get(trigger) ?? new Set<string>();
+    actions.add(healBlocked && effect === '回血' ? '解禁后回血' : effect);
+    grouped.set(trigger, actions);
+  }
+  // v1.8.0：极矮卡遇到多条事件，只合并触发词，保留实际效果和协同数值。
+  const shortHints = hints.slice();
+  const unique = new Set<string>();
+  for (const [trigger, actions] of grouped) {
+    hints.push(trigger + '可' + [...actions].join('、'));
+    for (const action of actions) unique.add(action);
+  }
+  if (unique.size) shortHints.push('联动可' + [...unique].join('、'));
+  return { hints, shortHints };
 }

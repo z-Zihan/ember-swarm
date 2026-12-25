@@ -1,6 +1,9 @@
 import { clamp, easeOutCubic } from '../game/math';
 import type { Records } from '../game/save';
 import { ACHIEVEMENTS, achievementReward } from '../systems/Achievements';
+import { CATALOG_MAP, weaponDefOf } from '../weapons/registry';
+import type { WeaponId } from '../weapons/Weapon';
+import { benefitsFromSleeve } from '../systems/ItemBenefit';
 import { ASSET } from '../render/assets';
 import { rgba, TOKENS } from '../render/color';
 import { BASE_BRANCHES, BASE_NODE_DEFS, baseNodeMaxLevel, baseNodePrice, baseNodesOfBranch, basePrereqMissing, baseGoalStatus, getBaseTarget, setBaseTarget, type BaseBranch, type BaseNodeId } from '../systems/BaseTree';
@@ -91,7 +94,17 @@ export class BaseScreen {
 
   // v1.8.0：从结算直达目标时，等首次实测行高后再滚到该行，只预览不购买。
   private revealTarget = false;
-  open(branch?: BaseBranch, target?: BaseNodeId): void {
+  // v1.8.0：只标开局那把，换装后按当时的弹体判定。
+  private fixtureHint = '';
+  open(branch?: BaseBranch, target?: BaseNodeId, starter?: WeaponId): void {
+    this.fixtureHint = '';
+    if (starter) {
+      const spec = CATALOG_MAP.get(starter);
+      // 与开火钩子一致，先排除没有通用弹体和按固定射程折返的镖。
+      const applies = benefitsFromSleeve({ id: starter, arch: spec?.archetype })
+        && (starter === 'missile' || starter === 'missile_prime' || spec?.archetype === 'bolt' || spec?.modifiers.includes('pierce'));
+      this.fixtureHint = `初始武器 · ${weaponDefOf(starter).name}${applies ? '适用' : '不适用'}`;
+    }
     this.drawnRows.clear();
     this.time = 0;
     this.focus = 0;
@@ -453,8 +466,12 @@ export class BaseScreen {
       if (creditW + offset + radius <= width) drawCreditIcon(ctx, right - creditW - offset, titleY, radius, TOKENS.signal, fade);
     }
     const goal = baseGoalStatus(records);
+    // v1.8.0：只在还没有改装时举例，目标、回执和待核对提示先占位。
+    const first = BASE_NODE_DEFS.F1;
+    const hint = Object.values(records.base).some(lv => lv > 0) ? '效果从下一局开始 · 点升级才会花信用点'
+      : `先试开局火力 · ${first.name} ${baseNodePrice(first.id, 0)} · 下局生效`;
     const sub = this.needsCheck ? '购买未确认 · 点任一改装核对余额和等级'
-      : this.notice?.message ?? goal?.text ?? '效果从下一局开始 · 点升级才会花信用点';
+      : this.notice?.message ?? goal?.text ?? hint;
     const color = this.needsCheck ? TOKENS.alarm : this.notice ? (this.notice.ok ? TOKENS.signal : TOKENS.alarm) : goal?.ready ? TOKENS.signal : TOKENS.boneDim;
     drawText(ctx, sub, left, titleY + 24, fitTextStyle(ctx, sub, right - left,
       { size: TYPE.note, align: 'left', color, alpha: fade }, 10.5));
@@ -540,13 +557,16 @@ export class BaseScreen {
   private effectLines(ctx: CanvasRenderingContext2D, def: (typeof BASE_NODE_DEFS)[BaseNodeId], lv: number, width: number): string[] {
     // v1.8.0：目录提供完整说明，按同一份文字测量和绘制，给行末标点留一字。
     const text = lv === 0 ? def.effect(1) : lv === def.max ? def.effect(lv) : `${def.effect(lv)} → ${def.effect(lv + 1)}`;
-    return wrapText(ctx, text, width - 68 - 12 - 12, 12);
+    const room = width - 68 - 12 - 12;
+    const lines = wrapText(ctx, text, room, 12);
+    if (def.id === 'F2' && this.fixtureHint) lines.push(...wrapText(ctx, this.fixtureHint, room, 12));
+    return lines;
   }
 
   private placeRows(ctx?: CanvasRenderingContext2D): void {
     const list = this.listRect!;
     const nodes = this.nodes();
-    const key = this.branch + '/' + list.w;
+    const key = this.branch + '/' + list.w + '/' + this.fixtureHint;
     // v1.8.0：同一行按各级最长的说明预留高度，连续升级时按钮不跳到手指下面。
     if (ctx && key !== this.heightKey) {
       this.heightKey = key;

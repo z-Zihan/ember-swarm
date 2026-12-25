@@ -376,6 +376,21 @@ export class CharacterScreen {
     // v1.8.0：短卡优先放下完整技能名和冷却时间，避免被多行的建议或被动挤掉。
     const skill = () => tagRow('技能', c.color, `${c.skill.name} · 冷却 ${c.skill.cooldown}s`, c.color, 1, c.id);
     if (compact) skill();
+    // v1.8.0：空属性换成卡片的出手句。极矮屏优先保住技能、开局武器和赠品，建议让位。
+    const hasMods = Object.entries(c.mods).some(([key, value]) => value !== (key === 'crit' ? 0 : 1));
+    const weapon = weaponDefOf(c.startWeapon);
+    const action = weapon.summary.split(/[。；]/, 1)[0]!;
+    const compactAction = compact && !hasMods;
+    const index = Math.max(0, LEVELS.indexOf(lv));
+    const supply = startWeaponBonusLevels(index) + startWeaponMeleeBonus(index, c.startWeapon);
+    const starter = () => tagRow('初始武器', TOKENS.bone, weapon.name + (supply > 0 ? ` · ${compactAction ? '' : '本局补给：'}开局 +${supply} 级` : ''), lv.color, 1);
+    const behavior = () => {
+      const labeled = `开火方式 · ${action}`;
+      const phrase = compactAction || measureText(ctx, labeled, { ...dim, size: 11 }) > availWAt(y) ? action : labeled;
+      const style = fitTextStyle(ctx, phrase, availWAt(y), dim, 11);
+      if (measureText(ctx, phrase, style) <= availWAt(y) && line(phrase, x, style)) y += lh;
+    };
+    if (compactAction) { starter(); behavior(); }
     // 首屏只放对出战有用的：路线、建议、开局武器、擅长、技能、被动、属性；出身故事收进底部折叠区
     const route = c.homeAct === lv.act
       ? (this.hasGift ? '回老家 · 开局送普通道具' : '回老家')
@@ -384,14 +399,11 @@ export class CharacterScreen {
     const trip = `${lv.name} · ${route}`;
     const tripStyle = { ...dim, color: lv.color, weight: 700 };
     if (measureText(ctx, trip, tripStyle) > availWAt(y)) {
-      wrapped(lv.name, tripStyle, 1);
+      if (!compactAction || y + lh + 8 <= bottom) wrapped(lv.name, tripStyle, 1);
       wrapped(route, tripStyle, 1);
     } else wrapped(trip, tripStyle, 1);
     tagRow('本局建议', lv.color, shiftAdvice(c, lv, boss?.name ?? '关主'), TOKENS.bone, 3);
-    // 初始武器
-    // v1.6 越级出征补给：高关卡初始武器先升几级，在这里写明
-    const supply = startWeaponBonusLevels(Math.max(0, LEVELS.indexOf(lv))) + startWeaponMeleeBonus(Math.max(0, LEVELS.indexOf(lv)), c.startWeapon);
-    tagRow('初始武器', TOKENS.bone, weaponDefOf(c.startWeapon).name + (supply > 0 ? ` · 本局补给：开局 +${supply} 级` : ''), lv.color, 1);
+    if (!compactAction) starter();
     // 擅长流派
     const pref = BUILD_PREF_BY_ID.get(c.affinity);
     if (pref) {
@@ -403,11 +415,12 @@ export class CharacterScreen {
     // 技能
     if (!compact) skill();
     wrapped(c.skill.desc, dim, 2);
-    // 属性
-    if (line('属性', x, { size: TYPE.note, weight: 600, spacing: 0.24, align: 'left', color: TOKENS.steel, alpha: fade })) {
+    // v1.8.0：技能和实有属性优先，有余量才补整句。
+    if (hasMods && line('属性', x, { size: TYPE.note, weight: 600, spacing: 0.24, align: 'left', color: TOKENS.steel, alpha: fade })) {
       y += lh;
       wrapped(describeMods(c), { ...dim, color: TOKENS.bone }, 2);
     }
+    if (!compactAction) behavior();
     y += 4;
     // 出身故事：折叠（首屏不占地方；点一下展开）
     const rowY = Math.min(y, storyTop + 12);

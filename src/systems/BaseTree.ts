@@ -37,10 +37,11 @@ const pct = (v: number): string => `${Math.round(v * 100)}%`;
 export const NEW_BASE_NODES: readonly NewNode[] = [
   // ── F 火工 ──
   { id: 'F1', branch: 'F', name: '热机床', max: 3, b: 100, effect: (r) => `开局 30 秒武器伤害 +${pct(0.08 * r)}` },
-  { id: 'F2', branch: 'F', name: '加长夹具', max: 3, b: 150, prereq: [['F1']], effect: (r) => `直射 / 穿透类武器射程 +${pct(0.05 * r)}` },
+  // v1.8.0：只延长符合条件的弹体寿命，目录回旋镖仍按原射程折返。
+  { id: 'F2', branch: 'F', name: '加长夹具', max: 3, b: 150, prereq: [['F1']], effect: (r) => `直射或穿透弹飞行时间 +${pct(0.05 * r)}（回旋镖除外）` },
   // v1.8.0：这些改装跟随第一格，换装后仍适用。
-  { id: 'F3', branch: 'F', name: '尾针槽', max: 3, b: 240, prereq: [['F1']], effect: (r) => `主武器（第一格）每第 ${7 - r} 轮追加一枚 35% 伤害的尾针` },
-  { id: 'F4', branch: 'F', name: '醒炉钟', max: 1, b: 420, prereq: [['F3']], effect: () => `每场 关主 登场时主武器（第一格）立刻就绪一次` },
+  { id: 'F3', branch: 'F', name: '尾针槽', max: 3, b: 240, prereq: [['F1']], effect: (r) => `主武器（第一格）每打 ${7 - r} 轮子弹，多射 1 枚尾针，伤害为首弹的 35%` },
+  { id: 'F4', branch: 'F', name: '醒炉钟', max: 1, b: 420, prereq: [['F3']], effect: () => `关主登场时，清空主武器（第一格）的下轮冷却` },
   { id: 'F5', branch: 'F', name: '磨边台', max: 3, b: 160, prereq: [['F2']], effect: (r) => `环绕刃与回旋镖伤害 +${pct(0.06 * r)}` },
   { id: 'F6', branch: 'F', name: '碎星夹', max: 2, b: 240, prereq: [['F2']], effect: (r) => `环绕刃首次碰到普通敌时把它推开 ${8 * r}，同一敌 4 秒内不重复` },
   { id: 'F7', branch: 'F', name: '试射票', max: 2, b: 380, prereq: [['F4']], effect: (r) => `开局额外试用一把随机稀有武器 ${12 + 6 * r} 秒，不占格` },
@@ -153,7 +154,8 @@ const newById = new Map(NEW_BASE_NODES.map((n) => [n.id, n]));
 export const BASE_NODE_DEFS: Readonly<Record<BaseNodeId, BaseNodeDef>> = Object.fromEntries(
   BASE_NODE_IDS.map((id) => {
     const color = BASE_BRANCHES.find((b) => b.id === OLD_BRANCH[id as keyof typeof OLD_BRANCH])?.color ?? '#d2622a';
-    if (id === 'damage') return [id, { id, name: '淬火核心', summary: '旧火 · 全部武器伤害', color, branch: 'F', max: CONFIG.base.damage.prices.length, effect: (lv) => `全部武器伤害 +${pct(CONFIG.base.damage.step * lv)}`, prereq: [] }];
+    // v1.8.0：全程加成与热机床开场 30 秒区分。
+    if (id === 'damage') return [id, { id, name: '淬火核心', summary: '旧火 · 全部武器伤害', color, branch: 'F', max: CONFIG.base.damage.prices.length, effect: (lv) => `全程武器伤害 +${pct(CONFIG.base.damage.step * lv)}`, prereq: [] }];
     if (id === 'slots') return [id, { id, name: '扩容背包', summary: '旧包 · 开第七格被动', color, branch: 'T', max: 1, effect: (lv) => `被动栏位 ${passiveSlotsAt(lv)} 格`, prereq: [] }];
     if (id === 'chest') return [id, { id, name: '开箱技巧', summary: '旧箱 · 宝箱收益', color, branch: 'L', max: CONFIG.base.chest.prices.length, effect: (lv) => `宝箱回血 ${pct(chestHealRatioAt(lv))} 最大生命`, prereq: [] }];
     const n = newById.get(id) as NewNode;

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { effectFamily, itemOption, passiveOption, rollUpgrades, settleHand, togglePin, type UpgradeOption } from '../src/systems/Upgrades';
-import { cardBenefit } from '../src/systems/CardBenefit';
+import { effectFamily, itemOption, passiveOption, rewardOption, rollUpgrades, settleHand, togglePin, type UpgradeOption } from '../src/systems/Upgrades';
+import { LINKS } from '../src/systems/Links';
+import { SYNERGIES } from '../src/systems/Synergies';
+import { cardBenefit, combinationEffects } from '../src/systems/CardBenefit';
 import { ITEM_BY_ID, ITEM_DEFS } from '../src/systems/Items';
-import { ALL_WEAPON_IDS, CATALOG_MAP, weaponDefOf } from '../src/weapons/registry';
+import { ALL_WEAPON_IDS, CATALOG_MAP, MAX_WEAPON_SLOTS, weaponDefOf } from '../src/weapons/registry';
 import { createServer } from 'vite';
 import { CHARACTERS } from '../src/systems/Characters';
 import { allyBase } from '../src/game/Ally';
@@ -269,27 +271,72 @@ screen['touch']=true; screen['time']=1; screen['drawCard'](canvas,longCard,rect,
 assert.ok(drawn.some(s => s.includes('→')), drawn.join(' / '));
 for (const s of drawn.filter(s => s.startsWith('当前受益：'))) assert.ok(s.length > 6, '受益行只写了「当前受益：」却没有对象');
 assert.ok(drawn.some(s => s.startsWith('当前受益：') && s.length > 6), `这张卡没有画出受益对象：${drawn.join(' / ')}`);
-// 新武器卡：名字下要有主行，底部要有受益对象
+// v1.8.0：看正式武器格，试射不占格。新武器、协同和事件效果都检查实画。
 {
-  const id = ALL_WEAPON_IDS.find(x => !layoutWorld.ownsWeaponLine(x))!;
+  const id = 'arc';
   const def = weaponDefOf(id);
   const fresh = {key:`weapon:${id}`, kind:'weapon', title:def.name, tag:'新武器', description:def.summary, color:def.color, icon:id, apply(){}} as UpgradeOption;
   // 武器图标的辉光贴图要建画布：这里没有网页，给一个只会返回空对象的替身
   const stub: object = new Proxy({}, { get: () => () => stub, set: () => true });
   globalThis.document ??= { createElement: () => stub } as unknown as Document;
-  screen.open([a,b,d,fresh],layoutWorld); screen['layout'](390,844);
+  const slots=shift(['missile','g_turret_01']);
+  slots.trialWeapon={id:'g_turret_01',left:3};
+  screen.open([a,b,d,fresh],slots); screen['layout'](390,844);
   rect = screen['rects'][3]!; drawn.length = 0; Object.assign(screen,{touch:true,time:1}); screen['drawCard'](canvas,fresh,rect,3);
   // 简介要么整句做主行，要么拆成主行 + 正文：拼起来必须等于简介原文，一个字不丢
-  const textLines = drawn.filter(s => s.length > 8 && !s.startsWith('当前受益：') && !s.includes(' · '));
-  assert.ok([def.summary, textLines.join(''), textLines.slice().reverse().join('')].some(x => x === def.summary || x.includes(def.summary) && x.length <= def.summary.length + 2), `新武器卡的文字对不上简介：${textLines.join(' / ')} / ${def.summary}`);
-  assert.equal(drawn.filter(s => s.startsWith('当前受益：')).length, 1);
-  assert.ok(drawn.some(s => s.startsWith('当前受益：') && s.length > 6), drawn.join(' / '));
+  assert.ok(drawn.join('').includes(def.summary),drawn.join(' / '));
+  assert.equal(drawn.filter(s => s===`选后武器 2/${MAX_WEAPON_SLOTS}`).length,1,drawn.join(' / '));
+  assert.equal(cardTextOf(fresh,shift(['missile','nova','arc'])).slots,`选后武器 4/${MAX_WEAPON_SLOTS}`);
+  // v1.8.0：联动增加或改名时，要有对应的触发和效果短句。每对协同都要能反向配装。
+  for (const link of LINKS) assert.match(combinationEffects(id,null,link.name).hints.join(''),/^.+可.+$/,link.name);
+  for (const pair of SYNERGIES) for (const own of pair.weapons) {
+    const other=pair.weapons.find(w=>w!==own)!;
+    assert.deepEqual(combinationEffects(own,pair.name,null).hints,['配'+weaponDefOf(other).name+' · '+pair.desc.split('：')[1]]);
+  }
+  for (const [icon,hint,effect] of [
+    ['arc','⚡ 协同 → 弹幕　联动 → 串灯',/配余烬飞弹.*冷却 [-−]15%.*穿透.*追打/],
+    ['g_beam_09','联动 → 旧城霓虹 / 联动 → 末站检票',/光束聚焦.*追打、减速/],
+  ] as const) {
+    const def=weaponDefOf(icon);
+    const card={...weapon(icon),description:def.summary+'　'+hint};
+    screen.open([card,a,b],w);
+    screen['layout'](390,844);
+    rect=screen['rects'][0]!;
+    drawn.length=0;
+    screen['time']=1;
+    screen['drawCard'](canvas,card,rect,0);
+    assert.match(drawn.join(''),effect);
+    assert.ok(drawn.includes(`选后武器 2/${MAX_WEAPON_SLOTS}`));
+  }
 }
 screen.open([a,b,d,partial],w); screen['layout'](360,700);
 rect = screen['rects'][3]!;
 drawn.length = 0;
-screen['time']=1; screen['drawCard'](canvas,partial,rect,3);assert.ok(drawn.join('').includes(partial.needs!), drawn.join(' / '));
-assert.ok(drawn.some(s => s.includes('部分需要')), drawn.join(' / '));
+screen['time']=1; screen['drawCard'](canvas,partial,rect,3);
+assert.match(drawn.join(''),/现在.*护甲.*有炮台后.*炮台射击间隔 -6%/);
+assert.doesNotMatch(drawn.join(''),/部分需要|当前受益：幸存者/);
+// v1.8.0：缺主效果、缺次效果、全生效、禁疗各走真实道具。发牌的有效性不能被显示逻辑改变。
+const ration=item('i030');
+const mixed=cardTextOf(ration,w);
+assert.match(mixed.headline,/现在.*护甲 \+3 点/);
+assert.match(mixed.required.join(''),/有随从后.*随从伤害 \+8%/);
+const active=cardTextOf(ration,shift(['wolf']));
+assert.match(active.headline,/随从伤害 \+8%/);
+assert.ok(!active.need && active.required.join('').includes('护甲'));
+const duel=shift();
+duel.player.healBlocked=true;
+const healing=cardTextOf(item('i308'),duel);
+assert.match(healing.headline,/现在.*护甲/);
+assert.match(healing.required.join(''),/禁疗结束后.*治疗量/);
+assert.ok(!cardBenefit(item('i051'),duel).inactive);
+assert.match(cardTextOf(item('i051'),duel).headline,/禁疗结束后/);
+assert.match(cardTextOf(passiveOption('regen',0),duel).required.join(''),/禁疗/);
+const blockedReward=(id:string)=>cardTextOf(rewardOption(ALL_REWARDS.find(r=>r.id===id)!,'B'),duel);
+assert.match(blockedReward('U04').headline,/20 经验.*临时盾 6/);
+assert.match(blockedReward('U04').required.join(''),/落箱时没禁疗.*12 生命/);
+assert.match(blockedReward('U13').required.join(''),/禁疗中不触发.*低于 25%/);
+assert.match(blockedReward('P22').required.join(''),/禁疗结束后/);
+assert.match(combinationEffects('wolf',null,'随队机修',true).hints.join(''),/解禁后回血/);
 
 // v1.7.10 主行折行：没有标点的长句也要每行都放得下，不丢字、不压扁
 {
@@ -365,7 +412,7 @@ for (const d of ITEM_DEFS) for (const lv of [0,1]) {
   const opt = item(d.id,lv);
   const {headline,body} = cardTextOf(opt,layoutWorld);
   const facts = cardBenefit(opt,layoutWorld).changes ?? [];
-  for (const fact of facts) assert.equal([headline,...body.split(' · ')].filter(t=>t===fact).length,1,d.name+' '+body);
+  for (const fact of facts) assert.equal([headline,...body.split(' · ')].filter(t=>t.replace(/^现在/,'')===fact).length,1,d.name+' '+body);
   if (facts.length) assert.doesNotMatch(headline+body, /[／/]\s*级|升后累计/);
 }
 for (const def of ALL_REWARDS) {
@@ -469,7 +516,7 @@ for (const [width,height] of sizes) for (const count of [3,4]) for (const fast o
       const text=cardTextOf(opt,game);
       assert.ok(joined.includes(text.headline),msg);
       if (text.need) assert.ok(joined.includes(text.need),msg);
-      if (opt===held) assert.ok(joined.includes('近战范围 +4.2%（需要：近战武器）'),msg);
+      if (opt===held) assert.ok(joined.includes('有近战武器后，近战范围 +4.2%'),msg);
       if (opt===orbit) assert.ok(joined.includes('单片伤害 48.3 → 47.7'),msg);
       if (opt===low) assert.ok(joined.includes('生命首次低于 25% 时触发'),msg);
       if (opt===long) assert.ok(joined.includes(opt.title),msg);

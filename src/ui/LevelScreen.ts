@@ -26,6 +26,7 @@ import {
   MIN_TOUCH,
   PAGE_SIDE,
   textDescent,
+  revealOffset,
   TYPE,
   type Rect,
   roundPath,
@@ -76,8 +77,13 @@ export class LevelScreen {
   private backRect: Rect | null = null;
   private progress: Record<string, number> = {};
 
+  // v1.8.0：打开或切换选择只定位一次，后续拖动不把玩家拉回原行。
+  private reveal = false;
+  private storyRow: number | null = null;
+
   open(current: number, progress: Record<string, number>): void {
     this.scroll = 0;
+    this.storyRow = null;
     this.selected = clamp(current, 0, LEVELS.length - 1);
     this.progress = progress;
     this.act = Math.floor(this.selected / PER_ACT);
@@ -88,11 +94,18 @@ export class LevelScreen {
 
   // v1.8.0：锁关也可预览。经过低档关时只限制本关，回来仍用玩家手选的档。
   refresh(progress: Record<string, number>): void {
+    // v1.8.0：别页只改了余额时保留玩家的滚动位置。关锁变化才会改变行高。
+    const first = this.act * PER_ACT;
+    for (let i = first; i <= this.selected; i++) {
+      if (this.unlocked(i) !== (departureFor(progress, i, 0) !== null)) this.reveal = true;
+    }
     this.progress = progress;
-    this.select(this.selected);
+    this.tier = departureFor(progress, this.selected, this.preferred)?.tier ?? 0;
   }
 
   private select(idx: number): void {
+    this.reveal = true;
+    if (this.selected !== idx) this.storyRow = null;
     this.selected = idx;
     this.tier = departureFor(this.progress, idx, this.preferred)?.tier ?? 0;
   }
@@ -127,7 +140,6 @@ export class LevelScreen {
       return null;
     }
     if (input.pressedAny('Escape', 'Backspace')) return 'back';
-    const prior = this.selected;
     const within = this.selected % PER_ACT;
     if (input.pressedAny('ArrowDown', 'KeyS') && within < PER_ACT - 1) this.select(this.selected + 1);
     if (input.pressedAny('ArrowUp', 'KeyW') && within > 0) this.select(this.selected - 1);
@@ -140,8 +152,6 @@ export class LevelScreen {
 
     if (this.maxScroll > 0) {
       if (input.mouse.y >= this.listTop && input.mouse.y <= this.listBottom) this.scroll += input.wheelY - input.dragDY;
-      const row = this.rows[this.selected % PER_ACT];
-      if (prior !== this.selected && row) this.scroll += Math.min(0, row.y - this.listTop) + Math.max(0, row.y + row.h - this.listBottom);
       this.layout(w, h);
     }
     const click = input.consumeClick();
@@ -163,6 +173,7 @@ export class LevelScreen {
       if (!r || !contains(r, click)) continue;
       const idx = this.act * PER_ACT + i;
       this.select(idx);
+      this.storyRow = this.storyRow === idx ? null : idx;
       return null;
     }
     return null;
@@ -180,18 +191,22 @@ export class LevelScreen {
     const side = PAD;
     this.backRect = backRectFor(w);
     // v1.8.0：矮屏先保留幕、列表和出发键，收起重复的页标题。
-    const actY = h < 390 ? 54 : 98;
+    const tiny = portrait && h < 368;
+    const actY = h < 390 || (portrait && h < 410) ? 54 : 98;
+    const oldTop = this.listTop;
+    const oldBottom = this.listBottom;
     const n = ACT_NAMES.length;
     const aw = (w - side * 2 - 6 * (n - 1)) / n;
     // 幕分段页签：视觉与热区一致，高度 MIN_TOUCH(44)
     this.actRects = ACT_NAMES.map((_, i) => ({ x: side + i * (aw + 6), y: actY, w: aw, h: MIN_TOUCH }));
-    this.listTop = actY + MIN_TOUCH + 8;
+    this.listTop = actY + MIN_TOUCH + (tiny ? 4 : 8);
 
     const lw = portrait ? w - side * 2 : Math.min(w * 0.56, 540);
     // 竖屏底部区（由底边反算）：难度 44 + 间距 8 + 出征 50 + 间距 8 + 改装基地 46 + 底边距 12 = 168
-    const fy = h - (h < 390 ? 158 : 168);
+    // v1.8.0：最矮屏也给列表留一整行。收小底栏间距和按键留白，触区仍至少 44。
+    const fy = h - (tiny ? 144 : h < 390 ? 158 : 168);
     this.footY = fy;
-    const footTop = fy - (h < 335 ? 10 : 22);
+    const footTop = fy - (h < 340 ? 4 : 22);
     const rowGap = portrait && footTop - this.listTop < 420 ? 6 : 8;
     const rowH = portrait
       ? clamp(Math.floor((footTop - this.listTop) / PER_ACT), MIN_ROW_H, ROW_H)
@@ -212,14 +227,21 @@ export class LevelScreen {
     };
     const contentH = place(0);
     this.maxScroll = Math.max(0, contentH - (this.listBottom - this.listTop));
+    if (this.reveal || oldTop !== this.listTop || oldBottom !== this.listBottom) {
+      this.reveal = false;
+      const row = this.rows[this.selected % PER_ACT];
+      if (row) this.scroll += revealOffset({ ...row, y: row.y - this.scroll },
+        { ...row, y: this.listTop, h: this.listBottom - this.listTop });
+    }
     this.scroll = clamp(this.scroll, 0, this.maxScroll);
     place(this.scroll);
 
     const tn = DIFFICULTIES.length;
     const tw = (w - side * 2 - 8 * (tn - 1)) / tn;
     this.tierRects = DIFFICULTIES.map((_, i) => ({ x: side + i * (tw + 8), y: fy, w: tw, h: MIN_TOUCH }));
-    this.startRect = { x: side, y: fy + MIN_TOUCH + 8, w: w - side * 2, h: 50 };
-    this.baseRect = { x: side, y: fy + MIN_TOUCH + 8 + 50 + 8, w: w - side * 2, h: 46 };
+    const gap = tiny ? 4 : 8;
+    this.startRect = { x: side, y: fy + MIN_TOUCH + gap, w: w - side * 2, h: tiny ? MIN_TOUCH : 50 };
+    this.baseRect = { x: side, y: this.startRect.y + this.startRect.h + gap, w: w - side * 2, h: tiny ? MIN_TOUCH : 46 };
 
     if (!portrait) {
       const dx = side + lw + 18;
@@ -241,7 +263,7 @@ export class LevelScreen {
 
     const done = LEVELS.filter((lv) => (this.progress[lv.id] ?? 0) >= 1).length;
     drawPageHeader(ctx, w, {
-      title: h < 390 ? '' : '选择关卡',
+      title: this.listTop < 150 ? '' : '选择关卡',
       tag: { text: '战役', color: TOKENS.signal },
       eyebrow: w < 360 ? `约 3 分钟 · 已过 ${done}/25` : w < 390 ? `每关约 3 分钟 · 已过 ${done}/25` : `25 关 · 每关约 3 分钟 · 已通关 ${done}/25`,
       backRect: this.backRect ?? backRectFor(w),
@@ -325,10 +347,12 @@ export class LevelScreen {
       ctx.restore();
 
       // 缩略图：去重印 5 次的 9px 幕名条，改清晰编号 01~05
-      const th = Math.min(56, Math.max(44, r.h - 14));
+      // v1.8.0：幕终两位关主的时间最长，优先压缩缩略图，整条规则不裁切。
+      const ruleWidth = measureText(ctx, lv.rule, { size: 10.5 });
+      const th = Math.min(56, r.h - 14, Math.max(26, Math.floor(r.w - 28 - ruleWidth)));
       const base = import.meta.env.BASE_URL;
       const thumb = typeof Image !== 'undefined' ? (loadImage(`${base}biomes/act-${lv.act}.webp`) ?? loadImage(`${base}biomes/b${lv.biome}.webp`)) : null;
-      const tx0 = r.x + 8;
+      const tx0 = r.x + (th === 26 ? 4 : 8);
       const ty0 = ry + (r.h - th) / 2;
       ctx.save();
       ctx.globalAlpha = fade * (open ? 0.92 : 0.45);
@@ -384,33 +408,37 @@ export class LevelScreen {
         drawTag(ctx, '幕终', tx + nw + 8, row1Y, { size: TYPE.note, bg: open ? lv.color : TOKENS.muted, variant: 'outline', h: 18, alpha: fade });
       }
 
-      // 第 2 行：这条街坏在哪（正文 ≥12pt）
+      // v1.8.0：关名、进度和规则必须可读。两行放不下时，点开本行用推荐位读故事。
       const row2Y = ry + (compactCard ? 33 : 39);
-      const storyText = lv.story.brief;
-      drawText(
-        ctx,
-        storyText,
-        tx,
-        row2Y,
-        fitTextStyle(ctx, storyText, textRight - tx, { size: 12, align: 'left', color: open ? TOKENS.boneDim : TOKENS.steel, alpha: fade }, 11),
-      );
-
-      // 第 3 行（高足够时画规则行；极矮屏优先保底行清晰不压线）
-      const supply = startWeaponBonusLevels(idx);
-      const ruleText = open
-        ? lv.rule + (supply > 0 ? ` · 补给：初始武器 +${supply} 级` : idx >= 6 ? ' · 补给：贴身初始武器 +1 级' : '')
-        : '通关上一关解锁';
-      const ruleStyle = fitTextStyle(ctx, ruleText, textRight - tx, { size: TYPE.note, align: 'left', color: open ? TOKENS.steel : TOKENS.muted, alpha: fade }, 10.5);
       const by = ry + r.h - 13;
-      const ruleY = ry + 55;
-      if (ruleY + textDescent(ctx, ruleText, ruleStyle) + 3 <= by - 9) {
-        drawText(ctx, ruleText, tx, ruleY, ruleStyle);
+      const supply = startWeaponBonusLevels(idx);
+      const bonus = supply > 0 ? `初始武器 +${supply} 级` : '';
+      const width = textRight - tx;
+      const full = lv.rule + (bonus ? ` · 补给：${bonus}` : '');
+      const ruleStyle = fitTextStyle(ctx, full, width, { size: TYPE.note, align: 'left', color: TOKENS.steel, alpha: fade }, 10.5);
+      const moveBonus = !!bonus && measureText(ctx, full, ruleStyle) > width;
+      const rule = moveBonus ? lv.rule : full;
+      const both = ry + 55 + textDescent(ctx, rule, ruleStyle) + 3 <= by - 9;
+      const detail = !both && on && this.storyRow === idx;
+      // 最长双王行收掉缩略图后的部分空隙，保留编号和完整关主名。
+      const ruleX = Math.min(tx, r.x + r.w - 4 - ruleWidth);
+      drawText(ctx, rule, ruleX, both ? ry + 55 : row2Y, ruleStyle);
+      if (both || detail) {
+        const story = lv.story.brief;
+        drawText(ctx, story, tx, both ? row2Y : by,
+          fitTextStyle(ctx, story, width, { size: 12, align: 'left', color: TOKENS.boneDim, alpha: fade }, 11));
       }
+      drawText(ctx, prog, r.x + r.w - 14, row1Y, progressStyle);
+      if (detail) return;
 
       // 底行：推荐流派描边标 + 时长/Boss 数
       let bx = tx;
       // v1.8.0：首关先交代关主和守圈，空间不够时推荐流派让位。
-      if (pref && (idx !== 0 || textRight - bx >= 275)) {
+      if (moveBonus) {
+        const style = { size: 11, align: 'left', color: TOKENS.boneDim, alpha: fade } as const;
+        drawText(ctx, bonus, tx, by, style);
+        bx += measureText(ctx, bonus, style) + 8;
+      } else if (pref && (idx !== 0 || textRight - bx >= 275)) {
         bx += drawTag(ctx, `推荐 · ${pref.name}`, tx, by, {
           size: TYPE.note,
           bg: open ? pref.color : TOKENS.muted,
@@ -428,23 +456,24 @@ export class LevelScreen {
         by + 0.5,
         fitTextStyle(ctx, dur, Math.max(40, textRight - bx), { size: TYPE.note, align: 'left', color: open ? TOKENS.steel : TOKENS.muted, alpha: fade }, 10.5),
       );
-
-      // v1.8.0：档数和通关次数分开，标题给档数留出实测宽度。
-      drawText(ctx, prog, r.x + r.w - 14, row1Y, progressStyle);
     });
     ctx.restore();
 
     // 难度三选一标题 + 统一分段控件
     const lv = LEVELS[this.selected];
     const d = difficultyOf(this.tier);
-    if (lv && (!portrait || h >= 335)) {
+    if (lv && (!portrait || h >= 340)) {
       const titleX = portrait ? PAD : (this.tierRects[0]?.x ?? PAD);
       const titleRight = w - PAD;
       const y0 = (this.tierRects[0]?.y ?? this.footY) - 12;
+      // v1.8.0：难度只提高经验换来的信用点。普通档不重复写中性倍率。
+      const rate = d.creditMul === 1 ? '' : `经验换信用点 ×${d.creditMul.toFixed(2)}`;
+      const rateStyle = { size: TYPE.note, weight: 700, align: 'right', color: TOKENS.boneDim, alpha: fade } as const;
+      const room = titleRight - titleX - measureText(ctx, rate, rateStyle) - 8;
       const heading = `${this.selected + 1}. ${lv.name} · 难度`;
-      drawText(ctx, heading, titleX, y0, fitTextStyle(ctx, heading, titleRight - titleX - 88,
-        { size: TYPE.note, weight: 700, align: 'left', color: d.color, alpha: fade }, 10.5));
-      drawText(ctx, `难度 ×${d.creditMul.toFixed(2)}`, titleRight, y0, { size: TYPE.note, weight: 700, mono: true, align: 'right', color: TOKENS.boneDim, alpha: fade });
+      const style = fitTextStyle(ctx, heading, room, { ...rateStyle, align: 'left', color: d.color }, 10.5);
+      drawText(ctx, measureText(ctx, heading, style) <= room ? heading : '难度', titleX, y0, style);
+      if (rate) drawText(ctx, rate, titleRight, y0, rateStyle);
     }
     drawSegmentedTabs(
       ctx,

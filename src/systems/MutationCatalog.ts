@@ -84,7 +84,8 @@ const FX: Readonly<Record<string, { label: string; fmt: (v: number) => string; b
   playerArmorAdd: { label: '护甲（受伤减免）', fmt: add, bad: (v) => v < 0 },
   playerRegenAdd: { label: '每秒回血', fmt: (v) => `${Math.abs(v).toFixed(1).replace(/\.0$/, '')} 生命`, bad: (v) => v < 0 },
   xpGainMul: { label: '经验', fmt: pct, bad: (v) => v < 1 },
-  creditMul: { label: '信用点', fmt: pct, bad: (v) => v < 1 },
+  // v1.8.0：囤积的独立乘数和异变档位加成分开标明。
+  creditMul: { label: '经验折算', fmt: (v) => `×${v.toFixed(2)}`, bad: (v) => v < 1 },
   chestChanceMul: { label: '宝箱掉率', fmt: pct, bad: (v) => v < 1 },
   healMul: { label: '治疗效果', fmt: pct, bad: (v) => v < 1 },
   reviveCount: { label: '复活次数', fmt: (v) => `${v > 0 ? '+' : ''}${v} 次`, bad: (v) => v < 0 },

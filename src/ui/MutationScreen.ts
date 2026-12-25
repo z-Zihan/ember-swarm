@@ -1,4 +1,5 @@
 import { clamp } from '../game/math';
+import { difficultyOf } from '../systems/Levels';
 import { CONFIG } from '../game/config';
 import { ASSET } from '../render/assets';
 import { rgba, TOKENS } from '../render/color';
@@ -89,7 +90,7 @@ export class MutationScreen {
   buildPref: BuildPref = 'free';
   /** v1.1.0 标题旁的本关信息（「第 1 关 · 余烬荒原 · 困难」） */
   runLabel = '出发前准备';
-  difficultyLabel = '';
+  difficulty = difficultyOf(0);
   // 选项的绘制与命中共用一组矩形。
   private prefHit: Rect[] = [];
   // v1.8.0：偏好默认只读，展开才放出标签触区。卡片在独立窗口里滚动。
@@ -216,7 +217,7 @@ export class MutationScreen {
     drawPageHeader(ctx, w, {
       title: '选择异变',
       eyebrow: this.runLabel,
-      topRight: { text: w < 375 ? this.difficultyLabel.split(' / ')[0]! : this.difficultyLabel, color: TOKENS.boneDim },
+      topRight: { text: this.difficulty.name, color: TOKENS.boneDim },
       titleRight: { text: '异变可选 0～3 项 · 再点取消', color: TOKENS.signal, size: w < 360 ? 12 : 14 },
       backRect: this.backRect,
       titleY: short ? 62 : 74,
@@ -259,36 +260,31 @@ export class MutationScreen {
     this.drawContract(ctx, w, fade, w < 640);
   }
 
-  /** 出发按钮下方：本局合约（琥珀角标 + 名称 · 目标 · 奖励）；窄屏按宽度自动换行，奖励单独一行 */
+  // v1.8.0：合约紧贴出发键上方。窄屏为最长目标留两行，接取方式与奖励独占一行。
   private drawContract(ctx: CanvasRenderingContext2D, w: number, alpha: number, narrow: boolean): void {
     if (!this.contract) return;
     const def = CONTRACT_DEFS[this.contract];
-    if (narrow && this.compactContract) {
-      const text = `${def.name} · ${def.description}`;
-      const y = this.button.y + this.button.h + 10;
-      drawText(ctx, text, w / 2, y, fitTextStyle(ctx, text, w - 20, { size: 12, color: TOKENS.bone, alpha }, 10.5));
-      drawText(ctx, `本局合约 · 达成信用点 +${CONFIG.contract.bonus}`, w / 2, y + 15, { size: 12, color: TOKENS.signal, alpha });
-      return;
-    }
-    const y = this.button.y + this.button.h + (narrow ? 14 : 17);
-    const size = narrow ? TYPE.note : 12;
-    const tagW = measureText(ctx, '本局合约', { size: TYPE.note, weight: 800, spacing: 0.06 }) + 12;
-    const style = { size, weight: 500, spacing: 0, align: 'left', color: TOKENS.bone, alpha } as const;
-    const text = narrow ? `${def.name} · ${def.description}` : `${def.name} · ${def.description} · 达成信用点 +${CONFIG.contract.bonus}`;
-    const maxTextW = w - PAGE_SIDE * 2 - tagW - 10;
-    const lines = narrow ? wrapText(ctx, text, maxTextW - 12, size, 500).slice(0, 2) : [text];
+    const goal = `${def.name} · ${def.description}`;
+    const reward = `本局合约自动接取 · 达成信用点 +${CONFIG.contract.bonus}`;
+    const room = w - PAGE_SIDE * 2;
+    const y = this.button.y;
     if (narrow) {
-      const total = Math.min(w - PAGE_SIDE * 2, tagW + 10 + Math.max(...lines.map((l) => measureText(ctx, l, style))));
-      const x0 = w / 2 - total / 2;
-      drawTag(ctx, '本局合约', x0, y, { size: TYPE.note, bg: TOKENS.signal, variant: 'outline', h: TAG_H, alpha });
-      lines.forEach((l, i) => drawText(ctx, l, x0 + tagW + 10, y + i * 15, style));
-      drawText(ctx, `达成信用点 +${CONFIG.contract.bonus}`, x0 + tagW + 10, y + lines.length * 15, { ...style, color: TOKENS.signal });
-      return;
+      const gap = this.compactContract ? 12 : 15;
+      const size = this.compactContract ? 11 : 12;
+      // v1.8.0：两段目标优先按分句分行，避免把等级单位单独挤到末行。
+      const comma = goal.indexOf('，') + 1;
+      const clauses = [goal.slice(0, comma), goal.slice(comma)];
+      const lines = comma && measureText(ctx, goal, { size, weight: 500 }) > room &&
+        clauses.every(s => measureText(ctx, s, { size, weight: 500 }) <= room)
+        ? clauses : wrapText(ctx, goal, room, size, 500);
+      const last = y - (this.compactContract ? 9 : 13);
+      lines.forEach((s, i) => drawText(ctx, s, w / 2, last - (lines.length - i) * gap,
+        { size, weight: 500, color: TOKENS.bone, alpha }));
+      drawText(ctx, reward, w / 2, last, { size, color: TOKENS.signal, alpha });
+    } else {
+      const line = `${goal} · ${reward}`;
+      drawText(ctx, line, w / 2, y - 17, fitTextStyle(ctx, line, room, { size: 12, color: TOKENS.bone, alpha }, 10.5));
     }
-    const total = tagW + 10 + measureText(ctx, text, style);
-    const x0 = w / 2 - total / 2;
-    drawTag(ctx, '本局合约', x0, y, { size: TYPE.note, bg: TOKENS.signal, variant: 'outline', h: TAG_H, alpha });
-    drawText(ctx, text, x0 + tagW + 10, y, style);
   }
 
   private setFocus(i: number): void {
@@ -319,7 +315,8 @@ export class MutationScreen {
     const ch = Math.round(r.h);
     const narrow = this.vertical;
     const small = narrow && (cw < 285 || ch < 128);
-    const pr = narrow ? (small ? (cw < 235 ? 0 : 22) : 36) : 46;
+    // v1.8.0：三项代价和折算收益优先，窄卡先给图标减留白。
+    const pr = narrow ? (cw < 275 ? 0 : small || cw < 320 ? 22 : 36) : 46;
     const cx = narrow ? x + 16 + pr : x + cw / 2;
     const iy = narrow ? y + ch / 2 : y + 108;
     const tx = narrow ? x + (pr ? 32 + pr * 2 : 10) : x + 18;
@@ -483,7 +480,7 @@ export class MutationScreen {
     const trade = mutationTradeoff(id);
     const bonus = mutationCreditBonus(id);
     const costText = trade.cost.length ? trade.cost.join('、') : '没有额外代价';
-    const gainText = [...trade.gain, `信用点 +${Math.round(bonus * 100)}%`].join('、');
+    const gainText = [...trade.gain, `经验折算 +${Math.round(bonus * 100)}%`].join('、');
     const maxLines = 4;
     const rows = [
       { head: '代价', body: costText, headColor: '#ff9583', bodyColor: TOKENS.bone },
@@ -531,14 +528,16 @@ export class MutationScreen {
     const b = this.button;
     const focused = !this.touch && this.focus >= this.offer.length && this.time >= INPUT_DELAY;
     const n = this.chosen.size;
-    const mul = creditMultiplier(this.selected);
-    const label = n === 0 ? `无异变出发 · 异变 ×${mul.toFixed(2)}` : `携 ${n} 项出发 · 异变 ×${mul.toFixed(2)}`;
+    // v1.8.0：依次显示难度和异变档位的原倍率，去掉中性项，不把时间或合约算进去。
+    const rates = [this.difficulty.creditMul, creditMultiplier(this.selected)].filter(v => v !== 1);
+    const action = n === 0 ? '无异变出发' : `携 ${n} 项出发`;
+    const label = rates.length ? action + ' · 经验换信用点 ' + rates.map(v => '×' + v.toFixed(2)).join(' ') : action;
     drawActionButton(ctx, b, label, 'primary', alpha, {
       cut: 12,
       hovered: focused,
       arrow: true,
       size: 15,
-      spacing: 0.16,
+      spacing: rates.length ? 0.02 : 0.16,
       hint: 'Enter',
       showHint: !narrow && !this.touch,
     });
@@ -555,19 +554,20 @@ export class MutationScreen {
     const x = (w - width) / 2;
     const bw = stacked ? width : BUTTON_W + 60;
     this.compactContract = stacked && short;
-    const buttonY = h - BUTTON_H - (stacked && !short ? 56 : 34);
+    const buttonY = h - BUTTON_H - (short ? 4 : 8);
+    const prefBottom = buttonY - (this.compactContract ? 40 : stacked ? 56 : 34);
     this.button = { x: (w - bw) / 2, y: buttonY, w: bw, h: BUTTON_H };
     // 极矮屏展开时直接用选项替换偏好行，点当前值即可收起，始终能看全一张卡。
     const replace = this.expanded && h < 368;
-    const prefY = buttonY - 8 - MIN_TOUCH - (this.expanded && !replace ? MIN_TOUCH + 4 : 0);
+    const prefY = prefBottom - MIN_TOUCH - (this.expanded && !replace ? MIN_TOUCH + 4 : 0);
     this.prefToggle = replace ? null : { x: x + width - 72, y: prefY, w: 72, h: MIN_TOUCH };
     const tabW = (width - 4 * (BUILD_PREFS.length - 1)) / BUILD_PREFS.length;
     this.prefHit = this.expanded ? BUILD_PREFS.map((_, i) => ({
-      x: x + i * (tabW + 4), y: buttonY - 8 - MIN_TOUCH, w: tabW, h: MIN_TOUCH,
+      x: x + i * (tabW + 4), y: prefBottom - MIN_TOUCH, w: tabW, h: MIN_TOUCH,
     })) : [];
 
     const top = short ? 82 : 102;
-    const height = prefY - top - 8;
+    const height = prefY - top - (this.compactContract ? 6 : 8);
     this.cardView = { x, y: top, w: width, h: height };
     const gap = stacked ? 8 : w < 800 ? 12 : CARD_GAP;
     const cw = stacked ? width : (width - gap * (n - 1)) / n;

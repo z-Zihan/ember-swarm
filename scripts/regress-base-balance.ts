@@ -23,7 +23,8 @@ for (const [w, h] of [[320,568], [375,667], [390,844]] as const) {
     assert.equal(after.credits, rich ? 999_999_999_999 : 90);
     base.open('F');
     base['time'] = 1;
-    for (const rec of [before, after]) {
+    // v1.8.0：空基地看首购示例，已有改装保留花费说明，两者都不能挤掉余额或回执。
+    for (const rec of [before, { ...before, base: { ...before.base, S1: 1 } }, after]) {
       if (rec === after) base.receipt('F1', before, after);
       labels.length = 0;
       base.draw(ctx, w, h, rec);
@@ -33,7 +34,8 @@ for (const [w, h] of [[320,568], [375,667], [390,844]] as const) {
         return label;
       };
       const { target, buy } = base['actions'](base['visibleRects']()[1]!);
-      const status: string = rec === before ? '效果从下一局开始 · 点升级才会花信用点'
+      const status: string = rec === before ? '先试开局火力 · 热机床 100 · 下局生效'
+        : rec !== after ? '效果从下一局开始 · 点升级才会花信用点'
         : rich ? '热机床 −100 · 成就已入账（钱包已达上限）' : '热机床 −100 · 第一次改装 +50';
       // 最长一档在 320 宽时必须走换行分支，拼回去仍逐位相同。
       const balance = labels.filter(l => l.y < 90 && /^[0-9,]+$/.test(l.text) && l.alpha > 0);
@@ -41,7 +43,7 @@ for (const [w, h] of [[320,568], [375,667], [390,844]] as const) {
       if (w === 320 && rec.credits === 1e20) assert.equal(balance.length, 2);
       const boxes = [find('基地改装'), ...balance, find('信用点'), find(status),
         find('火工'), base['backRect']!, buy, target];
-      assert.ok(area(buy, find(rec === before ? '升级 100' : '升级 160')) > 0);
+      assert.ok(area(buy, find(rec !== after ? '升级 100' : '升级 160')) > 0);
       assert.ok(labels.some(l => l.text === '☆ 目标' && area(target,l) > 0));
       for (const [i,r] of boxes.entries()) {
         assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h);

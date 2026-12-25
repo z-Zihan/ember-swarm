@@ -49,8 +49,8 @@ function only(w: World, id: string) {
   w.addWeapon(id);
   return w.weapons[0]!;
 }
-function restrict(w: World, key: string, other?: string) {
-  for (const id of ALL_WEAPON_IDS) w.banished.add('weapon:' + id);
+function restrict(w: World, key: string, other?: string, weapon?: string) {
+  for (const id of ALL_WEAPON_IDS) if (id !== weapon) w.banished.add('weapon:' + id);
   for (const item of ITEM_DEFS) w.banished.add('item:' + item.id);
   for (const id of Object.keys(w.player.passiveLevels)) w.banished.add('passive:' + id);
   for (const r of ALL_REWARDS) if ('reward:' + r.id !== key && 'reward:' + r.id !== other) w.banished.add('reward:' + r.id);
@@ -708,6 +708,44 @@ check('K2-8 选最长、初武、补位与钉卡', () => {
   assert.equal(opt.apply(w), false);
   assert.ok(canPin(w));
   expectRefund(w, opt.key);
+});
+// v1.8.0：在重建前让所有冷却归零，不依赖旧卡提交或封条代为退钉。
+for (const reroll of [false, true]) check('轴承失效退钉一次 ' + (reroll ? '重掷' : '连升'), () => {
+  const w = fresh();
+  const key = 'reward:U07';
+  restrict(w, key, voucher, 'missile');
+  take(w, 'P24');
+  spawn(w, 'emberbrood');
+  w.levelUpCount = 7;
+  const hand = rollUpgrades(w);
+  assert.ok(hand.some(o => o.key === key));
+  togglePin(w, key);
+  assert.equal(markedKey(w), key);
+  assert.equal(hand.find(o => o.key === 'weapon:missile')!.apply(w), true);
+  assert.ok(!canPin(w));
+  w.levelUpCount++;
+  const old = reroll ? rollUpgrades(w).find(o => o.key === key) : undefined;
+  if (reroll) assert.equal(old?.slot, 'B');
+  for (const weapon of w.weapons) weapon.readyNow();
+  expectRefund(w, key);
+  assert.equal(old?.apply(w), reroll ? false : undefined);
+  // 再重掷撤销暂钉，机会还在。重新钉住重签券并兑现后，旧轴承不能再退一次。
+  const again = rollUpgrades(w);
+  assert.ok(canPin(w) && !again.some(o => o.key === key));
+  togglePin(w, voucher);
+  assert.equal(markedKey(w), voucher);
+  assert.equal(again.find(o => o.key === 'weapon:missile')!.apply(w), true);
+  assert.ok(!canPin(w));
+  w.levelUpCount++;
+  const pinned = rollUpgrades(w).find(o => o.key === voucher)!;
+  assert.equal(pinned.slot, 'B');
+  assert.equal(pinned.apply(w), true);
+  w.levelUpCount++;
+  rollUpgrades(w);
+  assert.equal(pinned.apply(w), false);
+  assert.ok(!canPin(w));
+  togglePin(w, voucher);
+  assert.equal(markedKey(w), undefined);
 });
 check('K2-8 换位、临时武器失效与全就绪', () => {
   const w = fresh('survivor', { F4: 1 });
