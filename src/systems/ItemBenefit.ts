@@ -18,11 +18,12 @@ export const BENEFIT_SELF = '自身';
 export const BENEFIT_ALL = '全部武器';
 
 /** 效果键 → 卡面文案里的名字（道具描述与「X部分需要」都用它；放在这里是因为 Items.ts 要在模块顶层调用本文件的函数，不能反向 import） */
+// v1.8.0：效果、受益对象、缺少对象三处共用炮台叫法。
 export const ITEM_EFFECT_NAME: Readonly<Record<ItemEffectKey, string>> = {
   playerDamageMul: '伤害', playerSpeedMul: '移速', playerCooldownMul: '冷却', playerPickupMul: '拾取范围', playerHpMul: '生命上限',
   playerCritAdd: '暴击率', playerLifestealAdd: '吸血', playerArmorAdd: '护甲', playerRegenAdd: '生命再生',
   xpGainMul: '经验收益', creditMul: '信用点收益', chestChanceMul: '宝箱出现率', healMul: '治疗量', dodgeAdd: '闪避率',
-  summonDamageMul: '随从伤害', summonSpeedMul: '随从移速', summonCountAdd: '召唤名额', turretDamageMul: '炮塔伤害', turretFireRateMul: '炮塔射击间隔',
+  summonDamageMul: '随从伤害', summonSpeedMul: '随从移速', summonCountAdd: '召唤名额', turretDamageMul: '炮台伤害', turretFireRateMul: '炮台射击间隔',
   thornsMul: '反伤', meleeAreaMul: '近战范围', knockMul: '击退', projSpeedMul: '弹速', projSizeMul: '弹体大小', critDamageMul: '暴击伤害',
   burnMul: '灼烧', chillMul: '冰缓', zoneAreaMul: '区域范围',
   enemySpeedMul: '敌人移速', eliteChanceMul: '精英出现率', enemyKnockResistAdd: '敌人击退抗性', hordeIntervalMul: '虫潮间隔',
@@ -30,7 +31,7 @@ export const ITEM_EFFECT_NAME: Readonly<Record<ItemEffectKey, string>> = {
 
 /** 流派效果键 → 受益对象（缺省 = 自身） */
 export const BENEFIT_BY_KEY: Readonly<Record<ItemEffectKey, string>> = {
-  turretDamageMul: '炮塔', turretFireRateMul: '炮塔',
+  turretDamageMul: '炮台', turretFireRateMul: '炮台',
   summonDamageMul: '随从', summonSpeedMul: '随从', summonCountAdd: '随从',
   thornsMul: '反伤来源',
   meleeAreaMul: '近战武器',
@@ -46,7 +47,7 @@ export const BENEFIT_BY_KEY: Readonly<Record<ItemEffectKey, string>> = {
 
 /** 需要场上先有受益对象的键 → 缺什么（卡面「需要：X」） */
 export const NEEDS_BY_KEY: Readonly<Partial<Record<ItemEffectKey, string>>> = {
-  turretDamageMul: '炮塔', turretFireRateMul: '炮塔',
+  turretDamageMul: '炮台', turretFireRateMul: '炮台',
   summonDamageMul: '随从', summonSpeedMul: '随从', summonCountAdd: '随从',
   thornsMul: '反伤来源',
   meleeAreaMul: '近战武器',

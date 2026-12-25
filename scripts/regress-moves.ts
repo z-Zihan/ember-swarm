@@ -223,7 +223,7 @@ for (const [stage, second, hint] of [
     }
     if (w.banner !== intro) {
       assert.ok(!w.banner?.warn?.includes(hint), '后续周期不重复首招');
-      if (second ? w.banner?.warn === 'Boss 变化' : w.banner?.line === '无灯走廊 结束') delivered = true;
+      if (second ? w.banner?.warn === '关主 变化' : w.banner?.line === '无灯走廊 结束') delivered = true;
     }
   }
   assert.ok(delivered, '教学结束后仍需播报挑战结果或转阶段');
@@ -252,7 +252,7 @@ for (const [stage, second, hint] of [
   for (let f = 0; f < 600; f++) {
     w.update(dt, still);
     if (w.banner?.warn?.includes('板影')) shown++;
-    assert.notEqual(w.banner?.warn, 'Boss 变化');
+    assert.notEqual(w.banner?.warn, '关主 变化');
   }
   assert.ok(shown >= 200);
 }

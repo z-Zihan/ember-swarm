@@ -2,6 +2,9 @@
 import assert from 'node:assert/strict';
 import { MUTATION_CATALOG_BY_ID, mutationTradeoff } from '../src/systems/MutationCatalog';
 
+// v1.8.0：黑潮放大战场，能看到的范围缩小。
+assert.equal(MUTATION_CATALOG_BY_ID.get('darkNight')!.desc, '镜头拉近，能看见的战场变小，四周更暗。');
+assert.deepEqual(mutationTradeoff('darkNight').cost, ['看得更近，四周变暗']);
 const moon = mutationTradeoff('bloodMoon');
 for (const text of [moon.gain.join('、'), MUTATION_CATALOG_BY_ID.get('bloodMoon')!.desc]) {
   assert.match(text, /吸血 \+5%.*每秒.*2/);

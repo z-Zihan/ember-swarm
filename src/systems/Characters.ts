@@ -145,6 +145,7 @@ export function shiftAdvice(c: CharacterSpec, level: LevelDef, bossName: string)
 }
 
 // v1.8.0：逐人核对伤害、治疗和技能的实际作用范围，避免把初武效果写成全局加成
+// v1.8.0：称号和出身故事在角色表定稿，选角页直接使用。
 export const CHARACTERS: readonly CharacterSpec[] = [
   {
     id: 'survivor', homeAct: 0, homeLine: '这条线我走过，灯还认得我。',
@@ -159,7 +160,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
   {
     id: 'scout', homeAct: 0, homeLine: '先跑一圈，看看哪段线还通。',
     name: '斥候', title: '跑得比风快', color: C.cyan, coreColor: '#eafffb',
-    desc: '移速与拾取范围拉满，血量偏低。闪现让她永远抓不住。',
+    desc: '移速与拾取范围拉满，血量偏低。她一闪身，虫就扑空了。',
     startWeapon: 'g_bolt_01',
     affinity: 'ranged',
     mods: { speed: 1.2, pickup: 1.4, hp: 0.85 },
@@ -219,7 +220,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
   {
     id: 'engineer', homeAct: 1, homeLine: '车场的扳手还挂在我腰上。',
     name: '工匠', title: '会走路的军火库', color: C.amber, coreColor: '#fff4dc',
-    desc: '炮塔与手雷。技能放下炮塔，自己绕圈跑。',
+    desc: '炮台与手雷。技能放下炮台，自己绕圈跑。',
     startWeapon: 'g_lob_05',
     affinity: 'engineer',
     mods: { cooldown: 1.15, speed: 0.9, damage: 1.05 },
@@ -308,7 +309,7 @@ export const CHARACTERS: readonly CharacterSpec[] = [
   },
   {
     id: 'witchdoctor', homeAct: 2, homeLine: '这渠的虫我认得，别踩它的卵。',
-    name: '巫医', title: '灵魂的搬运工', color: C.mint, coreColor: '#e8fff3',
+    name: '巫医', title: '背药箱的巡渠人', color: C.mint, coreColor: '#e8fff3',
     desc: '召唤 + 回血。技能是狂怒：短时间攻速、移速大涨。',
     startWeapon: 'g_summon_04',
     affinity: 'summon',

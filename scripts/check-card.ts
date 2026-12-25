@@ -58,15 +58,16 @@ assert.deepEqual(settleHand([{...d,slot:'A'},{...a,slot:'B'},pact], [d,a,pact].m
   .map(o=>[o.slot,o.key]), [['A',a.key],['B',d.key],['C',pact.key]]);
 assert.notEqual(effectFamily(d),effectFamily(item('i109')));
 assert.equal(effectFamily(item('i388')),effectFamily(item('i394')));
+// v1.8.0：受益快照和需要条件沿用目录的炮台名称。
 const installed = shift(['g_turret_01']);
-assert.equal(cardBenefit(item('i109'),installed).line, `当前受益：${weaponDefOf('g_turret_01').name}｜道具炮塔射击间隔 -6%；幸存者｜道具护甲 +3 点`);
+assert.equal(cardBenefit(item('i109'),installed).line, `当前受益：${weaponDefOf('g_turret_01').name}｜道具炮台射击间隔 -6%；幸存者｜道具护甲 +3 点`);
 assert.equal(cardBenefit(item('i109'),w).line, '当前受益：幸存者｜道具护甲 +3 点');
-assert.equal(cardBenefit(d,w).line, '尚无炮塔｜本班暂不生效');
+assert.equal(cardBenefit(d,w).line, '尚无炮台｜本局暂不生效');
 assert.match(cardBenefit(item('i109'),w).line, /幸存者.*护甲 \+3 点/);
-assert.match(cardBenefit(d,shift(['g_turret_01','g_turret_02'])).line, /等 2 件.*道具炮塔射击间隔 -5%/);
+assert.match(cardBenefit(d,shift(['g_turret_01','g_turret_02'])).line, /等 2 件.*道具炮台射击间隔 -5%/);
 w.player.items.i042 = 1;
 const turret = shift(['g_turret_01']); turret.player.items.i042 = 1;
-assert.match(cardBenefit(item('i042',1),turret).line, /道具炮塔射击间隔 -5% → -9\.[78]%/);
+assert.match(cardBenefit(item('i042',1),turret).line, /道具炮台射击间隔 -5% → -9\.[78]%/);
 assert.match(cardBenefit(passiveOption('homing',0),w).line, /余烬飞弹.*0% → 50%/);
 assert.ok(cardBenefit(passiveOption('homing',0),turret).inactive);
 for (const suffix of ['长柄','挡肩','饲块','短簧']) {

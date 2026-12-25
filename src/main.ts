@@ -157,6 +157,16 @@ class Game {
     });
     window.addEventListener('storage', (e) => {
       if (e.key && !e.key.startsWith('ember-swarm.records.')) return;
+      // v1.8.0：仓库只关注实际进度和清空通知，留存损坏原文或导入前副本不算换档。
+      if (this.fsm.state === 'save') {
+        if (e.key?.endsWith('.corrupt') || e.key?.endsWith('.pre-import')) return;
+        // v1.8.0：仓库只读一次主备，未核实前沿用上一次的版本保护和进度。
+        this.input.cancelPendingTouch();
+        const current = this.saveScreen.storageChanged();
+        if (current.kind !== 'unavailable') this.futureSave = current.kind === 'future';
+        if (current.kind === 'ordinary') this.refreshProgress(current.records);
+        return;
+      }
       // v1.8.0：结算时仍保留世界，先撤回失效的备份入口。战斗中保留开局快照。
       this.futureSave = hasFutureSave();
       if (this.fsm.state === 'gameover') {

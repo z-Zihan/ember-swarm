@@ -64,16 +64,27 @@ export interface RewardDef {
   readonly args: readonly number[];
   /** 内置 CD（秒），0 = 无 */
   readonly icd: number;
-  /** 卡面文案 */
+  /** 完整说明 */
   readonly copy: string;
+  /** 小卡另有短句时使用 */
+  readonly cardCopy?: string;
   /** 协同标签（用于适配度加权） */
   readonly synergy?: readonly string[];
 }
 
-const R = (id: string, name: string, rarity: Rarity, op: RewardOp, args: readonly number[], icd: number, copy: string, synergy?: readonly string[]): RewardDef => ({ id, kind: 'passive', name, rarity, op, args, icd, copy, synergy });
+// v1.8.0：与拾取判定共用奖励参数，目录和升级卡都读同一句说明。
+const R = (id: string, name: string, rarity: Rarity, op: RewardOp, args: readonly number[], icd: number,
+  copy: string | ((values: readonly number[]) => string), synergy?: readonly string[]): RewardDef => ({
+  id, kind: 'passive', name, rarity, op, args, icd, copy: typeof copy === 'string' ? copy : copy(args), synergy,
+});
+
+// v1.8.0：保留齐射和连发的完整说明，卡面短句在同一条奖励上按实际参数生成。
+function withCardCopy(reward: RewardDef, format: (values: readonly number[]) => string): RewardDef {
+  return { ...reward, cardCopy: format(reward.args) };
+}
 
 // v1.8.0：蜂蜡保险仅保留旧局解释，不进入升级候选池
-const legacyWax = R('P03', '蜂蜡保险', 2, 'bossFirstHitCap', [4], 0, '每场 Boss 首次受伤时将该次伤害封顶为 4。', ['近战']);
+const legacyWax = R('P03', '蜂蜡保险', 2, 'bossFirstHitCap', [4], 0, '每场 关主 首次受伤时将该次伤害封顶为 4。', ['近战']);
 
 export const PASSIVE_REWARDS: readonly RewardDef[] = [
   // v1.8.0：沿用逐目标返还，移除未使用的内置冷却标记
@@ -82,14 +93,14 @@ export const PASSIVE_REWARDS: readonly RewardDef[] = [
   // v1.8.0：按实际发出的子弹批次计数，同批齐射和逐发连射分开说明
   R('P04', '空仓铃', 3, 'soloWeaponReplay', [3, 0.5], 0, '只带一把武器时，每三批多打半伤弹，不附加状态。齐射算一批，连发逐发算。', ['独行']),
   R('P05', '冷凝鞋钉', 1, 'leaveChillTrail', [70, 2.5, 0.3], 3, '敌人的冰缓结束时冷凝迸溅：周围 70 内的敌人被冰缓 2.5 秒。', ['冰缓']),
-  R('P06', '账房夹', 1, 'pickupStreakBonus', [8, 4], 0, '连续拾 8 枚经验不受伤，下一枚额外 +4 经验。', ['拾取']),
+  R('P06', '账房夹', 1, 'pickupStreakBonus', [8, 4], 0, ([count, value]) => `没挨打连捡 ${count} 颗经验石，第 ${count} 颗多给 ${value} 经验`, ['拾取']),
   R('P07', '破盾铃舌', 3, 'shieldBreakStun', [55, 0.8], 8, '护盾破裂使周围敌人停顿 0.8 秒。', ['屏障']),
   R('P08', '逆光布', 2, 'zoneGrantsShield', [1, 3], 6, '站在己方地面场内 1 秒获得 3 点临时盾。', ['布场']),
-  R('P09', '铁屑磁扣', 1, 'magnetEveryFifth', [90], 0, '每第五枚拾取物带回附近一枚经验。', ['拾取']),
+  R('P09', '铁屑磁扣', 1, 'magnetEveryFifth', [90], 0, '每捡 5 颗经验石，试着再吸来附近 1 颗', ['拾取']),
   R('P10', '分针匣', 2, 'chargeKeepOnInterrupt', [0.25], 0, '主动技能冷却加快 25%。', ['主动']),
   R('P11', '灰烬病历', 2, 'firstStatusDouble', [], 0, '对满血敌人的首个异常持续时间翻倍。', ['毒蚀']),
   R('P12', '邮袋隔层', 2, 'storeConsumable', [30], 0, '每局第一件消耗品会被收纳，30 秒后自动再生效一次。', ['僚机']),
-  R('P13', '烫手纪念币', 3, 'eliteHotCoin', [5], 0, '精英掉一枚热币，5 秒内拾取则主武器下一批子弹全部暴击。', ['直射']),
+  R('P13', '烫手纪念币', 3, 'eliteHotCoin', [5], 0, ([count]) => `精英掉一枚，${count} 秒内捡起，主武器（第一格）下一轮全部暴击`, ['直射']),
   R('P14', '备用灯丝', 1, 'beamGrace', [0.4], 0, '灼烧伤害 +40%。', ['光束', '毒蚀']),
   R('P15', '折返脚跟', 2, 'reversePhase', [135, 0.5], 6, '急转反向获得 0.5 秒穿身：穿过虫群不受接触伤害（子弹照旧）。', ['回旋']),
   R('P16', '三脚底座', 1, 'steadyTightenSpread', [0.8, 30], 0, '站定 0.8 秒后，下一批子弹伤害 +30%。', ['散射']),
@@ -100,13 +111,15 @@ export const PASSIVE_REWARDS: readonly RewardDef[] = [
   R('P21', '换班哨', 2, 'skillSummonAttack', [], 5, '主动技能使用后，每只僚机立刻攻击一次（5 秒内置冷却）。', ['僚机']),
   R('P22', '补锅片', 3, 'healOverflowToShield', [12], 0, '治疗溢出量一半转盾，上限 12。', ['维修']),
   R('P23', '双栏账本', 3, 'skipWeaponReroll', [2], 0, '每次升级没选武器卡记一笔；两笔兑换 1 次免费重掷。', ['成型']),
-  R('P24', '灰烬书签', 4, 'pinnedCard', [1], 0, '每场 Boss 战期间可钉住 1 张未选卡（点卡右上角的钉），下次升级必定出现。', ['联动']),
+  // v1.8.0：书签卡直接使用完整的关主战名称。
+  R('P24', '灰烬书签', 4, 'pinnedCard', [1], 0, '每场关主战期间可钉住 1 张未选卡（点卡右上角的钉），下次升级必定出现。', ['联动']),
   R('P25', '影印胶卷', 4, 'skillEcho', [0.3], 12, '主动技能结束后原地复现一段冲击：周围 170 内的敌人受到伤害（12 秒内置冷却）。', ['主动']),
   R('P26', '脉搏校准器', 2, 'novaSingleRefund', [0.25], 0, '脉冲恰好命中一个敌人时返还 25% 冷却。', ['脉冲']),
   R('P27', '静电围裙', 3, 'staticApron', [10, 3, 0.5], 0, '每拾一枚经验存一电，满 10 电受击时向 3 敌放电。', ['拾取']),
   R('P28', '合页背心', 3, 'lowHpOrbitTighten', [0.35, 0.4, 2, 6], 25, '生命首次低于 35% 时轨道收紧 40%、转速翻倍 6 秒。', ['轨道']),
   R('P29', '替身工牌', 5, 'surviveLethal', [1, 2], 0, '致命伤时销毁此牌，剩 1 点生命并保护 2 秒。', ['近战']),
-  R('P30', '空白模具', 4, 'primeEcho', [6, 0.5], 0, '下一把满级武器每六批多打半伤弹，不附加状态。齐射算一批，连发逐发算。', ['专精']),
+  withCardCopy(R('P30', '空白模具', 4, 'primeEcho', [6, 0.5], 0, '下一把满级武器每六批多打半伤弹，不附加状态。齐射算一批，连发逐发算。', ['专精']),
+    ([count]) => `记下第一把开火的满级武器。它每打 ${count} 轮，补射 1 轮，伤害减半`),
 ];
 
 const S = (id: string, name: string, rarity: Rarity, op: RewardOp, args: readonly number[], copy: string): RewardDef => ({ id, name, kind: 'supply', rarity, op, args, icd: 0, copy });
@@ -114,7 +127,7 @@ const S = (id: string, name: string, rarity: Rarity, op: RewardOp, args: readonl
 /** 15 种消耗品 */
 export const SUPPLY_REWARDS: readonly RewardDef[] = [
   S('U01', '重签券', 1, 'rerollAdd', [2], '本局重掷次数 +2（升级界面点「重掷」或按 R）。'),
-  S('U02', '封条', 2, 'banishOne', [1], '放逐当前候选中的一个，直至本局结束（下次升级点卡上的「封」）。'),
+  S('U02', '封条', 2, 'banishOne', [1], '下次升级可封 1 张卡，本局不再抽到它'),
   S('U03', '停摆砂', 4, 'timeStop', [3], '3 秒内虫群和敌弹停住，关主慢 30%。地面危险区照常生效。'),
   S('U04', '琥珀空投', 3, 'airdrop', [12, 20, 6], '2 秒后脚下落箱：12 生命、20 经验、临时盾 6。'),
   S('U05', '磁潮罐', 1, 'magnetAll', [], '把已在地面的经验全部吸到玩家。'),
@@ -123,11 +136,12 @@ export const SUPPLY_REWARDS: readonly RewardDef[] = [
   S('U08', '黑玻雨伞', 2, 'bulletShield', [4, 3], '4 秒内抵消前 3 枚普通敌弹。'),
   S('U09', '行军糖', 1, 'speedBoost', [0.35, 8], '移速 +35%，持续 8 秒。'),
   S('U10', '试用执照', 3, 'tempSummon', [12], '生成 12 秒临时僚机，不占格。'),
-  S('U11', '回声火柴', 3, 'echoShots', [3, 0.4], '主武器下三批多打 40% 伤害的回声弹，不附加状态。齐射算一批，连发逐发算。'),
+  withCardCopy(S('U11', '回声火柴', 3, 'echoShots', [3, 0.4], '主武器下三批多打 40% 伤害的回声弹，不附加状态。齐射算一批，连发逐发算。'),
+    ([count, value]) => `主武器（第一格）接下来 ${count} 轮各补射一轮，伤害为 ${Math.round(value! * 100)}%`),
   S('U12', '标记粉', 2, 'markSix', [6, 6, 0.5], '标记最近 6 敌 6 秒，首次命中各 +50%。'),
   S('U13', '急救钟', 3, 'healOnLow', [8, 0.25, 20], '未来 8 秒内首次低于 25% 生命立即回 20。'),
   S('U14', '地契碎角', 2, 'spawnWall', [50, 6], '在身前生成一面挡弹板（挡敌弹与爆炸），持续 6 秒。'),
-  S('U15', '金色票根', 5, 'guaranteeHigh', [4], '下一次升级的惊喜位保证史诗以上。'),
+  S('U15', '金色票根', 5, 'guaranteeHigh', [4], '下次升级，惊喜位保底史诗，重掷也保留。'),
 ];
 
 const Q = (id: string, name: string, op: RewardOp, args: readonly number[], copy: string): RewardDef => ({ id, name, kind: 'pact', rarity: 3, op, args, icd: 0, copy });

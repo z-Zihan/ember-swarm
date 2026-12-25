@@ -1,4 +1,3 @@
-import { fieldText } from './reviewCopy';
 import { clamp, easeOutCubic } from '../game/math';
 import type { Records } from '../game/save';
 import { ACHIEVEMENTS, achievementReward } from '../systems/Achievements';
@@ -355,7 +354,7 @@ export class BaseScreen {
       this.tabRects,
       BASE_BRANCHES.map((b, i) => ({
         label: b.name,
-        sub: !this.narrow && !this.short ? b.sub.replace('初武', '主武器') : undefined,
+        sub: !this.narrow && !this.short ? b.sub : undefined,
         active: b.id === this.branch,
         accent: b.color,
         hovered: this.hoverTab === i,
@@ -411,10 +410,10 @@ export class BaseScreen {
     const titleY = this.short ? 66 : 74;
     const back = this.backRect ?? backRectFor(w);
 
-    drawPageHeader(ctx, w, {
+    const { titleEnd } = drawPageHeader(ctx, w, {
       title: '基地改装',
       // v1.8.0：切分支时始终保留用途，购买回执和目标提示另占一行。
-      eyebrow: BASE_BRANCHES.find(b => b.id === this.branch)?.sub.replace('初武', '主武器'),
+      eyebrow: BASE_BRANCHES.find(b => b.id === this.branch)?.sub,
       topRight: { text: '信用点', mono: false, color: TOKENS.steel },
       backRect: back,
       titleY,
@@ -423,13 +422,24 @@ export class BaseScreen {
       alpha: fade,
     });
 
-    // 持有信用点：对齐在标题行右端（不与左上返回键冲突）
-    const creditText = records.credits.toLocaleString('en-US');
-    const creditSize = mobile ? 20 : 24;
-    const creditStyle = { size: creditSize, weight: 800, mono: true, align: 'right', color: TOKENS.signal, alpha: fade } as const;
-    drawText(ctx, creditText, right, titleY + 1, creditStyle);
-    const creditW = measureText(ctx, creditText, creditStyle);
-    drawCreditIcon(ctx, right - creditW - (mobile ? 13 : 16), titleY, mobile ? 7 : 8, TOKENS.signal, fade);
+    // v1.8.0：标题、完整余额、状态或回执、下方两键必须可见，信用点图标可让位。
+    // 先保留标题和独立状态行。旧档余额可能超过写入上限，最小字号仍过宽就分两行。
+    const width = right - titleEnd - 8;
+    const creditText = records.credits >= 1e21 ? String(records.credits) : records.credits.toLocaleString('en-US');
+    const style = fitTextStyle(ctx, creditText, width,
+      { size: mobile ? 20 : 24, weight: 800, mono: true, align: 'right', color: TOKENS.signal, alpha: fade }, 12);
+    const creditW = measureText(ctx, creditText, style);
+    if (creditW > width) {
+      const mid = Math.ceil(creditText.length / 2);
+      const split = creditText.includes(',') ? creditText.indexOf(',', mid - 2) + 1 : mid;
+      drawText(ctx, creditText.slice(0, split), right, titleY - 7, style);
+      drawText(ctx, creditText.slice(split), right, titleY + 8, style);
+    } else {
+      drawText(ctx, creditText, right, titleY + 1, style);
+      const offset = mobile ? 13 : 16;
+      const radius = mobile ? 7 : 8;
+      if (creditW + offset + radius <= width) drawCreditIcon(ctx, right - creditW - offset, titleY, radius, TOKENS.signal, fade);
+    }
     const goal = baseGoalStatus(records);
     const sub = this.needsCheck ? '购买未确认 · 点任一改装核对余额和等级'
       : this.notice?.message ?? goal?.text ?? '效果从下一局开始 · 点升级才会花信用点';
@@ -516,12 +526,9 @@ export class BaseScreen {
   }
 
   private effectLines(ctx: CanvasRenderingContext2D, def: (typeof BASE_NODE_DEFS)[BaseNodeId], lv: number, width: number): string[] {
-    const text = def.id === 'A7' ? '每局首次升级四选一，重掷仍有四张'
-      : lv === 0 ? def.effect(1) : lv === def.max ? def.effect(lv) : `${def.effect(lv)} → ${def.effect(lv + 1)}`;
-    // 标点可能随上一行多带一个字。
-    // v1.8.0：这些改装跟随第一格，换装后也适用。
-    const effect = fieldText(text).replaceAll('初武（武器栏第一把）', '初武').replaceAll('初武', '主武器（第一格）').replace('升到 V', '升到满级');
-    return wrapText(ctx, effect, width - 68 - 12 - 12, 12);
+    // v1.8.0：目录提供完整说明，按同一份文字测量和绘制，给行末标点留一字。
+    const text = lv === 0 ? def.effect(1) : lv === def.max ? def.effect(lv) : `${def.effect(lv)} → ${def.effect(lv + 1)}`;
+    return wrapText(ctx, text, width - 68 - 12 - 12, 12);
   }
 
   private placeRows(ctx?: CanvasRenderingContext2D): void {

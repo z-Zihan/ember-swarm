@@ -228,7 +228,7 @@ export function itemOption(def: ItemDef, lv: number, needs = ''): UpgradeOption 
     icon: `${ITEM_KEY_PREFIX}${def.id}` as UpgradeIcon,
     rarity: def.rarity,
     // v1.8.0：从选项到条件行保持同一个名称。
-    needs: needs.replaceAll('炮塔', '炮台') || undefined,
+    needs: needs || undefined,
     apply: (w) => w.addItem(def.id),
   };
 }
@@ -1157,21 +1157,6 @@ export function rewardArtOf(r: RewardDef): string {
 }
 
 /** 奖励 → 升级卡 */
-// v1.8.0：按实际结算时机写卡片，参数沿用奖励表。
-function rewardText(r: RewardDef): string {
-  const [count, value] = r.args;
-  switch (r.id) {
-    case 'P06': return `没挨打连捡 ${count} 颗经验石，第 ${count} 颗多给 ${value} 经验`;
-    case 'P09': return '每捡 5 颗经验石，试着再吸来附近 1 颗';
-    case 'P13': return `精英掉一枚，${count} 秒内捡起，主武器（第一格）下一轮全部暴击`;
-    case 'P30': return `记下第一把开火的满级武器。它每打 ${count} 轮，补射 1 轮，伤害减半`;
-    case 'U02': return '下次升级可封 1 张卡，本局不再抽到它';
-    case 'U11': return `主武器（第一格）接下来 ${count} 轮各补射一轮，伤害为 ${Math.round(value! * 100)}%`;
-    case 'U15': return '下次升级，惊喜位保底史诗，重掷也保留。';
-    default: return r.copy;
-  }
-}
-
 export function rewardOption(r: RewardDef, slot: 'A' | 'B' | 'C'): UpgradeOption {
   const kind: UpgradeKind = r.kind === 'passive' ? 'passive' : r.kind === 'supply' ? 'supply' : 'pact';
   return {
@@ -1179,8 +1164,8 @@ export function rewardOption(r: RewardDef, slot: 'A' | 'B' | 'C'): UpgradeOption
     kind,
     title: r.name,
     tag: r.kind === 'pact' ? '挑战 · 有代价' : RARITY_NAME[r.rarity],
-    // v1.8.0：票根按升级次数兑现，重掷仍能保留。
-    description: rewardText(r),
+    // v1.8.0：直接读奖励表的短句或完整说明，不再按编号改写。
+    description: r.cardCopy ?? r.copy,
     color: RARITY_COLOR[r.rarity],
     icon: 'supply',
     art: rewardArtOf(r),

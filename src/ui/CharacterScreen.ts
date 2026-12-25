@@ -1,4 +1,3 @@
-import { fieldText } from './reviewCopy';
 /**
  * 主角选择屏（v0.9）：20 个主角的网格 + 详情卡。
  * 手机：上方 4 列网格（竖屏）/ 10 列（横屏），下方详情；桌面：左侧网格 + 右侧详情。
@@ -369,7 +368,7 @@ export class CharacterScreen {
     drawText(ctx, c.name, x, y, { size: TYPE.cardTitle, weight: 900, spacing: 0.1, align: 'left', color: TOKENS.bone, alpha: fade });
     const nw = measureText(ctx, c.name, { size: TYPE.cardTitle, weight: 900, spacing: 0.1 });
     // v1.8.0：保留主角名，称号和出身用班组口吻。
-    drawText(ctx, c.title === '灵魂的搬运工' ? '背药箱的巡渠人' : c.title, x + nw + 12, y + 1, { size: TYPE.note, weight: 500, spacing: 0.16, align: 'left', color: c.color, alpha: fade });
+    drawText(ctx, c.title, x + nw + 12, y + 1, { size: TYPE.note, weight: 500, spacing: 0.16, align: 'left', color: c.color, alpha: fade });
     y += lh + 7;
     const lv = this.level;
     const home = ACT_INFO[c.homeAct];
@@ -400,10 +399,10 @@ export class CharacterScreen {
       tagRow('擅长', pref.color, `${pref.name}${extra}`, pref.color, 2);
     }
     // 被动
-    tagRow('天赋', TOKENS.steel, fieldText(c.passive), TOKENS.bone, 2);
+    tagRow('天赋', TOKENS.steel, c.passive, TOKENS.bone, 2);
     // 技能
     if (!compact) skill();
-    wrapped(fieldText(c.skill.desc), dim, 2);
+    wrapped(c.skill.desc, dim, 2);
     // 属性
     if (line('属性', x, { size: TYPE.note, weight: 600, spacing: 0.24, align: 'left', color: TOKENS.steel, alpha: fade })) {
       y += lh;
@@ -423,7 +422,7 @@ export class CharacterScreen {
     if (this.storyOpen) {
       bottom = r.y + r.h - 6;
       tagRow(`出身 · ${home?.name ?? ''}`, home?.color ?? TOKENS.steel, c.homeLine, TOKENS.bone, 3);
-      wrapped(fieldText(c.desc).replace('闪现让她永远抓不住。', '她一闪身，虫就扑空了。'), dim, 4);
+      wrapped(c.desc, dim, 4);
       this.storyRect.h = end - this.storyRect.y;
     }
   }

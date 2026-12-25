@@ -1,4 +1,3 @@
-import { contractGoal, fieldText } from './reviewCopy';
 import { clamp } from '../game/math';
 import { CONFIG } from '../game/config';
 import { ASSET } from '../render/assets';
@@ -265,7 +264,7 @@ export class MutationScreen {
     if (!this.contract) return;
     const def = CONTRACT_DEFS[this.contract];
     if (narrow && this.compactContract) {
-      const text = `${def.name} · ${contractGoal(def)}`;
+      const text = `${def.name} · ${def.description}`;
       const y = this.button.y + this.button.h + 10;
       drawText(ctx, text, w / 2, y, fitTextStyle(ctx, text, w - 20, { size: 12, color: TOKENS.bone, alpha }, 10.5));
       drawText(ctx, `本局合约 · 达成信用点 +${CONFIG.contract.bonus}`, w / 2, y + 15, { size: 12, color: TOKENS.signal, alpha });
@@ -275,7 +274,7 @@ export class MutationScreen {
     const size = narrow ? TYPE.note : 12;
     const tagW = measureText(ctx, '本局合约', { size: TYPE.note, weight: 800, spacing: 0.06 }) + 12;
     const style = { size, weight: 500, spacing: 0, align: 'left', color: TOKENS.bone, alpha } as const;
-    const text = narrow ? `${def.name} · ${contractGoal(def)}` : `${def.name} · ${contractGoal(def)} · 达成信用点 +${CONFIG.contract.bonus}`;
+    const text = narrow ? `${def.name} · ${def.description}` : `${def.name} · ${def.description} · 达成信用点 +${CONFIG.contract.bonus}`;
     const maxTextW = w - PAGE_SIDE * 2 - tagW - 10;
     const lines = narrow ? wrapText(ctx, text, maxTextW - 12, size, 500).slice(0, 2) : [text];
     if (narrow) {
@@ -467,7 +466,7 @@ export class MutationScreen {
       ctx.restore();
     }
     const titleY = narrow ? y + (small ? 19 : 49) : y + 192;
-    drawText(ctx, fieldText(def.name), tx, titleY, {
+    drawText(ctx, def.name, tx, titleY, {
       size: small ? 16 : TYPE.cardTitle,
       weight: 800,
       spacing: 0.1,
@@ -483,8 +482,7 @@ export class MutationScreen {
     const lh = small ? 14 : narrow ? 15 : 18;
     const trade = mutationTradeoff(id);
     const bonus = mutationCreditBonus(id);
-    // v1.8.0：黑潮镜头拉近，边缘变暗，实际能看见的范围变小。
-    const costText = id === 'darkNight' ? '看得更近，四周变暗' : trade.cost.length ? trade.cost.join('、') : '没有额外代价';
+    const costText = trade.cost.length ? trade.cost.join('、') : '没有额外代价';
     const gainText = [...trade.gain, `信用点 +${Math.round(bonus * 100)}%`].join('、');
     const maxLines = 4;
     const rows = [

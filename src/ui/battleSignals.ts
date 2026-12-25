@@ -3,6 +3,7 @@ import type { Enemy } from '../entities/Enemy';
 import { clamp } from '../game/math';
 import type { Banner, BattleResult, World } from '../game/World';
 import { PALETTE, TOKENS, rgba } from '../render/color';
+import { PHASE_WARNING } from '../systems/BossSystem';
 import { stormGateSide } from '../systems/BossProps';
 import { BOSSES, type BossMove } from '../systems/Bosses';
 import { EVAC_COLOR } from '../systems/Evac';
@@ -36,18 +37,6 @@ export function evacOrder(world: World, start = 0): boolean {
 }
 
 export interface Radio extends Banner { instant?: boolean; instructions?: string[]; essential?: string[] }
-
-// v1.8.0：只替换旧版固定广播，不覆盖其他剧情、招式或后续版本的新提示。
-const CALLS = new Map([
-  ['信号已接通。自爆蛹贴脸就炸——远程点掉，别让它们靠近。', '信号已接通。自爆蛹靠近就炸，边退边让武器打。'],
-  ['信号已接通。虫海量——范围伤害优先，别被围死。', '信号已接通。虫挤成片了，带能打一大片的武器。'],
-  ['信号已接通。虫群不散——先打妨愈虫，不然它们会互相奶回来。', '信号已接通。找绿光的源头，妨愈虫在给别的虫回血。'],
-  ['信号已接通。远程多，还有妨愈虫奶人——先打妨愈虫，再打远程。', '信号已接通。先找绿光，妨愈虫在给别的虫回血，再打远程。'],
-  ['信号已接通。刷怪很密——别恋战，往人少的地方走。', '信号已接通。虫一拨接一拨，往空地走。'],
-  ['烬王已陨落。虫群……仍未停息。', '烬王倒了，虫群还在往这儿赶。'],
-  ['烬神陨落。外环还有八位——继续吗？', '烬神倒了。'],
-  ['远征结束。', '铰冠帝蠊倒了。'],
-]);
 
 // v1.8.0：判罚看各自的机关和施法者。横幅只有一个槽，换装、试射结束或另一位关主
 // 登场都能改写它，不能用喊话人、当前血条或登场秒数推测机关是否仍在生效。
@@ -165,10 +154,10 @@ function currentBanner(world: World): Banner | null {
   const b = world.banner;
   if (!b || b.cue === 'order' || b.stage === 'gate') return null;
   const source = world.bosses.sourceOf(b);
-  if (!source) return b.warn === 'Boss 变化' || b.cue === 'lesson' || b.cue === 'arrival' ? null : b;
+  if (!source) return b.warn === PHASE_WARNING || b.cue === 'lesson' || b.cue === 'arrival' ? null : b;
   if (source.dead || source.hp <= 0) return null;
   if (b.cue !== 'lesson' && b.cue !== 'arrival') {
-    const line = b.warn === 'Boss 变化' && phaseText(world, source, b.line);
+    const line = b.warn === PHASE_WARNING && phaseText(world, source, b.line);
     return line ? { ...b, line } : null;
   }
   // 结果有独立的阅读时间。踩印顺序和挂扣指引只取本帧对象，登场故事继续播。
@@ -251,7 +240,7 @@ export function battleRadio(world: World, boss: Enemy | undefined, start: number
   if (result) {
     const share = !lines.length && world.evac && !boss && b && !b.result && !b.cue;
     requireLine(result.line);
-    if (share) add(CALLS.get(b.line) ?? b.line);
+    if (share) add(b.line);
     if (!who) { who = result.who; color = result.color; }
   }
   if (lines.length) {
@@ -260,9 +249,8 @@ export function battleRadio(world: World, boss: Enemy | undefined, start: number
     return { who, line: lines[0]!, color, instructions, essential: shorter, time: b?.time ?? 0, duration: b?.duration ?? 0, instant: true };
   }
   if (!b || b.cue === 'defeat' || (b.result && !b.cue) || ((boss || world.evac) && b.who === '避难所 · 撤离频道')) return null;
-  const line = CALLS.get(b.line) ?? b.line;
-  if (b.cue === 'lesson' || b.cue === 'arrival') return { ...b, line, warn: undefined, instant: true };
-  return line === b.line ? b : { ...b, line };
+  if (b.cue === 'lesson' || b.cue === 'arrival') return { ...b, warn: undefined, instant: true };
+  return b;
 }
 
 export function crown(ctx: CanvasRenderingContext2D, x: number, y: number): void {

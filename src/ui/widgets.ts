@@ -688,7 +688,7 @@ export function drawPageHeader(
   ctx: CanvasRenderingContext2D,
   w: number,
   opts: PageHeaderOpts,
-): { backRect: Rect; titleY: number; bottomY: number } {
+): { backRect: Rect; titleY: number; bottomY: number; titleEnd: number } {
   const alpha = opts.alpha ?? 1;
   const back = opts.backRect ?? backRectFor(w);
   const left = opts.left ?? PAGE_SIDE;
@@ -756,7 +756,9 @@ export function drawPageHeader(
     titleWidth -= measureText(ctx, text, style) + 10;
   }
   const titleStyle = fitTextStyle(ctx, opts.title, titleWidth, { size: TYPE.title, weight: 900, spacing: 0.06, align: 'left', color: TOKENS.bone, alpha, shadow: true }, TYPE.cardTitle);
-  drawText(ctx, ellipsize(ctx, opts.title, titleWidth, titleStyle), left - 1, titleY, titleStyle);
+  // v1.8.0：基地余额从标题实画右沿之后排，避免另外猜字号和字距。
+  const title = ellipsize(ctx, opts.title, titleWidth, titleStyle);
+  drawText(ctx, title, left - 1, titleY, titleStyle);
 
   let bottomY = titleY + 22;
   if (opts.rule) {
@@ -766,7 +768,7 @@ export function drawPageHeader(
     bottomY = ruleY + 6;
   }
 
-  return { backRect: back, titleY, bottomY };
+  return { backRect: back, titleY, bottomY, titleEnd: left - 1 + measureText(ctx, title, titleStyle) };
 }
 
 export interface SegmentedTabItem {

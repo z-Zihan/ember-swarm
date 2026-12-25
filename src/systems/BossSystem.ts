@@ -16,6 +16,8 @@ import { disposeEncounter, type WeftLine } from './BossProps';
 
 // v1.8.0：与画面上的大字显示时长一致，正文有时间打完并停留
 export const LESSON_SECONDS = 3.4;
+// v1.8.0：转阶段警报与界面识别共用同一句，避免换词后丢失阶段预告。
+export const PHASE_WARNING = '关主 变化';
 
 interface Runtime {
   readonly boss: Enemy;
@@ -207,7 +209,7 @@ export class BossSystem {
         ? '解扣的时间更短了' : spec.phaseLines[Math.min(idx - 1, spec.phaseLines.length - 1)];
       if (line) {
         const previous = world.banner?.next;
-        this.notify(world, boss, spec.name, line, spec.def.color, 3.5, 'Boss 变化');
+        this.notify(world, boss, spec.name, line, spec.def.color, 3.5, PHASE_WARNING);
         if (world.banner?.next !== previous) rt.pendingPhase = world.banner?.next;
       }
       world.camera.shake(0.5);

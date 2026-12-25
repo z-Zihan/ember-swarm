@@ -332,6 +332,17 @@ export function hasFutureSave(): boolean {
   return !!readLocal(false).future;
 }
 
+// v1.8.0：仓库一次只读取得主备状态和新版原文，避免核对后再次取原文时拒读，误下普通空档。
+export function readWarehouse() {
+  const local = readLocal(false);
+  if (!local.readable) return { kind: 'unavailable' } as const;
+  if (local.future) return { kind: 'future', raw: local.future } as const;
+  if (!local.found && !local.absent) return { kind: 'unavailable' } as const;
+  // 沿用导出时对异常难度奖凭据的处理，不能只靠画面上规整过的数值证明备份无误。
+  const exportRecords = local.unverified.length ? writableMaps(local.records, local.unverified) : local.records;
+  return { kind: 'ordinary', records: local.records, exportRecords } as const;
+}
+
 // v1.8.0：缺省和零档描述同一进度。导出、保存、回退和预览按照相同的关卡内容比较。
 function clearedLevels(progress: Records['levelProgress']): Records['levelProgress'] {
   return Object.fromEntries(Object.entries(progress).filter(([, tier]) => tier > 0));
@@ -689,7 +700,7 @@ export type ImportPreview = {
   diff: { levels: [number, number]; achievements: [number, number]; credits: [number, number]; runs: [number, number] };
 };
 export type ImportResult = ImportPreview
-  | { ok: false; reason: 'too_large' | 'bad_json' | 'bad_format' | 'bad_digest' | 'bad_values' };
+  | { ok: false; reason: 'too_large' | 'read_failed' | 'bad_json' | 'bad_format' | 'bad_digest' | 'bad_values' };
 
 function preview(records: Records, future = false, current = loadRecords()): ImportPreview {
   const cleared = (r: Records): number => Object.values(r.levelProgress).filter((v) => v > 0).length;
@@ -707,7 +718,11 @@ function preview(records: Records, future = false, current = loadRecords()): Imp
 const MAX_BYTES = 5 * 1024 * 1024;
 export async function readImportFile(file: File): Promise<ImportResult> {
   if (file.size > MAX_BYTES) return { ok: false, reason: 'too_large' };
-  return importSave(await file.text());
+  // v1.8.0：选择后文件可能已移走或失去权限，和文件内容校验失败分开提示。
+  let text: string;
+  try { text = await file.text(); }
+  catch { return { ok: false, reason: 'read_failed' }; }
+  return importSave(text);
 }
 
 export async function importSave(text: string): Promise<ImportResult> {

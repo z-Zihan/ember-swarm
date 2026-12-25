@@ -53,18 +53,19 @@ function firstKitCount(world: World): number {
   return Math.min(count, C.passiveCount);
 }
 
+// v1.8.0：合约只看本局，异变页和暂停页直接读取同一份目标。
 export const CONTRACT_DEFS: Readonly<Record<ContractId, ContractDef>> = {
   eliteHunter: {
     id: 'eliteHunter',
     name: '精英猎手',
-    description: `本局击杀 ${C.eliteKills} 只精英（含词缀精英）`,
+    description: `本局打倒 ${C.eliteKills} 只精英，带特殊能力的也算`,
     done: (w) => w.eliteKills >= C.eliteKills,
     progress: (w) => `${Math.min(w.eliteKills, C.eliteKills)}/${C.eliteKills}`,
   },
   scavenger: {
     id: 'scavenger',
     name: '清道夫',
-    description: `累计击杀 ${C.totalKills}`,
+    description: `本局击杀 ${C.totalKills} 只`,
     done: (w) => w.kills >= C.totalKills,
     progress: (w) => `${Math.min(w.kills, C.totalKills)}/${C.totalKills}`,
   },

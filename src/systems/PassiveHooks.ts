@@ -133,9 +133,10 @@ export function onPickup(world: World, hot: boolean): number {
   const rs = world.rewards;
   const p = world.player;
   let bonus = 0;
+  // v1.8.0：纪念币影响下一轮，账房夹的加成在本次拾取结算。
   if (hot) {
     rs.hotCoinCrit = true;
-    world.texts.add(p.x, p.y - 46, '烫手纪念币', PALETTE.gold, 13);
+    world.texts.add(p.x, p.y - 46, '烫手纪念币 · 下轮暴击', PALETTE.gold, 13);
     world.audio.play('chest');
   } else {
     rs.pickupCount++;
@@ -144,7 +145,7 @@ export function onPickup(world: World, hot: boolean): number {
       if (rs.pickupStreak >= arg('P06', 0, 8)) {
         rs.pickupStreak = 0;
         rs.pickupBonusNext = true;
-        world.texts.add(p.x, p.y - 40, '账房夹 · 下一枚 +4', PALETTE.gold, 12);
+        world.texts.add(p.x, p.y - 40, '账房夹 · 这颗 +4', PALETTE.gold, 12);
       }
       if (rs.pickupBonusNext) {
         rs.pickupBonusNext = false;

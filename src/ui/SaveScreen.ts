@@ -3,7 +3,7 @@
  * 成就列表可滚动（手机竖屏一屏放不下 26 条），触屏拖动 / 鼠标滚轮。
  */
 import { clamp, easeOutCubic } from '../game/math';
-import { applyImport, downloadSave, exportSave, sameRecord, hasFutureSave, loadRecords, readBaseRecords, pickAndImportSave, type ImportResult, type Records } from '../game/save';
+import { applyImport, exportSave, sameRecord, readWarehouse, pickAndImportSave, type ExportFile, type ImportResult, type Records } from '../game/save';
 import { ACHIEVEMENTS, ACHIEVEMENT_GROUP_NAMES, achievementProgressOf, type AchievementDef } from '../systems/Achievements';
 import type { Input } from '../systems/Input';
 import {
@@ -33,6 +33,10 @@ export type SaveAction = 'back';
 const SIDE = PAGE_SIDE;
 const PAD = 18;
 type Tab = 'save' | 'achievements';
+type Warehouse = ReturnType<typeof readWarehouse>;
+type Verified = Exclude<Warehouse, { kind: 'unavailable' }>;
+const RESELECT = '本机进度有变化，请重新选择文件';
+const UNAVAILABLE = '读不到存档，请重新打开仓库';
 
 export class SaveScreen {
   // v1.8.0：进入、退出或确认替换时让旧文件任务失效，档案内容另按完整记录核对。
@@ -47,12 +51,13 @@ export class SaveScreen {
   private importRect: Rect | null = null;
   // v1.8.0：旧客户端只能导出本机新版存档原文。
   private futureLocal = false;
+  private unavailable = true;
   /** 导入预览：等用户确认（只存 ok 的分支） */
   private pending: Extract<ImportResult, { ok: true }> | null = null;
   private confirmRect: Rect | null = null;
   private cancelRect: Rect | null = null;
   private message: { text: string; color: string; until: number } | null = null;
-  /** 存档快照缓存：仅在 open() 与导入成功时读一次 localStorage，消除 60Hz 同步读盘与 JSON.parse */
+  /** 进仓库、导入和跨页通知时刷新快照，不逐帧读盘。 */
   private cachedRecords: Records | null = null;
   private cachedUnlockedCount = 0;
   /** 成就列表滚动 */
@@ -83,16 +88,29 @@ export class SaveScreen {
 
   constructor(private readonly openTab: Tab = 'save') {}
 
-  private refreshRecords(rec = loadRecords()): Records {
-    this.cachedRecords = rec;
-    this.futureLocal = hasFutureSave();
-    let count = 0;
-    for (const a of ACHIEVEMENTS) if (rec.achievements[a.id] !== undefined) count++;
-    this.cachedUnlockedCount = count;
-    return rec;
+  // v1.8.0：核实失败只锁住操作，保留上次的余额、成就或新版保护；首次失败没有可显示的进度。
+  private refreshRecords(state: Warehouse): void {
+    this.unavailable = state.kind === 'unavailable';
+    if (state.kind === 'unavailable') return;
+    this.futureLocal = state.kind === 'future';
+    this.cachedRecords = state.kind === 'ordinary' ? state.records : null;
+    this.cachedUnlockedCount = 0;
+    if (this.cachedRecords) {
+      for (const a of ACHIEVEMENTS) if (this.cachedRecords.achievements[a.id] !== undefined) this.cachedUnlockedCount++;
+    }
   }
 
-  // v1.8.0：结算入口必须核对本次仓库实际使用的快照，不能用点击前的局数代替。
+  // v1.8.0：通知和操作中发现失效都撤销旧任务，不重置页签或滚动。主备连续通知保留重选提示。
+  storageChanged(state = readWarehouse()): Warehouse {
+    this.transferId++;
+    if (this.pending) this.say(RESELECT, PALETTE.hp);
+    else if (this.message?.text !== RESELECT || this.time >= this.message.until) this.message = null;
+    this.pending = null;
+    this.refreshRecords(state);
+    return state;
+  }
+
+  // v1.8.0：标题可以进入只读的仓库。结算备份须先核实本次进度，失败时保留结算页。
   open(tab?: Tab, expected?: Records): 'ready' | 'changed' | 'unavailable' {
     this.time = 0;
     this.tab = tab ?? this.openTab;
@@ -101,48 +119,60 @@ export class SaveScreen {
     this.scroll = 0;
     this.transferId++;
     try {
-      // v1.8.0：标题仍能打开空仓库。结算备份要求主备可核实，禁读时不能把空档误认作换档。
+      const current = readWarehouse();
+      this.refreshRecords(current);
       if (expected) {
-        // v1.8.0：主备都确认不存在也是换档，不能继续承诺本次解锁。
-        const current = readBaseRecords(true);
-        if (!current) return hasFutureSave() ? 'changed' : 'unavailable';
-        if (!sameRecord(expected, current)) return 'changed';
-        this.refreshRecords(current);
-      } else this.refreshRecords();
+        if (current.kind === 'unavailable') return 'unavailable';
+        if (current.kind === 'future' || !sameRecord(expected, current.records)) return 'changed';
+      }
       return 'ready';
     } catch {
       return 'unavailable';
     }
   }
 
-  // v1.8.0：首通、标题、主动恢复后都只下载核对过的文件。摘要等待期间其他页面也可能换档。
-  private async downloadBackup(expected: Records, transferId: number): Promise<boolean> {
-    // v1.8.0：新版只下载原文。普通档必须在异步摘要完成后、点击下载之前检查页面和存档。
-    if (this.futureLocal) {
-      if (!hasFutureSave()) {
-        this.say('存档已变，未导出备份', PALETTE.hp);
-        return false;
+  // v1.8.0：主备任一份拒读就中止，不能用可读的另一份自证。下载落地后也要核对才写成功标记。
+  private checkDownload(source: Verified): boolean {
+    const current = readWarehouse();
+    if (source.kind === 'ordinary' && current.kind === 'ordinary'
+      && sameRecord(source.records, current.records) && sameRecord(source.exportRecords, current.exportRecords)) return true;
+    if (source.kind === 'future' && current.kind === 'future'
+      && JSON.stringify(source.raw) === JSON.stringify(current.raw)) return true;
+    this.storageChanged(current);
+    if (!this.message) this.say('存档已变，未导出备份', PALETTE.hp);
+    return false;
+  }
+
+  private async downloadBackup(transferId: number): Promise<Verified | null> {
+    const current = readWarehouse();
+    const expected = this.cachedRecords;
+    if (current.kind === 'unavailable' || (current.kind === 'future') !== this.futureLocal
+      || (current.kind === 'ordinary' && !expected)) {
+      this.storageChanged(current);
+      return null;
+    }
+    // v1.8.0：原文从同一次读取直接下载。普通档在等待摘要前后都核对，兼容旧档导出时的规整。
+    let file: ExportFile | Record<string, string>;
+    if (current.kind === 'future') {
+      file = current.raw;
+    } else {
+      file = await exportSave(current.exportRecords);
+      if (transferId !== this.transferId) return null;
+      let matches = expected && sameRecord(expected, current.records);
+      if (expected && matches && !sameRecord({ ...expected, version: file.records.version }, file.records)) {
+        matches = sameRecord(file.records, (await exportSave(expected)).records);
       }
-      await downloadSave();
-      return true;
-    }
-    const current = loadRecords();
-    const file = await exportSave();
-    // v1.8.0：核对真正写进文件的记录。旧档可能有小数等仅导出时才规整的字段，
-    // 只能用画面绑定的快照核对文件，连续两次实时读取可能都落在同一份旧备档上。
-    let matches = sameRecord(expected, current);
-    if (matches && transferId === this.transferId && !sameRecord({ ...expected, version: file.records.version }, file.records)) {
-      matches = sameRecord(file.records, (await exportSave(expected)).records);
-    }
-    if (transferId !== this.transferId) return false;
-    if (!matches || !sameRecord(expected, loadRecords()) || hasFutureSave()) {
-      this.say('存档已变，未导出备份', PALETTE.hp);
-      return false;
+      if (transferId !== this.transferId || !this.checkDownload(current)) return null;
+      if (!matches) {
+        this.storageChanged(current);
+        if (!this.message) this.say('存档已变，未导出备份', PALETTE.hp);
+        return null;
+      }
     }
     const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = `embersave-${file.exportedAt.slice(0, 10)}.json`;
+    link.download = `embersave-${new Date().toISOString().slice(0, 10)}.json`;
     try {
       document.body.appendChild(link);
       link.click();
@@ -150,36 +180,63 @@ export class SaveScreen {
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
-    return true;
+    return current;
   }
 
   private say(text: string, color: string): void {
     this.message = { text, color, until: this.time + 4 };
   }
 
-  // v1.8.0：只有导入前备份和新进度都通过读回核对，才显示成功。
+  // v1.8.0：选文件、收到预览和确认（含备份失败后的重试）都只能基于可核实的普通档。
+  private importAllowed(preview?: Records): boolean {
+    const current = readWarehouse();
+    if (current.kind !== 'ordinary' || this.futureLocal || this.unavailable) {
+      this.storageChanged(current);
+      return false;
+    }
+    if (preview && !sameRecord(preview, current.records)) {
+      this.storageChanged(current);
+      this.say(RESELECT, PALETTE.hp);
+      return false;
+    }
+    this.refreshRecords(current);
+    return true;
+  }
+
   private confirmImport(): void {
-    if (!this.pending || this.pending.future) return;
+    const pending = this.pending;
+    if (!pending || pending.future || !this.importAllowed()) return;
     this.transferId++;
-    const status = applyImport(this.pending);
+    const status = applyImport(pending);
+    const current = readWarehouse();
+    if (current.kind !== 'ordinary') {
+      // v1.8.0：存档层已确认导入时，仓库再读失败也不能把已完成的预览当成失效文件。
+      if (status === 'confirmed') this.pending = null;
+      this.storageChanged(current);
+      if (status === 'failed') this.say('未能核对导入结果，请重新检查进度', PALETTE.hp);
+      return;
+    }
+    this.refreshRecords(current);
     if (typeof status !== 'string') {
+      if (!sameRecord(status.current, current.records)) {
+        this.storageChanged(current);
+        return;
+      }
       this.pending = status;
-      this.refreshRecords();
       this.say('本机进度有变化，请重新确认差额', PALETTE.hp);
     } else if (status === 'backup') {
       this.say('没能保留本机进度，请先导出备份', PALETTE.hp);
     } else {
       this.pending = null;
-      const rec = this.refreshRecords();
       if (status === 'future') this.say('本机存档版本较新，请更新游戏', PALETTE.hp);
-      else if (status === 'failed') this.say('未能核对导入结果，请重新检查进度', PALETTE.hp);
-      else this.say(`已导入 · 可用 ${rec.credits}`, TOKENS.signal);
+      else if (status === 'failed' || !sameRecord(current.records, pending.records)) this.say('未能核对导入结果，请重新检查进度', PALETTE.hp);
+      else this.say(`已导入 · 可用 ${current.records.credits}`, TOKENS.signal);
     }
   }
 
   update(dt: number, input: Input, w: number, h: number): SaveAction | null {
     this.time += dt;
-    this.layout(w, h, this.cachedRecords ?? loadRecords());
+    this.layout(w, h, this.cachedRecords);
     if (this.time < 0.2) {
       input.consumeClick();
       return null;
@@ -192,7 +249,7 @@ export class SaveScreen {
       const maxScroll = Math.max(0, this.contentH - this.listH);
       if (input.wheelY !== 0) this.scroll = clamp(this.scroll + input.wheelY * 0.6, 0, maxScroll);
       if (input.dragDY !== 0) this.scroll = clamp(this.scroll - input.dragDY, 0, maxScroll);
-      this.layout(w, h, this.cachedRecords ?? loadRecords());
+      this.layout(w, h, this.cachedRecords);
     }
     const click = input.consumeClick();
     if (!click) return null;
@@ -211,9 +268,14 @@ export class SaveScreen {
       return null;
     }
     const transferId = this.transferId;
-    if (hit(this.exportRect) && this.cachedRecords) {
-      this.downloadBackup(this.cachedRecords, transferId).then(sent => {
-        if (!sent || transferId !== this.transferId) return;
+    // v1.8.0：上次读不到时，这一按只重新核对。恢复后按新显示的操作再点，不直接下载。
+    if (this.unavailable) {
+      if (hit(this.exportRect)) this.storageChanged();
+      return null;
+    }
+    if (hit(this.exportRect)) {
+      this.downloadBackup(transferId).then(sent => {
+        if (!sent || transferId !== this.transferId || !this.checkDownload(sent)) return;
         try {
           localStorage.setItem('ember-swarm.backup.exported', '1');
         } catch {
@@ -223,18 +285,21 @@ export class SaveScreen {
       }).catch(() => {
         if (transferId === this.transferId) this.say('导出失败', PALETTE.hp);
       });
-    } else if (!this.futureLocal && hit(this.importRect)) {
+    } else if (!this.futureLocal && hit(this.importRect) && this.importAllowed()) {
       this.message = null;
       const pickerId = ++this.pickerId;
       pickAndImportSave((r) => {
         if (transferId !== this.transferId) return;
-        if (pickerId !== this.pickerId) return;
+        if (pickerId !== this.pickerId || !this.importAllowed(r.ok ? r.current : undefined)) return;
         if (r.ok) {
           if (r.same) {
             this.say('来档与本机进度完全相同', TOKENS.steel);
             return;
           }
           this.pending = r;
+        } else if (r.reason === 'read_failed') {
+          // v1.8.0：文件未读到，保留本机进度并让玩家重新选择。
+          this.say('文件读不出来，请重新选择', PALETTE.hp);
         } else {
           const why: Record<string, string> = { too_large: '文件过大', bad_json: '不是有效的 JSON', bad_format: '不是余烬虫群存档', bad_digest: '文件已损坏（摘要不符）', bad_values: '数值非法' };
           this.say(`导入失败：${why[r.reason] ?? r.reason}`, PALETTE.hp);
@@ -246,7 +311,7 @@ export class SaveScreen {
 
   private panel: Rect = { x: 0, y: 0, w: 0, h: 0 };
 
-  private layout(w: number, h: number, rec0: Records): void {
+  private layout(w: number, h: number, rec0: Records | null): void {
     const pw = Math.min(480, w - SIDE * 2);
     // 顶栏（返回 8..52，标题 74）下方起面板，避免贴死
     // v1.8.0：返回、页签、目标和一整行成就优先。矮屏合并标题行，省去装饰标签。
@@ -283,7 +348,7 @@ export class SaveScreen {
     ];
     // 成就列表区域
     // 顶部「下一个」卡：按进度挑一项未解锁且离完成最近的（只在成就页显示）
-    const next = this.tab === 'achievements' ? this.nextAchievement(this.cachedRecords ?? rec0) : null;
+    const next = this.tab === 'achievements' && rec0 ? this.nextAchievement(rec0) : null;
     this.nextCardH = next ? 68 : 0;
     // v1.8.0：裁剪、滚动上限和滚动条使用同一个可见区，留白不计入列表。
     this.listTop = p.y + (compact ? 66 : 92) + this.nextCardH + 8;
@@ -317,7 +382,7 @@ export class SaveScreen {
   }
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    const rec = this.cachedRecords ?? loadRecords();
+    const rec = this.cachedRecords;
     this.layout(w, h, rec);
     const fade = easeOutCubic(clamp(this.time / 0.25, 0, 1));
     drawScreenBackdrop(ctx, w, h, fade, ASSET.title);
@@ -328,7 +393,7 @@ export class SaveScreen {
     // 统一子页顶栏
     const compact = this.compactHeader;
     const back = this.backRect ?? backRectFor(w);
-    drawPageHeader(ctx, w, {
+    const { titleEnd, titleY } = drawPageHeader(ctx, w, {
       title: this.tab === 'save' ? '仓库' : '成就',
       ...(compact ? { titleY: 30 } : { tag: { text: '档案终端', color: TOKENS.steel }, eyebrow: '第七避难所' }),
       backRect: back,
@@ -339,47 +404,67 @@ export class SaveScreen {
 
     // 分段页签（rec 来自上面 open()/导入时缓存的存档快照，不再 60Hz 读盘解析 JSON）
     // v1.8.0：更矮的横屏把总数收进成就页签，连同进度条给列表腾出一行。
-    const count = `${this.cachedUnlockedCount} / ${ACHIEVEMENTS.length}`;
+    const count = rec ? `${this.cachedUnlockedCount} / ${ACHIEVEMENTS.length}` : '暂不可用';
     const progress = compact ? `已解锁 ${count}` : '累计进度';
     drawSegmentedTabs(
       ctx,
       this.tabRects,
       [
-        { label: '存档', sub: '导出 / 导入', active: this.tab === 'save', accent: TOKENS.signal },
-        { label: '成就', sub: this.tab === 'achievements' ? progress : count, active: this.tab === 'achievements', accent: TOKENS.signal },
+        { label: '存档', sub: this.unavailable ? '暂时读不到存档' : '导出 / 导入', active: this.tab === 'save', accent: TOKENS.signal },
+        { label: '成就', sub: this.tab === 'achievements' && rec ? progress : count, active: this.tab === 'achievements', accent: TOKENS.signal },
       ],
       fade,
       { textSize: 14, subSize: TYPE.note },
     );
 
-    if (this.tab === 'achievements') this.drawAchievements(ctx, rec, fade);
-    else this.drawSave(ctx, rec, fade);
+    if (this.tab === 'save') this.drawSave(ctx, rec, fade);
+    else if (rec) this.drawAchievements(ctx, rec, fade);
+    else this.drawUnknown(ctx, fade);
 
-    // 提示浮条
-    if (this.message && this.time < this.message.until) {
-      const a = Math.min(1, (this.message.until - this.time) / 0.4);
-      const toastY = h < 510 ? p.y + 36 : this.pending ? Math.min(h - 38, p.y + p.h - 35) : Math.min(h - 38, p.y + p.h + 26);
-      const tw = measureText(ctx, this.message.text, { size: 13, weight: 600, spacing: 0.08 }) + 24;
+    // v1.8.0：页签和上次核实的进度必须可见。重选提示先显示，读取失败持续到恢复，普通回执让位。
+    const active = this.message && this.time < this.message.until ? this.message : null;
+    const notice = this.unavailable && active?.text !== RESELECT
+      ? { text: UNAVAILABLE, color: PALETTE.hp, until: Infinity } : active;
+    if (notice) {
+      const a = Math.min(1, (notice.until - this.time) / 0.4);
+      // v1.8.0：返回、页签和成就列表优先。下方没有空位时，提示在标题右侧折行。
+      if (this.tab === 'achievements' || h < 510) {
+        const right = w < 640 ? w - SIDE : p.x + p.w;
+        const lines = wrapText(ctx, notice.text, right - titleEnd - 20, 12, 600);
+        for (const [i, line] of lines.entries()) {
+          drawText(ctx, line, right, titleY + (i - (lines.length - 1) / 2) * 15,
+            { size: 12, weight: 600, align: 'right', color: notice.color, alpha: a });
+        }
+        return;
+      }
+      const toastY = this.pending ? Math.min(h - 38, p.y + p.h - 35) : Math.min(h - 38, p.y + p.h + 26);
+      const tw = measureText(ctx, notice.text, { size: 13, weight: 600, spacing: 0.08 }) + 24;
       ctx.save();
       ctx.globalAlpha = a * 0.94;
       roundPath(ctx, p.x + (p.w - tw) / 2, toastY - 15, tw, 30, 8);
       ctx.fillStyle = '#1a1f24';
       ctx.fill();
-      ctx.strokeStyle = rgba(this.message.color, 0.55);
+      ctx.strokeStyle = rgba(notice.color, 0.55);
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.restore();
-      drawText(ctx, this.message.text, p.x + p.w / 2, toastY, { size: 13, weight: 600, spacing: 0.08, align: 'center', color: this.message.color, alpha: a });
+      drawText(ctx, notice.text, p.x + p.w / 2, toastY, { size: 13, weight: 600, spacing: 0.08, align: 'center', color: notice.color, alpha: a });
     }
   }
 
-  private drawSave(ctx: CanvasRenderingContext2D, rec: Records, fade: number): void {
+  // v1.8.0：没有普通档快照时，两个页签都不展示虚构的零余额或成就进度。
+  private drawUnknown(ctx: CanvasRenderingContext2D, fade: number): void {
+    const text = this.futureLocal ? '本机存档版本较新，请更新游戏' : '本机进度暂时无法核实';
+    drawText(ctx, text, this.panel.x + PAD, this.panel.y + 106, { size: 16, weight: 700, align: 'left', color: PALETTE.hp, alpha: fade });
+  }
+
+  private drawSave(ctx: CanvasRenderingContext2D, rec: Records | null, fade: number): void {
     const p = this.panel;
     const y = p.y + 76;
     // v1.8.0：横屏预览让出高度给差额和确认键。
     const compact = p.h < 392 && !!this.pending;
-    if (this.futureLocal && !this.pending) {
-      drawText(ctx, '本机存档版本较新，请更新游戏', p.x + PAD, y + 30, { size: 16, weight: 700, align: 'left', color: PALETTE.hp, alpha: fade });
+    if (!rec) {
+      this.drawUnknown(ctx, fade);
     } else if (!compact) {
       drawText(ctx, '信用点', p.x + PAD, y, { size: TYPE.note, weight: 600, spacing: 0.22, align: 'left', color: TOKENS.steel, alpha: fade });
       // v1.8.0：局数放在标签行，钱包独占下一行。十二位余额带分隔符也要完整显示。
@@ -395,11 +480,12 @@ export class SaveScreen {
     const er = this.exportRect;
     const ir = this.importRect;
     if (er && ir && !this.pending) {
-      drawActionButton(ctx, er, this.futureLocal ? '导出存档原文' : '导出备份', 'primary', fade, { cut: 10, size: 14, spacing: 0.1 });
+      const exportLabel = this.unavailable ? '重新核对' : this.futureLocal ? '导出存档原文' : '导出备份';
+      drawActionButton(ctx, er, exportLabel, 'primary', fade, { cut: 10, size: 14, spacing: 0.1 });
       // v1.8.0：普通档的按钮和迁移说明统一称作备份，新版只读时保留更新提示。
-      const importLabel = this.futureLocal ? '请更新游戏' : '导入备份';
-      drawActionButton(ctx, ir, importLabel, this.futureLocal ? 'disabled' : 'secondary', fade, { cut: 10, size: 14, spacing: 0.1 });
-      const note = this.futureLocal
+      const importLabel = this.unavailable ? '暂不可用' : this.futureLocal ? '请更新游戏' : '导入备份';
+      drawActionButton(ctx, ir, importLabel, this.unavailable || this.futureLocal ? 'disabled' : 'secondary', fade, { cut: 10, size: 14, spacing: 0.1 });
+      const note = this.unavailable ? '进度还没核实，暂时不能导出或导入备份。' : this.futureLocal
         ? '本机存档版本较新，当前游戏无法读取和保存进度。请先更新游戏。'
         : '进度存在本机浏览器里。换网址或手机前，先在旧网址导出备份，再到新网址导入备份。';
       const noteSize = p.h < 278 ? 11 : TYPE.body;

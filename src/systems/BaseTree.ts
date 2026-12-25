@@ -11,7 +11,7 @@ import { CONFIG } from '../game/config';
 export type BaseBranch = 'F' | 'S' | 'E' | 'T' | 'A' | 'L';
 
 export const BASE_BRANCHES: readonly { id: BaseBranch; name: string; sub: string; color: string }[] = [
-  { id: 'F', name: '火工', sub: '开局火力与初武', color: '#d2622a' },
+  { id: 'F', name: '火工', sub: '开局火力与主武器', color: '#d2622a' },
   { id: 'S', name: '生存', sub: '生命、保护与保命', color: '#8d9aa3' },
   { id: 'E', name: '经济', sub: '信用点与补给', color: '#ffb347' },
   { id: 'T', name: '技工', sub: '僚机、技能与放逐', color: '#83C9BC' },
@@ -38,26 +38,27 @@ export const NEW_BASE_NODES: readonly NewNode[] = [
   // ── F 火工 ──
   { id: 'F1', branch: 'F', name: '热机床', max: 3, b: 100, effect: (r) => `开局 30 秒武器伤害 +${pct(0.08 * r)}` },
   { id: 'F2', branch: 'F', name: '加长夹具', max: 3, b: 150, prereq: [['F1']], effect: (r) => `直射 / 穿透类武器射程 +${pct(0.05 * r)}` },
-  { id: 'F3', branch: 'F', name: '尾针槽', max: 3, b: 240, prereq: [['F1']], effect: (r) => `初武每第 ${7 - r} 轮追加一枚 35% 伤害的尾针` },
-  { id: 'F4', branch: 'F', name: '醒炉钟', max: 1, b: 420, prereq: [['F3']], effect: () => `每场 Boss 登场时初武立刻就绪一次` },
+  // v1.8.0：这些改装跟随第一格，换装后仍适用。
+  { id: 'F3', branch: 'F', name: '尾针槽', max: 3, b: 240, prereq: [['F1']], effect: (r) => `主武器（第一格）每第 ${7 - r} 轮追加一枚 35% 伤害的尾针` },
+  { id: 'F4', branch: 'F', name: '醒炉钟', max: 1, b: 420, prereq: [['F3']], effect: () => `每场 关主 登场时主武器（第一格）立刻就绪一次` },
   { id: 'F5', branch: 'F', name: '磨边台', max: 3, b: 160, prereq: [['F2']], effect: (r) => `环绕刃与回旋镖伤害 +${pct(0.06 * r)}` },
   { id: 'F6', branch: 'F', name: '碎星夹', max: 2, b: 240, prereq: [['F2']], effect: (r) => `环绕刃首次碰到普通敌时把它推开 ${8 * r}，同一敌 4 秒内不重复` },
   { id: 'F7', branch: 'F', name: '试射票', max: 2, b: 380, prereq: [['F4']], effect: (r) => `开局额外试用一把随机稀有武器 ${12 + 6 * r} 秒，不占格` },
-  { id: 'F8', branch: 'F', name: '火漆封名', max: 1, b: 650, prereq: [['F5'], ['damage']], effect: () => `初武（武器栏第一把）升到 V 时送 1 次免费重掷` },
+  { id: 'F8', branch: 'F', name: '火漆封名', max: 1, b: 650, prereq: [['F5'], ['damage']], effect: () => `主武器（第一格）升到满级 时送 1 次免费重掷` },
   // v1.8.0：柜子只给预览，碰到后仍可保留原武器。
-  { id: 'F9', branch: 'F', name: '遗物军械柜', max: 1, b: 2400, prereq: [['F7'], ['F8']], effect: () => `开局脚边有军械柜，碰到先看随机传说武器和等级，再决定换不换初武（每局一次）` },
+  { id: 'F9', branch: 'F', name: '遗物军械柜', max: 1, b: 2400, prereq: [['F7'], ['F8']], effect: () => `开局脚边有军械柜，碰到先看随机传说武器和等级，再决定换不换主武器（第一格）（每局一次）` },
   // ── S 生存 ──
   { id: 'S1', branch: 'S', name: '厚帆布', max: 3, b: 100, effect: (r) => `最大生命 +${5 * r}` },
   { id: 'S2', branch: 'S', name: '缓冲跟', max: 3, b: 180, prereq: [['S1']], effect: (r) => `受击后的保护时间延长 ${(0.06 * r).toFixed(2)} 秒` },
   { id: 'S3', branch: 'S', name: '随身药格', max: 1, b: 260, prereq: [['S1']], effect: () => `开局自带一枚药贴：首次低于 40% 生命时自动回复 18` },
   { id: 'S4', branch: 'S', name: '安全线', max: 3, b: 240, prereq: [['S2']], effect: (r) => `每局第一次低于 20% 生命时获得 ${4 * r} 点护盾，持续 5 秒` },
-  { id: 'S5', branch: 'S', name: '遮风墙', max: 2, b: 320, prereq: [['S3']], effect: (r) => `Boss 登场时在身后立一块挡弹板，持续 ${3 + r} 秒` },
+  { id: 'S5', branch: 'S', name: '遮风墙', max: 2, b: 320, prereq: [['S3']], effect: (r) => `关主 登场时在身后立一块挡弹板，持续 ${3 + r} 秒` },
   { id: 'S6', branch: 'S', name: '热水袋', max: 3, b: 140, prereq: [['S3']], effect: (r) => `宝箱额外回复 ${2 * r} 生命` },
   { id: 'S7', branch: 'S', name: '纸壳替身', max: 2, b: 450, prereq: [['S4']], effect: (r) => `每 90 秒内的第一次受击留下假人，吸引普通敌 ${1 + r} 秒` },
   { id: 'S8', branch: 'S', name: '临终礼炮', max: 1, b: 500, prereq: [['S6']], effect: () => `真正倒下时释放余烬花，清除周围 100 内的普通敌，每只 +4 信用点（计入结算）` },
   { id: 'S9', branch: 'S', name: '门内担架', max: 1, b: 2200, prereq: [['S7'], ['S8']], effect: () => `每局一次：致命伤改为剩 15 生命并保护 2 秒（替身工牌优先消耗）` },
   // ── E 经济 ──
-  { id: 'E1', branch: 'E', name: '口袋账册', max: 3, b: 120, effect: (r) => `每击败一种不同的 Boss 额外记 ${6 * r} 信用点` },
+  { id: 'E1', branch: 'E', name: '口袋账册', max: 3, b: 120, effect: (r) => `每击败一种不同的 关主 额外记 ${6 * r} 信用点` },
   { id: 'E2', branch: 'E', name: '快递绳', max: 3, b: 140, prereq: [['E1']], effect: (r) => `空投落地提前 ${(0.35 * r).toFixed(2)} 秒` },
   { id: 'E3', branch: 'E', name: '分拣盘', max: 3, b: 180, prereq: [['E1']], effect: (r) => `每 20 枚击杀经验里的最后一枚 +${r}` },
   { id: 'E4', branch: 'E', name: '旧物置换', max: 3, b: 240, prereq: [['E2']], effect: (r) => `每局第一次放逐返 ${15 * r} 信用点` },
@@ -70,10 +71,10 @@ export const NEW_BASE_NODES: readonly NewNode[] = [
   { id: 'T2', branch: 'T', name: '备用导轨', max: 3, b: 140, prereq: [['T1']], effect: (r) => `僚机移速 +${pct(0.08 * r)}` },
   { id: 'T3', branch: 'T', name: '缓存晶片', max: 3, b: 180, prereq: [['T1']], effect: (r) => `主动技能开局已充能 ${pct(0.4 + 0.2 * r)}` },
   { id: 'T4', branch: 'T', name: '双头插座', max: 2, b: 240, prereq: [['T2']], effect: (r) => `僚机每第 4 次攻击附带灼烧（强度 ${pct(0.15 * r)}）` },
-  { id: 'T5', branch: 'T', name: '维修蜂巢', max: 3, b: 260, prereq: [['T3']], effect: (r) => `Boss 倒下后放出维修蜂，4 秒内共回复 ${4 * r} 生命` },
+  { id: 'T5', branch: 'T', name: '维修蜂巢', max: 3, b: 260, prereq: [['T3']], effect: (r) => `关主 倒下后放出维修蜂，4 秒内共回复 ${4 * r} 生命` },
   { id: 'T6', branch: 'T', name: '校验灯', max: 2, b: 300, prereq: [['T4']], effect: (r) => `精英出现即被标记 ${3 * r} 秒，首次命中 +20%` },
   { id: 'T7', branch: 'T', name: '口袋工作台', max: 1, b: 600, prereq: [['T5'], ['slots']], effect: () => `每局自带一次放逐（不耗封条）` },
-  { id: 'T8', branch: 'T', name: '热插拔', max: 1, b: 2000, prereq: [['T6'], ['T7']], effect: () => `每场 Boss 登场时，若主动技能在冷却中则立刻就绪` },
+  { id: 'T8', branch: 'T', name: '热插拔', max: 1, b: 2000, prereq: [['T6'], ['T7']], effect: () => `每场 关主 登场时，若主动技能在冷却中则立刻就绪` },
   // ── A 感知 ──
   { id: 'A1', branch: 'A', name: '感烬触须', max: 3, b: 100, effect: (r) => `经验吸引距离 +${6 * r}` },
   { id: 'A2', branch: 'A', name: '冷灰步', max: 3, b: 160, prereq: [['A1']], effect: (r) => `每移动 240 距离留下 2 秒灰印，第一个踩上的普通敌减速 ${pct(0.15 * r)}` },
@@ -82,7 +83,8 @@ export const NEW_BASE_NODES: readonly NewNode[] = [
   { id: 'A5', branch: 'A', name: '情绪灯', max: 2, b: 220, prereq: [['A3']], effect: (r) => `生命低于一半时经验吸引距离再 +${10 * r}` },
   // v1.8.0：环行证看女爵的口令，与安全区无关。
   { id: 'A6', branch: 'A', name: '环行证', max: 2, b: 300, prereq: [['A4']], effect: (r) => `每局第一次站对女爵的内外圈，回复 ${3 * r} 生命` },
-  { id: 'A7', branch: 'A', name: '旧梦匣', max: 1, b: 720, prereq: [['A5']], effect: () => `每局一次：升级时多一张候选卡（四选一）` },
+  // v1.8.0：目录直接说明首次升级重掷后的候选数。
+  { id: 'A7', branch: 'A', name: '旧梦匣', max: 1, b: 720, prereq: [['A5']], effect: () => `每局首次升级四选一，重掷仍有四张` },
   { id: 'A8', branch: 'A', name: '灰身', max: 1, b: 1800, prereq: [['A6'], ['A7']], effect: () => `每局第一次低于 10% 生命时化为灰影 3 秒：不攻击、不受伤、可移动（不拦致命一击）` },
   // ── L 运气 ──
   { id: 'L1', branch: 'L', name: '摸彩布', max: 3, b: 100, effect: (r) => `开箱额外掉 4 经验的概率 +${pct(0.08 * r)}` },

@@ -512,7 +512,8 @@ const FLAVOR_BY_KEY: Readonly<Record<ItemEffectKey, string>> = {
   playerCooldownMul: '卡过一次的沙漏，漏得比从前快。',
   playerPickupMul: '捞沟里零件用的钩子，顺手。',
   playerHpMul: '一砖压紧的口粮，掰开能吃两天。',
-  playerCritAdd: '点验用的击锤，敲哪中都响。',
+  // v1.8.0：同类道具共用风味短句，卡片不再单独改字。
+  playerCritAdd: '点验用的击锤，敲哪儿都响。',
   playerLifestealAdd: '接血的小环，内圈还没擦。',
   playerArmorAdd: '从旧岗亭撬下的护心片。',
   playerRegenAdd: '揣了一路的手炉，还有点温。',
@@ -525,7 +526,7 @@ const FLAVOR_BY_KEY: Readonly<Record<ItemEffectKey, string>> = {
   summonSpeedMul: '引路铃一响，它们就跟上。',
   summonCountAdd: '渠边捡的育蛹匣，里面还有空的。',
   turretDamageMul: '备用齿座，换上就能接着打。',
-  turretFireRateMul: '钟铺剩下的短簧，正合炮塔的口。',
+  turretFireRateMul: '钟铺剩下的短簧，正合炮台的口。',
   thornsMul: '挡肩上全是旧划痕，替人挨过。',
   meleeAreaMul: '接长了的柄，够得着更远。',
   knockMul: '破门用的撞木，一头磨圆了。',
@@ -558,8 +559,8 @@ const FIELD_USE: Readonly<Record<string, string>> = {
   i063: '挨打有护甲，反打也更重。', i066: '不补护甲，把力气都用在反打上。', i069: '反打更疼，回口血也更多。',
   i021: '喂给随从，让它每口咬重一点。', i023: '想补随从伤害，这块比哨站的足。', i026: '想让随从咬得更疼，这块比巢口的更顶用。',
   i028: '让随从咬得比灰窑那块更疼。', i030: '随从吃了长劲，你也添点护甲。', i083: '想把随从伤害再往上提，就喂这块。',
-  i042: '让炮塔少等一会儿就能再开火。', i046: '催炮塔连射，比泵站那根更紧凑。', i101: '炮塔打得勤，每发也更疼。',
-  i105: '只催射速，比管道那根还快。', i109: '炮塔打快些，你身上也多层护甲。', i153: '炮塔开火更勤，两拨虫潮之间也能多歇会儿。',
+  i042: '让炮台少等一会儿就能再开火。', i046: '催炮台连射，比泵站那根更紧凑。', i101: '炮台打得勤，每发也更疼。',
+  i105: '只催射速，比管道那根还快。', i109: '炮台打快些，你身上也多层护甲。', i153: '炮台开火更勤，两拨虫潮之间也能多歇会儿。',
 };
 
 function finalizeItems(rows: readonly ItemRow[]): ItemDef[] {

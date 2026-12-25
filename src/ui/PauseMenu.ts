@@ -1,7 +1,6 @@
 import { reducedMotion, toggleMotion } from '../render/motion';
 import { ITEM_BY_ID, effectText, itemBonuses, type ItemEffectKey } from '../systems/Items';
 import { hasBeneficiary, ITEM_EFFECT_NAME, NEEDS_BY_KEY } from '../systems/ItemBenefit';
-import { contractGoal, fieldText } from './reviewCopy';
 import type { World } from '../game/World';
 
 import { formatTime } from '../game/math';
@@ -88,7 +87,7 @@ export class PauseMenu {
         const need = NEEDS_BY_KEY[key];
         const condition = need && !hasBeneficiary(world, key) ? `（需要${need}）` : '';
         const unit = key === 'summonCountAdd' ? ' 只' : '';
-        return fieldText(`${ITEM_EFFECT_NAME[key]} ${effectText(key, totals[key])}${unit}${condition}`);
+        return `${ITEM_EFFECT_NAME[key]} ${effectText(key, totals[key])}${unit}${condition}`;
       });
       return [{ name: `${def.name} · ${level} 级`, effects }];
     });
@@ -415,7 +414,7 @@ export class PauseMenu {
       let mx = ix;
       for (const id of world.mutations) {
         const def = mutationDefOf(id);
-        const name = fieldText(def.name);
+        const name = def.name;
         const width = 14 + measureText(ctx, name, { size: narrow ? 13 : 14, weight: 500, spacing: 0.08 });
         if (mx + width > ix + iw) { mx = ix; y += rowH; }
         ctx.fillStyle = def.color;
@@ -447,7 +446,7 @@ export class PauseMenu {
     };
     drawText(ctx, status, ix + iw, cyRow, statusStyle);
     y += rowH;
-    for (const line of wrapText(ctx, contractGoal(cdef), iw - 6, 13)) {
+    for (const line of wrapText(ctx, cdef.description, iw - 6, 13)) {
       drawText(ctx, line, ix, y + 9, { size: 13, align: 'left', color: TOKENS.boneDim });
       y += 18;
     }

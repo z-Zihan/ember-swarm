@@ -389,6 +389,13 @@ try {
       assert.equal(saved.has(key+'.pre-import'),false);
       tap(vault.cancelRect);
     }
+    // v1.8.0：读回失败时保留原快照，恢复读取后先核实，不能把核对手势当成下载。
+    if (mode==='读回失败') {
+      assert.deepEqual(vault.cachedRecords,original);
+      tap(vault.exportRect);
+      assert.equal(vault.cachedRecords.credits,230);
+      assert.equal(message(),'');
+    }
     noDownload();
     saved.set(key,JSON.stringify({...JSON.parse(stale),credits:231}));
     await holdExport()();

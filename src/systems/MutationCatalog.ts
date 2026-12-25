@@ -88,7 +88,7 @@ const FX: Readonly<Record<string, { label: string; fmt: (v: number) => string; b
   chestChanceMul: { label: '宝箱掉率', fmt: pct, bad: (v) => v < 1 },
   healMul: { label: '治疗效果', fmt: pct, bad: (v) => v < 1 },
   reviveCount: { label: '复活次数', fmt: (v) => `${v > 0 ? '+' : ''}${v} 次`, bad: (v) => v < 0 },
-  nightVisionLoss: { label: '视野', fmt: () => '收缩', bad: (v) => v > 0 },
+  nightVisionLoss: { label: '看得更近，四周变暗', fmt: () => '', bad: (v) => v > 0 },
   hordeIntervalMul: { label: '波次间隔', fmt: pct, bad: (v) => v < 1 },
   // v1.8.0：只提高已登场的远程种类在零散增援中的相对权重
   rangedEnemyChanceAdd: { label: '远程增援权重', fmt: add, bad: (v) => v > 0 },
@@ -109,7 +109,9 @@ export function mutationTradeoff(id: string): { cost: string[]; gain: string[] }
       if (!Number.isFinite(v) || v === neutral) continue;
       // v1.8.0：选择页从收益项取字，血月的上限不能只写在目录里，也不能套给嗜血
       const cap = id === 'bloodMoon' && key === 'playerLifestealAdd' ? ' 每秒限2点' : '';
-      const text = `${fx.label} ${fx.fmt(v)}${cap}`.replace('+-', '-');
+      // v1.8.0：黑潮等没有数值的代价直接用短句，选卡时无需按编号另写一份。
+      const value = fx.fmt(v);
+      const text = value ? `${fx.label} ${value}${cap}`.replace('+-', '-') : fx.label;
       (fx.bad(v) ? cost : gain).push(text);
     }
   }
@@ -127,12 +129,13 @@ const C_DARK = '#a876d8';
 const C_BLOOD = '#d84848';
 const C_GREEN = '#8fcf7a';
 
+// v1.8.0：选择、暂停与结算共用异变名，旧档仍按原编号识别。
 export const MUTATION_CATALOG: readonly MutationSpec[] = [
   // ───────── 敌方：速度/数量 ─────────
-  { id: 'swiftHorde', name: '疾风尸群', desc: '敌人移速 +25%', color: C_SPEED, tier: 'normal', effects: { enemySpeedMul: 1.25 } },
+  { id: 'swiftHorde', name: '疾风虫群', desc: '敌人移速 +25%', color: C_SPEED, tier: 'normal', effects: { enemySpeedMul: 1.25 } },
   { id: 'sprinters', name: '狂奔者', desc: '敌人移速 +40%，但生命 -15%', color: C_SPEED, tier: 'normal', effects: { enemySpeedMul: 1.4, enemyHpMul: 0.85 } },
   { id: 'crawlers', name: '匍匐潮', desc: '敌人移速 -20%，数量 +35%', color: C_SPEED, tier: 'mild', effects: { enemySpeedMul: 0.8, enemySpawnMul: 1.35 } },
-  { id: 'denseHorde', name: '密集尸潮', desc: '刷怪数量 +50%', color: C_ENEMY, tier: 'hard', effects: { enemySpawnMul: 1.5 } },
+  { id: 'denseHorde', name: '密集虫潮', desc: '刷怪数量 +50%', color: C_ENEMY, tier: 'hard', effects: { enemySpawnMul: 1.5 } },
   { id: 'endlessTide', name: '无尽潮', desc: '波次间隔缩短 30%（更快进入下一波）', color: C_ENEMY, tier: 'hard', effects: { hordeIntervalMul: 0.7 } },
   { id: 'trickle', name: '涓流', desc: '刷怪数量 -25%，但敌人生命 +30%', color: C_TANK, tier: 'mild', effects: { enemySpawnMul: 0.75, enemyHpMul: 1.3 } },
   { id: 'swarmMind', name: '蜂群意志', desc: '敌人受击退 -50%', color: C_ENEMY, tier: 'normal', effects: { enemyKnockResistAdd: 0.5 } },
@@ -141,7 +144,7 @@ export const MUTATION_CATALOG: readonly MutationSpec[] = [
   { id: 'rangedHorde', name: '远程潮', desc: '已登场的远程增援权重 +30%', color: C_ENEMY, tier: 'normal', effects: { rangedEnemyChanceAdd: 0.3 } },
 
   // ───────── 敌方：坦度/伤害 ─────────
-  { id: 'armoredHorde', name: '厚甲尸群', desc: '敌人生命 +35%', color: C_TANK, tier: 'normal', effects: { enemyHpMul: 1.35 } },
+  { id: 'armoredHorde', name: '厚甲虫群', desc: '敌人生命 +35%', color: C_TANK, tier: 'normal', effects: { enemyHpMul: 1.35 } },
   { id: 'ironHide', name: '铁壳', desc: '敌人生命 +60%，但移速 -15%', color: C_TANK, tier: 'hard', effects: { enemyHpMul: 1.6, enemySpeedMul: 0.85 } },
   { id: 'glassCannon', name: '玻璃炮', desc: '敌人生命 -30%，伤害 +50%', color: C_BLOOD, tier: 'normal', effects: { enemyHpMul: 0.7, enemyDamageMul: 1.5 } },
   { id: 'savage', name: '凶蛮', desc: '敌人伤害 +30%', color: C_BLOOD, tier: 'normal', effects: { enemyDamageMul: 1.3 } },
@@ -151,8 +154,8 @@ export const MUTATION_CATALOG: readonly MutationSpec[] = [
   // ───────── 精英 / Boss ─────────
   { id: 'eliteHunt', name: '精英猎场', desc: '词缀精英概率 ×2.5', color: TOKENS.alarm, tier: 'normal', effects: { eliteChanceMul: 2.5 } },
   { id: 'eliteParade', name: '精英巡游', desc: '词缀精英概率 ×4，但普通敌人生命 -20%', color: TOKENS.alarm, tier: 'hard', effects: { eliteChanceMul: 4, enemyHpMul: 0.8 } },
-  { id: 'bossRush', name: 'Boss 狂潮', desc: 'Boss 生命 +50%', color: PALETTE.boss, tier: 'hard', effects: { bossHpMul: 1.5 } },
-  { id: 'twinBoss', name: '双子王', desc: 'Boss 生命 +30%、敌人伤害 +20%', color: PALETTE.boss, tier: 'hard', effects: { bossHpMul: 1.3, enemyDamageMul: 1.2 } },
+  { id: 'bossRush', name: '关主 狂潮', desc: '关主 生命 +50%', color: PALETTE.boss, tier: 'hard', effects: { bossHpMul: 1.5 } },
+  { id: 'twinBoss', name: '双子王', desc: '关主 生命 +30%、敌人伤害 +20%', color: PALETTE.boss, tier: 'hard', effects: { bossHpMul: 1.3, enemyDamageMul: 1.2 } },
 
   // ───────── 烬环 ─────────
   { id: 'stormRampage', name: '烬环失控', desc: '烬环收缩间隔 -25%', color: C_STORM, tier: 'normal', effects: { stormShrinkMul: 0.75 } },
@@ -170,7 +173,8 @@ export const MUTATION_CATALOG: readonly MutationSpec[] = [
   { id: 'frailBody', name: '孱弱', desc: '最大生命 -30%', color: C_PLAYER, tier: 'hard', effects: { playerHpMul: 0.7 } },
   { id: 'noHealing', name: '禁疗', desc: '宝箱回血 -50%', color: C_PLAYER, tier: 'normal', effects: { healMul: 0.5 } },
   { id: 'scarceLoot', name: '匮乏', desc: '宝箱掉率 -40%', color: C_ECON, tier: 'normal', effects: { chestChanceMul: 0.6 } },
-  { id: 'darkNight', name: '黑潮', desc: '视野收缩（镜头拉远 + 暗角加重）', color: C_DARK, tier: 'normal', effects: { nightVisionLoss: 1 } },
+  // v1.8.0：黑潮提高镜头缩放倍率，边缘暗角同时加重。
+  { id: 'darkNight', name: '黑潮', desc: '镜头拉近，能看见的战场变小，四周更暗。', color: C_DARK, tier: 'normal', effects: { nightVisionLoss: 1 } },
 
   // ───────── 玩家：增强（用来对冲，算"温和"档） ─────────
   { id: 'adrenaline', name: '肾上腺素', desc: '移速 +15%，但敌人移速 +10%', color: C_PLAYER, tier: 'mild', effects: { playerSpeedMul: 1.15, enemySpeedMul: 1.1 } },
@@ -190,7 +194,7 @@ export const MUTATION_CATALOG: readonly MutationSpec[] = [
   // v1.8.0：只限制血月额外提供的回血
   { id: 'bloodMoon', name: '血月', desc: '吸血 +5%（每秒最多回 2 点），敌人再生 +2%', color: C_BLOOD, tier: 'hard', effects: { playerLifestealAdd: 0.05, enemyRegenAdd: 0.02 } },
   { id: 'famine', name: '饥荒', desc: '拾取 -40%、宝箱 -40%', color: C_ECON, tier: 'hard', effects: { playerPickupMul: 0.6, chestChanceMul: 0.6 } },
-  { id: 'hunters', name: '猎手', desc: '精英概率 ×3、Boss 生命 +30%', color: TOKENS.alarm, tier: 'hard', effects: { eliteChanceMul: 3, bossHpMul: 1.3 } },
+  { id: 'hunters', name: '猎手', desc: '精英概率 ×3、关主 生命 +30%', color: TOKENS.alarm, tier: 'hard', effects: { eliteChanceMul: 3, bossHpMul: 1.3 } },
   { id: 'glassFortress', name: '玻璃堡垒', desc: '伤害 +30%，最大生命 -30%', color: C_PLAYER, tier: 'hard', effects: { playerDamageMul: 1.3, playerHpMul: 0.7 } },
   { id: 'overcharge', name: '过载', desc: '冷却 -30%、伤害 -20%、生命 -15%', color: C_DARK, tier: 'normal', effects: { playerCooldownMul: 0.7, playerDamageMul: 0.8, playerHpMul: 0.85 } },
 ];

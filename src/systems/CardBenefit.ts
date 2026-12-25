@@ -27,7 +27,8 @@ export function cardBenefit(o: UpgradeOption, w: World): CardBenefit {
     return ids.includes(hero) ? hero : undefined;
   };
   const yes = (names: string[], note?: string): CardBenefit => ({ inactive: false, target: weaponTarget(names), line: `当前受益：${weaponName(names[0] ?? hero)}${names.length > 1 ? ` 等 ${names.length} 件` : ''}${note ? `｜${note}` : ''}` });
-  const no = (what: string): CardBenefit => ({ inactive: true, line: `尚无${what}｜本班暂不生效` });
+  // v1.8.0：受益提示描述的是本局的装备。
+  const no = (what: string): CardBenefit => ({ inactive: true, line: `尚无${what}｜本局暂不生效` });
   const forWeapons = (weapons: World['weapons'], what: string, note?: string) => weapons.length ? yes(weapons.map(x => x.id), note) : no(what);
   const item = ITEM_BY_ID.get(o.key.slice(5));
   if (o.key.startsWith('item:') && item) {

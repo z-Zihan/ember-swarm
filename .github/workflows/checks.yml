@@ -88,3 +88,6 @@ jobs:
       - run: node_modules/.bin/tsx scripts/regress-battle-ink.ts
       # v1.8.0：可玩性复现、脚本类型覆盖和生产入口完整性
       - run: node_modules/.bin/tsx scripts/regress-engineering.ts
+      # v1.8.0：仓库读文件失败、跨页刷新和小屏基地完整余额
+      - run: node_modules/.bin/tsx scripts/regress-warehouse.ts
+      - run: node_modules/.bin/tsx scripts/regress-base-balance.ts

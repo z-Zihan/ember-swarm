@@ -1,6 +1,5 @@
 import { reducedMotion, stormSignal } from '../render/motion';
 import { ArmoryCard } from './ArmoryCard';
-import { fieldText } from './reviewCopy';
 import { CONFIG } from '../game/config';
 
 import { clamp, formatTime } from '../game/math';
@@ -315,7 +314,7 @@ export class HUD {
     // v1.8.0：装饰性大字和联动最后才放，不能再从顶栏、警报或教学上方穿过。
     const used = [hero, pause, skill, knob, warning, progress, tip, radioRect, eventRect, ...clock.boxes, ...occupied];
     if (radio?.warn && panel && !warning && !progress && !card && h >= 520) {
-      this.drawWarn(ctx, fieldText(radio.warn), radio.color, radio.time, w, h, used);
+      this.drawWarn(ctx, radio.warn, radio.color, radio.time, w, h, used);
     }
     if (notice && !sharing) {
       const style = { size: 14, color: TOKENS.signal, weight: 700, shadow: true };
@@ -1524,11 +1523,11 @@ export class HUD {
   ): { spot: Rect; paint: () => void } | null {
     const t = b.time;
     const alpha = b.instant ? 1 : Math.min(clamp(t / 0.25, 0, 1), clamp((b.duration - t) / 0.5, 0, 1));
-    // v1.8.0：固定播报、动态挑战与即时指令在测量和逐字显示前统一用词。
+    // v1.8.0：原样测量和显示播报，不改写署名、招式或武器名。
     // v1.8.0：首招、击破、方向和撤离指令必须同时可见。警报、进度、主角、技能教学和导航
     // 仍先占位，受保护的广播先压缩留白与署名，按完整正文的实际行数整体避让。
-    const messages = (b.instructions ?? [b.line]).map(fieldText);
-    const speaker = fieldText(b.who);
+    const messages = b.instructions ?? [b.line];
+    const speaker = b.who;
     const size = w < 640 || h < 520 ? 15 : 18;
     const body: TextStyle = { size, weight: b.instant ? 700 : 500, align: 'left', color: TOKENS.bone, alpha };
     const who: TextStyle = { size: b.instant ? 14 : 12, weight: 600, spacing: 0.1, color: b.color, shadow: true, alpha, align: 'left' };

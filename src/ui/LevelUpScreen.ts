@@ -1,4 +1,3 @@
-import { fieldText } from './reviewCopy';
 import { reducedMotion } from '../render/motion';
 import { cardBenefit } from '../systems/CardBenefit';
 import { ACT_NAMES } from '../systems/Levels';
@@ -310,7 +309,7 @@ export function cardTextOf(opt: UpgradeOption, world: World | null): CardText {
       for (const k of missing) {
         const name = ITEM_EFFECT_NAME[k];
         const value = effectText(k, def.effects[k]!);
-        if (facts.length && t.need?.startsWith(fieldText(name))) t.need += `（${value}）`;
+        if (facts.length && t.need?.startsWith(name)) t.need += `（${value}）`;
         else {
           const condition = facts.length && NEEDS_BY_KEY[k] ? `（需要：${NEEDS_BY_KEY[k]}）` : '';
           changes.push(`${name} ${value}${condition}`);
@@ -320,7 +319,7 @@ export function cardTextOf(opt: UpgradeOption, world: World | null): CardText {
       t.required.push(...changes);
       t.body = [...changes, def.fieldUse].filter(Boolean).join(' · ');
       t.q.label += ` · ${actName(def.homeAct) || '通用'}`;
-      t.flavor = def.flavor.replace('敲哪中都响', '敲哪儿都响');
+      t.flavor = def.flavor;
     }
   } else {
     const parts = weaponParts(opt, t.body);
@@ -350,8 +349,6 @@ function splitSynergy(description: string): { body: string; synergy: string | nu
 const CARD_LAYOUT = new WeakMap<CardText, ReturnType<typeof measureCard>>();
 
 function measureCard(ctx: CanvasRenderingContext2D, text: CardText, title: string, cw: number, ch: number, corner: boolean) {
-  // v1.8.0：先统一画面术语再测量，保留原始属性快照用于逐项核对。
-  text = { ...text, body: fieldText(text.body), headline: fieldText(text.headline), required: text.required.map(fieldText) };
   const compact = cw < CARD_W - 40 || ch < CARD_H - 40;
   const wideCard = cw >= 265 && ch < 210;
   const pad = cw < 180 ? 8 : compact ? 12 : 16;
@@ -937,7 +934,6 @@ export class LevelUpScreen {
     let footY = bottom;
     const foot = (s: string | undefined, color: string) => {
       if (!s || footY < nextY) return;
-      s = fieldText(s);
       const style = fitTextStyle(ctx, s, tw, { size: TYPE.note, weight: 600, align: 'left', color, alpha }, 11);
       drawText(ctx, ellipsize(ctx, s, tw, style), tx, footY, style);
       footY -= lh;

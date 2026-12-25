@@ -134,16 +134,32 @@ try {
   }
   pass('S4-6 平板分栏、三四选一、桌面说明和第四键通过');
 
-  const { contractGoal, fieldText } = await load('ui/reviewCopy') as typeof import('../src/ui/reviewCopy');
+  // v1.8.0：核对实际提供给各界面的目录，不再给测试样例套用展示端替换。
   const { CONTRACT_DEFS } = await load('systems/Contracts') as typeof import('../src/systems/Contracts');
-  assert.equal(contractGoal(CONTRACT_DEFS.fullKit),'首幕凑齐 4 件被动或道具，之后要 5 件道具或被动共 8 级');
-  assert.equal(contractGoal(CONTRACT_DEFS.eliteHunter),'本局打倒 3 只精英，带特殊能力的也算');
-  assert.equal(fieldText('Boss 厚甲尸群 尸潮 宠物 炮塔 本班'),'关主 厚甲虫群 虫潮 随从 炮台 本局');
+  assert.equal(CONTRACT_DEFS.fullKit.description,'首幕凑齐 4 件被动或道具，之后要 5 件道具或被动共 8 级');
+  assert.equal(CONTRACT_DEFS.eliteHunter.description,'本局打倒 3 只精英，带特殊能力的也算');
+  assert.equal(CONTRACT_DEFS.scavenger.description,'本局击杀 300 只');
+  const { MUTATION_CATALOG } = await load('systems/MutationCatalog') as typeof import('../src/systems/MutationCatalog');
+  const { BASE_NODE_DEFS } = await load('systems/BaseTree') as typeof import('../src/systems/BaseTree');
+  for (const def of MUTATION_CATALOG) assert.doesNotMatch(def.name + def.desc, /Boss|尸群|尸潮/);
+  for (const def of Object.values(BASE_NODE_DEFS)) assert.doesNotMatch(def.effect(1), /Boss|初武|升到 V/);
+  assert.match(BASE_NODE_DEFS.F8.effect(1), /主武器（第一格）升到满级/);
+  assert.match(BASE_NODE_DEFS.A7.effect(1), /重掷仍有四张/);
+  assert.match(REWARD_BY_ID.get('P24')!.copy,/每场关主战期间/);
   const { CATALOG_MAP, weaponDefOf } = await load('weapons/registry') as typeof import('../src/weapons/registry');
   const { describeWeapon } = await load('weapons/catalog/describe') as typeof import('../src/weapons/catalog/describe');
+  assert.equal(weaponDefOf('g_zone_10').name,'虫潮毒沼');
   const specs = [...CATALOG_MAP.values()];
   assert.match(describeWeapon(specs.find(d=>d.modifiers.includes('web'))!),/命中减速 0.6 秒/);
   assert.match(describeWeapon(specs.find(d=>d.archetype==='beam')!),/射程 \d+/);
+  for (const id of ['P06','P09','P13','U02','U15']) {
+    const reward = REWARD_BY_ID.get(id)!;
+    assert.equal(reward.copy,rewardOption(reward,'B').description);
+  }
+  for (const id of ['P30','U11']) {
+    const reward = REWARD_BY_ID.get(id)!;
+    assert.equal(reward.cardCopy,rewardOption(reward,'B').description);
+  }
   const hand = ['P06','P09','P30','P13','U02','U11'].map(id=>rewardOption(REWARD_BY_ID.get(id)!,'B'));
   for (const [i,words] of [/第 8 颗多给 4 经验/,/每捡 5 颗经验石.*试着再吸来附近 1 颗/,/第一把开火的满级武器.*6 轮.*伤害减半/,
     /5 秒内捡起.*主武器（第一格）下一轮全部暴击/,/下次升级可封 1 张卡，本局不再抽到它/,/主武器（第一格）.*3 轮.*40%/].entries()) {
@@ -255,7 +271,7 @@ try {
         const text = lines.map(l=>l.text).join('');
         const copy = cardTextOf(card,session);
         assert.ok(text.includes(card.title),card.key+' '+text);
-        for (const line of [copy.headline,...copy.required]) assert.ok(text.includes(fieldText(line)),card.key+' '+text);
+        for (const line of [copy.headline,...copy.required]) assert.ok(text.includes(line),card.key+' '+text);
         if (corner && w===320) {
           if (card===summon) assert.ok(lines.some(l=>l.text===card.title));
           if (twoLines.some(c=>c===card)) assert.ok(lines.some((l,k)=>l.text+lines[k+1]?.text===card.title));
@@ -329,6 +345,7 @@ try {
   pass('S4-8 成就到账、累计差额和总数通过');
 
   const { ITEM_BY_ID } = await load('systems/Items') as typeof import('../src/systems/Items');
+  for (const def of ITEM_BY_ID.values()) assert.doesNotMatch([def.desc,def.flavor,def.fieldUse].join(''), /炮塔|敲哪中/);
   const item = ITEM_BY_ID.get('i109')!;
   for (const id of Object.keys(world.player.items)) delete world.player.items[id];
   world.player.items.i109 = 1;
@@ -575,8 +592,22 @@ try {
   paint(()=>{ renderer.drawStormEdge(1); renderer.drawBloodMoon(1); });
   assert.equal(paths.filter(p=>p.op==='strokeRect').length,2);
   assert.ok(!paths.some(p=>p.op==='fillRect'));
-  for (const t of ['-14','账房夹 · 下一枚 +4','宠物阵亡','烫手纪念币','进化 · 飞轮']) world.texts.add(0,0,t,'#fff',14);
-  assert.match(paint(()=>world.texts.draw(ctx)),/-14.*账房夹 · 这颗 \+4.*随从阵亡.*烫手纪念币 · 下轮暴击.*武器进化 · 飞轮/);
+  // v1.8.0：通过实际拾取、阵亡和进化生成飘字。额外的同名文本不应被画笔改写。
+  const { onPickup } = await load('systems/PassiveHooks') as typeof import('../src/systems/PassiveHooks');
+  const { allyBase } = await load('game/Ally') as typeof import('../src/game/Ally');
+  const { EVOLUTIONS } = await load('weapons/registry') as typeof import('../src/weapons/registry');
+  const field = run();
+  field.texts.add(0,0,'-14','#fff',14);
+  field.rewards.owned.add('P06');
+  for (let i=0; i<8; i++) onPickup(field,false);
+  field.hurtAlly({ ...allyBase(1), kind:'pet', x:0, y:0 },2);
+  onPickup(field,true);
+  field.evolveWeapon(EVOLUTIONS[0]!);
+  const floats = paint(()=>field.texts.draw(ctx));
+  assert.match(floats,/-14.*账房夹 · 这颗 \+4.*随从阵亡.*烫手纪念币 · 下轮暴击.*武器进化 · 箭雨风暴/);
+  field.texts.add(0,0,'烫手纪念币','#fff');
+  field.texts.add(0,0,'进化 · 飞轮','#fff');
+  assert.match(paint(()=>field.texts.draw(ctx)),/\|烫手纪念币\|进化 · 飞轮/);
   // v1.8.0：以画布收到的贴图目标、槽位边框、弹跳文字为准。四把武器和六个被动都要实际参与布局。
   const { SYNERGIES } = await load('systems/Synergies') as typeof import('../src/systems/Synergies');
   Object.assign(globalThis,{Image:DecodedImage});

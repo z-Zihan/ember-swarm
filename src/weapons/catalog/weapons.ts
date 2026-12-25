@@ -160,7 +160,8 @@ const zone: CatalogRow[] = [
   { name: '熔渣田', archetype: 'zone', rarity: 'rare', mods: ['burn', 'knock'], cd: CD_DOWN(3.2, 2.3), cnt: CNT(1, 2), size: LIN(70, 88), duration: LIN(3, 4), burnMul: 0.35, knock: 40 },
   { name: '酸雨', archetype: 'zone', rarity: 'rare', mods: ['burn'], cd: CD_DOWN(2.8, 2.0), cnt: CNT(1, 2), size: LIN(76, 96), duration: LIN(3, 4.5), burnMul: 0.4 },
   { name: '雷云', archetype: 'zone', rarity: 'rare', mods: ['chill', 'knock'], cd: CD_DOWN(3.4, 2.4), cnt: CNT(1, 2), size: LIN(80, 100), duration: LIN(3, 4), chillMul: 0.6, knock: 60 },
-  { name: '尸潮毒沼', archetype: 'zone', rarity: 'epic', mods: ['burn', 'slowzone'], cd: CD_DOWN(3.0, 2.1), cnt: CNT(1, 3), size: LIN(80, 100), duration: LIN(3.5, 5), burnMul: 0.35 },
+  // v1.8.0：卡名、受益行和结算都叫虫潮，原型与序号不变。
+  { name: '虫潮毒沼', archetype: 'zone', rarity: 'epic', mods: ['burn', 'slowzone'], cd: CD_DOWN(3.0, 2.1), cnt: CNT(1, 3), size: LIN(80, 100), duration: LIN(3.5, 5), burnMul: 0.35 },
   { name: '寒霜裂隙', archetype: 'zone', rarity: 'epic', mods: ['chill', 'web'], cd: CD_DOWN(3.2, 2.3), cnt: CNT(1, 3), size: LIN(84, 104), duration: LIN(3.5, 5), chillMul: 0.5 },
   { name: '炼狱火海', archetype: 'zone', rarity: 'epic', mods: ['burn'], cd: CD_DOWN(2.9, 2.0), cnt: CNT(1, 3), size: LIN(90, 110), duration: LIN(4, 5.5), burnMul: 0.45 },
   { name: '烬王领域', archetype: 'zone', rarity: 'legendary', mods: ['burn', 'knock', 'execute'], cd: CD_DOWN(3.0, 2.1), cnt: CNT(2, 4), size: LIN(96, 120), duration: LIN(4, 6), burnMul: 0.5, knock: 80, executeAt: 0.1 },

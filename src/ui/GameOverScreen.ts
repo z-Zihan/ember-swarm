@@ -1,4 +1,3 @@
-import { fieldText } from './reviewCopy';
 import { resultExit } from '../game/StateMachine';
 import { clamp, easeOutCubic, formatTime } from '../game/math';
 import { ACHIEVEMENT_BY_ID } from '../systems/Achievements';
@@ -155,7 +154,7 @@ export class GameOverScreen {
   open(summary: RunSummary): void {
     this.summary = summary;
     this.time = 0;
-    this.mutationLine = '异变 · ' + (summary.mutations.map(id => fieldText(mutationDefOf(id).name)).join(' · ') || '无');
+    this.mutationLine = '异变 · ' + (summary.mutations.map(id => mutationDefOf(id).name).join(' · ') || '无');
     this.weapons = (summary.weapons ?? []).map(w =>
       `${weaponDefOf(w.id).name} ${w.level} 级${w.trial ? ' 试用' : ''}`);
     this.refreshResult(summary.submit);

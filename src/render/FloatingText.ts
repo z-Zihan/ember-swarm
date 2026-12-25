@@ -93,11 +93,8 @@ export class FloatingTexts {
     t.x = x + (Math.random() - 0.5) * 10;
     t.y = y;
     t.vy = -60;
-    // v1.8.0：账房夹在同一次拾取结算；跟随者与道具页统一叫随从。
-    t.text = text === '账房夹 · 下一枚 +4' ? '账房夹 · 这颗 +4'
-      : text === '宠物阵亡' ? '随从阵亡'
-      : text === '烫手纪念币' ? '烫手纪念币 · 下轮暴击'
-      : text.startsWith('进化 · ') ? '武器' + text : text;
+    // v1.8.0：触发方已写明时机，原样保留道具名和武器名。
+    t.text = text;
     t.color = color;
     t.size = size;
     t.life = LIFE;

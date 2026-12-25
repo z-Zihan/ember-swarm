@@ -846,7 +846,8 @@ export class World {
     this.removeWeapon(i, weaponDefOf(evo.to).create());
     const { player } = this;
     const def = weaponDefOf(evo.to);
-    this.texts.add(player.x, player.y - 30, `进化 · ${def.name}`, PALETTE.gold, 20);
+    // v1.8.0：两条进化路线共用卡面和成就的叫法。
+    this.texts.add(player.x, player.y - 30, `武器进化 · ${def.name}`, PALETTE.gold, 20);
     this.particles.burst(player.x, player.y, PALETTE.gold, 50, 460, { life: 0.9, size: 2.6 });
     this.particles.ring(player.x, player.y, def.color, 220, 0.7, 5);
     this.camera.shake(0.3);
@@ -1582,7 +1583,8 @@ export class World {
       a.hp = 0;
       a.alive = false;
       this.particles.burst(a.x, a.y, a.kind === 'turret' ? '#ffb060' : '#ff6b5e', 22, 300, { life: 0.55, size: 2.5 });
-      this.texts.add(a.x, a.y - 20, a.kind === 'turret' ? '炮台被摧毁' : '宠物阵亡', '#ff8a6a', 12);
+      // v1.8.0：随从和炮台沿用道具页的叫法。
+      this.texts.add(a.x, a.y - 20, a.kind === 'turret' ? '炮台被摧毁' : '随从阵亡', '#ff8a6a', 12);
       if (a.kind === 'turret') this.camera.shake(0.15);
     }
     return true;
