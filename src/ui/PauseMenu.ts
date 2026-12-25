@@ -8,6 +8,7 @@ import { PALETTE, rgba, TOKENS } from '../render/color';
 import type { Input } from '../systems/Input';
 import { mutationDefOf } from '../systems/Mutations';
 import { PASSIVE_DEFS, PASSIVE_IDS } from '../systems/Passives';
+import { REWARD_BY_ID } from '../systems/Rewards';
 import { weaponDefOf } from '../weapons/registry';
 import { drawSpeakerIcon } from './icons';
 import {
@@ -73,6 +74,24 @@ export class PauseMenu {
 
   // v1.8.0：暂停时背包冻结。每次打开重取持有内容，换行只随正文宽度变动。
   private itemRows: { name: string; lines: string[] }[] | null = null;
+  // v1.8.0：奖励被动独立于逐件道具。只读当前已配齐的协同和联动，不把升级卡的候选当成持有。
+  private extras: { title: string; rows: { name: string; lines: string[] }[] }[] | null = null;
+
+  private extraRows(ctx: CanvasRenderingContext2D, world: World, width: number) {
+    const wrap = (text: string) => wrapText(ctx, text, width - 6, 13);
+    return [
+      { title: '奖励被动', rows: [...world.rewards.owned].flatMap(id => {
+        const def = REWARD_BY_ID.get(id);
+        if (def?.kind !== 'passive') return [];
+        const used = def.op === 'surviveLethal' && world.rewards.usedLethal;
+        return [{ name: def.name + (used ? ' · 已用掉' : ''), lines: used ? [] : wrap(def.copy) }];
+      }) },
+      { title: '持续协同', rows: world.player.synergies.map(s => ({ name: s.name, lines: wrap(s.desc) })) },
+      { title: '本局联动', rows: world.links.active.map(({def}) => ({
+        name: `${def.name} · 生效 ${world.links.effectCount(def.id)} 次`, lines: [],
+      })) },
+    ].filter(group => group.rows.length);
+  }
   private cachedLayout: {
     w: number; h: number; k: number; touch: boolean; perf: boolean;
     card: ReturnType<PauseMenu['layoutCard']>;
@@ -101,6 +120,7 @@ export class PauseMenu {
   private isTouch = false;
 
   open(isTouch = false): void {
+    this.extras = null;
     this.isTouch = isTouch;
     this.items = null;
     this.itemRows = null;
@@ -165,7 +185,7 @@ export class PauseMenu {
     this.muteRect = { x: ix + iw - muteSize, y: cy + pad + 4, w: muteSize, h: muteSize };
     this.menu.layout(ix + iw / 2, menuY, iw, menuH, gap);
     const card = { narrow, pad, rowH, menuH, statCols, statRows, stats, cw, ch, cx, cy, ix, iw, menuY };
-    if (cached?.card.iw !== iw) this.itemRows = null;
+    if (cached?.card.iw !== iw) this.itemRows = this.extras = null;
     this.cachedLayout = { w, h, k: this.k, touch: this.isTouch, perf: !!this.perf, card };
     return card;
   }
@@ -347,8 +367,8 @@ export class PauseMenu {
     const first = this.buildRect.y + this.scroll;
     const last = first + this.buildRect.h;
     const count = fold && !this.expanded ? 1 : rows.length;
-    for (let i = 0; i < count; i++) {
-      const row = rows[i]!;
+    // v1.8.0：逐件道具、奖励和组合说明都按实画行数推进，共用同一段裁剪。
+    const drawRow = (row: typeof rows[number]) => {
       const end = y + rowH + row.lines.length * 18 + 6;
       if (end > first && y < last) {
         if (y + rowH > first) drawText(ctx, row.name, ix, y + rowH / 2, { size: 14, weight: 700, align: 'left', color: TOKENS.signal });
@@ -360,7 +380,8 @@ export class PauseMenu {
         if (end < last) drawRule(ctx, ix, end, iw);
       }
       y = end;
-    }
+    };
+    for (let i = 0; i < count; i++) drawRow(rows[i]!);
     y += 10;
     // 武器
     y = this.section(ctx, '武器', ix, y, iw);
@@ -377,9 +398,16 @@ export class PauseMenu {
     }
     y += 10;
 
+    // v1.8.0：与道具共用裁剪和滚动范围，不改变下方设置、继续和返回的触区。
+    for (const group of this.extras ??= this.extraRows(ctx, world, iw)) {
+      y = this.section(ctx, group.title, ix, y, iw);
+      for (const row of group.rows) drawRow(row);
+      y += 10;
+    }
+
     // 升级被动 + 本局异变：两者都没有时合成一行，不让暂停页一半是「暂无 / 无」
     if (stats.length === 0 && world.mutations.length === 0) {
-      y = this.section(ctx, '本局构筑', ix, y, iw);
+      y = this.section(ctx, '升级被动与异变', ix, y, iw);
       const tip = '还没有升级被动和异变。';
       const tipLines = wrapText(ctx, tip, iw, narrow ? 12 : 13);
       tipLines.slice(0, 3).forEach((tipLine, i) => drawText(ctx, tipLine, ix, y + rowH / 2 + i * 18, { size: narrow ? 12 : 13, align: 'left', color: TOKENS.boneDim }));

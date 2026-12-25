@@ -54,7 +54,8 @@ export interface LinkDef {
   readonly cd: number;
   readonly toast: string;
   /** 效果（H = 两武器 Lv1 单次预算伤害均值） */
-  readonly run: (w: World, e: Enemy | null, H: number, x: number, y: number) => void;
+  // v1.8.0：返回是否实际改变了战场。冷却、事件优先级和原有飘字仍按原来的派发规则。
+  readonly run: (w: World, e: Enemy | null, H: number, x: number, y: number) => boolean;
 }
 
 /** 一把武器 Lv1 的单次预算伤害（目录武器取 damage[0]，手写取 10） */
@@ -65,58 +66,99 @@ function hitBudget(id: WeaponId): number {
 }
 
 /** 范围伤害（联动专用：origin 标记由 run 内部处理，这里只做范围） */
-function aoe(w: World, x: number, y: number, r: number, dmg: number, burn = false): void {
+function aoe(w: World, x: number, y: number, r: number, dmg: number, burn = false): boolean {
+  let hit = false;
   const scratch: Enemy[] = [];
   for (const e of w.enemiesNear(x, y, r, scratch)) {
-    damageEnemy(w, e, dmg, e.x - x, e.y - y, 60);
+    if (damageEnemy(w, e, dmg, e.x - x, e.y - y, 60) > 0) hit = true;
     if (burn) applyBurn(e, dmg * 0.3, w);
   }
   w.particles.ring(x, y, '#ffd878', r, 0.4, 4);
+  return hit;
+}
+
+// v1.8.0：一轮打中多只也只记一次，不能因为已有命中而短路后面的伤害。
+function strike(w: World, targets: Enemy[], x: number, y: number, dmg: number, knock: number): boolean {
+  let hit = false;
+  for (const t of targets) if (damageEnemy(w, t, dmg, t.x - x, t.y - y, knock) > 0) hit = true;
+  return hit;
+}
+
+function chill(e: Enemy | null, mul: number): boolean {
+  if (!e) return false;
+  const changed = e.chillTime < 2 || e.chillMul > mul;
+  e.chillTime = Math.max(e.chillTime, 2);
+  e.chillMul = Math.min(e.chillMul, mul);
+  return changed;
 }
 
 export const LINKS: readonly LinkDef[] = [
   { id: 'steam', name: '白汽开锅', a: 'burn', b: 'chill', on: 'hitStatus', cd: 3, toast: '冰壳里有一团火。',
-    run: (w, e, H) => { if (e) aoe(w, e.x, e.y, 42, 1.2 * H, true); } },
+    run: (w, e, H) => !!e && aoe(w, e.x, e.y, 42, 1.2 * H, true) },
   { id: 'stringLights', name: '串灯', a: 'chain', b: 'pierce', on: 'pierceSecond', cd: 2, toast: '整条街都亮了。',
-    run: (w, e, H) => { if (!e) return; const t = w.nearestEnemies(e.x, e.y, 60, 1, [])[0]; if (t) damageEnemy(w, t, 0.8 * H, t.x - e.x, t.y - e.y, 30); } },
+    run: (w, e, H) => !!e && strike(w, w.nearestEnemies(e.x, e.y, 60, 1, []), e.x, e.y, 0.8 * H, 30) },
   { id: 'receipt', name: '回执', a: 'boomerang', b: 'execute', on: 'returnHit', cd: 3, toast: '投递成功。',
     // v1.8.0：事件下一步才处理，回程已击杀目标时仍在命中位置留下经验
-    run: (w, e, _H, x, y) => { w.dropXp(e?.x ?? x, e?.y ?? y, 2); w.links.witness('receipt', '回程镖碰上处决，额外打出了经验'); } },
+    run: (w, e, _H, x, y) => { w.dropXp(e?.x ?? x, e?.y ?? y, 2); w.links.witness('receipt', '回程镖碰上处决，额外打出了经验'); return true; } },
   { id: 'stepHere', name: '请踩这里', a: 'zone', b: 'knock', on: 'pushedIntoZone', cd: 3, toast: '退一步，正合适。',
-    run: (w, e, H) => { if (e) aoe(w, e.x, e.y, 64, H); } },
+    run: (w, e, H) => !!e && aoe(w, e.x, e.y, 64, H) },
   { id: 'satellite', name: '护星', a: 'orbit', b: 'shield', on: 'shieldAbsorb', cd: 5, toast: '盾外还有一圈天。',
-    run: (w) => { w.player.invuln = Math.max(w.player.invuln, 0.6); } },
+    run: (w) => { const before = w.player.invuln; w.player.invuln = Math.max(before, 0.6); return before < 0.6; } },
   { id: 'neon', name: '旧城霓虹', a: 'beam', b: 'pierce', on: 'beamFocus', cd: 3, toast: '光拐进了小巷。',
-    run: (w, e, H) => { if (!e) return; const t = w.nearestEnemies(e.x + 50, e.y, 50, 1, [])[0]; if (t) damageEnemy(w, t, H, 1, 0, 40); } },
+    run: (w, e, H) => { if (!e) return false; const t = w.nearestEnemies(e.x + 50, e.y, 50, 1, [])[0]; return !!t && damageEnemy(w, t, H, 1, 0, 40) > 0; } },
   // v1.8.0：随队机修和以毒换药也遵守单挑契禁疗
   { id: 'mech', name: '随队机修', a: 'summon', b: 'lifesteal', on: 'summonFifth', cd: 8, toast: '零件趁热用。',
-    run: (w) => { w.player.heal(3, true); } },
+    run: (w) => w.player.heal(3, true) > 0 },
   { id: 'frostSign', name: '冰上签名', a: 'boomerang', b: 'chill', on: 'bladeChill', cd: 3, toast: '别擦我的刀痕。',
-    run: (_w, e) => { if (!e) return; e.chillTime = Math.max(e.chillTime, 2); e.chillMul = Math.min(e.chillMul, 0.7); } },
+    run: (_w, e) => chill(e, 0.7) },
   { id: 'badNews', name: '坏消息', a: 'burn', b: 'zone', on: 'killWhileChilled', cd: 4, toast: '一份变三份。',
-    run: (w, e, H) => { if (!e) return; const ts = w.nearestEnemies(e.x, e.y, 120, 2, []); for (const t of ts) applyBurn(t, 0.5 * H, w); } },
+    run: (w, e, H) => {
+      if (!e) return false;
+      let changed = false;
+      for (const t of w.nearestEnemies(e.x, e.y, 120, 2, [])) {
+        const { burnDps, burnTime } = t;
+        applyBurn(t, 0.5 * H, w);
+        if (t.burnDps !== burnDps || t.burnTime !== burnTime) changed = true;
+      }
+      return changed;
+    } },
   { id: 'echo', name: '双心跳', a: 'nova', b: 'burst', on: 'hitStatus', cd: 5, toast: '还有一下。',
-    run: (w, e, H) => { if (e) aoe(w, e.x, e.y, 50, 0.8 * H); } },
+    run: (w, e, H) => !!e && aoe(w, e.x, e.y, 50, 0.8 * H) },
   { id: 'liveWire', name: '临时通电', a: 'chain', b: 'zone', on: 'lastHit', cd: 4, toast: '两端勿碰。',
-    run: (w, e, H) => { if (e) aoe(w, e.x, e.y, 70, 0.8 * H); } },
+    run: (w, e, H) => !!e && aoe(w, e.x, e.y, 70, 0.8 * H) },
   { id: 'bullseye', name: '红心验章', a: 'burst', b: 'execute', on: 'returnHit', cd: 3, toast: '三孔算一个章。',
-    run: (w, e, H) => { if (e) damageEnemy(w, e, 0.4 * H, 0, 0, 0); } },
+    run: (w, e, H) => !!e && damageEnemy(w, e, 0.4 * H, 0, 0, 0) > 0 },
   { id: 'sweeper', name: '扫街卫星', a: 'orbit', b: 'pickup', on: 'pickupNearStatus', cd: 2, toast: '一粒也不浪费。',
-    run: (w, _e, _H, x, y) => { for (const g of w.gems) { if (Math.hypot(g.x - x, g.y - y) < 32) { g.x = x; g.y = y; } } } },
+    run: (w, _e, _H, x, y) => {
+      let moved = false;
+      for (const g of w.gems) {
+        if (Math.hypot(g.x - x, g.y - y) < 32) {
+          if (!g.dead && (g.x !== x || g.y !== y)) moved = true;
+          g.x = x; g.y = y;
+        }
+      }
+      return moved;
+    } },
   { id: 'lastStop', name: '末站检票', a: 'beam', b: 'pierce', on: 'beamFocus', cd: 4, toast: '请在黄线后停留。',
-    run: (_w, e) => { if (!e) return; e.chillTime = Math.max(e.chillTime, 2); e.chillMul = Math.min(e.chillMul, 0.55); } },
+    run: (_w, e) => chill(e, 0.55) },
   { id: 'shieldGift', name: '碎盾礼', a: 'boomerang', b: 'shield', on: 'shieldBreak', cd: 8, toast: '退场也有礼数。',
     run: (w, _e, H, x, y) => aoe(w, x, y, 80, 1.5 * H) },
   { id: 'poisonMed', name: '以毒换药', a: 'burn', b: 'pickup', on: 'pickupNearStatus', cd: 6, toast: '这滴归避难所。',
-    run: (w) => { w.player.heal(2, true); } },
+    run: (w) => w.player.heal(2, true) > 0 },
   { id: 'frostTrail', name: '霜路留痕', a: 'chill', b: 'zone', on: 'bladeChill', cd: 3, toast: '脚下结霜，别踩线。',
-    run: (_w, e) => { if (!e) return; e.snareTime = Math.max(e.snareTime, 2); e.snareMul = Math.min(e.snareMul, 0.7); } },
+    run: (_w, e) => {
+      if (!e) return false;
+      const changed = e.snareTime < 2 || e.snareMul > 0.7;
+      e.snareTime = Math.max(e.snareTime, 2);
+      e.snareMul = Math.min(e.snareMul, 0.7);
+      return changed;
+    } },
   { id: 'staticApron', name: '静电围裙', a: 'chain', b: 'pickup', on: 'pickupNearStatus', cd: 6, toast: '围裙上有电。',
-    run: (w, _e, H, x, y) => { const ts = w.nearestEnemies(x, y, 90, 3, []); for (const t of ts) damageEnemy(w, t, 0.5 * H, t.x - x, t.y - y, 20); } },
+    run: (w, _e, H, x, y) => strike(w, w.nearestEnemies(x, y, 90, 3, []), x, y, 0.5 * H, 20) },
   { id: 'screwLoose', name: '拆线', a: 'pierce', b: 'boomerang', on: 'returnHit', cd: 3, toast: '一拉就开。',
-    run: (w, e, H) => { if (!e) return; const ts = w.nearestEnemies(e.x, e.y, 60, 2, []); for (const t of ts) damageEnemy(w, t, 0.45 * H, t.x - e.x, t.y - e.y, 30); } },
+    run: (w, e, H) => !!e && strike(w, w.nearestEnemies(e.x, e.y, 60, 2, []), e.x, e.y, 0.45 * H, 30) },
   { id: 'grounded', name: '糖壳焦了', a: 'burn', b: 'slowzone', on: 'pushedIntoZone', cd: 4, toast: '别闻，快走。',
-    run: (w, e, H) => { if (e) aoe(w, e.x, e.y, 60, 0.5 * H, true); } },
+    run: (w, e, H) => !!e && aoe(w, e.x, e.y, 60, 0.5 * H, true) },
 ];
 
 export interface ActiveLink {
@@ -186,6 +228,10 @@ export class LinkSystem {
     return line;
   }
 
+  // v1.8.0：按本局联动编号累计，换装和进化重建激活列表也不会清零。
+  private readonly counts = new Map<string, number>();
+  effectCount(id: string): number { return this.counts.get(id) ?? 0; }
+
   active: ActiveLink[] = [];
   private queue: { on: LinkDef['on']; e: Enemy | null; x: number; y: number }[] = [];
 
@@ -209,7 +255,9 @@ export class LinkSystem {
         if (l.def.on !== q.on || l.cdLeft > 0) continue;
         l.cdLeft = l.def.cd * pactLinkCdMul(world);
         try {
-          l.def.run(world, q.e && !q.e.dead ? q.e : null, l.H, q.x, q.y);
+          if (l.def.run(world, q.e && !q.e.dead ? q.e : null, l.H, q.x, q.y)) {
+            this.counts.set(l.def.id, this.effectCount(l.def.id) + 1);
+          }
           fired = { def: l.def };
         } catch {
           // 联动特效不得影响主流程

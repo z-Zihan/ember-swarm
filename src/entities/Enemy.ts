@@ -1093,7 +1093,8 @@ export class Enemy {
     const wasChill = this.chillTime > 0;
     this.chillTime = Math.max(0, this.chillTime - dt);
     if (wasChill && this.chillTime === 0) this.chillEnded = true;
-    if (this.isBoss) this.dashedThisStep = this.dashPhase === 'dash' && this.stun <= 0;
+    // v1.8.0：裂角兽也按移动前的状态记冲锋，蓄力末帧不算，冲刺末帧仍算。
+    if (this.isBoss || this.def.kind === 'charger') this.dashedThisStep = this.dashPhase === 'dash' && this.stun <= 0;
     if (this.stun > 0) { this.stun = Math.max(0, this.stun - dt); return; }
     if (this.marked > 0) this.marked = Math.max(0, this.marked - dt);
     this.snareTime = Math.max(0, this.snareTime - dt);

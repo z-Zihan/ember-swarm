@@ -7,10 +7,15 @@ import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/
 import type { Input } from '../systems/Input';
 import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
 import { type MutationId, mutationDefOf } from '../systems/Mutations';
-import { CHARACTER_BY_ID } from '../systems/Characters';
-import { baseGoalStatus, baseNodePrice } from '../systems/BaseTree';
-import { weaponDefOf } from '../weapons/registry';
-import type { WeaponId } from '../weapons/Weapon';
+import { CHARACTER_BY_ID, type SkillKind } from '../systems/Characters';
+import { baseGoalStatus, baseNodePrice, type BaseNodeId } from '../systems/BaseTree';
+import { baseWeaponOf, EVOLUTIONS, weaponDefOf } from '../weapons/registry';
+import { MAX_WEAPON_LEVEL, type WeaponId } from '../weapons/Weapon';
+import { PASSIVE_DEFS } from '../systems/Passives';
+import { SYNERGIES } from '../systems/Synergies';
+import { availableEvolutions } from '../systems/Upgrades';
+import type { World } from '../game/World';
+import { SKILL_ACTION } from './battleSignals';
 import { drawCreditIcon } from './icons';
 import { loadImage } from '../render/assets';
 import {
@@ -19,7 +24,7 @@ import {
 } from './widgets';
 
 type RecoveryAction = 'save' | 'export' | 'leave';
-export type GameOverAction = 'retry' | 'menu' | 'base' | 'save';
+export type GameOverAction = 'retry' | 'menu' | 'base' | 'save' | 'next' | 'workshop';
 
 /** 一局的结算数据 */
 export interface RunSummary {
@@ -54,6 +59,68 @@ export interface RunSummary {
   lastLevel?: boolean;
   /** 最后一次有效受伤的来源（死亡时写死因） */
   lastHurt?: { kind: string; by: string } | null;
+  // v1.8.0：死亡瞬间的状态与本局配方都只供简报使用，不进入存档。
+  readonly fatalContext?: World['fatalContext'];
+  readonly recipe?: string;
+}
+
+// v1.8.0：按还缺的等级数排序，协同缺一件算一步。同差距优先进化，再按目录顺序。
+// 试用不算持有，已进化的武器只按基础线参与协同。条件齐了还要拿进化卡。
+export function closestRecipe(world: World): string | undefined {
+  const owned = world.weapons.filter(w => w.id !== world.trialWeapon?.id);
+  const ready = availableEvolutions(world);
+  let best: string | undefined;
+  let gap = Infinity;
+  for (const evo of EVOLUTIONS) {
+    if (owned.some(w => w.id === evo.to) || world.banished.has('evolve:' + evo.to)) continue;
+    const w = owned.find(w => w.id === evo.from);
+    const lv = world.player.passiveLevels[evo.passive];
+    if (!w && !lv) continue;
+    const weapon = weaponDefOf(evo.from).name, passive = PASSIVE_DEFS[evo.passive].name;
+    const dw = Math.max(0, MAX_WEAPON_LEVEL - (w?.level ?? 0));
+    const dp = Math.max(0, evo.passiveLevel - lv);
+    if (dw + dp >= gap) continue;
+    if (ready.includes(evo)) return `${weapon} + ${passive} · 还差进化卡`;
+    gap = dw + dp;
+    if (!dw) best = `${weapon} ${w!.level} 级 · ${passive}还差 ${dp} 级`;
+    else if (!dp) best = `${passive} ${lv} 级 · ${weapon}还差 ${dw} 级`;
+    else best = `${weapon} ${w?.level ?? 0}/${MAX_WEAPON_LEVEL} 级 · ${passive} ${lv}/${evo.passiveLevel} 级`;
+  }
+  if (gap > 1) for (const {weapons:[a,b]} of SYNERGIES) {
+    const first = owned.find(w => baseWeaponOf(w.id) === a);
+    const second = owned.find(w => baseWeaponOf(w.id) === b);
+    if (!!first !== !!second) return `${weaponDefOf((first ?? second)!.id).name} · 还差${weaponDefOf(first ? b : a).name}`;
+  }
+  return best;
+}
+
+// v1.8.0：只有能立即脱身、控场、护身、回血或加速的技能才给保命提示。动作沿用战斗教学。
+const RESCUE = new Set<SkillKind>(['nova','blink','fortify','freeze','heal','slowTime','vanish','dash','frenzy','shield','reflect']);
+function skillHint(s: RunSummary, touch: boolean): string {
+  const kind = CHARACTER_BY_ID.get(s.characterId ?? '')?.skill.kind;
+  if (!s.dead || s.evacuated || !s.fatalContext?.skillReady || !kind || !RESCUE.has(kind)) return '';
+  if (kind === 'heal' && s.fatalContext.healBlocked) return '';
+  const action = kind === 'shield' && s.fatalContext.healBlocked ? SKILL_ACTION[kind].split('并')[0] : SKILL_ACTION[kind];
+  return `${kind === 'reflect' ? '飞弹迎面时' : '被围时'}按${touch ? '右下圆钮' : ' Q 或空格'}，${action}`;
+}
+
+// v1.8.0：类别和完整招式必须同时匹配。距离只用该机关命中时的记录。
+function moveAdvice(kind: string, by: string, farFrom?: string): string | undefined {
+  if (kind === 'contact') {
+    if (by === '焰蛹') return '别贴着焰蛹，离开虫卵，给自己留条退路';
+    if (by === '裂角兽 · 冲锋') return '看到裂角兽蓄力，往两侧躲开冲锋';
+  }
+  if (kind !== 'zone') return;
+  switch (by) {
+    case '经纬寡妇 · 线扣': return '被挂住就快去碰白线头';
+    case '秤腹仲裁者 · 步税': return '少走几步，有印就踩「免」字消掉步数';
+    case '铰冠帝蠊 · 剪颚': return '守住轴心或跑出颚尖';
+    case '百叶圣甲 · 曝光': return farFrom === '百叶圣甲' ? '靠近圣甲，灯亮时站到板影里' : '灯亮时站到板影里';
+    case '环钥女爵 · 环门错侧': return farFrom === '环钥女爵' ? '靠近女爵，站到金圈亮处' : '看女爵身边的金圈，站到亮处';
+    case '封瓷祭主 · 解印超时':
+    case '封瓷祭主 · 踩错印': return farFrom === '封瓷祭主' ? '靠近祭主，按顺序踩印' : '按顺序踩印，踩对了就能解开';
+  }
+  return;
 }
 
 /** 结算评级（适配 3 分钟关卡：结合通关 / 难度 / 无伤 / 存活时长） */
@@ -102,6 +169,7 @@ function outcome(s: RunSummary) {
       case 'contact': cause = by === '余烬虫' ? '余烬虫贴身咬伤' : by || '近身受伤'; advice = '拖着走，别让虫贴上来'; break;
       default: cause = by || '受伤倒下';
     }
+    if (by) advice = moveAdvice(fatal.kind, by, s.fatalContext?.farFrom) ?? advice;
   }
   return { title, subtitle, cause, advice, accent: s.levelCleared ? TOKENS.signal : TOKENS.alarm,
     status: s.evacuated ? PALETTE.xp : dead ? TOKENS.alarm : TOKENS.boneDim };
@@ -146,6 +214,11 @@ export class GameOverScreen {
   private sources: string[] = [];
   private creditProgress = { full: '', parts: [] as string[] };
   private accountLines?: { width: number; sources: string[]; progress: string[] };
+  // v1.8.0：以本页显示的节点为准，不能在松手时跳到另一页刚改的目标。
+  private goal?: BaseNodeId;
+  get targetNode(): BaseNodeId | undefined { return this.goal; }
+  private offerBase = false;
+  private touch = false;
   private mutationLine = '';
   private badges: RunSubmitResult['newAchievements'] = [];
   private badgeNames = '';
@@ -173,6 +246,8 @@ export class GameOverScreen {
       items.push({ label: '放弃保存并返回标题', action: 'leave', variant: 'danger' });
     }
     this.sources = sub.status === 'unreadable' ? [] : creditSources(sub);
+    this.goal = undefined;
+    this.offerBase = false;
     this.creditProgress = this.creditProgressLine(sub);
     this.accountLines = undefined;
     this.badges = sub.newAchievements.slice(0, 3);
@@ -196,7 +271,7 @@ export class GameOverScreen {
     // 跨页变化可能发生在按下与松手之间，不能把重开按钮移到原备份入口下面。
     if (this.showBackupNote) this.keepCardHeight = true;
     this.showBackupNote = false;
-    if (!this.recovery.length && this.selected === 2) this.selected = -1;
+    if (!this.recovery.length && this.selected >= 2) this.selected = -1;
   }
 
   warehouseFailed(): void {
@@ -215,9 +290,12 @@ export class GameOverScreen {
       if (price !== null) {
         const diff = price - rec.credits;
         if (diff > 0) return pair(`距离 ${g.name}`, `还差 ${diff.toLocaleString('en-US')}`);
+        // v1.8.0：钱够时可查看节点，前置不满足仍由基地拦下购买。
+        this.goal = g.id;
         return g.ready ? pair('信用点已够', `回基地升级 ${g.name}`, '，') : pair(g.name, '还需先满足前置');
       }
     }
+    this.offerBase = !!this.summary?.dead && !this.summary.evacuated && !this.summary.levelCleared && rec.credits > 0;
     return pair(`入场 ${sub.balanceBefore.toLocaleString('en-US')}`, `可用 ${rec.credits.toLocaleString('en-US')}`, '  →  ');
   }
 
@@ -265,7 +343,8 @@ export class GameOverScreen {
     const tight = Math.min(w,h) <= 360;
     // v1.8.0：矮屏恢复菜单横排，优先保留 44 高的按键和两行保存警告，收紧卡片留白。
     const recovering = this.recovery.length > 0;
-    const dense = recovering && h < 400;
+    const tiny = slim && h < 500;
+    const dense = tiny || h < 380 || (recovering && h < 400);
     const margin = dense ? 3 : tight ? 6 : 12;
     const pad = dense ? 4 : tight ? 8 : 15;
     const gap = dense ? 4 : tight ? 6 : 10;
@@ -273,12 +352,12 @@ export class GameOverScreen {
     // v1.8.0：撤回备份入口后，单栏和分栏都保留原卡片高度，避免松手时误触底部按钮。
     const reserveBackup = this.showBackupNote || this.keepCardHeight;
     const shortReport = !reserveBackup && this.weapons.length <= 2;
-    const maxH = split ? (slim ? 506 : shortReport ? 380 : 412) : reserveBackup ? 716 : shortReport ? 604 : 650;
+    const maxH = split ? (slim ? 536 : shortReport ? 398 : 428) : reserveBackup ? 766 : shortReport ? 670 : 704;
     const ch = Math.min(h - margin * 2, maxH + (recovering ? 40 : 0));
     const card = { x: Math.round((w - cw) / 2), y: Math.round((h - ch) / 2), w: cw, h: ch };
     const x = card.x + pad, y = card.y + pad, iw = cw - pad * 2;
     const bottom = card.y + ch - pad;
-    const stacked = !split && h >= (recovering ? 740 : 660);
+    const stacked = !split && h >= (recovering ? 740 : 720);
     const bh = h < 400 ? MIN_TOUCH : 48;
     const n = recovering ? this.recovery.length : 2;
     const space = iw - (n - 1) * gap;
@@ -293,32 +372,48 @@ export class GameOverScreen {
     const col = split ? (iw - gap * 2) / 2 : iw;
     const end = (foot?.y ?? menuY) - gap;
     const backup = this.showBackupNote ? { x: x + iw - col, y: end - MIN_TOUCH, w: col, h: MIN_TOUCH } : null;
-    const accountEnd = backup ? backup.y - gap : end;
+    // v1.8.0：先占满 44 的入口、存档警告和金额，再排结果、建议、战绩和武器。
+    // 极矮窄屏把标题与撤离合成两行，改装键挪到左列底部。详情和评级只能使用余量。
+    const s = this.summary;
+    const enabled = s && !saveWarning(s);
+    const canNext = enabled && s.levelCleared && !s.lastLevel;
+    const baseLeft = tiny && !!backup;
+    const under = backup ? backup.y - gap : end;
+    const workshop = enabled && (this.goal || this.offerBase)
+      ? { x: baseLeft ? x : x + iw - col, y: (baseLeft ? end : under) - MIN_TOUCH, w: col, h: MIN_TOUCH } : null;
+    const accountEnd = workshop && !baseLeft ? workshop.y - gap : under;
     const available = (split ? end : accountEnd) - y;
     const rows = Math.ceil(this.weapons.length / (slim ? 1 : 2));
-    const weaponH = (rows + 1) * (available < 235 ? 15 : available < 280 ? 17 : available < 450 ? 20 : 23) + 4;
-    const statH = slim ? Math.min(93, Math.floor(available * 0.24)) : available < 280 ? 48 : 64;
-    const headMax = this.summary?.evacuated ? 142 : this.summary?.levelCleared ? 176 : 152;
-    const headH = slim ? Math.min(headMax, Math.max(75, Math.floor(available * 0.31)))
-      : Math.min(headMax, available - statH - weaponH - gap - (split ? 0 : 156));
+    const weaponH = (rows + 1) * (dense ? 15 : available < 450 ? 19 : 23) + 4;
+    const statH = tiny || (dense && available < 250) ? 20 : slim ? 70 : available < 330 || dense ? 44 : 58;
+    const headMax = s?.evacuated ? 144 : 202;
+    const limit = available - statH - weaponH - gap - (split ? 0 : 132);
+    const headH = tiny ? 94 : Math.min(headMax, split ? limit : Math.max(148,limit), slim ? available - 206 : Infinity);
     const head = { x, y, w: slim ? iw : col, h: headH };
+    const next = canNext ? { x, y: tiny ? y : y + (headH < 180 ? 17 : 23),
+      w: tiny ? Math.round(iw / 2) : head.w, h: MIN_TOUCH } : null;
     const stats = { x, y: y + headH, w: col, h: statH };
     const weapons = { x, y: stats.y + statH, w: col, h: weaponH };
     const accountY = split ? (slim ? stats.y : y) : weapons.y + weaponH + gap;
     const account = { x: x + iw - col, y: accountY, w: col, h: accountEnd - accountY };
-    return { card, head, stats, weapons, account, backup, retry: actions[0]!, exit: actions[1]!, actions, foot, slim };
+    const buttons = [...actions];
+    if (backup) buttons.push(backup);
+    if (workshop) buttons.push(workshop);
+    if (next) buttons.push(next);
+    return { card, head, stats, weapons, account, backup, retry: actions[0]!, exit: actions[1]!, actions, foot, slim,
+      tiny, workshop, next, buttons };
   }
 
   update(dt: number, input: Input, w: number, h: number): GameOverAction | null {
     this.time += dt;
     this.showHints = input.showKeyHints;
+    this.touch = input.isTouch;
     if (this.busy || this.time < 0.35) {
       input.consumeClick();
       return null;
     }
     // v1.8.0：旋转后按新触区判定，键盘和点击走相同的出口。默认回车仍重试。
-    const { actions, backup } = this.layout(w,h);
-    const buttons = backup ? [...actions, backup] : actions;
+    const { buttons, backup, next, workshop } = this.layout(w,h);
     if (input.mouseMoved) {
       const i = buttons.findIndex(r => contains(r, input.mouse));
       if (i >= 0) this.selected = i;
@@ -354,6 +449,8 @@ export class GameOverScreen {
     }
     if (i === 0) return 'retry';
     if (i === 1) return resultExit(this.summary?.levelCleared).action;
+    if (next && buttons[i] === next) return 'next';
+    if (workshop && buttons[i] === workshop) return 'workshop';
     return i === 2 && backup ? 'save' : null;
   }
 
@@ -362,14 +459,23 @@ export class GameOverScreen {
     if (!s) return;
     const fade = clamp(this.time / 0.35, 0, 1);
     dimScreen(ctx, w, h, 0.72 * fade);
-    const { card, head, stats, weapons, account, backup, retry, exit, actions, foot, slim } = this.layout(w,h);
+    const { card, head, stats, weapons, account, backup, retry, exit, actions, foot, slim, tiny, workshop, next, buttons } = this.layout(w,h);
     const result = outcome(s);
     drawPanel(ctx, card, null, fade, 0.98);
     drawRule(ctx, head.x, card.y + 3, card.w - 2 * (head.x - card.x), result.accent, fade);
-    this.drawResult(ctx, s, head, result, fade);
+    if (next) this.drawRoute(ctx, next, buttons.indexOf(next), fade);
+    this.drawResult(ctx, s, head, result, fade, tiny, next);
+    if (workshop) {
+      this.drawRoute(ctx, workshop, buttons.indexOf(workshop), fade);
+      const inner = { ...workshop, x: workshop.x + 5, w: workshop.w - 33 };
+      const { full, parts } = this.creditProgress;
+      const lines = !this.goal ? ['关卡 → 改装基地']
+        : measureText(ctx,full,{size:14,weight:700}) <= inner.w ? [full] : parts.map(part => part.replace('回基地升级', '升级'));
+      lines.forEach((text,i) => line(ctx, inner, lines.length === 1 ? 22 : 13 + 18*i, text, 14, TOKENS.signal, fade, 700, 'center'));
+    }
     this.drawStats(ctx, s, stats, slim, fade);
     this.drawWeapons(ctx, weapons, slim, fade);
-    this.drawAccount(ctx, s, account, fade);
+    this.drawAccount(ctx, s, account, fade, !!workshop && !!this.goal);
     if (backup) this.drawBackup(ctx, backup, fade);
     const hints = this.showHints;
     if (foot) {
@@ -394,30 +500,63 @@ export class GameOverScreen {
     });
   }
 
-  private drawResult(ctx: CanvasRenderingContext2D, s: RunSummary, r: Rect, result: ReturnType<typeof outcome>, a: number): void {
+  // v1.8.0：亮边和箭头标明去向，键盘聚焦与按住共用高亮。
+  private drawRoute(ctx: CanvasRenderingContext2D, r: Rect, index: number, a: number): void {
+    const active = isPressed(r) || (this.showHints && this.selected === index);
+    ctx.save();
+    ctx.globalAlpha = a;
+    roundPath(ctx, r.x, r.y, r.w, r.h, 8, 0.5);
+    ctx.fillStyle = rgba(TOKENS.signal, active ? 0.28 : 0.09);
+    ctx.strokeStyle = rgba(TOKENS.signal, active ? 1 : 0.65);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    line(ctx, { ...r, w: r.w - 6 }, 21, '›', r.w < 200 ? 15 : 20, TOKENS.signal, a, 800, 'right');
+  }
+
+  private drawResult(ctx: CanvasRenderingContext2D, s: RunSummary, r: Rect, result: ReturnType<typeof outcome>,
+    a: number, tiny: boolean, next: Rect | null): void {
     const { title, subtitle, cause, advice, accent, status } = result;
     const rating = ratingOf(s);
     const ch = CHARACTER_BY_ID.get(s.characterId ?? 'survivor');
-    const compact = r.h < 120;
-    const big = r.h >= 148;
+    const compact = r.h < 180;
+    const big = r.h >= 180;
     const band = compact ? 17 : 23;
     const dual = s.bossesTotal === 2;
     const level = s.levelName ?? '本关';
     const heading = dual && r.w < 310 ? level : `避难所简报 · ${level}`;
-    line(ctx, { ...r, w: r.w - (dual ? 128 : 82) }, band / 2, heading, compact ? 12 : 13, TOKENS.boneDim, a);
-    line(ctx, r, band / 2, `关主 ${s.submit.bossesKilled}/${s.bossesTotal ?? s.submit.bossesKilled}${dual ? '（含副将）' : ''}`, 13, accent, a, 700, 'right');
-    const titleH = compact ? 22 : 34;
-    line(ctx, r, band + titleH / 2, title, compact ? 18 : 26, accent, a, 900);
-    let y = band + titleH + (compact ? 9 : 13);
-    line(ctx, r, y, subtitle, compact ? 14 : 17, status, a, 800);
-    y += compact ? 17 : 23;
-    if (cause) {
-      line(ctx, r, y, '死因 · ' + cause, compact ? 13 : 15, TOKENS.bone, a, 700);
-      y += compact ? 17 : 20;
-      if (advice && y + 10 < r.h) {
-        line(ctx, r, y, '下一局 · ' + advice, 13, TOKENS.boneDim, a);
-        y += 20;
+    const bosses = `关主 ${s.submit.bossesKilled}/${s.bossesTotal ?? s.submit.bossesKilled}${dual ? '（含副将）' : ''}`;
+    let y: number;
+    if (tiny) {
+      const left = { ...r, w: Math.round(r.w / 2) };
+      const right = { ...r, x: r.x + left.w + 3, w: r.w - left.w - 3 };
+      line(ctx, { ...left, w: left.w - (next ? 22 : 0) }, 12, next ? '已清 · 下一关已解锁' : title, 14, accent, a, 900, 'center');
+      line(ctx, { ...left, w: left.w - (next ? 22 : 0) }, 31, subtitle.replace('撤离途中倒下 · 未获撤离加成','途中倒下 · 无撤离加成'), 12, status, a, 700, 'center');
+      line(ctx, right, 12, bosses, 13, accent, a, 700, 'right');
+      const fatal = '死因 · ' + cause;
+      const label = measureText(ctx, fatal, { size: 12, weight: 700 }) <= right.w ? fatal : cause;
+      line(ctx, right, 31, cause ? label : level, 12, TOKENS.bone, a, 700, 'right');
+      y = 53;
+    } else {
+      line(ctx, { ...r, w: r.w - (dual ? 128 : 82) }, band / 2, heading, compact ? 12 : 13, TOKENS.boneDim, a);
+      line(ctx, r, band / 2, bosses, 13, accent, a, 700, 'right');
+      const titleH = next ? next.h : compact ? 22 : 34;
+      const titleBox = next ? { ...r, x: r.x + 8, w: r.w - 38 } : r;
+      line(ctx, titleBox, band + titleH / 2, title, compact ? 18 : 24, accent, a, 900);
+      y = band + titleH + (compact ? 10 : 14);
+      line(ctx, r, y, subtitle, compact ? 14 : 17, status, a, 800);
+      y += compact ? 17 : 23;
+      if (cause) {
+        line(ctx, r, y, '死因 · ' + cause, compact ? 13 : 15, TOKENS.bone, a, 700);
+        y += compact ? 16 : 20;
       }
+    }
+    const skill = skillHint(s, this.touch);
+    for (const [text,color] of [[advice && '下一局 · ' + advice,TOKENS.boneDim], [skill,TOKENS.bone],
+      [s.recipe && '配方 · ' + s.recipe,TOKENS.signalHot]] as const) {
+      if (!text) continue;
+      line(ctx, r, y, text, 13, color, a);
+      y += compact ? 16 : 20;
     }
     if (s.levelCleared && s.clearLine && y + 10 < r.h) {
       line(ctx, r, y, s.clearLine, 13, TOKENS.bone, a);
@@ -433,6 +572,10 @@ export class GameOverScreen {
   }
 
   private drawStats(ctx: CanvasRenderingContext2D, s: RunSummary, r: Rect, slim: boolean, a: number): void {
+    if (r.h === 20) {
+      line(ctx, r, 10, `${formatTime(s.time)}  ${s.kills}杀  ${s.level}级`, 12, TOKENS.bone, a);
+      return;
+    }
     const stats = [
       { name: '存活时间', value: formatTime(s.time), best: s.submit.newBestTime },
       { name: '击杀', value: s.kills.toLocaleString('en-US'), best: s.submit.newBestKills },
@@ -448,7 +591,9 @@ export class GameOverScreen {
       const width = (r.w - 12) / 3;
       const cell = { x: r.x + i * (width + 6), y: r.y, w: width, h: r.h - 6 };
       drawPanel(ctx, cell, null, a, 0.9);
-      line(ctx, cell, cell.h * 0.28, name + (best && width > 92 ? ' · 新纪录' : ''), 12, best ? TOKENS.signal : TOKENS.boneDim, a, 600, 'center');
+      // v1.8.0：三栏战绩只在能完整放下时附带新纪录标签。
+      const label = name + ' · 新纪录';
+      line(ctx, cell, cell.h * 0.28, best && measureText(ctx,label,{size:12,weight:600}) <= width ? label : name, 12, best ? TOKENS.signal : TOKENS.boneDim, a, 600, 'center');
       line(ctx, cell, cell.h * 0.71, value, r.h < 55 ? 17 : 21, TOKENS.bone, a, 800, 'center');
     });
   }
@@ -483,17 +628,18 @@ export class GameOverScreen {
   }
 
   // v1.8.0：先排实付分项、余额与保存警告，再按剩余高度放合约、去向与可折叠的详情。
-  private drawAccount(ctx: CanvasRenderingContext2D, s: RunSummary, r: Rect, a: number): void {
+  private drawAccount(ctx: CanvasRenderingContext2D, s: RunSummary, r: Rect, a: number, goalButton: boolean): void {
     const sub = s.submit;
     const warning = sub.saved ? saveWarning(s) : '';
     const narrow = r.w < 260;
     const inset = narrow ? 4 : 12;
     const row = { ...r, x: r.x + inset, w: r.w - 2 * inset };
-    const { sources, progress } = this.accountText(ctx, row.w);
+    const { sources, progress: lines } = this.accountText(ctx, row.w);
+    const progress = goalButton ? [] : lines;
     const short = r.h < 155;
     const count = sources.length + progress.length + (warning ? 1 : 0);
     const top = short ? 22 : narrow ? 26 : 37;
-    const step = Math.max(14, Math.min(short ? 14 : narrow ? 16 : 19, Math.floor((r.h - top - (warning || !sub.saved ? 5 : 22)) / count)));
+    const step = Math.max(14, Math.min(short ? 14 : narrow ? 16 : 19, Math.floor((r.h - top - (warning || !sub.saved ? 5 : 22)) / Math.max(1,count))));
     const creditH = top + count * step + 5;
     ctx.save();
     ctx.globalAlpha = a;
@@ -525,8 +671,8 @@ export class GameOverScreen {
     const c = s.contract;
     const name = c ? CONTRACT_DEFS[c.id].name : '无';
     const note = c?.done ? `已计入对局 · 基础 +${c.bonus}` : '未达成';
-    const route = !s.levelCleared ? '标题 → 关卡 → 改装基地'
-      : s.lastLevel ? '标题 → 关卡 → 换个难度' : '标题 → 关卡 → 选下一关';
+    const route = !s.levelCleared && !this.offerBase && !this.goal ? '标题 → 关卡 → 改装基地'
+      : s.levelCleared && s.lastLevel ? '标题 → 关卡 → 换个难度' : '';
     const room = r.h - creditH;
     const lh = Math.min(25, Math.max(15, Math.floor((room - 6) / 4)));
     const next = (text: string, color: string): boolean => {
@@ -537,19 +683,20 @@ export class GameOverScreen {
     };
     y = creditH + (room >= 95 ? 6 : 2);
     if (narrow) {
-      if (sub.saved && !warning) next(route,TOKENS.bone);
+      if (route && sub.saved && !warning) next(route,TOKENS.bone);
       if (y + 2 * lh <= r.h) {
         next(`本局合约 · ${name}`,TOKENS.boneDim);
         next(note,c?.done ? TOKENS.signal : TOKENS.boneDim);
       } else next(`合约 · ${name} ${c?.done ? '达成' : '未达成'}`, TOKENS.boneDim);
     } else {
       next(`本局合约 · ${name}　${note}`,c?.done ? TOKENS.signal : TOKENS.bone);
-      if (sub.saved && !warning) next(route,TOKENS.bone);
+      if (route && sub.saved && !warning) next(route,TOKENS.bone);
     }
-    next(this.mutationLine,TOKENS.boneDim);
+    const compactMutations = measureText(ctx,this.mutationLine,{size:13,weight:600}) > r.w;
+    next(compactMutations ? `异变 · ${s.mutations.length} 项` : this.mutationLine,TOKENS.boneDim);
     const ids = sub.newAchievements;
     if (ids.length && y + lh <= r.h) {
-      if (narrow || lh < 21 || (!s.evacuated && ids.includes('firstEvac'))) next(`新成就 · ${ids.length} 项`, TOKENS.signal);
+      if (narrow || lh < 21 || measureText(ctx,this.badgeNames,{size:12,weight:600}) + 120 > r.w || (!s.evacuated && ids.includes('firstEvac'))) next(`新成就 · ${ids.length} 项`, TOKENS.signal);
       else {
         const badges = this.badges;
         let left = 0;

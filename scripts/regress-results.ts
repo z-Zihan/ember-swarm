@@ -172,7 +172,7 @@ for (const mode of ['主拒写','备拒写','皆拒写','主缺失','主损坏',
   const text=paint(s);
   assert.equal(text.includes(clear),confirmed,mode+' '+text);
   assert.equal(text.includes('仓库 → 存档'),confirmed,mode);
-  assert.equal(text.includes('选下一关'),confirmed,mode);
+  assert.equal(!!screen['layout'](390,844).next,confirmed,mode);
   assert.equal(s.submit.saved,confirmed,mode);
   assert.equal(s.submit.status,confirmed?'confirmed':mode==='皆拒写'?'failed':'uncertain');
   assert.equal(text.includes(mode==='皆拒写'?'本局未保存，结果暂时留在本页':'保存未确认，建议先导出本局'),!confirmed,mode);
@@ -617,7 +617,8 @@ for (const [w,h] of [...sizes,[320,320],[640,425],[768,1024]] as const) {
     paint({...rich,evacuated,dead:!evacuated,weapons:weapons.slice(0,count)},w,h);
     const before=results.layout(w,h), oldButton=before.backup;
     assert.ok(oldButton);
-    screen.update(0,inputAt(undefined,'ArrowUp'),w,h);
+    screen.update(0,inputAt(undefined,'ArrowRight'),w,h);
+    screen.update(0,inputAt(undefined,'ArrowRight'),w,h);
     assert.equal(screen.update(0,inputAt(undefined,'Enter'),w,h),'save');
     screen.saveChanged();
     screen.saveChanged();
@@ -650,13 +651,14 @@ for (const [w,h] of [...sizes,[320,320],[568,320],[360,600],[340,620],[600,340],
     const inside=(r: Rect)=>assert.ok(r.x>=0 && r.y>=0 && r.x+r.w<=w+0.1 && r.y+r.h<=h+0.1,w+'×'+h+JSON.stringify(r));
     inside(card);
     if (!s.submit.saved) assert.match(text,/未保存/);
-    else assert.match(text,/标题 → 关卡 → /);
+    else if (s.levelCleared) assert.ok(screen['layout'](w,h).next && text.includes('下一关已解锁'),text);
+    else assert.match(text,/关卡 → 改装基地/);
     assert.match(text,/关主 2\/2（含副将）/);
     for (const part of ['对局 1,425','每日 100','保底 20','成就 760']) assert.ok(text.includes(part),text);
     if (!s.evacuated) assert.match(text,/死因 · 余烬虫贴身咬伤/);
     assert.equal(!!backup,!!s.submit.firstClear && s.submit.saved);
     if (backup) assert.ok(text.includes('仓库 → 存档'));
-    const buttons=[...results.layout(w,h).actions,...(backup?[backup]:[])];
+    const buttons=screen['layout'](w,h).buttons;
     for (const r of buttons) {
       inside(r);
       minH=Math.min(minH,r.h);
@@ -710,9 +712,9 @@ for (const [w,h] of [[320,568],[320,320],[361,361],[375,667],[844,390]] as const
     for (const term of progress.split('|')) assert.ok(text.includes(term),term+' '+text);
     for (const term of ['死因 · 余烬虫贴身咬伤','税吏催缴飞签 1 级 试用','2,445','对局 1,425','成就 760']) assert.ok(text.includes(term),text);
     assert.equal(!!backup,status==='成功');
-    if (status==='成功') assert.match(text,/标题 → 关卡 → 选下一关/);
+    if (status==='成功') assert.ok(screen['layout'](w,h).next && text.includes('下一关已解锁'),text);
     else assert.ok(text.includes(status==='失败'?'本局未保存，结果暂时留在本页':'存档未确认，勿清除数据'),text);
-    const buttons=[...results.layout(w,h).actions,...(backup?[backup]:[])];
+    const buttons=screen['layout'](w,h).buttons;
     for (const b of buttons) assert.ok(b.h>=44 && b.y>=0 && b.y+b.h<=h && b.x>=0 && b.x+b.w<=w);
     for (const l of labels) {
       assert.ok(l.h>=11 && l.x>=0 && l.y>=0 && l.x+l.w<=w && l.y+l.h<=h,l.text);
@@ -740,3 +742,364 @@ assert.equal(screen.update(0,inputAt(undefined,'Enter'),390,844),'base');
 screen.update(0,inputAt(undefined,'ArrowDown'),390,844);
 assert.equal(screen.update(0,inputAt(undefined,'Enter'),390,844),'save');
 process.stdout.write('结算通过，16 种输入，'+cases+' 组布局，最小按钮 '+minH+'，'+bills+' 组账目，'+withdrawals+' 组触区撤回，'+transfers+' 组导入导出，'+choices+' 组连续选档，7 组读写及 7 组换档、仓库异常和返回通过\n');
+
+// v1.8.0：在真实的伤害入口造出最后一击，推进顿帧和演出，必须由游戏自己提交并画出招式。
+const { props, spawn, dt } = await import('./lib/combat-fixture');
+type Battle = typeof world;
+const shell = game as typeof game & {
+  runCharacter: string;
+  pause: import('../src/ui/PauseMenu').PauseMenu;
+  base: import('../src/ui/BaseScreen').BaseScreen;
+  levelScreen: import('../src/ui/LevelScreen').LevelScreen;
+};
+function begin(character = 'survivor') {
+  storage();
+  saved.clear();
+  game.runLevel = 0;
+  shell.runCharacter = character;
+  assert.ok(game.departureReady());
+  game.startRun();
+  const w = game.world;
+  w.time = 115;
+  w.player.hp = 1;
+  w.player.invuln = 0;
+  w.player.mods = { ...w.player.mods, dodgeAdd: 0 };
+  w.skill.state.cooldownLeft = 0;
+  return w;
+}
+function settle(w: Battle, kind: string, by: string) {
+  assert.ok(w.player.dead, by);
+  assert.deepEqual(w.lastHurt, {kind,by});
+  for (let i=0; i<180 && game.fsm.state==='playing'; i++) game.update(dt);
+  assert.equal(game.fsm.state,'gameover');
+  game.update(1);
+  assert.deepEqual(results.summary.lastHurt,{kind,by});
+  const text = currentText();
+  assert.ok(text.includes('死因 · '+by),text);
+  return text;
+}
+function contact(w: Battle) {
+  w['rebuildGrid']();
+  w['updateContactDamage']();
+}
+const deaths: [string,string,string,(w:Battle)=>void][] = [
+  ['zone','经纬寡妇 · 线扣','快去碰白线头',w=>{
+    w.weftLines.push({owner:spawn(w,'weaverwidow',200),x1:-80,y1:0,x2:80,y2:0,window:dt,life:2,hooked:false,freeEnd:0});
+    props.updateWeftLines(w,dt);
+  }],
+  ['blast','骸甲 · 重击','看到地上的红圈',w=>{spawn(w,'bonefort'); w.bosses.update(4,w);}],
+  ['bullet','雷冠 · 扇射','迎面有弹丸',w=>{spawn(w,'thorncrown'); w.bosses.update(3,w); w['updateEnemyProjectiles'](dt);}],
+  ['contact','焰蛹','给自己留条退路',w=>{spawn(w,'emberbrood'); contact(w);}],
+  ['contact','裂角兽 · 冲锋','往两侧躲开冲锋',w=>{
+    const e=spawn(w,'charger');
+    e.dashPhase='windup';
+    e.dashTimer=dt;
+    e.update(dt,100,0);
+    e.dashTimer=dt;
+    e.update(dt,100,0);
+    assert.equal(e.dashPhase,'idle');
+    contact(w);
+  }],
+  ['zone','秤腹仲裁者 · 步税','踩「免」字',w=>{
+    w.duty={owner:spawn(w,'scalearbiter',220),left:dt,walked:221,allow:220,lastX:0,lastY:0};
+    props.updateDuty(w,dt);
+  }],
+  ['zone','铰冠帝蠊 · 剪颚','守住轴心或跑出颚尖',w=>{
+    w.jaws.push({owner:spawn(w,'jawemperor',100),cx:-40,cy:0,len:98,axis:0,spread:0,spread0:1,t:0.49,hit:false,state:1});
+    props.updateJaws(w,dt);
+  }],
+  ['zone','百叶圣甲 · 曝光','靠近圣甲',w=>{
+    w.exposure={owner:spawn(w,'louverbeetle',900),angle:0,t:1.5,tick:0.75,left:1};
+    spawn(w,'embergod');
+    props.updateExposure(w,dt);
+  }],
+  ['zone','封瓷祭主 · 解印超时','靠近祭主',w=>{
+    w.sealPuzzle={owner:spawn(w,'sealpriest',900),order:[0],progress:0,left:dt};
+    props.updateSeals(w,dt);
+  }],
+  ['zone','封瓷祭主 · 踩错印','按顺序踩印，踩对了就能解开',w=>{
+    const owner=spawn(w,'sealpriest',100);
+    w.sealPuzzle={owner,order:[0],progress:0,left:1};
+    w.sealSpots.push({owner,x:0,y:0,glyph:1,on:false});
+    props.updateSeals(w,dt);
+  }],
+];
+for (const [kind,by,hint,hit] of deaths) {
+  const w=begin();
+  hit(w);
+  const text=settle(w,kind,by);
+  assert.ok(text.includes(hint),text);
+  assert.ok(!paint({...results.summary,lastHurt:{kind:'storm',by}}).includes(hint));
+}
+for (const x of [250,251]) {
+  const w=begin();
+  w.stormGate={owner:spawn(w,'keyduchess',x),innerRadius:125,outerRadius:250,side:0,angle:0,width:1,t:dt};
+  props.updateStormGates(w,dt);
+  assert.equal(w.stormGate,null);
+  assert.equal(settle(w,'zone','环钥女爵 · 环门错侧').includes('靠近女爵'),x>250);
+}
+for (const mode of ['蓄力','停摆','眩晕']) {
+  const w=begin(), e=spawn(w,'charger');
+  e.dashPhase=mode==='蓄力'?'windup':'dash';
+  e.dashTimer=dt;
+  if (mode==='眩晕') e.stun=1;
+  e.update(dt,100,0);
+  if (mode==='停摆') w['updateEnemies'](0,dt);
+  contact(w);
+  assert.doesNotMatch(settle(w,'contact','裂角兽'),/躲开冲锋/);
+}
+
+// v1.8.0：放过技能才中招、封印刚结束、烬环先结算、演出期间读数变化，都用死亡那一刻。
+const { applyReward, REWARD_BY_ID, weaponDefOf, EVOLUTIONS, CHARACTERS, CATALOG_MAP } = await import('./lib/hud');
+for (const mode of ['就绪','已放','封印','冷却','禁疗']) {
+  const w=begin(mode==='禁疗'?'vampire':'survivor');
+  if (mode==='已放') assert.ok(w.skill.cast(w));
+  if (mode==='封印') applyReward(REWARD_BY_ID.get('Q3')!,w);
+  if (mode==='冷却') w.skill.state.cooldownLeft=dt;
+  if (mode==='禁疗') w.player.healBlocked=true;
+  w.burnPlayer(1000);
+  w.skill.state.cooldownLeft=mode==='就绪'?5:0;
+  w.rewards.pact=null;
+  w.player.healBlocked=false;
+  game.endRun(w);
+  const s=results.summary;
+  assert.equal(paint(s).includes('按 Q 或空格，震开虫群'),mode==='就绪');
+  assert.doesNotMatch(paint(s),/打虫回血/);
+  assert.doesNotMatch(paint({...s,evacuated:true}),/被围时/);
+}
+const possible=new Set(['nova','blink','fortify','freeze','heal','slowTime','vanish','dash','frenzy','shield','reflect']);
+for (const ch of CHARACTERS) {
+  const s={...base,characterId:ch.id,fatalContext:{skillReady:true,healBlocked:false}};
+  const text=paint(s);
+  assert.equal(text.includes('按 Q 或空格'),possible.has(ch.skill.kind),ch.id);
+  if (ch.id==='scout') assert.match(text,/闪到前方/);
+  const touch=Object.assign(inputAt(),{isTouch:true});
+  screen.update(1,touch,390,844);
+  assert.equal(currentText().includes('按右下圆钮'),possible.has(ch.skill.kind),ch.id);
+  assert.doesNotMatch(paint({...s,fatalContext:undefined}),/按 Q/);
+}
+
+// v1.8.0：实际装备进简报。单件、单级、齐料待进化、已进化、放逐、试用和完全无关。
+function recipe(ids: string[], setup?: (w: Battle)=>void) {
+  const w=begin();
+  w.weapons.length=0;
+  for (const id of ids) w.addWeapon(id);
+  setup?.(w);
+  w.evacuated=true;
+  game.endRun(w);
+  const text=paint(results.summary);
+  assert.ok((text.match(/配方 · /g)??[]).length<=1,text);
+  return labels.find(l=>l.text.startsWith('配方 · '))?.text??'';
+}
+for (const [a,b] of [['orbit','boomerang'],['frost','flamethrower'],['grenade','nova'],['thorns','wolf'],['missile','arc']] as const) {
+  for (const [have,missing] of [[a,b],[b,a]] as const) {
+    assert.equal(recipe([have]),'配方 · '+weaponDefOf(have).name+' · 还差'+weaponDefOf(missing).name);
+  }
+  assert.ok(!recipe([a,b]).includes('还差'+weaponDefOf(b).name));
+}
+for (const evo of EVOLUTIONS) {
+  const passive=evo.passive==='power'?'余烬核心':'疾风之靴';
+  const equip=(w: Battle) => {
+    w.weapons[0]!.level=5;
+    w.player.passiveLevels[evo.passive]=evo.passiveLevel-1;
+  };
+  assert.ok(recipe([evo.from],equip).includes(passive+'还差 1 级'));
+  assert.match(recipe([evo.from],w=>{equip(w); w.player.upgradePassive(evo.passive);}),/还差进化卡/);
+  assert.doesNotMatch(recipe([evo.from],w=>{equip(w); w.banished.add('evolve:'+evo.to);}),/核心|之靴/);
+  assert.ok(recipe([evo.to]).includes(weaponDefOf(evo.to).name));
+  assert.equal(recipe([evo.from],w=>{w.trialWeapon={id:evo.from,left:1};}),'');
+}
+assert.equal(recipe(['g_chain_25']),'');
+assert.match(recipe(['missile','orbit'],w=>{
+  w.weapons[0]!.level=5;
+  w.weapons[1]!.level=4;
+  w.player.passiveLevels.swiftboots=3;
+}),/环绕刃还差 1 级/);
+
+// v1.8.0：只计产生效果的事件。第一条在冷却时第二条仍有机会，击中多只也只加一次。
+const build=begin();
+build.addWeapon('arc');
+build.addWeapon('flamethrower');
+build.addWeapon('frost');
+const links=build.links;
+const victim=spawn(build,'charger',70);
+const second=spawn(build,'charger',115);
+build['rebuildGrid']();
+const fire=(on: Parameters<typeof links.fire>[0],enemy:typeof victim|null,elapsed=dt)=>{
+  links.fire(on,enemy,70,0);
+  links.update(elapsed,build);
+};
+const counts=()=>links.active.map(l=>links.effectCount(l.def.id));
+assert.deepEqual(counts(),[0,0,0]);
+victim.dead=true;
+fire('pierceSecond',victim);
+assert.deepEqual(counts(),[0,0,0]);
+victim.dead=false;
+fire('pierceSecond',victim);
+assert.deepEqual(counts(),[0,0,0]);
+fire('pierceSecond',victim,3);
+fire('beamFocus',victim);
+fire('beamFocus',victim);
+assert.deepEqual(counts(),[1,1,1]);
+assert.ok(second.hp<second.maxHp && victim.chillTime>0);
+for (const id of ['P03','P10','P29']) build.rewards.owned.add(id);
+build.rewards.usedLethal=true;
+const {pause}=shell;
+for (const [width,height] of [[390,844],[320,568],[844,390],[320,320]] as const) {
+  pause.open(true);
+  const drawn=new Set<string>();
+  const draw=()=>{
+    labels.length=0;
+    pause.draw(ctx,build,width,height);
+    const view=pause['buildRect'];
+    for (const l of labels) if (l.y>=view.y+pause['scroll'] && l.y+l.h<=view.y+pause['scroll']+view.h) drawn.add(l.text);
+    const buttons=pause['menu'].getRects();
+    assert.ok(view.h>0 && view.y+view.h<=pause['motionRect'].y);
+    for(const b of buttons) assert.ok(b.h*pause.k>=44 && b.y>=view.y+view.h && (b.y+b.h)*pause.k<=height);
+    assert.ok(labels.some(l=>l.text==='继续游戏') && labels.some(l=>l.text==='返回标题'));
+  };
+  draw();
+  for(let y=0;y<pause['maxScroll']+16;y+=16) {
+    pause['scroll']=Math.min(y,pause['maxScroll']);
+    draw();
+  }
+  for(const name of ['蜂蜡保险','分针匣','替身工牌 · 已用掉','串灯 · 生效 1 次','旧城霓虹 · 生效 1 次','末站检票 · 生效 1 次','霜火','弹幕']) {
+    assert.ok(drawn.has(name),width+' '+name);
+  }
+  assert.ok([...drawn].some(t=>t.includes('全武器伤害 +15%')));
+}
+links.refresh(['arc','missile_prime','flamethrower','frost']);
+assert.equal(links.effectCount('stringLights'),1);
+build.refreshSynergies();
+links.refresh(['thorns','orbit']);
+build.player.invuln=1;
+fire('shieldAbsorb',null);
+assert.equal(links.effectCount('satellite'),0);
+build.player.invuln=0;
+fire('shieldAbsorb',null,6);
+assert.equal(links.effectCount('satellite'),1);
+links.refresh(['grenade','thorns']);
+fire('pushedIntoZone',victim);
+assert.equal(links.effectCount('stepHere'),1);
+// v1.8.0：空目标仍可掉经验，减速没有延长、禁疗和满血则没有新效果。
+const bolt=(mod:'execute'|'lifesteal')=>[...CATALOG_MAP.values()].find(c=>c.archetype==='bolt' && c.modifiers.includes(mod))!.id;
+links.refresh(['boomerang',bolt('execute')]);
+const gems=build.gems.length;
+fire('returnHit',null);
+assert.equal(build.gems.length,gems+1);
+assert.equal(links.effectCount('receipt'),1);
+links.refresh(['boomerang','frost']);
+second.chillTime=0;
+fire('bladeChill',second);
+fire('bladeChill',second,4);
+assert.equal(links.effectCount('frostSign'),1);
+links.refresh(['wolf',bolt('lifesteal')]);
+build.player.healBlocked=true;
+fire('summonFifth',null);
+build.player.healBlocked=false;
+build.player.hp=build.player.maxHp;
+fire('summonFifth',null,9);
+assert.equal(links.effectCount('mech'),0);
+build.player.hp-=5;
+fire('summonFifth',null,9);
+assert.equal(links.effectCount('mech'),1);
+game.endRun(build);
+assert.equal(begin().links.effectCount('satellite'),0);
+game.endRun(game.world);
+
+// v1.8.0：三种入口、技能、最长机关名、五把武器、长余额、难度奖和恢复动作一起出现。
+let combinations=0;
+for (const [w,h] of [...sizes,[320,320],[320,460],[361,460],[375,500],[375,375],[390,600],[341,600],[361,600],
+  [599,320],[600,320],[600,365],[610,380],[667,390],[390,720]] as const) {
+  for (const id of ['','T8','F1']) for (const state of ['正常','未确认','拒写','撤离','末关','未清']) {
+    if (id) saved.set(target,id); else saved.delete(target);
+    const s: RunSummary={...rich, characterId:'survivor', lastHurt:{kind:'zone',by:'封瓷祭主 · 解印超时'},
+      dead:state!=='撤离', evacuated:state==='撤离', lastLevel:state==='末关', levelCleared:state!=='未清',
+      fatalContext:{skillReady:true,healBlocked:false,farFrom:'封瓷祭主'}, recipe:'余烬飞弹 5 级 · 余烬核心还差 1 级',
+      submit:{...rich.submit, saved:state!=='拒写', status:state==='拒写'?'failed':'confirmed', tierDeferred:true,
+        balanceBefore:123456789012,records:{...rich.submit.records,credits:123456789532}}};
+    paint(s,w,h);
+    if (state==='未确认') screen.saveChanged();
+    labels.length=0;
+    screen.draw(ctx,w,h);
+    const text=labels.map(l=>l.text).join('');
+    const layout=screen['layout'](w,h);
+    const context=w+'×'+h+' '+id+' '+state+' '+text;
+    assert.ok(!text.includes('…'),context);
+    assert.ok(text.includes(s.recipe!) && text.includes('钱包放不下难度奖，腾出空位再过本档可领'),context);
+    if (s.dead) for (const term of ['封瓷祭主 · 解印超时','靠近祭主，按顺序踩印','按 Q 或空格，震开虫群']) assert.ok(text.includes(term),context);
+    assert.equal(!!layout.next,['正常','撤离'].includes(state),context);
+    assert.equal(!!layout.workshop, !['未确认','拒写'].includes(state) && (!!id || state==='未清'),context);
+    if (layout.workshop) assert.ok(labels.some(l=>l.text.includes(id==='F1'?'热机床':id?'热插拔':'改装基地') && area(l,layout.workshop!)>0),context);
+    if (layout.next) assert.ok(labels.some(l=>l.text.includes('下一关已解锁') && area(l,layout.next!)>0),context);
+    for(const b of layout.buttons){
+      assert.ok(b.h>=44 && b.w>=44 && b.x>=0 && b.y>=0 && b.x+b.w<=w && b.y+b.h<=h,context);
+      for(const q of layout.buttons) if (b!==q) assert.equal(area(b,q),0,context);
+      for(const l of labels) if(area(l,b)) assert.ok(area(l,b)>=l.w*l.h-1,JSON.stringify([l,b,context]));
+    }
+    for (const [i,l] of labels.entries()) {
+      assert.ok(l.x>=0 && l.y>=0 && l.x+l.w<=w && l.y+l.h<=h && l.h>=11,context);
+      for (const other of labels.slice(i+1)) assert.ok(area(l,other)<1,JSON.stringify([l,other,context]));
+    }
+    combinations++;
+  }
+}
+
+// v1.8.0：真实派发、重读验锁、下次打开不沿用旧焦点。换档与禁读不能误跳到旧目标。
+function sendKey(code:string) {
+  const pressed=game.input.pressedAny;
+  game.input.pressedAny=inputAt(undefined,code).pressedAny;
+  try { game.update(1); } finally { game.input.pressedAny=pressed; }
+}
+for(const path of ['next','workshop','跨分支','无目标','换档','禁读','备档','不足']) for(const keyboard of [false,true]) {
+  const w=begin();
+  const goal=path==='无目标'?'':path==='不足'||path==='跨分支'?'T8':'F1';
+  if (path==='跨分支') w.rewards.pactCredits=3600;
+  if(goal) saved.set(target,goal);
+  if (path==='next'||path==='换档'||path==='备档') w.bossesKilled=w.level.bosses.length;
+  w.burnPlayer(1000);
+  game.endRun(w);
+  game.update(1);
+  const rec=results.summary.submit.records;
+  const layout=screen['layout'](390,844);
+  if (path==='不足') {
+    assert.equal(layout.workshop,null);
+    continue;
+  }
+  if (path==='禁读') storage(true);
+  if (path==='换档') saved.set(key,JSON.stringify({...rec,levelProgress:{}}));
+  if (path==='备档') saved.set(key,'{');
+  const r=layout.next??layout.workshop;
+  assert.ok(r);
+  if (keyboard) {
+    for(let i=0;i<layout.buttons.indexOf(r);i++) sendKey('ArrowRight');
+    sendKey('Enter');
+  } else press(r);
+  if (path==='换档'||path==='禁读') {
+    assert.equal(game.fsm.state,'gameover');
+    assert.ok(!screen['layout'](390,844).next && !screen['layout'](390,844).workshop);
+    assert.equal(game.world,w);
+    press(r);
+    assert.equal(game.fsm.state,'gameover');
+    continue;
+  }
+  assert.ok(!game.world);
+  if (layout.next) {
+    assert.equal(game.fsm.state,'level');
+    assert.equal(shell.levelScreen['selected'],1);
+  } else {
+    assert.equal(game.fsm.state,'base');
+    game.update(1);
+    shell.base.draw(ctx,320,568,game.records);
+    if (goal) assert.equal(shell.base['nodes']()[shell.base['focus']]!.id,goal);
+    if (path==='跨分支') {
+      assert.equal(shell.base['drawnRows'].get('T8'),'locked');
+      assert.equal(game.records.base.T8,0);
+    }
+    assert.equal(game.records.credits,rec.credits);
+  }
+  sendKey('Escape');
+  assert.equal(game.fsm.state,'menu');
+  assert.equal(game.records.runs,1);
+}
+process.stdout.write(`简报通过，${deaths.length+2} 组真实招式，3 组普通接触，20 种技能，7 条配方，4 种暂停尺寸，${combinations} 组组合，16 组按键与点击\n`);

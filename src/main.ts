@@ -3,7 +3,7 @@ import { reducedMotion, stormSignal } from './render/motion';
 import { afterTitleFrame, allowScreenImages, beginTitleBackdrop } from './render/startupImages';
 import { CharacterScreen } from './ui/CharacterScreen';
 import { departureFor, LevelScreen, lockCondition } from './ui/LevelScreen';
-import { baseTreeCheck } from './systems/BaseTree';
+import { baseTreeCheck, type BaseNodeId } from './systems/BaseTree';
 import { CHARACTER_BY_ID, DEFAULT_CHARACTER_ID } from './systems/Characters';
 import { SaveScreen } from './ui/SaveScreen';
 import { CONFIG } from './game/config';
@@ -28,7 +28,7 @@ import { rollMutationOffer, type MutationId } from './systems/Mutations';
 import { difficultyOf, isLastLevel, levelAt, type DifficultyTier } from './systems/Levels';
 import { rollUpgrades } from './systems/Upgrades';
 import { BaseScreen } from './ui/BaseScreen';
-import { GameOverScreen } from './ui/GameOverScreen';
+import { closestRecipe, GameOverScreen } from './ui/GameOverScreen';
 import { HUD } from './ui/HUD';
 import { LevelUpScreen } from './ui/LevelUpScreen';
 import { MutationScreen } from './ui/MutationScreen';
@@ -604,6 +604,29 @@ class Game {
           this.startRun();
         }
         else if (action === 'save') this.openSave('save');
+        else if (action === 'next' || action === 'workshop') {
+          // v1.8.0：跨页通知可能晚于点按。用完整实档验锁，不把本局预览当成持久进度。
+          const current = readBaseRecords();
+          const next = this.runLevel + 1;
+          if (!current || !sameRecord(current, this.records) ||
+            (action === 'next' && !departureFor(current.levelProgress, next, 0))) {
+            this.gameOver.saveChanged();
+            input.cancelPendingTouch();
+            break;
+          }
+          if (action === 'workshop') {
+            this.releaseRun();
+            this.openBase(this.gameOver.targetNode, current);
+          } else {
+            // 沿用结算回标题再选关的合法迁移，仍须在选关确认难度和角色。
+            this.leaveRun('menu');
+            if (departureFor(this.records.levelProgress, next, 0)) {
+              this.levelScreen.open(next, this.records.levelProgress);
+              this.audio.play('select');
+              this.fsm.go('level');
+            }
+          }
+        }
         else if (action === 'base') this.leaveRun('base');
         else if (action === 'menu') this.leaveRun('menu');
         break;
@@ -647,12 +670,12 @@ class Game {
     return true;
   }
 
-  private openBase(): void {
+  private openBase(target?: BaseNodeId, verified?: Records): void {
     if (this.fsm.state !== 'level') this.baseReturn = 'menu';
     // 进入前重读存档，保证与 localStorage 一致（多标签页等情况）
-    if (this.base.awaitingCheck) this.refreshBase();
-    else this.records = loadRecords();
-    this.base.open();
+    if (this.base.awaitingCheck) this.refreshBase(verified);
+    else this.records = verified ?? loadRecords();
+    this.base.open(undefined, target);
     this.audio.play('select');
     this.fsm.go('base');
   }
@@ -809,6 +832,9 @@ class Game {
       // v1.8.0：区分阵亡与撤离前的普通受伤，按结算时的武器栏定格，试用武器另标。
       dead: world.player.dead,
       lastHurt: world.lastHurt,
+      // v1.8.0：简报只保留死亡瞬间的状态和最终装备对应的一行配方。
+      fatalContext: world.fatalContext,
+      recipe: closestRecipe(world),
       weapons: world.weapons.map(({ id, level }) => ({ id, level, trial: world.trialWeapon?.id === id })),
     });
     this.fsm.go('gameover');

@@ -1,6 +1,6 @@
-import { updateBossProps, updateStormGates, type BossProp } from '../systems/BossProps';
+import { stormGateSide, updateBossProps, updateStormGates, type BossProp } from '../systems/BossProps';
 import type { BuildPref } from '../systems/BuildPrefs';
-import { REWARD_BY_ID, RewardState, updateRewards, pactHurtMul, rewardOnHurt, tryLethalBadge, pactCooldownMul, pactSpeedMul, pactNoMagnet } from '../systems/Rewards';
+import { REWARD_BY_ID, RewardState, updateRewards, pactHurtMul, rewardOnHurt, tryLethalBadge, pactCooldownMul, pactSpeedMul, pactNoMagnet, pactSkillLocked } from '../systems/Rewards';
 import { onReturnHit, onVolley, onPickup, onChest, onChillEnd, onShieldBreak } from '../systems/PassiveHooks';
 import { LinkSystem, type LinkDef } from '../systems/Links';
 import { BOSSES } from '../systems/Bosses';
@@ -314,6 +314,9 @@ export class World {
   damageTaken = 0;
   /** 最后一次有效受伤的来源（结算页写死因用）：kind 与凶手名（烬环没有凶手） */
   lastHurt: { kind: 'contact' | 'bullet' | 'blast' | 'zone' | 'storm'; by: string } | null = null;
+  // v1.8.0：只定格真正阵亡的那一下。同一步稍后还可能解封技能、移除机关或切换关主。
+  private fatal: { readonly skillReady: boolean; readonly healBlocked: boolean; readonly farFrom?: string } | undefined;
+  get fatalContext() { return this.fatal; }
   /** v1.0.8 成就：本局是否进化过武器 */
   evolvedThisRun = false;
   /** v1.0.8 流派偏好（出发前选；'free' = 不干预升级候选） */
@@ -1444,7 +1447,12 @@ export class World {
     const hidden = this.skill.hidden;
     const decoy = this.decoy;
     for (const e of this.enemies) {
-      if (e.dead || (!e.isBoss && enemyDt <= 0)) continue;
+      if (e.dead) continue;
+      if (!e.isBoss && enemyDt <= 0) {
+        // v1.8.0：停摆时仍会判接触，但不能沿用上一步的冲锋。
+        e.dashedThisStep = false;
+        continue;
+      }
       const dt = e.isBoss ? bossDt : enemyDt;
       const knockDecay = e.isBoss ? bossDecay : decay;
       e.chillAmp = player.mods.chillMul; // v1.2 道具：冰缓强度
@@ -2057,6 +2065,19 @@ export class World {
 
   private onPlayerDeath(): void {
     const { player } = this;
+    // v1.8.0：女爵按场地外界，其余两位固定关主只认致死机关的主人已完全在镜头外。
+    // 不从关卡、出场时长或当前血条推测玩家之前的走位。
+    const gate = this.stormGate;
+    const by = this.lastHurt?.kind === 'zone' ? this.lastHurt.by : '';
+    const far = [this.exposure?.owner, this.sealPuzzle?.owner].find(owner => owner &&
+      by.startsWith(owner.def.name + ' · ') && (Math.abs(owner.x - this.camera.x) > this.viewW / 2 + owner.radius ||
+        Math.abs(owner.y - this.camera.y) > this.viewH / 2 + owner.radius));
+    this.fatal = {
+      skillReady: this.skill.state.ready && !pactSkillLocked(this),
+      healBlocked: player.healBlocked,
+      farFrom: gate && by === gate.owner.def.name + ' · 环门错侧' && stormGateSide(gate, player) === null
+        ? gate.owner.def.name : far?.def.name,
+    };
     // S8 临终礼炮：清除周围 100 内的普通敌（不掉落经验），每只 +4 信用点计入结算（它是 S9 的必经前置，不能只是摆设）
     if (this.base('S8') > 0) {
       let n = 0;

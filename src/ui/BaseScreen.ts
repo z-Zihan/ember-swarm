@@ -89,13 +89,20 @@ export class BaseScreen {
   /** 每个节点的反馈计时与类型 */
   private feedback: Partial<Record<BaseNodeId, { t: number; ok: boolean; reason?: string }>> = {};
 
-  open(branch?: BaseBranch): void {
+  // v1.8.0：从结算直达目标时，等首次实测行高后再滚到该行，只预览不购买。
+  private revealTarget = false;
+  open(branch?: BaseBranch, target?: BaseNodeId): void {
     this.drawnRows.clear();
     this.time = 0;
     this.focus = 0;
     this.scroll = 0;
     this.tabScroll = 0;
     if (branch) this.branch = branch;
+    this.revealTarget = !!target;
+    if (target) {
+      this.branch = BASE_NODE_DEFS[target].branch;
+      this.focus = this.nodes().findIndex(node => node.id === target);
+    }
     this.feedback = {};
     this.notice = null;
     this.recordsCache = null;
@@ -330,6 +337,11 @@ export class BaseScreen {
     this.drawnRows.clear();
     const fade = easeOutCubic(clamp(this.time / 0.35, 0, 1));
     this.layout(w, h, ctx);
+    if (this.revealTarget && this.listRect) {
+      this.revealTarget = false;
+      const row = this.rects[this.focus];
+      if (row) this.scroll = revealOffset(row, this.listRect);
+    }
     const { contentH, maxScroll } = this.clampScroll();
 
     // 统一极暗底图，消除纯黑割裂
