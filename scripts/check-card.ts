@@ -5,10 +5,9 @@ import { ITEM_BY_ID, ITEM_DEFS } from '../src/systems/Items';
 import { ALL_WEAPON_IDS, CATALOG_MAP, weaponDefOf } from '../src/weapons/registry';
 import { createServer } from 'vite';
 import { CHARACTERS } from '../src/systems/Characters';
-import { ChapterTracker } from '../src/systems/Chapters';
-import { LinkSystem } from '../src/systems/Links';
-import { ALL_REWARDS, RewardState } from '../src/systems/Rewards';
-import { computeModifiers, emptyPassiveLevels } from '../src/systems/Passives';
+import { allyBase } from '../src/game/Ally';
+import { ALL_REWARDS } from '../src/systems/Rewards';
+import { computeModifiers } from '../src/systems/Passives';
 import { onVolley } from '../src/systems/PassiveHooks';
 import { Projectile } from '../src/entities/Projectile';
 import { emitsProjectile, effectTargets, itemNeeds } from '../src/systems/ItemBenefit';
@@ -23,24 +22,26 @@ const {benefitLayout,LevelUpScreen,breakHeadline,cardTextOf} = ui! as typeof imp
 const {noticeBlocked} = hud! as typeof import('../src/ui/HUD');
 const GameWorld = game!.World as typeof World;
 
-// 无画布的出勤快照，用真实武器实例、道具表和抽卡入口。
+const audio = new Proxy({}, { get: () => () => {} }) as unknown as ConstructorParameters<typeof GameWorld>[0];
+
+// v1.8.0：使用与奖励状态绑定的真实封印集合，出身赠品和主推不参与快照。
 function shift(ids = ['missile'], index = 0): World {
-  const weapons = ids.map(id => weaponDefOf(id).create());
-  const character = CHARACTERS[index]!;
-  const passiveLevels = emptyPassiveLevels();
-  return { character, weapons, getWeapon: (id: string) => weapons.find(w => w.id === id), ownsWeaponLine: (id: string) => ids.includes(id), ownedWeaponCount: ids.length,
-    player: { character, passiveLevels, mods: computeModifiers(passiveLevels), items: {}, level: 4, passiveCount: 0, facing: {x:1,y:0}, moving: false },
-    level: {act: index % 5}, levelUpCount: 4, newWeaponOffers: 1, itemOffers: 1, lastItemOfferAt: 3, startUpOfferHand: -1, heldItemOfferHand: -99, challengeBoostRemaining: 0,
-    rewards: new RewardState(), skill: { passive: { minions: [] } }, buildPref: character.affinity, enemies: [], banished: new Set(), chapters: new ChapterTracker(),
-    base: () => 0, weaponKick: [], projectiles: [], links: new LinkSystem(),
-  } as unknown as World;
+  const run = new GameWorld(audio, [], undefined, 'scavenger', CHARACTERS[index]!.id, { levelIndex: (index % 5) * 5 });
+  run.weapons.splice(0, run.weapons.length, ...ids.map(id => weaponDefOf(id).create()));
+  for (const id of Object.keys(run.player.items)) delete run.player.items[id];
+  run.refreshItemMods();
+  run.player.mods = computeModifiers(run.player.passiveLevels);
+  run.player.level = 4;
+  run.chapters.override = null;
+  Object.assign(run, { levelUpCount: 4, newWeaponOffers: 1, itemOffers: 1, lastItemOfferAt: 3, startUpOfferHand: -1, heldItemOfferHand: -99 });
+  return run;
 }
 const item = (id: string, lv = 0) => itemOption(ITEM_BY_ID.get(id)!, lv);
 const weapon = (id: string): UpgradeOption => ({...passiveOption('power', 0), key: `weapon:${id}`, kind:'weapon', icon:id, title:weaponDefOf(id).name, tag:'新武器'});
 const empty = new Set<string>();
 const entry = (value: UpgradeOption) => ({value, weight: 1});
 const w = shift();
-const [a,b,d] = ['i001','i005','i042'].map(id => item(id));
+const [a,b,d] = [item('i001'), item('i005'), item('i042')];
 assert.equal(effectFamily(a), effectFamily(b));
 assert.equal(effectFamily(weapon('g_missile_01')), effectFamily(weapon('g_missile_02')));
 assert.equal(effectFamily(weapon('orbit')), effectFamily(weapon('g_orbit_02')));
@@ -73,10 +74,9 @@ for (const suffix of ['长柄','挡肩','饲块','短簧']) {
   assert.ok(list.length >= 3 && list.every(i=>i.fieldUse));
   assert.equal(new Set(list.map(i=>i.fieldUse)).size,list.length);
 }
-for (const [id, use] of [['g_missile_01','锁得远'],['g_missile_02','拐弯'],['g_orbit_01','外沿'],['g_orbit_02','贴身']]) assert.ok(weaponDefOf(id).summary.includes(use));
+for (const [id, use] of [['g_missile_01','锁得远'],['g_missile_02','拐弯'],['g_orbit_01','外沿'],['g_orbit_02','贴身']] as const) assert.ok(weaponDefOf(id).summary.includes(use));
 
 // v1.8.0：每手实际选卡，核对出牌统计只在提交时更新，下一手沿用真实的持有物和保底进度。
-const audio = new Proxy({}, { get: () => () => {} }) as unknown as ConstructorParameters<typeof GameWorld>[0];
 let seed = 737, hands = 0;
 const random = Math.random;
 try {
@@ -125,7 +125,8 @@ try {
     togglePin(run, wanted);
     assert.equal(previous.find(o => o.key === 'reward:U01')!.apply(run), true);
     run.levelUpCount++;
-    run.banished.clear();
+    // v1.8.0：只解除上一手为缩小卡池手动加的封印，保留随装备而变的排除项。
+    run.banished['sealed'].clear();
     Object.assign(run,{newWeaponOffers, itemOffers, lastItemOfferAt, startUpOfferHand});
   };
   const collision = shift(['g_missile_01']);
@@ -205,7 +206,7 @@ try {
 const layoutWorld = shift(['g_turret_01','g_turret_02','g_missile_01','g_summon_01','g_orbit_01']);
 Object.assign(layoutWorld.player.items, Object.fromEntries(ITEM_DEFS.map(d => [d.id,1])));
 const measure = (s: string, size: number) => [...s].reduce((n,c)=>n + size * (c.charCodeAt(0) < 128 ? 0.65 : 1),0);
-const ctx = {font:'',save(){},restore(){},measureText(s: string){return {width:measure(s,Number(this.font.match(/([\d.]+)px/)![1]))};}} as unknown as CanvasRenderingContext2D;
+const ctx = {font:'',save(){},restore(){},measureText(this: {font:string}, s: string){return {width:measure(s,Number(this.font.match(/([\d.]+)px/)![1]))};}} as unknown as CanvasRenderingContext2D;
 const longCard = ITEM_DEFS.filter(d=>Object.keys(d.effects).length>1).map(d=>item(d.id,1)).sort((a,b)=>measure(cardBenefit(b,layoutWorld).line,13)-measure(cardBenefit(a,layoutWorld).line,13))[0]!;
 const partial = itemOption(ITEM_BY_ID.get('i109')!,0,itemNeeds(ITEM_BY_ID.get('i109')!,w));
 const partialLine = cardBenefit(partial,w).line;
@@ -273,8 +274,8 @@ assert.ok(drawn.some(s => s.startsWith('当前受益：') && s.length > 6), `这
   const def = weaponDefOf(id);
   const fresh = {key:`weapon:${id}`, kind:'weapon', title:def.name, tag:'新武器', description:def.summary, color:def.color, icon:id, apply(){}} as UpgradeOption;
   // 武器图标的辉光贴图要建画布：这里没有网页，给一个只会返回空对象的替身
-  const anyObj: any = new Proxy({}, { get: () => () => anyObj, set: () => true });
-  (globalThis as any).document ??= { createElement: () => anyObj };
+  const stub: object = new Proxy({}, { get: () => () => stub, set: () => true });
+  globalThis.document ??= { createElement: () => stub } as unknown as Document;
   screen.open([a,b,d,fresh],layoutWorld); screen['layout'](390,844);
   rect = screen['rects'][3]!; drawn.length = 0; Object.assign(screen,{touch:true,time:1}); screen['drawCard'](canvas,fresh,rect,3);
   // 简介要么整句做主行，要么拆成主行 + 正文：拼起来必须等于简介原文，一个字不丢
@@ -507,7 +508,8 @@ assert.equal(layouts,sizes.length*8);
 }
 process.stdout.write(`卡面：${arches.size} 类，${comparisons} 个目录升级组合，${layouts} 组布局，按钮交叠 0。\n`);
 
-const target = {x:-100,y:0,dead:false};
+// v1.8.0：追踪只读取目标位置和存活状态。
+const target = {x:-100,y:0,dead:false} as import('../src/entities/Enemy').Enemy;
 Object.assign(w,{eggs:[],enemiesNear:()=>[], nearestEnemies:(_x:number,_y:number,_r:number,_n:number,out:unknown[])=>{out.splice(0,out.length,target);return out;},particles:{burst(){}},audio:{play(){}},storm:{warn:0},boss:{dead:false},spawner:{nextBoss:{time:30}},time:1});
 Object.assign(w.player,{x:0,y:0});
 // 同样叫炮塔或回程镖，是否进入武器齐射取决于弹体在哪里生成。
@@ -524,12 +526,13 @@ const engineer = CHARACTERS.find(c=>c.skill.kind==='turret')!;
 const crew = shift(['boomerang'],CHARACTERS.indexOf(engineer));
 const skill = new SkillSystem(engineer);
 Object.assign(crew,{skill,nearestEnemies:w.nearestEnemies});
-const unit = {x:0,y:0,life:3,tick:0,dmg:1,color:'#fff',alive:true}; // v1.6.4：召唤物有存活状态
-skill.passive.turrets.push({...unit}); skill.update(0.05,crew);
+// v1.8.0：技能炮台和随从沿用技能系统的生命、嘲讽与受击字段。
+const unit = {x:0,y:0,life:3,tick:0,dmg:1,color:'#fff',...allyBase(Math.round(crew.player.maxHp * 0.6))};
+skill.passive.turrets.push({...unit,kind:'turret',taunt:240,radius:15}); skill.update(0.05,crew);
 assert.equal(crew.projectiles.length,1);
 assert.deepEqual(effectTargets(crew,'projSizeMul'),[engineer.skill.name]);
 assert.ok(cardBenefit({...power,key:'reward:P16'},crew).inactive);
-skill.passive.turrets.length=0; skill.passive.minions.push({...unit,speed:20});
+skill.passive.turrets.length=0; skill.passive.minions.push({...unit,kind:'pet',speed:20});
 skill.update(0.05,crew);
 assert.ok(skill.passive.minions[0]!.x<0); assert.equal(crew.projectiles.length,1);
 assert.equal(noticeBlocked(w,false),false); assert.equal(noticeBlocked(w,true),true);
@@ -552,4 +555,4 @@ onVolley(w,w.weapons[0]!,start); assert.equal(q.dmgMul,1.3); assert.equal(q.life
 assert.equal(w.links.notice(10,true),undefined);
 for (const part of ['追踪仪','三脚底座','风向袖标']) assert.ok(w.links.notice(2.5,false)?.includes(part));
 onVolley(w,w.weapons[0]!,0); assert.equal(w.links.notice(1,false),undefined);
-console.log(`通过：${hands} 手三选、4 组道具用途、4 把武器用途、3 类实效提示；缺装补位、书签和提示避让断言通过。`);
+process.stdout.write(`通过：${hands} 手三选、4 组道具用途、4 把武器用途、3 类实效提示；缺装补位、书签和提示避让断言通过。\n`);

@@ -1,5 +1,6 @@
 // v1.8.0：覆盖战斗界面的来源切换、同帧覆盖、菜单、存储失败和触区边界。
 import assert from 'node:assert/strict';
+import { emptyBaseLevels } from '../src/systems/BaseTree';
 import type { Input } from '../src/systems/Input';
 import { CHARACTERS, CharacterScreen, HUD, LEVELS, REWARD_BY_ID, applyReward, area, ctx, killEnemy, labels, paint, paths, pauseButtonRect, renderer, run, saved, sizes, spawn, spawnSkillMinion, storage, updateRewards } from './lib/hud';
 
@@ -332,7 +333,8 @@ check('S3-5 武器随从、炮台和幽狼',()=>{
 // v1.8.0：登记表可能比武器多活一帧或更久，只认当前来源。试用指定抽中结果，回收走真实子步。
 for (const source of ['g_turret_04','g_summon_13','F9'] as const) {
   check('S3-5 回收或换装 '+source,()=>{
-    const w=source==='F9'?run(0,'beast',[],{F9:1}):run();
+    // v1.8.0：仅开启军械柜，其余节点按真实空基地初始化。
+    const w=source==='F9'?run(0,'beast',[],{...emptyBaseLevels(),F9:1}):run();
     if (source!=='F9') {
       w.addWeapon(source);
       w.trialWeapon={id:source,left:18};

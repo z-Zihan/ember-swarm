@@ -24,7 +24,7 @@ for (const l of LEVELS) {
   }
 }
 assert.equal(new Set(CHARACTERS.map(c => shiftAdvice(c, slope, '烬之母'))).size, 3);
-console.log(`选角：${LEVELS.length} 关 × ${CHARACTERS.length} 人，裂角坡有 2 条专句。`);
+process.stdout.write(`选角：${LEVELS.length} 关 × ${CHARACTERS.length} 人，裂角坡有 2 条专句。\n`);
 
 // 关掉随机零散怪，仅记录真实调度器送到出生点的怪物种类和帧号。
 function waves(level: LevelDef, tier: number, pace: number, full = false) {
@@ -62,7 +62,7 @@ assert.ok(hitsSlopeEgg(slope, body, egg));
 assert.ok(!hitsSlopeEgg(slope, { ...body, x: 19 }, egg));
 assert.ok(!hitsSlopeEgg(slope, { ...body, dead: true }, egg));
 assert.ok(!hitsSlopeEgg(outer, body, egg));
-console.log('冲锋：6 组时序逐帧等量，最后一批各换 2 只；满员不补刷。破卵边界：4 项通过。');
+process.stdout.write('冲锋：6 组时序逐帧等量，最后一批各换 2 只；满员不补刷。破卵边界：4 项通过。\n');
 
 const mother = BOSSES[slope.bosses[0]!]!;
 assert.ok(mother.phases.some(p => p.timeline.some(t => t.move.kind === 'eggs')));
@@ -82,10 +82,11 @@ assert.ok(GAME_TRANSITIONS.gameover.includes('base') && GAME_TRANSITIONS.base.in
 assert.deepEqual(resultExit(true), { label: '回基地交班', action: 'base' });
 assert.deepEqual(resultExit(false), { label: '返回标题', action: 'menu' });
 assert.deepEqual(resultExit(), resultExit(false));
-console.log('结算：通关、未通关、缺省标记 3 种出口均吻合。');
+process.stdout.write('结算：通关、未通关、缺省标记 3 种出口均吻合。\n');
 assert.equal(CINDER_SHELL_KINDS.size, 7);
-for (const k of CINDER_SHELL_KINDS) for (const dir of ['sprites', 'bosses']) {
+// v1.8.0：内层已检查两处资源目录，每个敌种只需核对一次。
+for (const k of CINDER_SHELL_KINDS) {
   // v1.6.3：她要求「不要纯色的代码图形」——7 种甲壳敌种必须都有生成图（sprites）或建模（bosses）
   assert.ok(['sprites', 'bosses'].some((dir) => existsSync(new URL(`../public/${dir}/${k}.webp`, import.meta.url))), `${k} 缺生成图`);
 }
-console.log('登场：2 场关主吻合；选角与交班迁移合法；7 种甲壳敌种均有生成图或建模。');
+process.stdout.write('登场：2 场关主吻合；选角与交班迁移合法；7 种甲壳敌种均有生成图或建模。\n');

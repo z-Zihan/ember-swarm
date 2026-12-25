@@ -23,20 +23,14 @@ jobs:
       - run: node -v
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run typecheck:scripts
       - run: npx tsx scripts/check-card.ts
       - run: npx tsx scripts/story-check.ts
       - run: npx tsx scripts/boss-schedule-check.ts
       - run: npx tsx scripts/pierce-falloff-check.ts
       - run: npx tsx scripts/link-event-check.ts
-      - name: 可玩性检查（最多 3 次）
-        run: |
-          for attempt in 1 2 3; do
-            echo "可玩性检查：第 ${attempt}/3 次"
-            if npm_config_offline=true npx tsx scripts/check-playability.ts; then
-              exit 0
-            fi
-          done
-          exit 1
+      # v1.8.0：三组固定种子逐组验收，失败直接报告。
+      - run: node_modules/.bin/tsx scripts/check-playability.ts
       - run: npx tsx scripts/balance-report.ts
       # v1.8.0：覆盖战斗子步和关主死亡到撤离的完整调用
       - run: node_modules/.bin/tsx scripts/regress-combat.ts
@@ -92,3 +86,5 @@ jobs:
       - run: node_modules/.bin/tsx scripts/regress-battle-phase.ts
       # v1.8.0：从画布收集每一笔，检查异变和未登记的内容也不会遮住必须项
       - run: node_modules/.bin/tsx scripts/regress-battle-ink.ts
+      # v1.8.0：可玩性复现、脚本类型覆盖和生产入口完整性
+      - run: node_modules/.bin/tsx scripts/regress-engineering.ts

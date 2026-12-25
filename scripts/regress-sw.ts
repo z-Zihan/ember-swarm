@@ -80,7 +80,8 @@ async function dispatch(type: string, options: object = {}) {
   await Promise.all(work);
   return result;
 }
-async function message(type: string, version = '', src = '', token = '请求') {
+// v1.8.0：递归的更新消息和普通消息都透传端口实际回复。
+async function message(type: string, version = '', src = '', token = '请求'): Promise<unknown> {
   if (type === 'apply') return await message('prepare', version) && await message('commit');
   let result: unknown;
   await dispatch('message', { data: { type, version, src, token, expires: now + 15000 }, ports: [{ postMessage: (v: unknown) => { result = v; } }] });

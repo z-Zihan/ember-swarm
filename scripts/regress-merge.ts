@@ -25,7 +25,8 @@ function step(code: string) {
   try { game.update(1); } finally { game.input.pressedAny = prior; }
 }
 for (const [raw, normalized, tier] of [[0,undefined,0],[-1,undefined,0],[0.5,0,0],[1.9,1,1],[9,3,2],[NaN,undefined,0],[Infinity,undefined,0],[undefined,undefined,0]] as const) {
-  const progress = raw === undefined ? {} : { l01: raw };
+  // v1.8.0：缺失的关卡键不写入，保留原始值与读回值两条检查路径。
+  const progress: Record<string, number> = raw === undefined ? {} : { l01: raw };
   saved.set(key,JSON.stringify({ ...seed, levelProgress: progress }));
   const read = loadRecords().levelProgress;
   assert.equal(read.l01, normalized);

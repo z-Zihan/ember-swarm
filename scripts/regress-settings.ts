@@ -121,7 +121,8 @@ try {
   saved.set('ember.levelUpSeen','1');
   for (const n of [3,4]) {
     levelUp.open(options.slice(0,n),world);
-    for (const [w,h] of [[768,1024],[820,1180],[1280,800]]) {
+    // v1.8.0：每组尺寸固定包含宽和高。
+    for (const [w,h] of [[768,1024],[820,1180],[1280,800]] as const) {
       levelUp.update(1,input(undefined,'',false),w,h);
       const text = paint(()=>levelUp.draw(ctx,w,h,3));
       const cards = levelUp['rects'];
@@ -148,7 +149,7 @@ try {
     /5 秒内捡起.*主武器（第一格）下一轮全部暴击/,/下次升级可封 1 张卡，本局不再抽到它/,/主武器（第一格）.*3 轮.*40%/].entries()) {
     assert.match(hand[i]!.description,words);
   }
-  for (const [w,h] of [[320,568],[375,667]]) {
+  for (const [w,h] of [[320,568],[375,667]] as const) {
     const people = new CharacterScreen();
     const sheetFor = () => paint(()=>people.draw(ctx,w,h));
     people.open('witchdoctor',LEVELS[0]!);
@@ -186,7 +187,7 @@ try {
     last.deployEvac(0,0);
     const call = battleRadio(last,undefined,0);
     assert.ok(call?.who.includes(expected));
-    assert.equal(call.line,'进绿圈，守满 10 秒撤离');
+    assert.equal(call!.line,'进绿圈，守满 10 秒撤离');
   }
   // v1.8.0：实际签下单挑契，广播要在断行前统一叫法，不能把关主名或倍率挤掉。
   const pact = run();

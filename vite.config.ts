@@ -33,6 +33,7 @@ export default defineConfig({
   },
   build: {
     target: 'es2022',
-    sourcemap: true,
+    // v1.8.0：发布包不生成源码映射，入口脚本也不再引用已删除的文件。
+    sourcemap: false,
   },
 });

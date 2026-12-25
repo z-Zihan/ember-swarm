@@ -85,8 +85,9 @@ for(const level of [15,20,25]) for(const [w,h] of [[320,320],[320,350],[375,320]
       assert.equal(!!hud.armory.box,card,'卡片 '+tag);
       const tip=label(/按右下圆钮/);
       // 从圆角底板的右上、右下、左下三条曲线取边界，避免拿文字反推教学留白。
+      // v1.8.0：二次曲线调用的前两个参数是控制点坐标。
       const corner=paths.findLastIndex((v,i)=>v.op==='quadraticCurveTo' && paths[i+4]?.op==='quadraticCurveTo'
-        && paths[i+4]!.args[1]!-v.args[1]===32 && v.args[0]!-paths[i+4]!.args[0]!>100);
+        && paths[i+4]!.args[1]!-v.args[1]! === 32 && v.args[0]!-paths[i+4]!.args[0]!>100);
       assert.ok(corner>=0,tag);
       const [right,topY]=paths[corner]!.args;
       const left=paths[corner+4]!.args[0]!;

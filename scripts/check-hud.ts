@@ -77,8 +77,11 @@ for (const zoom of [0.55,0.72,1]) {
     assert.ok(labels.some(l=>l.text===t && l.h>=12 && l.alpha>0),t);
   }
   world.evac!.age = 2;
-  world.sealSpots.push({x:0,y:0,on:false,glyph:2});
-  world.mintSeals.push({x:0,y:0,used:false});
+  // v1.8.0：在镜头外生成各自的施法关主，印记的字号仍在镜头内测量。
+  const priest = world.spawnEnemy(world.enemyDefOf('sealpriest'), 2000, 0, 1, 1);
+  const arbiter = world.spawnEnemy(world.enemyDefOf('scalearbiter'), -2000, 0, 1, 1);
+  world.sealSpots.push({owner:priest,x:0,y:0,on:false,glyph:2});
+  world.mintSeals.push({owner:arbiter,x:0,y:0,used:false});
   world.spawnChest(0,0);
   world.chests[0]!.armory=true;
   labels.length=0;

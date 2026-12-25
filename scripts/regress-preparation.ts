@@ -12,6 +12,8 @@ import { game, resize } from './lib/shell';
 const { title, levelScreen: level, base, mutation } = game as unknown as {
   title: TitleScreen; levelScreen: LevelScreen; base: BaseScreen; mutation: MutationScreen;
 };
+// v1.8.0：点击出发后重新读取对局，不能沿用上一页断言「没有对局」时的类型。
+const currentWorld = () => game.world;
 const key = 'ember-swarm.records.v1';
 const views = [...sizes,[320,320],[568,320],[640,320],[360,480]] as const;
 const center = (r: Rect) => ({ x:r.x+r.w/2, y:r.y+r.h/2 });
@@ -278,9 +280,10 @@ assert.ok(!game.world);
 step(undefined,'Enter');
 assert.equal(game.fsm.state,'mutation');
 step(center(mutation['button']));
-assert.equal(game.world.levelIndex,1);
-assert.equal(game.world.difficultyTier,0);
-game.endRun(game.world);
+const secondLevel=currentWorld();
+assert.equal(secondLevel.levelIndex,1);
+assert.equal(secondLevel.difficultyTier,0);
+game.endRun(secondLevel);
 saved.set(key,JSON.stringify(records));
 rejectDeparture(undefined,'Enter');
 assert.equal(game.fsm.state,'menu');
@@ -808,8 +811,9 @@ for(const route of ['选关','结算']) {
     press('Enter');frame(0.5);
     const p=center(mutation['button']);
     tap(p.x,p.y);
-    game.world.bossesKilled=game.world.level.bosses.length;
-    game.endRun(game.world);
+    const world=currentWorld();
+    world.bossesKilled=world.level.bosses.length;
+    game.endRun(world);
     frame(0.5);press('ArrowRight');press('Enter');
   }
   assert.equal(game.fsm.state,'base',route);
@@ -957,8 +961,9 @@ for(const close of ['点按','关闭键','Escape','Backspace','Enter','Space']) 
 tap(195,652);
 report('R4 关闭后 45 毫秒和退场最后一帧按下都不穿透，下一次点按正常');
 assert.equal(game.fsm.state,'playing');
-assert.equal(game.world.levelIndex,0);
-assert.equal(game.world.difficultyTier,0);
-assert.equal(game.world.mutations.length,0);
+const firstRun=currentWorld();
+assert.equal(firstRun.levelIndex,0);
+assert.equal(firstRun.difficultyTier,0);
+assert.equal(firstRun.mutations.length,0);
 report('S4-4 两键、误触、主档拒写、双拒写、首购、差额通过');
 report('出发前五页回归通过，'+views.length+' 种尺寸');

@@ -1,6 +1,6 @@
 // v1.8.0：用可按键拒写的内存存档模拟空间不足、跨页变动和损坏文件。
 import assert from 'node:assert/strict';
-import { resolveObjectURL } from 'node:buffer';
+import { resolveObjectURL, type Blob } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { createServer } from 'vite';
 
@@ -337,7 +337,7 @@ for (const version of [3, 4]) for (const tier of [1, 2]) {
     assert.equal(read().charRuns[id], n > 0 ? Math.floor(n) : 2);
     assert(save.purchaseBaseNode('damage'));
     fail.add(main); fail.add(bak);
-    const before = writes.length;
+    const before: number = writes.length;
     let held: ReturnType<typeof replay> | undefined;
     assert.doesNotThrow(() => { held = replay(); });
     assert(held);
@@ -392,7 +392,7 @@ for (const tier of [1, 2]) {
       if (action === '重试') { fail.clear(); save.retrySave(result); }
       assert.equal(result.status, 'uncertain');
       assert(!result.saved);
-      const before = writes.length;
+      const before: number = writes.length;
       save.retrySave(result);
       assert.equal(writes.length, before);
     }
@@ -703,7 +703,7 @@ assert.deepEqual(writes, []);
 for (const change of [{ evacs: 1 }, { totalKills: 1 }, { totalBosses: 1 }, { totalCredits: 1 },
   { bestTime: 9 }, { bestKills: 10 }, { daily: '2026-01-01' }, { evolutions: ['missile_prime'] },
   { achievements: { firstRun: 1 } }, { charRuns: { survivor: 1 } }, { charRuns: { tier_l01_1: 2 } },
-  { base: { damage: 1 } }, { levelProgress: { ashen: 1 } }, { runs: 5 }, { credits: 570 }, { levelProgress: { l02: 1 } }, { levelProgress: { l01: 2 } }, '抛错']) {
+  { base: { damage: 1 } }, { levelProgress: { ashen: 1 } }, { runs: 5 }, { credits: 570 }, { levelProgress: { l02: 1 } }, { levelProgress: { l01: 2 } }, '抛错'] as const) {
   reset();
   interrupt = (key) => {
     if (key !== bak) return;
@@ -721,7 +721,7 @@ for (const change of [{ evacs: 1 }, { totalKills: 1 }, { totalBosses: 1 }, { tot
   assert.deepEqual(writes, [main, bak]);
   assert.deepEqual(read(), actual);
   assert.deepEqual(lost.records, expected);
-  const n = writes.length;
+  const n: number = writes.length;
   save.retrySave(lost);
   assert.equal(writes.length, n);
 }
@@ -855,7 +855,10 @@ for (const change of [{ runs: 3 }, { credits: 42 }, { levelProgress: { l02: 1 } 
 for (const failure of ['拒写', '读错', '抛错', '主档', '读回', '内容不符']) {
   reset(a);
   ui.open();
-  const draft = ui.pending = await incoming({ credits: 999, runs: 10 });
+  // v1.8.0：故障注入要基于有效的预览内容，解析失败时立即报告。
+  const draft = await incoming({ credits: 999, runs: 10 });
+  if (!draft.ok) throw new Error(draft.reason);
+  ui.pending = draft;
   if (failure === '拒写') fail.add(pre);
   if (failure === '主档') fail.add(main);
   interrupt = (k) => {

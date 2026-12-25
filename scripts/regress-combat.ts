@@ -265,11 +265,12 @@ function turretFlight(f7: 1 | 2) {
     assert.equal(target.dead, i >= 1083, 'R3 炮弹命中时刻');
   }
   assert.equal(w.kills, 1);
-  return { w, turret, near, onHit: shot.onHit };
+  // v1.8.0：保留真实弹体，再次调用命中回调时也带上来源。
+  return { w, turret, near, shot, onHit: shot.onHit };
 }
 {
   const held = turretFlight(2);
-  const { w, turret, near, onHit } = turretFlight(1);
+  const { w, turret, near, shot, onHit } = turretFlight(1);
   const zone = turret['zones'][0]!;
   assert.equal(held.near.chillTime, 0.3);
   assert.deepEqual([near.chillTime, near.chillMul, zone.life],
@@ -282,7 +283,7 @@ function turretFlight(f7: 1 | 2) {
   // 再触发一次同源炮弹的击杀回调，两个区域只推进一个子步
   const other = spawn(w, 'brute', 300);
   kill(w, other);
-  onHit(w, other, 1, 1, 1, 0);
+  onHit(w, other, 1, 1, 1, 0, shot);
   assert.equal(turret['zones'].length, 2);
   assert.equal(w['inFlight'].length, 1, 'R3 同一炮台只登记一次');
   const life = zone.life;

@@ -265,7 +265,8 @@ for (const fault of ['主拒备成', '主拒后主档损坏', '双拒', '读回�
   for (const trigger of ['', 'Enter', 'Space', 'NumpadEnter', '重进基地', '存储通知']) {
     showOffer();
     assert(lines.includes('530') && lines.includes('升级 150'));
-    const prior = attempts;
+    // v1.8.0：记录故障前后的写入次数，避免断言对循环下一轮产生类型收窄。
+    const prior: number = attempts;
     refuseMain = fault.startsWith('主拒');
     refuseBoth = fault === '双拒';
     interruptBuy = fault === '读回中断';
@@ -291,7 +292,7 @@ for (const fault of ['主拒备成', '主拒后主档损坏', '双拒', '读回�
     assert.match(game.base.feedback.damage?.reason ?? '', /未确认/);
     assert(game.base.awaitingCheck, fault);
     assert.deepEqual(game.base.tryBuy('F1'), { kind: 'refresh', id: 'F1' });
-    const after = attempts;
+    const after: number = attempts;
     game.update(1);
     drawBase();
     assert(lines.some((line) => line.includes('不扣信用点')) && lines.includes('核对存档'));
