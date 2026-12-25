@@ -230,11 +230,20 @@ try {
 } finally {
   game.saveScreen.open=realOpen;
 }
+// v1.8.0：直接等这次下载任务，涵盖旧档规整时的第二次摘要。返回、换档后也要等旧任务收尾。
+function exportTask(click: () => void) {
+  const screen = game.saveScreen as unknown as import('../src/ui/SaveScreen').SaveScreen;
+  const download = screen['downloadBackup'];
+  let task: Promise<unknown> | undefined;
+  screen['downloadBackup'] = id => task = download.call(screen, id);
+  try { click(); } finally { screen['downloadBackup'] = download; }
+  assert.ok(task, '未开始导出');
+  return task;
+}
 // v1.8.0：已进入仓库后再次换档，导出必须验证文件里的记录，不能标成已备份。
 game.update(1);
 saved.set(key,stale);
-press(game.saveScreen.exportRect);
-for (let i=0; i<100 && !game.saveScreen.message; i++) await new Promise(resolve=>setTimeout(resolve,5));
+await exportTask(()=>press(game.saveScreen.exportRect));
 assert.match(game.saveScreen.message?.text ?? '',/存档已变/);
 assert.ok(!saved.has(exported));
 press({x:14,y:8,w:76,h:44});
@@ -304,11 +313,12 @@ function holdExport() {
     });
     return settled;
   };
-  tap(vault.exportRect);
+  const task=exportTask(()=>tap(vault.exportRect));
   assert.ok(settled);
   return async (fail=false)=>{
     release(fail);
-    await settled?.catch(()=>{});
+    if (fail) await assert.rejects(task,/摘要失败/);
+    else await task;
     await new Promise(resolve=>setImmediate(resolve));
   };
 }
@@ -505,7 +515,6 @@ try {
     let reads=0;
     localStorage.getItem=k=>k===key && ++reads===switched ? JSON.stringify({...original,bestTime:999}) : read(k);
     await holdExport()();
-    for (let i=0;i<100 && !message();i++) await new Promise(resolve=>setTimeout(resolve,5));
     noDownload();
     assert.match(message(),/存档已变/);
     transfers++;
@@ -525,7 +534,6 @@ try {
       return read(k);
     };
     await holdExport()();
-    for (let i=0;i<100 && !message();i++) await new Promise(resolve=>setTimeout(resolve,5));
     noDownload();
     assert.match(message(),/存档已变，未导出备份/);
     assert.doesNotMatch(message(),/已导出/);
@@ -538,7 +546,6 @@ try {
   tap();
   assert.equal(vault.cachedRecords.charRuns.tier_l01_1,1);
   await holdExport()();
-  for (let i=0;i<100 && !message();i++) await new Promise(resolve=>setTimeout(resolve,5));
   noDownload();
   assert.match(message(),/存档已变，未导出备份/);
   transfers++;
@@ -549,7 +556,6 @@ try {
   tap();
   assert.equal(vault.cachedRecords.bestKills,20.5);
   await holdExport()();
-  for (let i=0;i<100 && !message();i++) await new Promise(resolve=>setTimeout(resolve,5));
   assert.equal(files.length,1);
   await checkDownload({...vault.cachedRecords,bestKills:20});
   assert.equal(saved.get(exported),'1');

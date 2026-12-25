@@ -1,6 +1,7 @@
 // v1.8.0：用可按键拒写的内存存档模拟空间不足、跨页变动和损坏文件。
 import assert from 'node:assert/strict';
-import { resolveObjectURL, type Blob } from 'node:buffer';
+import { mock } from 'node:test';
+import { resolveObjectURL, Blob } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { createServer } from 'vite';
 
@@ -1094,19 +1095,26 @@ assert(checked.ok && checked.records.credits === max && checked.records.totalCre
 overFile.credits++;
 assert.deepEqual(await overImport(), { ok: false, reason: 'bad_digest' });
 // v1.8.0：早期摘要不含日期，合法日期保留，非法日历日期拒绝。
-const date = new Date();
-const today = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 const wallet = { ...base };
 for (let i = 1; i <= 8; i++) Object.assign(wallet, { ['E' + i]: 1 });
 const text = [3, 133.75, 40, 3, 200, 1, 'missile_prime', JSON.stringify(wallet, Object.keys(wallet).sort())].join('|');
 const oldFile = (daily: string) => save.importSave(JSON.stringify({ app: 'ember-swarm', version: 10, records: { ...old, base: wallet, daily },
   digest: createHash('sha256').update(text).digest('hex') }));
 assert(!(await oldFile('2026-02-30')).ok);
-const daily = await oldFile(today);
-assert(daily.ok);
-assert.equal(save.applyImport(daily), 'confirmed');
-assert.equal(read().daily, today);
-assert.equal(save.submitRun(80, 21).daily, 0);
+// v1.8.0：以本地午夜为界，导入期间不受真实换日影响，次日只发一次。
+mock.timers.enable({ apis: ['Date'], now: new Date(2026, 1, 28, 23, 59, 59) });
+try {
+  const today = '2026-02-28';
+  const daily = await oldFile(today);
+  assert(daily.ok);
+  assert.equal(save.applyImport(daily), 'confirmed');
+  assert.equal(read().daily, today);
+  assert.equal(save.submitRun(80, 21).daily, 0);
+  mock.timers.tick(1000);
+  assert.equal(save.submitRun(80, 21).daily, 100);
+  assert.equal(read().daily, '2026-03-01');
+  assert.equal(save.submitRun(80, 21).daily, 0);
+} finally { mock.timers.reset(); }
 const fourth = { ...old, base: wallet, levelProgress: { l01: 4 } };
 assert(!(await incoming(fourth)).ok);
 assert(!(await save.importSave(JSON.stringify({ app: 'ember-swarm', version: 10, records: fourth,
@@ -1125,28 +1133,42 @@ const change = await incoming({ credits: 999, runs: 10 });
 assert(change.ok);
 assert.equal(save.applyImport(change), 'confirmed');
 async function download(click: () => void) {
-  const blob = new Promise<Blob>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('未触发下载')), 2000);
-    Object.defineProperty(globalThis, 'document', { configurable: true, value: {
-      body: { appendChild() {} },
-      createElement: () => ({ href: '', remove() {}, click() {
-        clearTimeout(timer);
-        resolve(resolveObjectURL(this.href)!);
-      } }),
-    } });
-  });
+  // v1.8.0：仓库和结算都记录每次点击，失效地址也计数。等所有摘要与回调完成后只允许一份有效文件。
+  const downloads: (Blob | undefined)[] = [];
+  const digest = crypto.subtle.digest;
+  const tasks: Promise<ArrayBuffer>[] = [];
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: {
+    body: { appendChild() {} },
+    createElement: () => ({ href: '', remove() {}, click() { downloads.push(resolveObjectURL(this.href)); } }),
+  } });
   try {
+    crypto.subtle.digest = (...args) => {
+      const task = digest.call(crypto.subtle, ...args);
+      tasks.push(task);
+      return task;
+    };
     click();
-    const exported = await save.importSave(await (await blob).text());
-    assert(exported.ok);
-    return exported.records;
-  } finally { Reflect.deleteProperty(globalThis, 'document'); }
+    for (const task of tasks) {
+      await task;
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  } finally {
+    crypto.subtle.digest = digest;
+    Reflect.deleteProperty(globalThis, 'document');
+  }
+  assert.equal(downloads.length, 1, '每次导出应恰好下载一份存档');
+  const [blob] = downloads;
+  assert.ok(blob instanceof Blob, '下载地址未指向有效文件');
+  const exported = await save.importSave(await blob.text());
+  assert(exported.ok);
+  return exported.records;
 }
 ui.open();
 const downloaded = await download(() => ui.update(0.3, {
   pressedAny: () => false, consumeClick: () => ui.exportRect,
 }, 390, 844));
 assert.equal(downloaded.credits, 999);
+assert.deepEqual(downloaded, change.records);
 assert.equal(JSON.parse(db.get(pre)!).credits, 140);
 
 // v1.8.0：结算页直接下载未确认的本局，重试后再标为可用，不把拒写的旧主档拿来导出。

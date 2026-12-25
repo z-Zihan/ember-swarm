@@ -1,5 +1,6 @@
 // v1.8.0：用真实入口和画笔检查出发前五页，包含键鼠、触摸、窄屏和读写失败。
 import assert from 'node:assert/strict';
+import { inputClock } from './lib/controls';
 import type { Input, PointerPoint } from '../src/systems/Input';
 import type { Rect } from '../src/ui/widgets';
 import type { TitleScreen } from '../src/ui/TitleScreen';
@@ -628,7 +629,11 @@ const GameInput=game.input.constructor as new (el:HTMLElement)=>Input;
 const pad=game.input=new GameInput(targetEl as unknown as HTMLElement);
 window.addEventListener=oldListener;
 pad.joystickEnabled=false;
+// v1.8.0：模拟按住、移动和取消时不计入主机挂起时间。
+let elapsed=0;
+using _clock = inputClock(() => elapsed);
 const frame=(dt=0.04)=>{
+  elapsed+=dt*1000;
   game.update(dt);
   const text=paint(()=>game.draw(0));
   pad.endFrame();

@@ -8,7 +8,10 @@ import { build } from 'vite';
 const play = () => execFileSync('node_modules/.bin/tsx', ['scripts/check-playability.ts'], { encoding: 'utf8' });
 const first = play();
 assert.equal(play(), first);
-assert.ok(new Set([...first.matchAll(/^种子 (\d+)：12 局 × 40 手，升级卡 \d+ 张/gm)].map(m => m[1])).size >= 3);
+// v1.8.0：逐组核对实际发出的牌序；换标签、复用同一随机源不能冒充独立样本。
+const groups = [...first.matchAll(/^种子 (\d+)：12 局 × 40 手，升级卡 \d+ 张，.*牌序 ([a-f0-9]{64})。$/gm)];
+assert.deepEqual(groups.map(m => Number(m[1])), [1, 2, 3, 11, 12]);
+assert.equal(new Set(groups.map(m => m[2])).size, groups.length, '不同种子发出了完全相同的牌序');
 
 // v1.8.0：核对编译器实际纳入的文件，连同脚本共用的夹具一起检查。
 function effectiveConfig(path: string) {

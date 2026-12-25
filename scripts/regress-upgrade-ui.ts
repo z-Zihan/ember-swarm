@@ -1,5 +1,6 @@
 // v1.8.0：从升级页的真实输入入口验证首次提示、预选与封条，保留原规则脚本对提交的独立检查。
 import assert from 'node:assert/strict';
+import { inputClock, seededRandom } from './lib/controls';
 import { createServer } from 'vite';
 import type { Rect } from '../src/ui/widgets';
 import type { Input } from '../src/systems/Input';
@@ -31,6 +32,8 @@ Object.defineProperty(globalThis, 'localStorage', {configurable:true,value:{
   setItem(key:string,val:string) { if (blocked) throw Error('禁写'); saved.set(key,val); },
 }});
 const audio = new Proxy({}, {get:()=>()=>{}}) as unknown as ConstructorParameters<typeof World>[0];
+// v1.8.0：开局、重掷、失效换牌、连续升级与封条走同一条可重放序列。
+using _sequence = seededRandom(1);
 const world = new World(audio, [], undefined, undefined, 'survivor');
 world.player.addXp(world.player.xpToNext);
 const hand = rollUpgrades(world);
@@ -246,7 +249,11 @@ pad.joystickEnabled=false;
 const pointer = (type:string,x:number,y:number,kind='touch')=>target.dispatchEvent(Object.assign(new Event('pointer'+type),{
   pointerType:kind,pointerId:7,clientX:x,clientY:y,
 }));
+// v1.8.0：跨帧封条手势按每帧 50 毫秒推进。
+let elapsed=0;
+using _clock = inputClock(() => elapsed);
 const frame = ()=>{
+  elapsed+=50;
   const picked=screen.update(0.05,pad,390,844);
   pad.endFrame();
   return picked;

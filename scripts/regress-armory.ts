@@ -1,5 +1,6 @@
 // v1.8.0：实际入口从触柜到结算，按下、抬起和键盘走真实事件。组合画面按各组实际占位检查。
 import assert from 'node:assert/strict';
+import { inputClock } from './lib/controls';
 import type { Input } from '../src/systems/Input';
 import type { UpgradeOption } from '../src/systems/Upgrades';
 import type { Rect } from '../src/ui/widgets';
@@ -14,6 +15,8 @@ const GameInput=game.input.constructor as new (target:HTMLElement)=>Input;
 const pad=game.input=new GameInput(el as unknown as HTMLElement);
 const card=ui.hud.armory;
 let now=10;
+// v1.8.0：点按时长跟随军械柜的手动帧。
+using _clock = inputClock(() => now);
 function tick(n=1) {
   for (let i=0;i<n;i++) {
     labels.length=paths.length=0;

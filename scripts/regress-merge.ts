@@ -1,5 +1,6 @@
 // v1.8.0：在同一个游戏实例上核对合并后跨页通知、失效换牌、重试结算和仓库的交接。
 import assert from 'node:assert/strict';
+import { seededRandom } from './lib/controls';
 import { getEventListeners } from 'node:events';
 import { createServer } from 'vite';
 import { ctx, labels, saved, storage, area, sizes } from './lib/hud';
@@ -77,6 +78,8 @@ notify();
 assert.ok(!base.awaitingCheck);
 assert.deepEqual(game.records,seed);
 step('Escape');
+// v1.8.0：从开局到失效、重掷和连升都使用固定序列。
+using _sequence = seededRandom(1);
 game.startRun();
 const world = game.world;
 const opening = game.records;

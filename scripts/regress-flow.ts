@@ -1,5 +1,9 @@
 // v1.8.0：混用键盘和触摸，在真实选关、升级页和渲染器上检查边界。
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { setImmediate } from 'node:timers/promises';
+import type { MessagePort } from 'node:worker_threads';
+import { mock } from 'node:test';
 import { createServer } from 'vite';
 
 const events = new EventTarget();
@@ -97,6 +101,25 @@ let applied = 0;
 let pauseDownload = false;
 let missingReply = false;
 let release: (() => void) | undefined;
+// v1.8.0：检查、准备、提交都要等真实关闭事件。用模拟前的计时器限制整轮等待，避免漏关端口时挂住。
+const { setTimeout: realTimeout, clearTimeout: clearRealTimeout } = globalThis;
+const replies: { type: string; port: MessagePort; closed: Promise<unknown> }[] = [];
+async function drainReplies(...expected: string[]) {
+  assert.ok(replies.length, '未发出更新请求');
+  const deadline = Promise.withResolvers<never>();
+  const received: string[] = [];
+  const timer = realTimeout(() => deadline.reject(new Error(`更新请求 ${replies[0]?.type} 的端口未关闭`)), 5000);
+  try {
+    // 准备成功后才会追加提交，不能在开始等待时截取队列。
+    while (replies.length) {
+      const reply = replies[0]!;
+      await Promise.race([reply.closed, deadline.promise]);
+      received.push(reply.type);
+      replies.shift();
+    }
+    assert.deepEqual(received, expected);
+  } finally { clearRealTimeout(timer); }
+}
 const page = Object.assign(new EventTarget(), {
   createElement: canvas, getElementById: () => target, visibilityState: 'visible',
   querySelectorAll: () => [{ src: 'https://example.test/assets/a.js' }],
@@ -107,15 +130,19 @@ Object.assign(globalThis, {
 });
 Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { controller: {
   postMessage({ type }: { type: string }, [port]: MessagePort[]) {
+    // v1.8.0：回信慢时也要等到关闭事件，避免进程先于最后一次确认退出。
+    assert.ok(port);
+    replies.push({ type, port, closed: once(port, 'close') });
+    port.ref();
     if (type === 'prepare' && pauseDownload) {
-      release = () => port!.postMessage(true);
+      release = () => port.postMessage(true);
       return;
     }
     if (type === 'commit') {
-      if (missingReply) { port!.postMessage(undefined); return; }
+      if (missingReply) { port.postMessage(undefined); return; }
       applied++;
     }
-    port!.postMessage(type === 'check' ? 'https://example.test/assets/b.js' : true);
+    port.postMessage(type === 'check' ? 'https://example.test/assets/b.js' : true);
   },
 } } });
 await loader.ssrLoadModule('/src/main.ts').finally(() => loader.close());
@@ -139,52 +166,74 @@ target.parentElement.clientWidth = 390;
 target.parentElement.clientHeight = 844;
 game.renderer.resize();
 game.worldSnapshot(target.getContext());
-game.watchForUpdates();
-page.dispatchEvent(new Event('visibilitychange'));
-async function until(done: () => boolean) {
-  for (let i = 0; i < 100 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+// v1.8.0：更新凭据和请求超时共用虚拟时间，不把宿主机暂停当作下载超时。
+mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+try {
+  game.watchForUpdates();
+  page.dispatchEvent(new Event('visibilitychange'));
+  await drainReplies('check');
+  assert(game.pendingVersion);
+  game.update(0.02);
+  assert.equal(reloads, 0);
+  assert.equal(applied, 0);
+  game.openPause();
+  game.levelUp.open([{}], game.world);
+  game.levelUp.onReroll = () => [];
+  game.leaveRun('menu');
+  assert(!game.levelUp.world && !game.levelUp.onReroll);
+  game.update(0.02);
+  assert.equal(reloads, 0);
+  // v1.8.0：下载中选择稍后，再收到准备成功消息也不能发起提交。
+  pauseDownload = true;
+  game.input.clicks.push({ x: 195, y: 422 });
+  game.update(0.02);
+  assert(release);
+  game.input.clicks.push({ x: 195, y: 475 });
+  game.update(0.02);
+  assert(!game.pendingVersion);
+  assert.equal(game.applyingUpdate, false);
+  release();
+  await drainReplies('prepare');
+  assert.equal(applied, 0);
+  assert.equal(reloads, 0);
+  page.dispatchEvent(new Event('visibilitychange'));
+  await drainReplies('check');
+  assert(game.pendingVersion);
+  // v1.8.0：准备阶段一直不回信，只有达到真实超时界线才允许重试，迟到的成功不能提交。
+  game.input.clicks.push({ x: 195, y: 422 });
+  game.update(0.02);
+  // v1.8.0：每次推进后让异步更新完成，先核对状态再等端口，防止过早超时误过或过晚超时卡住。
+  mock.timers.tick(14999);
+  await setImmediate();
+  assert.equal(game.applyingUpdate, true, '准备请求在 14999 毫秒时已提前结束');
+  mock.timers.tick(1);
+  await setImmediate();
+  assert.equal(game.applyingUpdate, false, '准备请求在 15000 毫秒时仍未结束');
+  assert.match(game.updateError, /更新没完成/);
+  await drainReplies('prepare');
+  release();
+  await setImmediate();
+  assert.equal(applied, 0);
+  assert.equal(reloads, 0);
+  pauseDownload = false;
+  // v1.8.0：正式提交后未收到回执时，保留标题页且不能谎报失败或自动刷新。
+  missingReply = true;
+  game.input.clicks.push({ x: 195, y: 422 });
+  game.update(0.02);
+  await drainReplies('prepare', 'commit');
+  assert(!game.applyingUpdate);
+  assert.match(game.updateError, /暂未收到更新结果/);
+  assert.equal(reloads, 0);
+  missingReply = false;
+  game.input.clicks.push({ x: 195, y: 422 });
+  game.update(0.02);
+  await drainReplies('prepare', 'commit');
+  assert.equal(applied, 1);
+  assert.equal(reloads, 1);
+} finally {
+  for (const { port } of replies) port.close();
+  mock.timers.reset();
 }
-await until(() => !!game.pendingVersion);
-assert(game.pendingVersion);
-game.update(0.02);
-assert.equal(reloads, 0);
-assert.equal(applied, 0);
-game.openPause();
-game.levelUp.open([{}], game.world);
-game.levelUp.onReroll = () => [];
-game.leaveRun('menu');
-assert(!game.levelUp.world && !game.levelUp.onReroll);
-game.update(0.02);
-assert.equal(reloads, 0);
-// v1.8.0：下载中选择稍后，再收到准备成功消息也不能发起提交。
-pauseDownload = true;
-game.input.clicks.push({ x: 195, y: 422 });
-game.update(0.02);
-assert(release);
-game.input.clicks.push({ x: 195, y: 475 });
-game.update(0.02);
-assert(!game.pendingVersion);
-assert.equal(game.applyingUpdate, false);
-release();
-await new Promise((resolve) => setTimeout(resolve, 20));
-assert.equal(applied, 0);
-assert.equal(reloads, 0);
-pauseDownload = false;
-page.dispatchEvent(new Event('visibilitychange'));
-await until(() => !!game.pendingVersion);
-// v1.8.0：正式提交后未收到回执时，保留标题页且不能谎报失败或自动刷新。
-missingReply = true;
-game.input.clicks.push({ x: 195, y: 422 });
-game.update(0.02);
-await until(() => !game.applyingUpdate);
-assert.match(game.updateError, /暂未收到更新结果/);
-assert.equal(reloads, 0);
-missingReply = false;
-game.input.clicks.push({ x: 195, y: 422 });
-game.update(0.02);
-await until(() => reloads === 1);
-assert.equal(applied, 1);
-assert.equal(reloads, 1);
 
 // v1.8.0：购买按最新余额扣款，读回未确认时仍显示原先的余额和等级。
 const key = 'ember-swarm.records.v1';

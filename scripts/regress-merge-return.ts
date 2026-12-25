@@ -7,7 +7,8 @@ import type { TitleScreen } from '../src/ui/TitleScreen';
 import type { LevelUpScreen } from '../src/ui/LevelUpScreen';
 import type { Rect } from '../src/ui/widgets';
 import { labels, saved, storage } from './lib/hud';
-import { game, resize } from './lib/shell';
+import { inputClock, withSeed } from './lib/controls';
+import { assertWolfDrawn, game, resize, seededLevelUp } from './lib/shell';
 
 const ui=game as typeof game & {
   title:TitleScreen; mutation:MutationScreen; pause:PauseMenu; levelUp:LevelUpScreen; runTier:number; futureSave:boolean;
@@ -21,6 +22,8 @@ const pad=game.input=new GameInput(el as unknown as HTMLElement);
 pad.joystickEnabled=false;
 resize(390,844);
 let now=10;
+// v1.8.0：跨帧触点与战斗共用模拟时钟。
+using _clock = inputClock(() => now);
 function tick(n=1) {
   for(let i=0;i<n;i++) {
     labels.length=0;
@@ -97,7 +100,8 @@ tick(25);
 tap(ui.mutation['button']);
 touch('down',71,603);
 assert.ok(pad.pointerDown);
-tick();
+// v1.8.0：固定开局赠品，再逐手固定升级抽牌。
+withSeed(1,tick);
 assert.equal(game.fsm.state,'playing');
 assert.equal(pad.joystick,null);
 touch('move',148,620);
@@ -121,8 +125,13 @@ for(const page of ['paused','levelup']) {
       assert.ok(pad.joystick);
     }
     if(page==='paused') press('Escape');
-    else { world.player.pendingLevelUps=1; tick(); }
-    tick(28);
+    else {
+      world.player.pendingLevelUps=1;
+      seededLevelUp(2070+world.levelUpCount,tick);
+    }
+    // v1.8.0：第二关的第一手必出烬狼，继续用真实触点选中。
+    if(page==='levelup' && mode==='已有摇杆') assertWolfDrawn(()=>tick(28));
+    else tick(28);
     assert.equal(game.fsm.state,page,label);
     assert.equal(pad.joystickEnabled,false,label);
     assert.equal(pad['joyId'],mode==='已有摇杆'?2:null,label);

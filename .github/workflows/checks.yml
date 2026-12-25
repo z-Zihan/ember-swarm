@@ -29,7 +29,7 @@ jobs:
       - run: npx tsx scripts/boss-schedule-check.ts
       - run: npx tsx scripts/pierce-falloff-check.ts
       - run: npx tsx scripts/link-event-check.ts
-      # v1.8.0：三组固定种子逐组验收，失败直接报告。
+      # v1.8.0：五组固定种子逐组验收，失败直接报告。
       - run: node_modules/.bin/tsx scripts/check-playability.ts
       - run: npx tsx scripts/balance-report.ts
       # v1.8.0：覆盖战斗子步和关主死亡到撤离的完整调用

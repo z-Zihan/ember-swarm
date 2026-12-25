@@ -1,6 +1,7 @@
 // v1.8.0：同一世界点在普通视野内、黑潮视野外，必须与画布变换、暗角、屏外判定一起切换。
 import assert from 'node:assert/strict';
-import { game, resize } from './lib/shell';
+import { withSeed } from './lib/controls';
+import { assertWolfDrawn, game, resize, seededLevelUp } from './lib/shell';
 import type { Rect } from '../src/ui/widgets';
 import { area, skillButtonRect, pauseButtonRect, ctx, labels, paths, sizes, spawn, run, HUD, paint } from './lib/hud';
 
@@ -186,7 +187,8 @@ scout.player.dead=true;
 assert.doesNotMatch(paint(hud,scout),/进绿圈|正在守信标/);
 // v1.8.0：旋转后技能在模拟前看到新视野。暂停、升级与结算底图也要在旋转当帧重画。
 game.runMutations=['darkNight'];
-game.startRun();
+// v1.8.0：固定开局赠品和第一关升级牌，转屏后必须实际画出烬狼。
+withSeed(1,()=>game.startRun());
 const world=game.world;
 let atCast=0;
 world.skill.cast=()=>{atCast=world.viewZoom;return false;};
@@ -199,13 +201,15 @@ assert.equal(atCast,1.15);
 game.input.pressedAny=()=>false;
 for (const state of ['paused','levelup','gameover'] as const) {
   if (state==='paused') game.openPause();
-  if (state==='levelup') { world.player.pendingLevelUps=1; game.update(1/60); }
+  if (state==='levelup') { world.player.pendingLevelUps=1; seededLevelUp(2037,()=>game.update(1/60)); }
   if (state==='gameover') { world.player.dead=true;game.endRun(world); }
   assert.equal(game.fsm.state,state);
   draw();
   resize(390,844);
   scales.length=0;
-  game.frame(now+=16);
+  const frame=()=>game.frame(now+=16);
+  if (state==='levelup') assertWolfDrawn(frame);
+  else frame();
   assert.ok(scales.some(s=>near(s,0.55*1.15)) && near(world.viewW,390/(0.55*1.15)),state);
   draw();
   assert.ok(!scales.some(s=>near(s,0.55*1.15)));

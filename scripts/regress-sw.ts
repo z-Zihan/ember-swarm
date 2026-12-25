@@ -64,7 +64,8 @@ const context = {
     const url = urlOf(req);
     if (url.endsWith('hero.webp')) {
       peak = Math.max(peak, ++active);
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      // v1.8.0：同批缓存命中都进入限流判断后再完成回源，避免实际等待毫秒数。
+      await new Promise(resolve => setImmediate(resolve));
       active--;
     }
     if (url === b) now += delay;
