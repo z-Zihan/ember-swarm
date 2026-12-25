@@ -12,7 +12,7 @@ import { EVAC_COLOR, type EvacBeacon } from '../systems/Evac';
 import { BLOOD_MOON_COLOR, type ArmoryChallenge, type EventBanner } from '../systems/Events';
 import { mutationDefOf } from '../systems/Mutations';
 import { PASSIVE_DEFS, PASSIVE_IDS, passiveMaxLevel } from '../systems/Passives';
-import { JOY_RADIUS, pauseButtonRect, skillButtonRect, type Input } from '../systems/Input';
+import { joystickRight, JOY_RADIUS, pauseButtonRect, skillButtonRect, type Input } from '../systems/Input';
 import { weaponDefOf, weaponRarity } from '../weapons/registry';
 import { MAX_WEAPON_LEVEL } from '../weapons/Weapon';
 import { drawMutationIcon, drawUpgradeIcon } from './icons';
@@ -102,14 +102,16 @@ export class HUD {
   private contractRun: World | null = null;
   private contractValue = '';
   private contractUntil = 0;
+  // v1.8.0：首局提示按战斗时间计，首次合约露出和首次近身各自只触发一次。
+  private firstRun = false;
+  private extraUntil: number | null = null;
+  private broodUntil: number | null = null;
   /** v1.7.8：已看过标记跨局保留；截止时间只属于当前这一局 */
   private gemTutSeen = false;
   private gemTutUntil = 0;
   // v1.8.0：按对象锁定，镜头变化时重算屏幕位置。
   private gemTarget: World['gems'][number] | undefined;
   private gotGemUntil = 0;
-  private earlyBeacon: EvacBeacon | null = null;
-  private orderStart = 0;
   /** 虫潮表离屏缓存（标签 + 条 + 百分比），每 METER_REFRESH 秒重绘一次 */
   private meterCanvas: HTMLCanvasElement | null = null;
   private meterTimer = 0;
@@ -144,15 +146,17 @@ export class HUD {
     // v1.8.0：同一批出场顺序同时决定血条、剩余人数与屏外方向。
     const bosses = world.bossesAlive();
     const boss = bosses.at(-1);
-    // v1.8.0：兼容旧版帝蠊先死的顺序，不能在还要打副将时用完撤离提示。
-    if (world.evac && boss) this.earlyBeacon = world.evac;
-    if (!boss && this.earlyBeacon && this.earlyBeacon === world.evac) {
-      this.orderStart = this.earlyBeacon.age;
-      this.earlyBeacon = null;
-    }
     // v1.8.0：实时口令和重要结果优先，待显示的失效说明排在普通插播前，按实际绘制计时。
     if (!world.ended && world.banner?.result) this.results.receive(world.banner.result);
-    const channel = battleRadio(world, boss, this.orderStart, this.results.current);
+    // v1.8.0：进入范围和技能转好不分先后。第一次同时满足才取代普通技能气泡。
+    const close = !world.ended && world.level.id === 'l01' && world.character.id === 'survivor'
+      && boss?.def.kind === 'emberbrood' && world.skill.state.ready && world.rewards.pact?.def.op !== 'pactSilence'
+      && Math.hypot(p.x - boss.x, p.y - boss.y) <= 250;
+    if (close) this.broodUntil ??= world.time + 4;
+    else if (this.broodUntil !== null) this.broodUntil = 0;
+    const burst = close && world.time < this.broodUntil!;
+    const key = input?.isTouch ? (joystickRight() ? '左下圆钮' : '右下圆钮') : ' Q ';
+    const channel = battleRadio(world, boss, 0, this.results.current, burst ? key : undefined);
     const radio = channel?.instant ? channel : this.armory.feedback ?? channel;
     const hpRatio = clamp(p.hp / p.maxHp, 0, 1);
     this.displayHp += (hpRatio - this.displayHp) * Math.min(1, dt * 20);
@@ -183,7 +187,7 @@ export class HUD {
     // · 世界层 drawPlayer 的主角、脚环和朝向。drawXpBar 的经验条，drawNarrowHud / drawVitals 的血条、
     //   低血提示及生命数值，clock 的计时、安全区状态和倒计时。drawBossBar 的角标或皇冠、姓名、人数、百分比和血条。
     // · stormWarnings 的撤入指令、距离和伤害，drawStormHint 的方向，drawEvacProgress 的状态、秒数和进度条。
-    // · drawTouch 的暂停键和摇杆头，drawSkillButton 的图标或替身、就绪或冷却和教学气泡，
+    // · 桌面技能键与状态、首按前的淡环与拖动教学，drawTouch 的暂停键和摇杆头，drawSkillButton 的图标或替身、就绪或冷却和教学气泡，
     //   drawGemTut 的拾取指引和箭头、拾取后标签。ArmoryCard.draw 的卡框、标题、武器等级、按键和两按钮。
     // · planPointers 的屏外关主和信标底盘、皇冠或门、箭头、距离，drawRadio 的即时口令、重要结果和失效说明。
     // 次要项
@@ -196,7 +200,9 @@ export class HUD {
     const skill = skillButtonRect(w, h), pause = pauseButtonRect(w, h);
     const picked = this.gotGemUntil > world.time && !world.ended && !stormSignal(world);
     const receipt = picked && pending ? { x: 8, y: 77, w: w - 16, h: 22 } : null;
-    const tips = input?.isTouch ? this.skillHints(ctx, world, w, h, knob) : [null];
+    const tips = input?.isTouch && !burst ? this.skillHints(ctx, world, w, h, knob) : [null];
+    // v1.8.0：首按前的淡环先和技能教学一起占位。矮屏压缩环径，控件留在各自半屏。
+    const teachMove = this.firstRun && input?.isTouch && !input.joystickStarted && !joy;
     const warnings = this.stormWarnings(ctx, world, w, h, knob, hero);
     const bar = world.evac && this.evacPanel(world, w, h);
     const bars: Block[] = bar ? [bar, { ...bar, y: Math.floor(hero.y - bar.h) }, { ...bar, y: 54 }, { ...bar, y: 77 },
@@ -239,6 +245,15 @@ export class HUD {
             const unfold = !tight && !withCard && progress && progress !== bar && (!knob || knob.y > hero.y);
             const lane = unfold && warning ? warnings[0] ?? null : null;
             const blocks = [warning, progress, tip, ...fixed, lane];
+            let guide: Block = null;
+            if (teachMove) {
+              const area = { x: joystickRight() ? w / 2 : 8, y: 104, w: w / 2 - 8, h: bottom - 104 };
+              const x = joystickRight() ? w - 112 : 24;
+              guide = (!tight && h >= 400 && freeSpot({ x, y: h - 152, w: 88, h: 94 }, area, blocks))
+                || freeSpot({ x, y: bottom - 54, w: 64, h: 52 }, area, blocks);
+              if (!guide) continue;
+              blocks.push(guide);
+            }
             const trial = (card: Block) => {
               const pointers = (rect: Block) => planPointers(ctx, world, bosses, w, h, zoom, bossTop, progress, [...blocks, card, rect], tight);
               const panel = message && this.drawRadio(ctx, message, w, h, bossTop, hero,
@@ -246,7 +261,7 @@ export class HUD {
               if (message && !panel) return null;
               const paintPointers = withPointers ? pointers(panel?.spot ?? null) : null;
               if (withPointers && !paintPointers) return null;
-              return { card, warning, progress, tip, clock, strip, eventRect, panel, paintPointers };
+              return { card, warning, progress, tip, guide, clock, strip, eventRect, panel, paintPointers };
             };
             // 卡片和广播都可能改变剩余空位。只有最后选中的卡位才可以交给输入层。
             if (withCard) {
@@ -288,16 +303,17 @@ export class HUD {
       if (input?.isTouch) {
         this.drawTouch(ctx, input, w, h);
         this.drawSkillButton(ctx, world, w, h, null);
-      }
+      } else if (input) this.drawKeyboardSkill(ctx, world, skill);
       return;
     }
-    const { card, warning, progress, tip, clock, strip, eventRect, panel, paintPointers } = layout;
+    const { card, warning, progress, tip, guide, clock, strip, eventRect, panel, paintPointers } = layout;
     warning?.paint(warning.y);
     if (progress && world.evac) this.drawEvacProgress(ctx, world, world.evac, progress);
     if (card) this.armory.draw(ctx, card);
     else this.armory.hide();
     const radioRect = panel?.spot ?? null;
     const occupied: Rect[] = card ? [card] : [];
+    if (guide) occupied.push(guide);
     paintPointers?.(occupied);
     const ceiling = Math.min(warning?.y ?? h, progress?.y ?? h, radioRect?.y ?? h, tip?.y ?? h, knob?.y ?? h, ...occupied.map(r => r.y));
     if (narrow || strip) this.drawNarrowHud(ctx, world, w, h, hpRatio, ceiling, strip, clock);
@@ -326,6 +342,7 @@ export class HUD {
       }
     }
     panel?.paint();
+    if (panel && burst && input?.isTouch && !this.tutSeen) this.finishSkillTut();
     if (radioRect && this.results.current) this.results.markRead(dt);
     if (radioRect && radio === this.armory.feedback) this.armory.markRead(dt);
     if (!world.ended && !stormSignal(world)) {
@@ -345,6 +362,18 @@ export class HUD {
     }
     // v1.8.0：主角、警报、撤离、控件、教学、导航和关主血条必须完整。装备、协同和连杀最后排，
     // 共用本帧的实际占位。空间不足时只收紧或省去冲突的次要项，不回退到被占用的位置。
+    if (guide) {
+      const radius = guide.h > 52 ? 32 : 14;
+      const x = guide.x + guide.w / 2, y = guide.y + radius + 2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.strokeStyle = rgba(TOKENS.bone, 0.42);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+      drawText(ctx, '按住拖动', x, guide.y + guide.h - 10, { size: 15, weight: 600, color: TOKENS.bone, shadow: true });
+    }
     if (!narrow) {
       const gear: Rect[] = [];
       const fits: FitsHud = (x, y, width, height) => {
@@ -372,7 +401,7 @@ export class HUD {
     if (input?.isTouch) {
       this.drawTouch(ctx, input, w, h, !!rim);
       this.drawSkillButton(ctx, world, w, h, tip);
-    }
+    } else if (input) this.drawKeyboardSkill(ctx, world, skill);
   }
 
   /** 协同标签：被动栏下方一行彩色小标签，一眼看到当前激活的构筑 */
@@ -421,7 +450,7 @@ export class HUD {
     ctx.restore();
   }
 
-  /** 触屏控件：左侧虚拟摇杆（按下时显示，刻意做淡避免遮挡视线）+ 右上角暂停按钮 */
+  /** 触屏控件：虚拟摇杆（按下时显示，刻意做淡避免遮挡视线）+ 右上角暂停按钮 */
   private drawTouch(ctx: CanvasRenderingContext2D, input: Input, w: number, h: number, rim = false): void {
     const joy = input.joystick;
     if (joy) {
@@ -584,10 +613,16 @@ export class HUD {
 
   // v1.8.0：只占实际绘制的气泡，同一帧只结算一次教学状态。
   private skillHints(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, knob: Block): (SkillHint | null)[] {
-    if (world.ended || evacOrder(world, this.orderStart) || !this.shouldShowSkillTut(world, world.skill.state.ready)) return [null];
+    if (world.ended || evacOrder(world) || !this.shouldShowSkillTut(world, world.skill.state.ready)) return [null];
     const r = skillButtonRect(w, h);
     // v1.8.0：教学只有两行高度，技能短句里的逗号不能再拆出第三行。
-    const lines = ['被围时按右下圆钮', `${SKILL_ACTION[world.character.skill.kind]} ↓`];
+    // v1.8.0：先统一到右侧技能坐标求候选，再整组镜像回实际触区。
+    const mirror = joystickRight();
+    if (mirror) {
+      r.x = w - r.x - r.w;
+      if (knob) knob = { ...knob, x: w - knob.x - knob.w };
+    }
+    const lines = [mirror ? '被围时按左下圆钮' : '被围时按右下圆钮', `${SKILL_ACTION[world.character.skill.kind]} ↓`];
     const text = lines.join('，');
     const style: TextStyle = { size: 14, weight: 700, spacing: 0.02, align: 'center', color: TOKENS.ink };
     const tw = measureText(ctx, text, style);
@@ -598,10 +633,23 @@ export class HUD {
     if (knob) options.push({ ...small, x: knob.x - width - 2 }, { ...small, y: knob.y - 34 },
       { ...small, y: knob.y + knob.h + 2 });
     options.push({ ...small, y: r.y - 33 }, { ...small, y: tip.y - 34 }, { ...small, x: 6, y: r.y - 33 });
+    if (mirror) for (const option of options) option.x = w - option.x - option.w;
     return options;
   }
 
-  /** 触屏技能按钮：右下角圆形，就绪时琥珀光、冷却时扇形遮罩 */
+  // v1.8.0：复用技能预留区，键盘提示始终静态，减闪与普通模式一致。
+  private drawKeyboardSkill(ctx: CanvasRenderingContext2D, world: World, r: Rect): void {
+    const s = world.skill.state;
+    const sealed = world.rewards.pact?.def.op === 'pactSilence';
+    const color = s.ready && !sealed ? TOKENS.signal : TOKENS.bone;
+    const x = r.x + r.w / 2;
+    drawText(ctx, 'Q / 空格', x, r.y + 20, { size: 13, weight: 700, color: TOKENS.bone, shadow: true });
+    const text = sealed ? '已禁用' : s.ready ? '已就绪' : `冷却${Math.ceil(s.cooldownLeft)}秒`;
+    const opts = { size: 11, bg: color, h: 22 };
+    drawTag(ctx, text, x - tagSize(ctx, text, opts).w / 2, r.y + 43, opts);
+  }
+
+  /** 触屏技能按钮：摇杆对侧下角圆形，就绪时琥珀光、冷却时扇形遮罩 */
   private drawSkillButton(ctx: CanvasRenderingContext2D, world: World, w: number, h: number, tip: SkillHint | null): void {
     const sk = world.skill;
     const r = skillButtonRect(w, h);
@@ -609,7 +657,8 @@ export class HUD {
     const cy = r.y + r.h / 2;
     const rad = r.w / 2 - 4;
     const prog = sk.state.progress;
-    const ready = sk.state.ready;
+    const sealed = world.rewards.pact?.def.op === 'pactSilence';
+    const ready = sk.state.ready && !sealed;
     ctx.save();
     // 外圈
     ctx.globalAlpha = 0.85;
@@ -649,6 +698,8 @@ export class HUD {
       }
       ctx.restore();
       drawText(ctx, '可用', cx, cy + 16, { size: 14, weight: 800, spacing: 0.2, align: 'center', color: TOKENS.bone });
+    } else if (sealed) {
+      drawText(ctx, '已禁用', cx, cy, { size: 14, weight: 700, color: TOKENS.bone });
     } else {
       // Codex：冷却时中央画整数秒
       drawText(ctx, String(Math.ceil(sk.state.cooldownLeft)), cx, cy - 6, { size: 22, weight: 800, mono: true, align: 'center', color: TOKENS.bone });
@@ -664,7 +715,7 @@ export class HUD {
       if (tip.lines) tip.lines.forEach((line, i) => drawText(ctx, line, tip.x + tip.w / 2, tip.y + 8 + 16 * i, tip.style));
       else drawText(ctx, tip.text, tip.x + tip.w / 2, tip.y + 17, tip.style);
       ctx.save();
-    } else if (!ready && this.tutUntil !== 0 && !this.tutSeen) {
+    } else if (!ready && !sealed && this.tutUntil !== 0 && !this.tutSeen) {
       // 放过一次了：记下来，以后不再教
       this.finishSkillTut();
     }
@@ -719,6 +770,14 @@ export class HUD {
     return { y, boxes, end, paint: () => draws.forEach(draw => draw()) };
   }
 
+  // v1.8.0：首次实际画到合约才计时，进度变化、旋转屏幕都不续期。
+  private contractLabel(world: World): string {
+    if (world.contract.done) return '合约 ✓';
+    if (world.contract.failed) return '合约 ×';
+    if (this.firstRun && world.time < (this.extraUntil ??= world.time + N_CONTRACT_HOLD)) return '额外任务';
+    return '合约';
+  }
+
   /** 烬环倒计时右侧：本局合约（小标签 + 名称与进度；达成转金色、失败转灰） */
   private drawContract(ctx: CanvasRenderingContext2D, world: World, w: number): void {
     const c = world.contract;
@@ -732,7 +791,7 @@ export class HUD {
       return;
     }
     const x = w / 2 + CONTRACT_X;
-    drawText(ctx, c.done ? '合约 ✓' : c.failed ? '合约 ×' : '合约', x, 45, { ...LABEL, size: 14, spacing: 0.05, color: c.done ? PALETTE.gold : TOKENS.steel });
+    drawText(ctx, this.contractLabel(world), x, 45, { ...LABEL, size: 14, spacing: 0.05, color: c.done ? PALETTE.gold : TOKENS.steel });
     const label: TextStyle = { size: 14, weight: 600 };
     const available = w - PAD - measureText(ctx, world.kills.toLocaleString('en-US'), { size: 30, mono: true, weight: 600 }) - x - 6;
     const suffix = value.slice(def.name.length);
@@ -767,7 +826,7 @@ export class HUD {
     const inside = evac.inside || done;
     drawText(ctx, '撤离进度', x, cy, { ...LABEL, spacing: 0.06, size: 14, color: EVAC_COLOR });
     // v1.8.0：仅在撤离口令有效时引导进圈。部署和顿帧时 inside 尚未更新，脚下已经是信标时不催人走。
-    const enter = !inside && !world.bossesAlive().length && evacOrder(world, this.orderStart)
+    const enter = !inside && !world.bossesAlive().length && evacOrder(world)
       && Math.hypot(world.player.x - evac.x, world.player.y - evac.y) > evac.radius;
     const status = done ? '撤离成功' : world.player.dead ? '未能撤离' : inside ? '正在守信标'
       : enter ? '进绿圈守信标' : compact ? '进度暂停' : '离开光圈 · 进度暂停';
@@ -1049,8 +1108,8 @@ export class HUD {
     this.contractValue = value;
 
     const color = c.done ? PALETTE.gold : c.failed ? TOKENS.steel : TOKENS.bone;
-    const tagW = drawTag(ctx, c.done ? '合约 ✓' : c.failed ? '合约 ×' : '合约', right, y, { size: TYPE.body, bg: color, variant: 'outline', align: 'right' });
-    if (world.time >= this.contractUntil) return;
+    const tagW = drawTag(ctx, this.contractLabel(world), right, y, { size: TYPE.body, bg: color, variant: 'outline', align: 'right' });
+    if (world.time >= this.contractUntil && world.time >= (this.extraUntil ?? 0)) return;
     const end = right - tagW - 6;
     const width = end - left;
     if (width <= 0) return;
@@ -1413,7 +1472,7 @@ export class HUD {
     const pd = Math.hypot(p.x, p.y);
     if (pd >= R) return null; // 已出圈，有灼烧提示
     const near = R - pd < 160;
-    const early = world.time < 12;
+    const early = !this.firstRun && world.time < 12;
     if (!near && !early) return null;
     // 环上离玩家最近的点（玩家在圆心方向上的投影）
     const nx = pd > 1 ? p.x / pd : 1;
@@ -1442,14 +1501,28 @@ export class HUD {
     ctx.save();
     ctx.globalAlpha = a;
     ctx.fillStyle = PALETTE.emberHot;
+    // v1.8.0：首局临近边界才亮警戒纹，避免开场把玩家引出圈。
     ctx.translate(arrow.x + 8 + dx * 5, arrow.y + 8 + dy * 5);
-    ctx.rotate(ang);
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(-10, -5);
-    ctx.lineTo(-10, 5);
-    ctx.closePath();
-    ctx.fill();
+    if (this.firstRun) {
+      ctx.translate(-dx * 5, -dy * 5);
+      ctx.beginPath();
+      for (let i = -5; i <= 5; i += 5) {
+        ctx.moveTo(i + 1, -6);
+        ctx.lineTo(i + 3, -6);
+        ctx.lineTo(i - 1, 6);
+        ctx.lineTo(i - 3, 6);
+        ctx.closePath();
+      }
+      ctx.fill();
+    } else {
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(-10, -5);
+      ctx.lineTo(-10, 5);
+      ctx.closePath();
+      ctx.fill();
+    }
     ctx.restore();
     // 长句、短句都放不下时只保留方向，不覆盖前面排好的内容。
     blocks.push(arrow);
@@ -1477,8 +1550,10 @@ export class HUD {
   // v1.8.0：横竖屏均从技能触区反推血条右沿。先收掉关主角标，再压缩间距，保住全名和百分比。
   private drawBossBar(ctx: CanvasRenderingContext2D, boss: Enemy, count: number, w: number, h: number, knob: Block): number {
     const ratio = clamp(boss.hp / boss.maxHp, 0, 1);
-    const x = Math.max(w < 360 ? N_PAD : 40, Math.round((w - 560) / 2));
-    const right = Math.min(w - x, skillButtonRect(w, h).x - 10);
+    const pad = Math.max(w < 360 ? N_PAD : 40, Math.round((w - 560) / 2));
+    const skill = skillButtonRect(w, h);
+    const x = joystickRight() ? Math.max(pad, skill.x + skill.w + 10) : pad;
+    const right = joystickRight() ? w - pad : Math.min(w - pad, skill.x - 10);
     const bw = right - x;
     const rate = `${Math.ceil(ratio * 100)}%`;
     const percent: TextStyle = { size: 14, mono: true, align: 'right', color: TOKENS.bone, weight: 800, shadow: true };
@@ -1534,18 +1609,22 @@ export class HUD {
     const who: TextStyle = { size: b.instant ? 14 : 12, weight: 600, spacing: 0.1, color: b.color, shadow: true, alpha, align: 'left' };
     // v1.8.0：极矮窗口的长开场白可能有三行，给技能左侧留出整块底板及行尾标点的位置。
     const skill = skillButtonRect(w, h);
+    const room = Math.max(skill.x, w - skill.x - skill.w);
     const hasBoss = bossTop !== null;
-    const available = h < 360 && !hasBoss ? skill.x - 46 : w - 56;
+    const available = h < 360 && !hasBoss ? room - 46 : w - 56;
     const preferred = h < 520 ? Math.min(340, available) : available;
     const bottom = Math.min(h * 0.78 + (w < 640 ? 0 : (size + 8) / 2), h - (h < 520 ? 100 : 148));
     // v1.8.0：矮屏两侧各留一枚带距离的门或冠。紧凑底板在技能左侧时，至少留出一枚冠的宽度。
     const edge = hasBoss && h < 400 ? 74 : 0;
-    const narrow = Math.min(preferred, skill.x - (hasBoss ? MARKER_SIZE + 30 : 46), w - 2 * edge - 12);
+    const narrow = Math.min(preferred, room - (hasBoss ? MARKER_SIZE + 30 : 46), w - 2 * edge - 12);
     // v1.8.0：先挪整块广播，再收行距、缩短名号和改在技能左侧折行。每次试排都保留关键占位。
     const layout = (maxWidth: number, compact: boolean, blocks: (Rect | null)[]) => {
       const style = compact ? { ...body, size: 14 } : body;
       const pad = compact ? 6 : 12;
-      const lines = messages.flatMap(message => wrapText(ctx, message, maxWidth, style.size, body.weight));
+      // v1.8.0：极矮屏下，步距与相邻口令共用余下的行宽，保留数字和两位关主的动作。
+      const lines = compact && messages.length > 1 && b.duty
+        ? wrapText(ctx, messages.join('  '), maxWidth, style.size, body.weight)
+        : messages.flatMap(message => wrapText(ctx, message, maxWidth, style.size, body.weight));
       const lh = compact ? (b.instructions ? 14 : 15) : size + 8;
       const head = compact && b.instructions ? 0 : compact ? 18 : 22;
       const from = !head ? '' : compact ? speaker.split(' · ', 2).join(' · ') : speaker;
@@ -1566,7 +1645,7 @@ export class HUD {
       ?? layout(narrow, true, blocks)
       ?? (narrow < preferred ? layout(preferred, true, blocks) : null)
       // v1.8.0：出圈与技能教学夹住主角两侧时，按技能键左侧整行宽度重排，给导航另找位置。
-      ?? (b.instructions ? layout(skill.x - 18, true, blocks) : null)
+      ?? (b.instructions ? layout(room - 18, true, blocks) : null)
       // v1.8.0：闪现、冲锋后两侧空间不对称，按两侧实际余宽折行，扣掉边距、内衬及跟随上一行的标点。
       ?? layout(Math.max(60, leftRoom), true, blocks)
       ?? layout(Math.max(60, rightRoom), true, blocks)
@@ -1662,7 +1741,9 @@ export class HUD {
     ctx.restore();
   }
 
-  reset(): void {
+  reset(firstRun = false): void {
+    this.firstRun = firstRun;
+    this.extraUntil = this.broodUntil = null;
     this.armory.reset();
     this.results.reset();
     this.displayHp = 1;
@@ -1674,8 +1755,6 @@ export class HUD {
     this.gemTarget = undefined;
     this.tutUntil = 0;
     this.tutChecked = false;
-    this.earlyBeacon = null;
-    this.orderStart = 0;
     if (!this.gemTutSeen) {
       try { this.gemTutSeen = localStorage.getItem(GEM_TUT_KEY) === '1'; } catch { /* 使用内存标记 */ }
     }

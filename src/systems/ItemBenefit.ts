@@ -103,6 +103,8 @@ function weaponMods(w: { id: string; spec?: { modifiers?: readonly string[] } })
 
 /** 从真正读取乘区的攻击来源取对象；返回武器编号或角色技能名，由界面翻译武器名。 */
 export function effectTargets(world: World, key: ItemEffectKey): string[] {
+  // v1.8.0：满掉率时该词条无收益。复合道具的其余词条仍逐项独立判断。
+  if (key === 'chestChanceMul' && !canRaiseChestChance(world.difficulty.chestChanceMul)) return [];
   const skill = world.character.skill;
   const pass = world.character.passiveKey;
   const targets = world.weapons.filter(w => {
@@ -139,6 +141,11 @@ export function emitsProjectile(w: {id: string; arch?: Archetype}): boolean {
 // v1.8.0：风向袖标延长弹体寿命，按固定距离折返的镖不会因此飞得更远
 export function benefitsFromSleeve(w: { id: string; arch?: Archetype }): boolean {
   return emitsProjectile(w) && weaponArch(w) !== 'boomerang';
+}
+
+// v1.8.0：开局赠品、升级候选和已持有物件的受益检查用同一个概率上限。
+export function canRaiseChestChance(chance = 1): boolean {
+  return chance < 1;
 }
 
 export function hasBeneficiary(world: World, key: ItemEffectKey): boolean {

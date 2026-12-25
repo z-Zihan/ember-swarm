@@ -13,6 +13,8 @@ interface FloatText {
   visible?: () => boolean;
   /** 合并伤害：归属的敌人（null 为普通飘字，不参与合并）、通道、累计值、变色阈值 */
   owner: object | null;
+  // v1.8.0：合并窗口里只要有一次暴击，整条数字保留亮度。
+  critical: boolean;
   channel: number;
   total: number;
   hotAt: number;
@@ -74,7 +76,7 @@ export class FloatingTexts {
         size: 0,
         life: 0,
         maxLife: LIFE,
-        owner: null,
+        owner: null, critical: false,
         channel: 0,
         total: 0,
         hotAt: Infinity,
@@ -116,10 +118,12 @@ export class FloatingTexts {
     hotAt = Infinity,
     hotColor = color,
     window = MERGE_WINDOW,
+    critical = false,
   ): void {
     const index = this.indexOf(channel);
     const prev = index.get(owner);
     if (prev && prev.owner === owner && prev.channel === channel && prev.maxLife - prev.life < window && prev.life > 0) {
+      prev.critical ||= critical;
       prev.total += amount;
       prev.text = numText(prev.total);
       if (prev.total >= prev.hotAt) prev.color = prev.hotColor;
@@ -129,6 +133,7 @@ export class FloatingTexts {
     // add 写入的是队尾那一条
     const t = this.ring[(this.head + this.size - 1) % this.max] as FloatText;
     t.owner = owner;
+    t.critical = critical;
     t.channel = channel;
     t.total = amount;
     t.hotAt = hotAt;
@@ -190,13 +195,14 @@ export class FloatingTexts {
     }
   }
 
-  draw(ctx: CanvasRenderingContext2D, zoom = 1): void {
+  draw(ctx: CanvasRenderingContext2D, zoom = 1, px = Infinity, py = Infinity): void {
     if (this.size === 0) return;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     // 性能：彻底去掉 shadowBlur（手机/iOS 上每次触发独立高斯模糊缓冲），
     // 改用 1px 偏移深墨实底 fillText 垫底，两遍绘制减少 fillStyle 切换
     // v1.8.0：伤害合并通道都是对敌数字。普通文字包括自身受伤和烬烧，保底 12 屏幕像素。
+    const near = (40 / zoom) ** 2;
     const damageMin = Math.ceil(11 / zoom);
     const messageMin = Math.ceil(12 / zoom);
     let lastFont = '';
@@ -206,7 +212,7 @@ export class FloatingTexts {
       if (t.visible && !t.visible()) continue;
       const k = t.life / t.maxLife;
       const pop = k > 0.8 ? 1 + (k - 0.8) * 2 : 1;
-      ctx.globalAlpha = Math.min(1, k * 2.5);
+      ctx.globalAlpha = Math.min(1, k * 2.5) * (t.owner && !t.critical && (t.x - px) ** 2 + (t.y - py) ** 2 <= near ? 0.42 : 1);
       const f = fontOf(Math.max(t.owner ? damageMin : messageMin, Math.round((t.size * pop) / 2) * 2));
       if (f !== lastFont) {
         ctx.font = f;
@@ -221,7 +227,7 @@ export class FloatingTexts {
       const k = t.life / t.maxLife;
       // 出现时略微放大再回落，更有"弹"的感觉（量化到 2px）
       const pop = k > 0.8 ? 1 + (k - 0.8) * 2 : 1;
-      ctx.globalAlpha = Math.min(1, k * 2.5);
+      ctx.globalAlpha = Math.min(1, k * 2.5) * (t.owner && !t.critical && (t.x - px) ** 2 + (t.y - py) ** 2 <= near ? 0.42 : 1);
       const f = fontOf(Math.max(t.owner ? damageMin : messageMin, Math.round((t.size * pop) / 2) * 2));
       if (f !== lastFont) {
         ctx.font = f;

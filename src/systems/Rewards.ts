@@ -15,6 +15,11 @@ import { removeWhere } from '../game/math';
 import { allyBase } from '../game/Ally';
 import { updatePassives } from './PassiveHooks';
 
+// v1.8.0：仅在治疗实收为正时调用，防止小数回复四舍五入成零。
+export function healAmount(value: number): string {
+  return value < 0.01 ? '不足 0.01' : '+' + Number(value.toFixed(2));
+}
+
 export type Rarity = 1 | 2 | 3 | 4 | 5;
 export const RARITY_NAME: Readonly<Record<Rarity, string>> = { 1: '普通', 2: '精良', 3: '稀有', 4: '史诗', 5: '传说' };
 export const RARITY_COLOR: Readonly<Record<Rarity, string>> = { 1: '#B9B5AC', 2: '#8BCAA1', 3: '#93BFFF', 4: '#C9A6F1', 5: '#FFD878' };
@@ -149,11 +154,12 @@ const Q = (id: string, name: string, op: RewardOp, args: readonly number[], copy
 
 /** 6 张挑战卡：代价与收益同开同停 */
 export const PACT_REWARDS: readonly RewardDef[] = [
-  Q('Q1', '加班潮', 'pactOverdrive', [60, 0.5, 0.8], '60 秒内刷怪 +50%，同期武器伤害 +80%。'),
+  // v1.8.0：写清零散增援、实际吸回范围和击杀奖励上限。
+  Q('Q1', '加班潮', 'pactOverdrive', [60, 0.5, 0.8], '60 秒内零散增援 +50%，同期直击伤害 +80%。'),
   Q('Q2', '轻装急送', 'pactLightPack', [45, 0.35, 0.25, 0.7], '45 秒内最大生命 -35%，同期移速 +25%、冷却 ×0.70。'),
   Q('Q3', '静默条款', 'pactSilence', [40, 0.45], '40 秒内禁主动技能，同期联动 CD ×0.45。'),
-  Q('Q4', '无灯走廊', 'pactDarkCorridor', [30, 1.8], '30 秒内经验不吸附，到期这批经验 ×1.8 吸回。'),
-  Q('Q5', '红线账本', 'pactRedLine', [50, 0.4, 15, 12, 120], '50 秒内受击 +40%，同期每击败 15 敌记 12 信用点。'),
+  Q('Q4', '无灯走廊', 'pactDarkCorridor', [30, 1.8], '30 秒内经验不吸附，到期吸回地上剩余经验，数量 ×1.8。'),
+  Q('Q5', '红线账本', 'pactRedLine', [50, 0.4, 15, 12, 120], '50 秒内受击 +40%，每击败 15 只得 12 信用点，最多 120。'),
   Q('Q6', '单挑契', 'pactDuel', [0.65, 80], '对签约时血条上的关主伤害 +65%，击破得 80 信用点。此前禁疗，含吸血和再生。'),
 ];
 
@@ -233,6 +239,8 @@ export class RewardState {
     // v1.8.0：禁疗时不发即时药贴，邮袋里已有的药贴到点后等解约。
     if (key === 'reward:U06') return this.world.player.healBlocked;
     if (key === 'reward:U07') return !longestCooldown(this.world.weapons);
+    // v1.8.0：静默要有真正生效过的联动，换装后仍认本局记录。
+    if (key === 'reward:Q3' && !this.world.links.hasEffect) return true;
     if (key === 'reward:Q6') return !!this.pact || !bossAlive(this.world);
     return !!this.pact && key.startsWith('reward:Q') && REWARD_BY_ID.has(key.slice(7));
   }
@@ -348,7 +356,8 @@ export function endPact(w: World, won = false): void {
     // v1.8.0：单挑契随关主击破结算，奖励用飘字提示，给击破和剩余关主留出无线电
     const credits = def.args[1] ?? 80;
     rs.pactCredits += credits;
-    w.texts.add(p.x, p.y - 44, `${def.name} · +${credits} 信用点`, PALETTE.gold, 16);
+    // v1.8.0：普通合约固定在上方 44，单挑契和顺延药贴各上移一行。
+    w.texts.add(p.x, p.y - 76, `${def.name} · +${credits} 信用点`, PALETTE.gold, 16);
   } else {
     w.announce('挑战', `${def.name} ${won ? '兑现' : '结束'}`, PALETTE.gold, 2.5);
   }
@@ -361,7 +370,11 @@ export function updateRewards(dt: number, w: World): void {
   if (rs.speedBuffLeft > 0) rs.speedBuffLeft = Math.max(0, rs.speedBuffLeft - dt);
   if (rs.bulletShieldLeft > 0) { rs.bulletShieldLeft = Math.max(0, rs.bulletShieldLeft - dt); if (rs.bulletShieldLeft === 0) rs.bulletShieldCharges = 0; }
   if (rs.healOnLowLeft > 0) rs.healOnLowLeft = Math.max(0, rs.healOnLowLeft - dt);
-  if (rs.healOnLowLeft > 0 && p.hp < p.maxHp * 0.25 && !p.healBlocked) { p.heal(20, true); rs.healOnLowLeft = 0; w.texts.add(p.x, p.y - 30, '急救钟 +20', PALETTE.heal, 13); }
+  if (rs.healOnLowLeft > 0 && p.hp < p.maxHp * 0.25 && !p.healBlocked) {
+    const healed = p.heal(20, true);
+    rs.healOnLowLeft = 0;
+    if (healed > 0) w.texts.add(p.x, p.y - 30, `急救钟 ${healAmount(healed)}`, PALETTE.heal, 13);
+  }
   // 挑战计时（单挑契 Infinity，到 Boss 死亡）
   if (rs.pact && Number.isFinite(rs.pact.left)) {
     rs.pact.left -= dt;
@@ -400,7 +413,7 @@ export function updateRewards(dt: number, w: World): void {
     const def = replay.def;
     rs.storedReplay = null;
     // v1.8.0：重放成功才提示，顺延的药贴在解约信用点上方另起一行。
-    const offset = replay.releasedAt === undefined ? 50 : 88;
+    const offset = replay.releasedAt === undefined ? 50 : 108;
     if (replaySupply(def, w)) w.texts.add(p.x, p.y - offset, `邮袋隔层 · ${def.name}`, PALETTE.gold, 13);
   }
   updatePassives(dt, w);

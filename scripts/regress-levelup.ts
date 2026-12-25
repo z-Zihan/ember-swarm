@@ -584,4 +584,54 @@ for (const id of ['missile', 'orbit'] as const) test('放逐进化后重掷、�
   assert.ok(freshRun.draw().some(evo));
 });
 
+// v1.8.0：在规则入口同时验证退钉和禁疗，包含下一手重建与旧手提交。
+test('钉药贴后签单挑契', () => {
+  const { w, draw, corner } = setup();
+  restrict(w, ['reward:U06', 'reward:Q6', 'reward:U01']);
+  const hand = draw(h => h.some(key('reward:U06')) && h.some(key('reward:Q6')));
+  const patch = hand.find(key('reward:U06'))!;
+  corner('pin', patch);
+  assert.equal(markedKey(w), patch.key);
+  upgrade(w, hand.find(key('reward:Q6'))!);
+  assert.ok(w.player.healBlocked && canPin(w));
+  assert.equal(patch.apply(w), false);
+  assert.ok(!draw().some(key(patch.key)) && canPin(w));
+});
+
+// v1.8.0：只剩进化和另有补给两种牌池，固定抽值分别覆盖概率两侧。
+for (const more of [false, true]) test('禁疗进化边界，另有补给 ' + more, () => {
+  for (const blocked of [false, true]) {
+    const { w } = setup();
+    ready(w);
+    restrict(w, more ? ['reward:U01'] : []);
+    if (blocked) applyReward(REWARD_BY_ID.get('Q6')!, w);
+    let evolutions = 0, supplies = 0;
+    for (let i = 0; i < 100; i++) {
+      Math.random = () => i / 100;
+      const cards = rollUpgrades(w);
+      assert.ok(cards.length);
+      const evolved = cards.some(key('evolve:missile_prime'));
+      assert.equal(evolved, (blocked && !more) || i < 35);
+      if (evolved) evolutions++;
+      else if (cards.some(key('reward:U01'))) supplies++;
+      else assert.deepEqual(cards.map(o => o.key), ['heal']);
+    }
+    assert.deepEqual([evolutions, supplies], [blocked && !more ? 100 : 35, more ? 65 : 0]);
+  }
+});
+for (const why of ['缺等级', '缺被动', '试射', '封条']) test('禁疗不能绕过' + why, () => {
+  const { w } = setup();
+  ready(w);
+  restrict(w, []);
+  applyReward(REWARD_BY_ID.get('Q6')!, w);
+  if (why === '缺等级') w.weapons[0]!.level--;
+  if (why === '缺被动') w.player.passiveLevels.power--;
+  if (why === '试射') w.trialWeapon = { id: 'missile', left: 1 };
+  if (why === '封条') w.banished.add('evolve:missile_prime');
+  for (const n of [0, 0.99]) {
+    Math.random = () => n;
+    assert.deepEqual(rollUpgrades(w).map(o => o.key), ['heal']);
+  }
+});
+
 process.stdout.write(`升级规则通过 ${groups} 组（钉卡、重掷、放逐、试用、提交校验）\n`);

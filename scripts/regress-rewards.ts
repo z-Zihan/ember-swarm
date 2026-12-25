@@ -503,7 +503,8 @@ check('K2-3 禁疗时不能提示回血', () => {
 });
 
 check('K2-4 协议池', () => {
-  const ids = rollMutationOffer(999);
+  // v1.8.0：在有投射敌人的第六关检查完整协议池。
+  const ids = rollMutationOffer(999, fresh('survivor', {}, [], 6).level);
   assert.ok(!ids.includes('rangedHorde') && ids.includes('ironRain'));
   assert.equal(ids.length, new Set(ids).size);
   const w = fresh('survivor', {}, [], 6, 2);
@@ -1012,7 +1013,12 @@ for (const id of ['boomerang', 'g_boomerang_01']) check('复评3 回程连锁 ' 
     close(wp.remainingCooldown!, Math.max(0, before - (id === 'boomerang' ? dt : 0) - base * 0.12));
     assert.ok(wp.remainingCooldown! < cd);
     const gems = w.gems.length;
-    assert.equal(w.links.update(dt, w)?.def.id, link);
+    // v1.8.0：回执仍落石。两只都已死，拆线没有目标，不能扣冷却或记生效。
+    assert.equal(w.links.update(dt, w)?.def.id, link === 'receipt' ? link : undefined);
+    if (link === 'screwLoose') {
+      assert.equal(w.links.active.find(l => l.def.id === link)!.cdLeft, 0);
+      assert.equal(w.links.effectCount(link), 0);
+    }
     assert.equal(w.gems.length - gems, link === 'receipt' ? 1 : 0);
     assert.equal(w.links.update(dt, w), null);
   }

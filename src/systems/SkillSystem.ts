@@ -221,7 +221,8 @@ export class SkillSystem {
           if (b.burn) applyBurn(e, b.dmg * 0.3, world);
         }
         world.camera.shake(0.5);
-        world.particles.burst(b.x, b.y, this.spec.color, 30, 320, { life: 0.5 });
+        // v1.8.0：技能也从模拟前的按键入口触发，显式标出友方光效。
+        world.particles.burst(b.x, b.y, this.spec.color, 30, 320, { friendly: true, life: 0.5 });
         b.t = 99;
       }
     }
@@ -273,7 +274,7 @@ export class SkillSystem {
         const hit = world.enemiesNear(p.x, p.y, r, this.scratch);
         for (const e of hit) damageEnemy(world, e, dmgBase, e.x - p.x, e.y - p.y, 320);
         world.camera.shake(0.4);
-        world.particles.burst(p.x, p.y, color, 40, 360, { life: 0.5 });
+        world.particles.burst(p.x, p.y, color, 40, 360, { friendly: true, life: 0.5 });
         break;
       }
       case 'dash':
@@ -296,7 +297,7 @@ export class SkillSystem {
           const hit = world.enemiesNear(x0 + (fx * d) / 2, y0 + (fy * d) / 2, d / 2 + 16, this.scratch);
           for (const e of hit) applyBurn(e, blinkBurn, world);
         }
-        world.particles.burst(x0, y0, color, 20, 200, { life: 0.3 });
+        world.particles.burst(x0, y0, color, 20, 200, { friendly: true, life: 0.3 });
         break;
       }
       case 'shield': {
@@ -319,7 +320,7 @@ export class SkillSystem {
           e.chillTime = Math.max(e.chillTime, sk.power);
           e.chillMul = 0.01;
         }
-        world.particles.burst(p.x, p.y, '#cfe8ff', 40, 300, { life: 0.6 });
+        world.particles.burst(p.x, p.y, '#cfe8ff', 40, 300, { friendly: true, life: 0.6 });
         break;
       }
       case 'summon': {

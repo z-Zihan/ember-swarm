@@ -13,7 +13,7 @@
  * Items.ts 的数据层只引类型与 ItemBenefit.ts（后者也只引类型），避免和 Rewards / Combat / 注册表形成模块环。
  */
 import type { BuildPref } from './BuildPrefs';
-import { BENEFIT_BY_KEY, BENEFIT_SELF, ITEM_EFFECT_NAME, itemPrimaryKeyOf } from './ItemBenefit';
+import { BENEFIT_BY_KEY, BENEFIT_SELF, ITEM_EFFECT_NAME, canRaiseChestChance, itemPrimaryKeyOf } from './ItemBenefit';
 import { loadImage } from '../render/assets';
 
 export type ItemEffectKey =
@@ -553,6 +553,8 @@ function effectKey(effects: ItemEffects): string {
  */
 /** 同一套零件没有隐藏机制，区别在伸多远、打多重，以及顺带照顾谁。 */
 const FIELD_USE: Readonly<Record<string, string>> = {
+  // v1.8.0：道具卡主行显示合计，另用短句说明百分点和停回条件。
+  i057: '护甲每级加 3 个百分点。', i058: '受伤后停回 3 秒。',
   i001: '够不着边上的虫？近战圈伸长一点。', i005: '想隔一步扫虫，就再加长些。', i007: '想扫得更远，这根比隘口的还长。',
   i062: '边跑边扫，人跑得快，近战圈也大。', i065: '只想把近战圈撑大，就拿长的。', i068: '扫得宽，还能把虫推远。',
   i002: '靠反伤清虫，先让它挨一下疼的。', i004: '虫撞上来，反打比车场那件重些。', i008: '专挑反伤，这件比隘口的更狠。',
@@ -584,7 +586,7 @@ function finalizeItems(rows: readonly ItemRow[]): ItemDef[] {
     const name = `${variant}${objects[n % objects.length] ?? '班组'}${uses[Math.floor(n / objects.length) % uses.length] ?? '工具'}`;
     out.push({
       id: r.id, name, rarity: r.rarity, pref: r.pref, max: r.max, effects: r.effects,
-      desc: effectsDesc(r.effects), color: ITEM_RARITY_COLOR[r.rarity],
+      desc: effectsDesc(r.effects) + itemNote(r.id), color: ITEM_RARITY_COLOR[r.rarity],
       homeAct: act, flavor: FLAVOR_BY_KEY[key], fieldUse: FIELD_USE[r.id], benefit: BENEFIT_BY_KEY[key] ?? BENEFIT_SELF,
     });
   }
@@ -594,6 +596,11 @@ function finalizeItems(rows: readonly ItemRow[]): ItemDef[] {
 export const ITEM_DEFS: readonly ItemDef[] = finalizeItems([...CODEX_ROWS, ...CC_ROWS]);
 export const ITEM_BY_ID: ReadonlyMap<string, ItemDef> = new Map(ITEM_DEFS.map((d) => [d.id, d]));
 export const ITEM_IDS: readonly string[] = ITEM_DEFS.map((d) => d.id);
+
+// v1.8.0：税关钥匙与内廷钥匙胚只有掉率一项，满概率时不发。复合件仍能提供其他收益。
+export function itemAvailable(item: ItemDef, chestChance = 1): boolean {
+  return item.effects.chestChanceMul === undefined || canRaiseChestChance(chestChance) || Object.keys(item.effects).length > 1;
+}
 
 /** 某一幕出勤的道具（本幕件 + 通用件）；onlyHome = 只算本幕件 */
 export function itemsForAct(act: number, onlyHome = false): readonly ItemDef[] {
@@ -647,7 +654,12 @@ export function itemLevelDesc(def: ItemDef, toLevel: number): string {
     }
     parts.push(`${ITEM_EFFECT_NAME[key]} ${effectText(key, v)}／级，升后累计 ${effectText(key, total[key])}`);
   }
-  return parts.join('；');
+  return parts.join('；') + itemNote(def.id);
+}
+
+// v1.8.0：升级后仍能读到护甲单位和再生条件。
+function itemNote(id: string): string {
+  return id === 'i057' ? '（每点是一个百分点）' : id === 'i058' ? '（受伤后停回 3 秒）' : '';
 }
 
 /** 每级效果的文案（升级卡第一行） */

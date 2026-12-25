@@ -137,7 +137,9 @@ export function damageEnemy(
   }
   // 暴击（角色 / 异变加成；opts.crit 为烫手纪念币的必暴击）
   const crit = (world.player.character?.mods.crit ?? 0) + (world.player.mods.critAdd ?? 0);
-  if (opts?.crit || (crit > 0 && Math.random() < crit)) {
+  // v1.8.0：复用本次判定给画面标出暴击，不能按伤害大小猜测。
+  const critical = opts?.crit || (crit > 0 && Math.random() < crit);
+  if (critical) {
     dmg *= 1.6 * (world.player.mods.critDamageMul ?? 1); // v1.2 道具：暴击伤害
     // v1.8.0：决斗者暴击时有两成机会伤害再翻倍，仍算一次命中
     if (world.character.passiveKey === 'critChain' && world.character.id === 'duelist' && Math.random() < 0.2) {
@@ -176,19 +178,19 @@ export function damageEnemy(
     enemy.blockFlash = 0.15;
     const fx = enemy.x + Math.cos(enemy.angle) * enemy.radius * 1.1;
     const fy = enemy.y + Math.sin(enemy.angle) * enemy.radius * 1.1;
-    world.texts.addDamage(enemy, TEXT_BLOCKED, enemy.x, enemy.y - enemy.radius - 4, dmg, PALETTE.steel, 10);
-    world.particles.burst(fx, fy, BLOCK_SPARK, 5, 260, { life: 0.2, size: 1.4 });
+    world.texts.addDamage(enemy, TEXT_BLOCKED, enemy.x, enemy.y - enemy.radius - 4, dmg, PALETTE.steel, 10, undefined, undefined, undefined, critical);
+    world.particles.burst(fx, fy, BLOCK_SPARK, 5, 260, { friendly: !critical, life: 0.2, size: 1.4 });
   } else if (oneShot) {
     // 秒杀：只出火花，不出数字
-    world.particles.burst(enemy.x, enemy.y, '#ffffff', 3, 220, { life: 0.18, size: 1.6 });
+    world.particles.burst(enemy.x, enemy.y, '#ffffff', 3, 220, { friendly: !critical, life: 0.18, size: 1.6 });
   } else if (opts?.fractional) {
     // v1.6：区域 / 光环的持续伤害走节拍——飘字按敌人合并、不出白色命中火花
-    world.texts.addDamage(enemy, TEXT_ZONE, enemy.x, enemy.y - enemy.radius - 4, dmg, PALETTE.text, 12, HOT_HIT, PALETTE.emberHot, ZONE_TEXT_WINDOW);
+    world.texts.addDamage(enemy, TEXT_ZONE, enemy.x, enemy.y - enemy.radius - 4, dmg, PALETTE.text, 12, HOT_HIT, PALETTE.emberHot, ZONE_TEXT_WINDOW, critical);
   } else {
-    world.texts.addDamage(enemy, TEXT_HIT, enemy.x, enemy.y - enemy.radius - 4, dmg, PALETTE.text, 13, HOT_HIT, PALETTE.emberHot);
-    world.particles.burst(enemy.x, enemy.y, '#ffffff', 3, 220, { life: 0.18, size: 1.6 });
+    world.texts.addDamage(enemy, TEXT_HIT, enemy.x, enemy.y - enemy.radius - 4, dmg, PALETTE.text, 13, HOT_HIT, PALETTE.emberHot, undefined, critical);
+    world.particles.burst(enemy.x, enemy.y, '#ffffff', 3, 220, { friendly: !critical, life: 0.18, size: 1.6 });
     // 护盾兵被绕背/侧击：额外一簇暖色火花，提示打中了弱点
-    if (enemy.def.shield) world.particles.burst(enemy.x, enemy.y, BACKSTAB_SPARK, 5, 200, { life: 0.25, size: 1.6 });
+    if (enemy.def.shield) world.particles.burst(enemy.x, enemy.y, BACKSTAB_SPARK, 5, 200, { friendly: !critical, life: 0.25, size: 1.6 });
   }
   if (opts?.fractional) {
     if (world.time - world.zoneSfxAt >= ZONE_SFX_GAP) {
@@ -197,7 +199,7 @@ export function damageEnemy(
     }
   } else world.audio.play('hit');
 
-  if (enemy.hp <= 0) killEnemy(world, enemy);
+  if (enemy.hp <= 0) killEnemy(world, enemy, true, critical);
   return dealt;
 }
 
@@ -244,7 +246,7 @@ export function tickBurn(world: World, enemy: Enemy, dt: number): void {
 }
 
 /** 击杀敌人。dropLoot=false 时不掉经验/宝箱（如自爆蛹自爆） */
-export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
+export function killEnemy(world: World, enemy: Enemy, dropLoot = true, critical = false): void {
   // v1.8.0：雷役电弧和碎瓷会同步触发下一次击杀，先锁定死亡再发放任何奖励
   if (enemy.dead) return;
   enemy.dead = true;
@@ -283,9 +285,9 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true): void {
   const scale = radius / 10;
 
   // 爆裂：火花 + 余烬点 + 冲击环
-  world.particles.burst(x, y, def.color, Math.round(8 + scale * 6), 260 + scale * 40, { life: 0.5 });
-  world.particles.burst(x, y, PALETTE.emberHot, Math.round(3 + scale * 3), 120, { kind: 'dot', life: 0.7, size: 2.5, drag: 2 });
-  world.particles.ring(x, y, def.color, radius * 2.4, 0.3, 2 + scale);
+  world.particles.burst(x, y, def.color, Math.round(8 + scale * 6), 260 + scale * 40, { friendly: !critical, life: 0.5 });
+  world.particles.burst(x, y, PALETTE.emberHot, Math.round(3 + scale * 3), 120, { friendly: !critical, kind: 'dot', life: 0.7, size: 2.5, drag: 2 });
+  world.particles.ring(x, y, def.color, radius * 2.4, 0.3, 2 + scale, !critical);
   // 碎裂：体色亮/暗两种碎片翻滚飞散
   emitShards(world, x, y, def.color, scale);
 

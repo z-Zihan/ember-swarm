@@ -496,11 +496,11 @@ class Game {
           this.openPause();
           break;
         }
-        // 主角技能：桌面 Q / 空格，触屏右下角按钮
+        // 主角技能：桌面 Q / 空格，触屏点摇杆对侧按钮
         if (!world.ended && (input.skillPressed || input.pressedAny('KeyQ', 'Space'))) {
           if (world.skill.cast(world)) this.audio.play('select');
         }
-        // 触屏：右上角暂停按钮（其余触点在左侧形成摇杆，不作为点击）
+        // 触屏：右上角暂停按钮（摇杆触点，不作为点击）
         const c = input.consumeClick();
         if (input.isTouch && !world.ended) {
           if (c && !c.target) {
@@ -758,7 +758,8 @@ class Game {
       this.startRun();
       return;
     }
-    this.mutation.open(rollMutationOffer(), this.runContract, defaultPref);
+    // v1.8.0：按要出发的关卡筛掉没有远程增援的铁雨。
+    this.mutation.open(rollMutationOffer(undefined, lv), this.runContract, defaultPref);
     const difficulty = difficultyOf(this.runTier);
     this.mutation.runLabel = `第 ${this.runLevel + 1} 关 · ${lv.name}`;
     this.mutation.difficultyLabel = `${difficulty.name} / 难度 ×${difficulty.creditMul.toFixed(2)}`;
@@ -789,7 +790,9 @@ class Game {
     this.world = world;
     this.resetFpsSampling();
     this.applyPerfLevel(0);
-    this.hud.reset();
+    // v1.8.0：开局引导只跟本次出发的首局状态走。
+    this.input.joystickStarted = false;
+    this.hud.reset(this.records.runs === 0);
     // v1.8.0：技能和各模拟子步产生的结果都交到本局的界面，避免下一步先覆盖横幅。
     world.onBattleResult = result => this.hud.results.receive(result);
     // 新开一局：章节背景从第 1 章直接显示，不要从上一局的章节交叉淡入

@@ -1,6 +1,6 @@
 import { stormGateSide, updateBossProps, updateStormGates, type BossProp } from '../systems/BossProps';
 import type { BuildPref } from '../systems/BuildPrefs';
-import { REWARD_BY_ID, RewardState, updateRewards, pactHurtMul, rewardOnHurt, tryLethalBadge, pactCooldownMul, pactSpeedMul, pactNoMagnet, pactSkillLocked } from '../systems/Rewards';
+import { REWARD_BY_ID, healAmount, RewardState, updateRewards, pactHurtMul, rewardOnHurt, tryLethalBadge, pactCooldownMul, pactSpeedMul, pactNoMagnet, pactSkillLocked } from '../systems/Rewards';
 import { onReturnHit, onVolley, onPickup, onChest, onChillEnd, onShieldBreak } from '../systems/PassiveHooks';
 import { LinkSystem, type LinkDef } from '../systems/Links';
 import { BOSSES } from '../systems/Bosses';
@@ -43,7 +43,7 @@ import { EVAC_COLOR, EvacBeacon } from '../systems/Evac';
 import { EventDirector } from '../systems/Events';
 import { LEVEL_EVAC_HOLD, LEVEL_EVENT_INTERVAL, LEVEL_EVENT_START, levelScaling } from '../systems/Levels';
 import { applyDifficultyTier, computeMutationModifiers, creditMultiplier, type MutationId, type MutationModifiers } from '../systems/Mutations';
-import { itemBonuses, itemWorldEffects, itemsForAct, type ItemBonuses } from '../systems/Items';
+import { itemBonuses, itemWorldEffects, itemAvailable, itemsForAct, type ItemBonuses } from '../systems/Items';
 import { hitsSlopeEgg, difficultyOf, levelAt, type DifficultyTier, type LevelDef } from '../systems/Levels';
 import { Spawner, waveParams } from '../systems/Spawner';
 import { SpatialHash } from '../systems/SpatialHash';
@@ -598,9 +598,9 @@ export class World {
     // S3 随身药格
     if (this.autoPatch > 0 && p.hp > 0 && p.hp < p.maxHp * 0.4) {
       this.autoPatch--;
-      p.heal(18);
-      // v1.8.0：单挑契禁止治疗时不显示已回血
-      if (!p.healBlocked) this.texts.add(p.x, p.y - 40, '随身药格 +18', PALETTE.heal, 13);
+      // v1.8.0：只报实收，保留原来的消耗次数。
+      const healed = p.heal(18);
+      if (healed > 0) this.texts.add(p.x, p.y - 40, `随身药格 ${healAmount(healed)}`, PALETTE.heal, 13);
     }
     // A2 冷灰步
     const a2 = this.base('A2');
@@ -724,7 +724,8 @@ export class World {
    */
   private applyHomeActOpening(): void {
     if (this.character.homeAct !== this.level.act) return;
-    const gifts = itemsForAct(this.level.act, true).filter((d) => d.rarity === 1);
+    // v1.8.0：开局赠品同样不能送满掉率的钥匙。
+    const gifts = itemsForAct(this.level.act, true).filter((d) => d.rarity === 1 && itemAvailable(d, this.difficulty.chestChanceMul));
     const gift = gifts.length ? gifts[randInt(0, gifts.length - 1)] : undefined;
     if (gift && this.addItem(gift.id)) this.homeGiftName = gift.name;
     this.homeLineDelay = HOME_LINE_AT;
@@ -1328,6 +1329,8 @@ export class World {
 
     this.rebuildGrid();
     this.updateEnemies(enemyDt, bossDt);
+    // v1.8.0：在手、离场武器和己方弹体共用同一个近身粒子标记。
+    this.particles.weaponEffects = true;
     if (this.ashLeft <= 0) {
       for (const w of this.weapons) {
         const n0 = this.projectiles.length;
@@ -1345,6 +1348,7 @@ export class World {
       }
     }
     this.updateProjectiles(dt);
+    this.particles.weaponEffects = false;
     if (enemyDt > 0) this.updateEnemyProjectiles(enemyDt);
     this.updateHazards(dt);
     this.updateContactDamage();
@@ -1409,7 +1413,7 @@ export class World {
     const healed = this.player.tickRegen(dt);
     if (healed > 0) {
       const p = this.player;
-      this.texts.add(p.x, p.y - 22, `+${Math.round(healed * 10) / 10}`, PALETTE.heal, 12);
+      this.texts.add(p.x, p.y - 22, healAmount(healed), PALETTE.heal, 12);
     }
   }
 
@@ -1949,6 +1953,8 @@ export class World {
   hurtPlayer(amount: number, source: 'contact' | 'bullet' | 'blast' | 'zone' = 'contact', by?: string): boolean {
     const { player } = this;
     if (this.ashLeft > 0) return false; // A8 灰身：不受伤
+    // v1.8.0：斥候落地只免接触，沿用成功施放的模拟时刻，顿帧不扣保护时间。
+    if (source === 'contact' && this.character.id === 'scout' && this.time - this.skill.lastCastAt < 0.2 - 1e-9) return false;
     if (this.rewards.phaseLeft > 0 && source === 'contact') return false; // 折返脚跟：穿身
     // 异变的敌人伤害乘区
     amount = amount * (this.difficulty.enemyDamageMul ?? 1);
@@ -2162,7 +2168,8 @@ export class World {
       this.camera.shake(0.2);
       this.particles.burst(c.x, c.y, PALETTE.gold, 36, 380, { life: 0.7, size: 2.5 });
       this.particles.ring(c.x, c.y, PALETTE.gold, 120, 0.5, 4);
-      this.texts.add(player.x, player.y - 26, `+${Math.round(healed)} HP`, PALETTE.heal, 18);
+      // v1.8.0：禁疗或满血时照常吸石，不报零回复。
+      if (healed > 0) this.texts.add(player.x, player.y - 26, `${healAmount(healed)} HP`, PALETTE.heal, 18);
     }
   }
 }

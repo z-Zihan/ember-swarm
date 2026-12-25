@@ -5,7 +5,7 @@ import { rgba, TOKENS } from '../render/color';
 import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/heroSprites';
 import { BASE_NODE_IDS, baseNodePrice, basePrereqMet } from '../systems/BaseTree';
 import { drawCreditIcon, drawSpeakerIcon } from './icons';
-import type { Input } from '../systems/Input';
+import { touchDirections, type Input } from '../systems/Input';
 import {
   contains,
   drawEmberButton,
@@ -31,9 +31,11 @@ export type TitleAction = 'start' | 'level' | 'character' | 'save' | 'base' | 'm
 /** 版本角标 */
 const VERSION = `v${__APP_VERSION__}`;
 
-const CONTROLS: readonly [string, string][] = [
+// v1.8.0：含触屏方位的键名在绘制时取值，回标题后不用刷新页面。
+type Control = [string | (() => string), string];
+const CONTROLS: readonly Control[] = [
   ['WASD / 方向键', '移动'],
-  ['触屏左半屏拖动', '移动（手机 / 平板）'],
+  [() => `触屏${touchDirections().move}拖动`, '移动（手机 / 平板）'],
   ['自动', '武器会自动攻击附近的敌人'],
   ['1 / 2 / 3 / 4', '升级时按卡片序号选'],
   ['Q / 空格', '技能亮了就按'],
@@ -52,11 +54,11 @@ const TIPS = [
 ];
 
 /** 触屏版的操作说明（手机上没有键盘） */
-const TOUCH_CONTROLS: readonly [string, string][] = [
-  ['左半屏按住拖动', '移动（轻推慢走、推满快跑）'],
+const TOUCH_CONTROLS: readonly Control[] = [
+  [() => `${touchDirections().move}按住拖动`, '移动（轻推慢走、推满快跑）'],
   ['自动', '武器会自动攻击附近的敌人'],
   ['点按卡片', '升级时选择强化'],
-  ['右下技能', '亮了就按'],
+  [() => `${touchDirections().skill}技能`, '亮了就按'],
   ['点右上暂停', '点「继续游戏」回来'],
 ];
 
@@ -330,9 +332,9 @@ export class TitleScreen {
       drawRule(ctx, L.left, L.premiseY - 19, 72, TOKENS.signal, alpha);
     }
     const lines = this.firstRun ? [
-      this.touch ? '左半屏拖动移动 · 武器自动攻击' : 'WASD 或方向键移动 · 武器自动攻击',
+      this.touch ? `${touchDirections().move}拖动移动 · 武器自动攻击` : 'WASD 或方向键移动 · 武器自动攻击',
       EVAC,
-      this.touch ? '右下技能亮了就按' : '技能亮了按 Q 或空格',
+      this.touch ? `${touchDirections().skill}技能亮了就按` : '技能亮了按 Q 或空格',
     ] : ['虫巢一关一关打出去。守住信号，肃清五片巢群。'];
     lines.forEach((line, i) => drawText(ctx, line, L.left, L.premiseY + i * (h < 520 ? 18 : 23),
       fitTextStyle(ctx, line, width, { size: h < 520 ? 14 : 16, weight: 600, align: 'left',
@@ -541,7 +543,13 @@ export class TitleScreen {
     drawText(ctx, '关闭', this.closeRect.x + 22, top + 28, { size: 14, weight: 700, color: TOKENS.bone });
 
     const controls = this.touch ? TOUCH_CONTROLS : CONTROLS;
-    const tips = TIPS.flatMap(t => wrapText(ctx, t, iw - 12, 13));
+    // v1.8.0：首局用战斗里的精英贴图，换行时给整条说明留出图位。
+    const tips = TIPS.flatMap((t, i) => {
+      const elite = this.firstRun && i === 2;
+      const lines = wrapText(ctx, t, iw - (elite ? 38 : 12), 13);
+      const rows = elite && lines.length > 1 ? t.split(/(?<=，)/) : lines;
+      return rows.map((text, row) => ({ text, elite, row }));
+    });
     const y0 = top + 60;
     const viewH = ph - 100;
     const tipsTop = 62 + controls.length * 34;
@@ -554,7 +562,8 @@ export class TitleScreen {
     ctx.clip();
     const heading = { size: 12, weight: 700, align: 'left', color: TOKENS.signal } as const;
     drawText(ctx, this.touch ? '触屏操作' : '键位', ix, start + 18, heading);
-    controls.forEach(([key, desc], i) => {
+    controls.forEach(([label, desc], i) => {
+      const key = typeof label === 'string' ? label : label();
       const y = start + 48 + i * 34;
       const style = { size: 12, weight: 500, align: 'left', color: TOKENS.steel } as const;
       drawText(ctx, key, ix, y, style);
@@ -563,7 +572,12 @@ export class TitleScreen {
       drawRule(ctx, ix, y + 17, iw);
     });
     drawText(ctx, '生存要点', ix, start + tipsTop, heading);
-    tips.forEach((tip, i) => drawText(ctx, tip, ix, start + tipsTop + 28 + i * 24, { size: 13, align: 'left', color: TOKENS.bone }));
+    tips.forEach(({ text, elite, row }, i) => {
+      const y = start + tipsTop + 28 + i * 24;
+      const icon = elite && !row && loadImage(`${import.meta.env.BASE_URL}sprites/elite.webp`);
+      if (icon) ctx.drawImage(icon, ix, y - 12, 24, 24);
+      drawText(ctx, text, ix + (elite ? 26 : 0), y, { size: 13, align: 'left', color: TOKENS.bone });
+    });
     ctx.restore();
     const more = this.helpScroll < this.helpMax ? (this.touch ? '上推查看更多 · ' : '向下滚动 · ') : '';
     drawText(ctx, more + (this.touch ? '点击任意处返回' : '按 Esc 或点击返回'), ix, top + ph - 20, { size: 12, align: 'left', color: TOKENS.boneDim });

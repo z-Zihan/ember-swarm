@@ -3,6 +3,7 @@
  * 需要独立的场景实体（墙 / 脚印 / 遮光板 / 烬环门 / 线扣 / 税印 / 解印 / 剪颚）。
  * 全部由 BossSystem 生成、World 推进、Renderer 绘制；Boss 死亡时 disposeEncounter 清理。
  */
+import { healAmount } from './Rewards';
 import type { Enemy } from '../entities/Enemy';
 import type { World } from '../game/World';
 import { distSq, removeWhere, type Vec2 } from '../game/math';
@@ -179,9 +180,9 @@ export function updateStormGates(w: World, dt: number): void {
     // A6 环行证：每局第一次走对回复生命
     else if (w.base('A6') > 0 && !w.gateHealUsed) {
       w.gateHealUsed = true;
-      w.player.heal(3 * w.base('A6'));
-      // v1.8.0：单挑契禁止治疗时不显示已回血
-      if (!p.healBlocked) w.texts.add(p.x, p.y - 44, `环行证 +${3 * w.base('A6')}`, '#8fd0a8', 13);
+      // v1.8.0：环行证仍消耗首次机会，只报实际回复。
+      const healed = w.player.heal(3 * w.base('A6'));
+      if (healed > 0) w.texts.add(p.x, p.y - 44, `环行证 ${healAmount(healed)}`, '#8fd0a8', 13);
     }
     // v1.8.0：先解除指令保护，让落脚结果接管播报
     w.stormGate = null;

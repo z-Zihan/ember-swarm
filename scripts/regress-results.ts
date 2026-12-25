@@ -1112,7 +1112,8 @@ build.addWeapon('flamethrower');
 build.addWeapon('frost');
 const links=build.links;
 const victim=spawn(build,'charger',70);
-const second=spawn(build,'charger',115);
+// v1.8.0：让第二只在串灯的命中范围外，仍在旧城霓虹的折射范围内。
+const second=spawn(build,'charger',155);
 build['rebuildGrid']();
 const fire=(on: Parameters<typeof links.fire>[0],enemy:typeof victim|null,elapsed=dt)=>{
   links.fire(on,enemy,70,0);
@@ -1125,8 +1126,9 @@ fire('pierceSecond',victim);
 assert.deepEqual(counts(),[0,0,0]);
 victim.dead=false;
 fire('pierceSecond',victim);
-assert.deepEqual(counts(),[0,0,0]);
-fire('pierceSecond',victim,3);
+assert.deepEqual(counts(),[1,0,0]);
+// v1.8.0：首个活目标已生效，再排一次同帧事件核对冷却。
+fire('pierceSecond',victim);
 fire('beamFocus',victim);
 fire('beamFocus',victim);
 assert.deepEqual(counts(),[1,1,1]);

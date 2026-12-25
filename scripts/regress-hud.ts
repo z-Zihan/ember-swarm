@@ -215,23 +215,23 @@ for (const stage of [1,25]) check('击破到撤离 '+stage,()=>{
   assert.doesNotMatch(paint(hud,w),/进绿圈，守满|撤离信标已开启/);
 });
 
-check('S3-4 旧版先部署、最后击杀顿帧、联动顺延',()=>{
+// v1.8.0：倒序击破也只能在最后一位倒下时部署，随后从零开始计时。
+check('S3-4 倒序击破、最后击杀顿帧、联动顺延',()=>{
   const w=run(24), hud=new HUD();
   const first=spawn(w), second=spawn(w,1);
   first.age=60;
   killEnemy(w,second);
-  if (!w.evac) w.deployEvac(0,0);
-  w.evac!.age=8;
+  assert.equal(!!w.evac,false,'副将仍在场，不能部署信标');
   assert.doesNotMatch(paint(hud,w),/进绿圈/);
   killEnemy(w,first);
   w.banner=null;
   w.links.witness('test','联动顺延');
   w.update(1/60,{x:0,y:0});
-  assert.equal(w.evac!.age,8);
+  assert.equal(w.evac?.age,0);
   assert.match(paint(hud,w),/进绿圈/);
-  w.evac!.age=13.9;
+  w.evac!.age=5.9;
   assert.doesNotMatch(paint(hud,w),/联动顺延/);
-  w.evac!.age=14;
+  w.evac!.age=6;
   assert.match(paint(hud,w),/联动顺延/);
   hud.reset();
   const late=run();

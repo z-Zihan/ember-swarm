@@ -1,12 +1,12 @@
 import { cardBenefit } from './CardBenefit';
-import { linkHintFor } from './Links';
+import { computeLinks, linkHintFor, MAX_LINKS } from './Links';
 import { ALL_REWARDS, REWARD_BY_ID, RARITY_NAME, RARITY_COLOR, applyReward, bossAlive, type RewardDef } from './Rewards';
 import type { World } from '../game/World';
 
 import { PALETTE } from '../render/color';
 import { ALL_WEAPON_IDS, CATALOG_MAP, EVOLUTIONS, MAX_WEAPON_SLOTS, RARITY_WEIGHT, weaponDefOf, weaponOriginOf, weaponPrefMul, weaponRarity, type EvolutionDef } from '../weapons/registry';
 import type { BuildPref } from './BuildPrefs';
-import { ITEM_BY_ID, ITEM_DEFS, itemHash, itemLevelDesc, type ItemDef, type ItemEffectKey } from './Items';
+import { ITEM_BY_ID, ITEM_DEFS, itemAvailable, itemHash, itemLevelDesc, type ItemDef, type ItemEffectKey } from './Items';
 import { hasBeneficiary, itemNeeds, weaponArch } from './ItemBenefit';
 import { MAX_WEAPON_LEVEL, type WeaponId } from '../weapons/Weapon';
 import { FEATURED_NEW_MUL, FEATURED_PASSIVE_MUL, FEATURED_UPGRADE_MUL, isFeaturedWeapon } from './Chapters';
@@ -53,7 +53,10 @@ const WEIGHT_PASSIVE_UPGRADE = 1.6;
 /** 新武器卡：若拿到它能激活协同，在简介末尾追加提示（土豆兄弟式的"组合才有流派"） */
 function withSynergyHint(world: World, id: WeaponId, summary: string): string {
   const unlocks = synergiesUnlockedBy(world, id);
-  const links = linkHintFor(id, world.weapons.map((w) => w.id));
+  // v1.8.0：只预告按现有顺序还能点亮的条目。惊喜位配对权重仍用原来的标签匹配。
+  const active = world.links.active;
+  const links = active.length >= MAX_LINKS ? [] : computeLinks([...world.weapons.map(w => w.id), id], active)
+    .filter(link => !active.includes(link)).map(link => '联动 → ' + link.def.name);
   const parts: string[] = [];
   if (unlocks.length) parts.push(`⚡ 协同 → ${unlocks.map((s) => s.name).join(' / ')}`);
   if (links.length) parts.push(links.join(' / '));
@@ -185,6 +188,8 @@ function buildPool(world: World, onlyKey?: string): PoolEntry[] {
   for (const d of ITEM_DEFS) {
     if (onlyKey && onlyKey !== `item:${d.id}`) continue;
     if (d.homeAct >= 0 && d.homeAct !== act) continue;
+    // v1.8.0：出身赠品和发牌共用当前掉率，点名重建与提交也经过这里。
+    if (!itemAvailable(d, world.difficulty.chestChanceMul)) continue;
     const lv = player.items[d.id] ?? 0;
     if (lv >= d.max) continue;
     const needs = itemNeeds(d, world);

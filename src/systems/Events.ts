@@ -1,3 +1,4 @@
+import { healAmount } from './Rewards';
 import { AFFIX_IDS, type Enemy } from '../entities/Enemy';
 import { distSq, randInt, randRange, TAU } from '../game/math';
 import type { World } from '../game/World';
@@ -251,7 +252,8 @@ export class EventDirector {
     const roll = randInt(0, rewards - 1);
     if (roll === 0) {
       const healed = p.heal(p.maxHp * SUPPLY_HEAL_RATIO);
-      world.texts.add(p.x, p.y - 26, `补给 · +${Math.round(healed)} HP`, PALETTE.heal, 18);
+      // v1.8.0：补给和宝箱都只报实际回血。
+      if (healed > 0) world.texts.add(p.x, p.y - 26, `补给 · ${healAmount(healed)} HP`, PALETTE.heal, 18);
     } else if (roll === 1) {
       world.dropGemRing(c.x, c.y, Math.max(GEM_RAIN_COUNT, Math.round(p.xpToNext * GEM_RAIN_XP_SHARE)), GEM_RAIN_COUNT);
       world.texts.add(p.x, p.y - 26, '补给 · 宝石雨', PALETTE.xp, 18);

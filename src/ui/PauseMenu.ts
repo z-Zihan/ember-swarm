@@ -5,7 +5,7 @@ import type { World } from '../game/World';
 
 import { formatTime } from '../game/math';
 import { PALETTE, rgba, TOKENS } from '../render/color';
-import type { Input } from '../systems/Input';
+import { joystickRight, toggleJoystickRight, type Input } from '../systems/Input';
 import { mutationDefOf } from '../systems/Mutations';
 import { PASSIVE_DEFS, PASSIVE_IDS } from '../systems/Passives';
 import { REWARD_BY_ID } from '../systems/Rewards';
@@ -64,6 +64,7 @@ export class PauseMenu {
   /** 标题行右端 44×44 静音按钮（虚拟坐标系下） */
   private muteRect: Rect = { x: 0, y: 0, w: MIN_TOUCH, h: MIN_TOUCH };
   /** v1.7.8 触屏专用开关，位于构筑滚动区与「继续游戏」之间。 */
+  private rightRect: Rect | null = null;
   private quickPickRect: Rect | null = null;
 
   // v1.8.0：冻结期间道具不变，每次打开重新按实际等级合计，出身赠品也在里面。
@@ -177,9 +178,11 @@ export class PauseMenu {
     const iw = cw - pad * 2;
     const menuY = cy + ch - pad - (menuH * 2 + gap);
     const settingsY = menuY - menuH - gap;
-    const quickW = Math.min(140, Math.floor(iw * 0.39));
+    // v1.8.0：触屏三项并排，状态另起一行，保留原高度及配置区。
+    const quickW = Math.floor((iw - 12) * 0.29);
+    this.rightRect = this.isTouch ? { x: ix + iw - quickW * 2 - 6, y: settingsY, w: quickW, h: menuH } : null;
     this.quickPickRect = this.isTouch ? { x: ix + iw - quickW, y: settingsY, w: quickW, h: menuH } : null;
-    this.motionRect = { x: ix, y: settingsY, w: this.isTouch ? iw - quickW - 6 : iw, h: menuH };
+    this.motionRect = { x: ix, y: settingsY, w: this.isTouch ? iw - quickW * 2 - 12 : iw, h: menuH };
     // 静音按钮放卡片右上角标题行右端（44×44，绝不压大标题与信息行）
     const muteSize = Math.ceil(MIN_TOUCH / this.k);
     this.muteRect = { x: ix + iw - muteSize, y: cy + pad + 4, w: muteSize, h: muteSize };
@@ -220,6 +223,12 @@ export class PauseMenu {
       if (this.itemsRect && contains(this.buildRect, pt) && contains(this.itemsRect, pt)) {
         this.expanded = !this.expanded;
         this.scroll = 0;
+        return null;
+      }
+      if (this.rightRect && contains(this.rightRect, pt)) {
+        toggleJoystickRight();
+        // v1.8.0：只有换手才释放旧触点，让新侧立即接管，普通暂停继续保留摇杆。
+        input.releaseJoystick();
         return null;
       }
       if (this.quickPickRect && contains(this.quickPickRect, pt)) {
@@ -488,9 +497,18 @@ export class PauseMenu {
       ctx.fillStyle = TOKENS.steel;
       ctx.fillRect(view.x + view.w + 4, view.y + (view.h - thumb) * this.scroll / this.maxScroll, 2, thumb);
     }
-    drawActionButton(ctx, this.motionRect, `减少震动和闪光：${reducedMotion ? '开' : '关'}`, 'secondary', 1, { size: 14, spacing: 0, scale: this.k });
-    if (this.quickPickRect) {
-      drawActionButton(ctx, this.quickPickRect, `快速选卡：${quickPickEnabled() ? '开' : '关'}`, 'secondary', 1, { size: 14, spacing: 0, scale: this.k });
+    if (this.quickPickRect && this.rightRect) {
+      const setting = (r: Rect, label: string, on: boolean) => {
+        drawEmberButton(ctx, r, 'secondary', 1, { scale: this.k });
+        const x = r.x + r.w / 2, y = r.y + r.h / 2;
+        drawText(ctx, label, x, y - 8, fitTextStyle(ctx, label, r.w - 8, { size: 14, weight: 600, color: TOKENS.bone }, 11));
+        drawText(ctx, on ? '开' : '关', x, y + 9, { size: 13, weight: 700, color: on ? TOKENS.signal : TOKENS.steel });
+      };
+      setting(this.motionRect, '减少震动和闪光', reducedMotion);
+      setting(this.rightRect, '摇杆在右', joystickRight());
+      setting(this.quickPickRect, '快速选卡', quickPickEnabled());
+    } else {
+      drawActionButton(ctx, this.motionRect, `减少震动和闪光：${reducedMotion ? '开' : '关'}`, 'secondary', 1, { size: 14, spacing: 0, scale: this.k });
     }
     this.menu.draw(ctx, this.time, 1, this.k);
   }

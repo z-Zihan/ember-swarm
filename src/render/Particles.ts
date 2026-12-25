@@ -14,6 +14,7 @@ export type ParticleKind = 'spark' | 'dot' | 'ring' | 'shard' | 'dust';
 
 interface Particle {
   kind: ParticleKind;
+  friendly: boolean;
   x: number;
   y: number;
   vx: number;
@@ -30,6 +31,7 @@ interface Particle {
 }
 
 export interface BurstOptions {
+  friendly?: boolean;
   kind?: ParticleKind;
   life?: number;
   size?: number;
@@ -48,6 +50,8 @@ const CULL_PAD = 24;
  *   的 CPU 记录耗时是逐颗绘制的 2~4 倍，GPU 侧在 20 倍火花量下也无瓶颈，合批无收益故未采用
  */
 export class ParticleSystem {
+  // v1.8.0：生成时标明武器来源，复用粒子也重新赋值。敌方预警和暴击保留原亮度。
+  weaponEffects = false;
   private readonly items: Particle[] = [];
   private readonly pool: Particle[] = [];
   /** 最旧非 ring 粒子的查找起点（items[0..hint) 全是 ring），满载替换时用 */
@@ -92,6 +96,7 @@ export class ParticleSystem {
     size: number,
     color: string,
     drag = 3,
+    friendly = this.weaponEffects,
   ): void {
     let p: Particle;
     if (this.items.length >= this.maxLimit) {
@@ -105,6 +110,7 @@ export class ParticleSystem {
       this.items.push(p);
     }
     p.kind = kind;
+    p.friendly = friendly;
     p.x = x;
     p.y = y;
     p.vx = vx;
@@ -140,13 +146,13 @@ export class ParticleSystem {
     for (let i = 0; i < count; i++) {
       const a = randRange(0, TAU);
       const s = speed * randRange(0.3, 1);
-      this.emit(kind, x, y, Math.cos(a) * s, Math.sin(a) * s, life * randRange(0.6, 1.2), size * randRange(0.7, 1.3), color, drag);
+      this.emit(kind, x, y, Math.cos(a) * s, Math.sin(a) * s, life * randRange(0.6, 1.2), size * randRange(0.7, 1.3), color, drag, opts.friendly);
     }
   }
 
-  ring(x: number, y: number, color: string, radius: number, life = 0.35, width = 3): void {
+  ring(x: number, y: number, color: string, radius: number, life = 0.35, width = 3, friendly = this.weaponEffects): void {
     // ring 用 vx 字段存线宽，避免为少量类型扩展字段
-    this.emit('ring', x, y, width, 0, life, radius, color, 0);
+    this.emit('ring', x, y, width, 0, life, radius, color, 0, friendly);
   }
 
   /** 粒子包围圆是否与视野相交（ring 按最终半径 + 线宽判定） */
@@ -188,7 +194,8 @@ export class ParticleSystem {
     this.evictHint = 0;
   }
 
-  draw(ctx: CanvasRenderingContext2D): void {
+  draw(ctx: CanvasRenderingContext2D, px = Infinity, py = Infinity, zoom = 1): void {
+    const near = (40 / zoom) ** 2;
     // 先画正常混合的实体碎屑（碎片/灰尘），再叠加发光类粒子；视野外的粒子跳过
     let solid = false;
     for (const p of this.items) {
@@ -224,10 +231,11 @@ export class ParticleSystem {
     for (const p of this.items) {
       if (p.kind === 'shard' || p.kind === 'dust' || !this.inView(p)) continue;
       const t = p.life / p.maxLife;
+      const light = p.friendly && (p.x - px) ** 2 + (p.y - py) ** 2 <= near ? 0.32 : 1;
       switch (p.kind) {
         case 'spark':
           ctx.strokeStyle = p.color;
-          ctx.globalAlpha = Math.min(1, t * 1.5);
+          ctx.globalAlpha = Math.min(1, t * 1.5) * light;
           ctx.lineWidth = p.size * t + 0.5;
           ctx.beginPath();
           ctx.moveTo(p.x, p.y);
@@ -236,15 +244,17 @@ export class ParticleSystem {
           break;
         case 'dot':
           // v1.6.9：大颗的（爆发、开箱、撤离）换成四角星芒贴图，小颗的余烬仍是光点
+          ctx.globalAlpha = light;
           if (p.size >= 2.5 && drawEffectGlow(ctx, 'spark', p.color, p.x, p.y, p.size * 4.2 * (0.5 + t * 0.5))) break;
-          drawGlow(ctx, p.color, p.x, p.y, p.size * 3 * (0.4 + t * 0.6), t);
+          drawGlow(ctx, p.color, p.x, p.y, p.size * 3 * (0.4 + t * 0.6), t * light);
           break;
         case 'ring': {
           const r = p.size * easeOutCubic(1 - t);
           // v1.6.9：冲击环换成带火边的环形贴图（按颜色着色）；贴图没加载好才退回细线圆
+          ctx.globalAlpha = light;
           if (drawEffectGlow(ctx, 'shock', p.color, p.x, p.y, r)) break;
           ctx.strokeStyle = p.color;
-          ctx.globalAlpha = t;
+          ctx.globalAlpha = t * light;
           ctx.lineWidth = p.vx * t + 0.5;
           ctx.beginPath();
           ctx.arc(p.x, p.y, r, 0, TAU);

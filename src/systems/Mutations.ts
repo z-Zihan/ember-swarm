@@ -1,3 +1,5 @@
+import type { LevelDef } from './Levels';
+import { ENEMY_DEFS } from '../entities/Enemy';
 import { randInt } from '../game/math';
 import { TOKENS } from '../render/color';
 
@@ -136,9 +138,11 @@ export function creditMultiplier(ids: readonly MutationId[]): number {
 }
 
 /** 从异变池不放回随机抽取 count 个，按池内顺序返回 */
-export function rollMutationOffer(count: number = MUTATION_OFFER_COUNT): MutationId[] {
+export function rollMutationOffer(count: number = MUTATION_OFFER_COUNT, level?: LevelDef): MutationId[] {
   // v1.8.0：停止发放远程潮，保留目录和已签协议的结算
-  const pool = MUTATION_IDS.filter(id => id !== 'rangedHorde');
+  // v1.8.0：按本关登场表判定，实战仍由刷怪器在各自登场后才加权。
+  const ranged = level?.enemies.some(e => e.weight > 0 && ENEMY_DEFS[e.kind].ranged);
+  const pool = MUTATION_IDS.filter(id => id !== 'rangedHorde' && (id !== 'ironRain' || ranged));
   const picked: MutationId[] = [];
   while (picked.length < count && pool.length > 0) {
     const id = pool.splice(randInt(0, pool.length - 1), 1)[0];

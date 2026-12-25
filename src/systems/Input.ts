@@ -13,7 +13,29 @@ const PREVENT_DEFAULT = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRigh
 export const JOY_RADIUS = 56;
 /** 摇杆死区（相对最大拖动半径） */
 const JOY_DEADZONE = 0.12;
-/** 屏幕左侧这一比例内的触点作为摇杆，其余区域视为点击 */
+// v1.8.0：同快速选卡，读失败用默认左手，写失败仍在本页生效。
+const SIDE_KEY = 'ember.joystickRight';
+let right: boolean | undefined;
+export function joystickRight(): boolean {
+  if (right === undefined) {
+    try { right = localStorage.getItem(SIDE_KEY) === '1'; } catch { right = false; }
+  }
+  return right;
+}
+
+export function toggleJoystickRight(): void {
+  right = !joystickRight();
+  try { localStorage.setItem(SIDE_KEY, right ? '1' : '0'); } catch { /* 本页保留 */ }
+}
+
+// v1.8.0：标题、操作说明和结算按本页实际触区指路，换手后即使写入失败也同步。
+const LEFT_STICK = { move: '左半屏', skill: '右下' } as const;
+const RIGHT_STICK = { move: '右半屏', skill: '左下' } as const;
+export function touchDirections() {
+  return joystickRight() ? RIGHT_STICK : LEFT_STICK;
+}
+
+/** 从摇杆一侧起算的触区比例 */
 const JOY_ZONE = 0.55;
 
 // v1.8.0：点按仍用起点命中，附带整次触摸的边界，让封条能识别两帧之间滑出又滑回的手势。
@@ -39,7 +61,7 @@ export interface JoystickState {
  * 键鼠 + 触屏输入。
  * - isDown：持续按住
  * - pressed：本帧刚按下（每帧 endFrame 时清空）
- * - 触屏：屏幕左侧按住拖动 = 虚拟摇杆（移动），其余区域点按 = 点击（菜单 / 暂停按钮）
+ * - 触屏：摇杆侧按住拖动 = 虚拟摇杆（移动），其余区域点按 = 点击（菜单 / 暂停按钮）
  * 后续接手柄时，在这里统一抽象成"动作"即可，游戏逻辑不必改动。
  */
 export class Input {
@@ -65,6 +87,7 @@ export class Input {
 
   /** 是否允许虚拟摇杆（仅 playing 状态；菜单/暂停/结算时关闭，避免点按钮时误起摇杆） */
   joystickEnabled = true;
+  joystickStarted = false;
 
   // v1.8.0：有永久消费的菜单从按下起绑定目标，鼠标也等抬起再提交。别的页面保留原来的按下响应。
   tapTarget: ((p: Vec2) => string) | null = null;
@@ -127,7 +150,7 @@ export class Input {
   dragDY = 0;
   // v1.8.0：菜单拖动超过点按容差后仍保留起点，抬手帧也能判断手势来自哪一栏。
   dragStart: Vec2 | null = null;
-  /** 技能按钮（触屏）：右下角 */
+  /** 技能按钮（触屏）：摇杆对侧下角 */
   skillPressed = false;
   private gestureCallbacks: (() => void)[] = [];
   private readonly axis: Vec2 = { x: 0, y: 0 };
@@ -235,7 +258,7 @@ export class Input {
         // v1.8.0：先绑定已画出的战斗卡片，连卡片留白也不能穿透到摇杆或技能。鼠标不启动摇杆。
         const bound = this.tapTarget?.(this.mouse);
         const touchControl = this.joystickEnabled && !bound && e.pointerType !== 'mouse';
-        // 技能按钮：仅战斗进行中（joystickEnabled）生效，避免非战斗菜单右下角点击被误吞
+        // 技能按钮：仅战斗进行中（joystickEnabled）生效，避免非战斗菜单点击被误吞
         if (touchControl) {
           const sb = skillButtonRect(r.width, r.height);
           if (this.mouse.x >= sb.x && this.mouse.x <= sb.x + sb.w && this.mouse.y >= sb.y && this.mouse.y <= sb.y + sb.h) {
@@ -243,8 +266,13 @@ export class Input {
             return;
           }
         }
-        // 只有游戏进行中才在左半屏起摇杆（菜单里按按钮不应有摇杆副作用）
-        if (touchControl && this.joyId === null && e.clientX - r.left < r.width * JOY_ZONE) {
+        // v1.8.0：镜像只翻转移动和技能。右上暂停与军械柜始终优先。
+        const pause = pauseButtonRect(r.width, r.height);
+        const onPause = this.mouse.x >= pause.x && this.mouse.x <= pause.x + pause.w
+          && this.mouse.y >= pause.y && this.mouse.y <= pause.y + pause.h;
+        const fromSide = joystickRight() ? r.width - this.mouse.x : this.mouse.x;
+        if (touchControl && !onPause && this.joyId === null && fromSide < r.width * JOY_ZONE) {
+          this.joystickStarted = true;
           this.joyId = e.pointerId;
           this.joyOrigin.x = this.mouse.x;
           this.joyOrigin.y = this.mouse.y;
@@ -464,10 +492,10 @@ export const PAUSE_BTN = { size: 44, margin: 12, top: 116 } as const;
 /** 窄屏（手机）：暂停按钮放右上角，可点区域 44px */
 export const PAUSE_BTN_NARROW = { size: 44, margin: 10, top: 10 } as const;
 
-/** 触屏技能按钮：右下角，可点区 64 × 64 */
+/** 触屏技能按钮：摇杆对侧下角，可点区 64 × 64 */
 export const SKILL_BTN = { size: 64, margin: 18, bottom: 28 } as const;
 export function skillButtonRect(w: number, h: number): { x: number; y: number; w: number; h: number } {
-  return { x: w - SKILL_BTN.margin - SKILL_BTN.size, y: h - SKILL_BTN.bottom - SKILL_BTN.size, w: SKILL_BTN.size, h: SKILL_BTN.size };
+  return { x: joystickRight() ? SKILL_BTN.margin : w - SKILL_BTN.margin - SKILL_BTN.size, y: h - SKILL_BTN.bottom - SKILL_BTN.size, w: SKILL_BTN.size, h: SKILL_BTN.size };
 }
 
 export function pauseButtonRect(w: number, _h: number): { x: number; y: number; w: number; h: number } {

@@ -165,7 +165,8 @@ export const CHARACTERS: readonly CharacterSpec[] = [
     affinity: 'ranged',
     mods: { speed: 1.2, pickup: 1.4, hp: 0.85 },
     passive: '闪现时灼烧路程中点附近的虫群', passiveKey: 'burnTouch',
-    skill: { kind: 'blink', name: '疾影闪现', desc: '向面朝的方向闪现 180', cooldown: 6, power: 180 },
+    // v1.8.0：落地只挡接触，仍需躲子弹。
+    skill: { kind: 'blink', name: '疾影闪现', desc: '向前闪现 180，落地 0.2 秒免接触伤害', cooldown: 6, power: 180 },
   },
   {
     id: 'bulwark', homeAct: 1, homeLine: '隘口我来堵，你们先过去。',

@@ -565,8 +565,9 @@ export class Renderer {
     // 遗爆预警画在敌人之上，保证不被怪群遮住
     for (const b of world.blasts) if (this.visible(b.x, b.y, b.radius)) this.drawBlastWarning(b);
     // Boss 火雨预警圈（落地前 0.7s 内渐显）
-    if (world.bosses) {
-      for (const r of world.bosses.pendingRain()) {
+    const rain = world.bosses?.pendingRain();
+    if (rain) {
+      for (const r of rain) {
         if (r.t > 0.7 || !this.visible(r.x, r.y, r.r)) continue;
         const a = 1 - r.t / 0.7;
         this.ctx.save();
@@ -609,9 +610,9 @@ export class Renderer {
     for (const w of world.weapons) if (w.layer === 'over' && !world.player.dead) w.draw(ctx, world);
     // v1.8.0：离场武器只补绘待爆落点、地面圈和碎片，弹丸由世界统一绘制。
     if (!world.player.dead) for (const w of world.inFlightWeapons()) w.drawInFlight(ctx);
-    world.particles.draw(ctx);
+    world.particles.draw(ctx, world.player.x, world.player.y, this.zoom);
     // v1.8.0：世界字与飘字按实际镜头倍率换算字号下限。
-    world.texts.draw(ctx, this.zoom);
+    world.texts.draw(ctx, this.zoom, world.player.x, world.player.y);
     ctx.restore();
 
     this.ashForm = world.ashLeft > 0;
@@ -619,6 +620,8 @@ export class Renderer {
       this.drawWeaponDrones(world);
       this.drawSkillMinions(world);
       if (!world.ended) this.drawAllyBases(world);
+      // v1.8.0：友方光效之后只补危险轮廓和印字，人物与敌弹仍在上层。
+      this.drawWarningEdges(world, rain);
       this.drawPlayer(world.player);
     }
     // 敌方子弹画在玩家之上，保证始终可见
@@ -1776,6 +1779,57 @@ export class Renderer {
       ctx.lineTo(pd.x + Math.cos(a) * r * 0.45, pd.y + Math.sin(a) * r * 0.4);
     }
     ctx.stroke();
+  }
+
+  // v1.8.0：复用地面层本帧的雨点列表，不作第二次查询。
+  private drawWarningEdges(world: World, rain: ReturnType<World['bosses']['pendingRain']>): void {
+    for (const b of world.blasts) {
+      if (this.visible(b.x, b.y, b.radius)) this.warningEdge(b.x, b.y, b.radius, b.color);
+    }
+    if (rain) for (const r of rain) {
+      if (r.t <= 0.7 && this.visible(r.x, r.y, r.r)) this.warningEdge(r.x, r.y, r.r * (1 - r.t / 1.4), PALETTE.hp);
+    }
+    for (const s of world.mintSeals) {
+      if (!s.used && this.visible(s.x, s.y, 24)) this.sealLetter(s.x, s.y, '免', PALETTE.gold, 12);
+    }
+    for (const s of world.sealSpots) {
+      if (this.visible(s.x, s.y, 28)) this.sealLetter(s.x, s.y, '点杠叉'[s.glyph]!, s.on ? PALETTE.gold : '#f0ece0', 14);
+    }
+  }
+
+  private warningEdge(x: number, y: number, r: number, color: string): void {
+    const ctx = this.ctx;
+    const d = Math.min(r / 3, 5 / this.zoom);
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, TAU);
+    for (let i = -1; i <= 1; i += 2) {
+      ctx.moveTo(x - d, y + r * i);
+      ctx.lineTo(x, y + (r - d) * i);
+      ctx.lineTo(x + d, y + r * i);
+      ctx.moveTo(x + r * i, y - d);
+      ctx.lineTo(x + (r - d) * i, y);
+      ctx.lineTo(x + r * i, y + d);
+    }
+    ctx.lineWidth = 3.5 / this.zoom;
+    ctx.strokeStyle = TOKENS.ink;
+    ctx.stroke();
+    ctx.lineWidth = 1.5 / this.zoom;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  }
+
+  private sealLetter(x: number, y: number, text: string, color: string, size: number): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.font = `bold ${Math.max(size, Math.ceil(12 / this.zoom))}px system-ui`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 3 / this.zoom;
+    ctx.strokeStyle = TOKENS.ink;
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y);
+    ctx.restore();
   }
 
   /** 遗爆预警：虚线范围圈 + 由内向外填充的橙红脉冲，临爆前急闪 */

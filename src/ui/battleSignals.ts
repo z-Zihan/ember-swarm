@@ -37,7 +37,7 @@ export function evacOrder(world: World, start = 0): boolean {
   return !world.ended && !!world.evac && world.evac.age - start < 6;
 }
 
-export interface Radio extends Banner { instant?: boolean; instructions?: string[]; essential?: string[] }
+export interface Radio extends Banner { instant?: boolean; duty?: boolean; instructions?: string[]; essential?: string[] }
 
 // v1.8.0：判罚看各自的机关和施法者。横幅只有一个槽，换装、试射结束或另一位关主
 // 登场都能改写它，不能用喊话人、当前血条或登场秒数推测机关是否仍在生效。
@@ -66,10 +66,13 @@ function liveOrders(world: World, lines: string[]): Enemy | undefined {
     if (thread) add(thread.owner, ACTIONS.weaverwidow!);
   }
   if (world.exposure) add(world.exposure.owner, '灯亮时站到板影里');
-  if (world.duty) {
-    const owner = world.duty.owner;
+  if (world.duty && world.duty.left > 0) {
+    // v1.8.0：从机关读剩余步距，向下取整，超额时明确告诉玩家。
+    const { owner, allow, walked, left } = world.duty;
+    const steps = Math.floor(allow - walked);
     const unused = world.mintSeals.some(seal => seal.owner === owner && !seal.used);
-    add(owner, unused ? ACTIONS.scalearbiter! : '少走几步，别超出步数');
+    const action = unused ? ACTIONS.scalearbiter! : '少走几步，别超出步数';
+    add(owner, `${action} · ${Math.ceil(left)}秒 ${steps < 0 ? '已超' : '余'}${Math.abs(steps)}步`);
   }
   for (const jaw of world.jaws) {
     if (!jaw.hit) add(jaw.owner, '守住轴心或跑出颚尖');
@@ -190,7 +193,7 @@ export class BattleResults {
   reset(): void { this.pending.length = 0; }
 }
 
-export function battleRadio(world: World, boss: Enemy | undefined, start: number, result?: BattleResult): Radio | null {
+export function battleRadio(world: World, boss: Enemy | undefined, start: number, result?: BattleResult, burstKey?: string): Radio | null {
   const b = currentBanner(world);
   if (world.ended) return world.evacuated && !b?.stage ? b : null;
   const lines: string[] = [];
@@ -217,6 +220,12 @@ export function battleRadio(world: World, boss: Enemy | undefined, start: number
   };
   if (boss) {
     const kind = boss.def.kind;
+    // v1.8.0：近身与爆发同时满足时，离卵提醒和按键共用一块即时指令。
+    if (burstKey) {
+      who ||= bossTitle(world, boss);
+      requireLine(ACTIONS.emberbrood!);
+      requireLine(`沿虫群外缘横走，贴身按${burstKey}放爆发`);
+    }
     const action = operation(world, boss, ACTIONS[kind]);
     const live = (kind === 'sealpriest' && world.sealPuzzle) || (kind === 'keyduchess' && gate)
       || (kind === 'scalearbiter' && world.duty) || (kind === 'weaverwidow' && world.weftHook.line);
@@ -250,7 +259,7 @@ export function battleRadio(world: World, boss: Enemy | undefined, start: number
   if (lines.length) {
     const instructions = lines.length > 1 || owner || held || evacuating || result ? lines : undefined;
     const shorter = essential.length && essential.length < lines.length ? essential : undefined;
-    return { who, line: lines[0]!, color, instructions, essential: shorter, time: b?.time ?? 0, duration: b?.duration ?? 0, instant: true };
+    return { who, line: lines[0]!, color, duty: !!world.duty, instructions, essential: shorter, time: b?.time ?? 0, duration: b?.duration ?? 0, instant: true };
   }
   if (!b || b.cue === 'defeat' || (b.result && !b.cue) || ((boss || world.evac) && b.who === '避难所 · 撤离频道')) return null;
   if (b.cue === 'lesson' || b.cue === 'arrival') return { ...b, warn: undefined, instant: true };
@@ -412,7 +421,7 @@ export function planPointers(
         if (w - x - pad < MARKER_SIZE) x = w - pad;
       }
       const minY = x + pad > pause.x ? Math.max(top, pause.y + pause.h + 30) : top;
-      const maxY = x + pad > skill.x ? Math.min(bottom, skill.y - 30) : bottom;
+      const maxY = x + pad > skill.x && x - pad < skill.x + skill.w ? Math.min(bottom, skill.y - 30) : bottom;
       if (minY > maxY) continue;
       let y = clamp(baseY + (tx < ty && !shift ? step * 58 : 0), minY, maxY);
       // v1.8.0：横屏正上方的标记沿边让出事件和进度条。竖屏进度条横贯屏幕，改贴在它下方。

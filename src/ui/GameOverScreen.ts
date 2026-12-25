@@ -4,7 +4,7 @@ import { ACHIEVEMENT_BY_ID } from '../systems/Achievements';
 import { BACKUP_ERRORS, BACKUP_FOUND, confirmBackupFound, downloadSave, retrySave, sameRecord, type DownloadReceipt, type RunSubmitResult } from '../game/save';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/heroSprites';
-import type { Input } from '../systems/Input';
+import { touchDirections, type Input } from '../systems/Input';
 import { CONTRACT_DEFS, type ContractId } from '../systems/Contracts';
 import { type MutationId, mutationDefOf } from '../systems/Mutations';
 import { CHARACTER_BY_ID, type SkillKind } from '../systems/Characters';
@@ -101,7 +101,8 @@ function skillHint(s: RunSummary, touch: boolean): string {
   if (!s.dead || s.evacuated || !s.fatalContext?.skillReady || !kind || !RESCUE.has(kind)) return '';
   if (kind === 'heal' && s.fatalContext.healBlocked) return '';
   const action = kind === 'shield' && s.fatalContext.healBlocked ? SKILL_ACTION[kind].split('并')[0] : SKILL_ACTION[kind];
-  return `${kind === 'reflect' ? '飞弹迎面时' : '被围时'}按${touch ? '右下圆钮' : ' Q 或空格'}，${action}`;
+  // v1.8.0：通用和反弹技能都指向换手后的圆钮。
+  return `${kind === 'reflect' ? '飞弹迎面时' : '被围时'}按${touch ? touchDirections().skill + '圆钮' : ' Q 或空格'}，${action}`;
 }
 
 // v1.8.0：类别和完整招式必须同时匹配。距离只用该机关命中时的记录。
