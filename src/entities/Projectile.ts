@@ -68,10 +68,14 @@ export class Projectile {
   readonly onHit?: ProjectileInit['onHit'];
   /** v1.2.0 发射它的武器 id（缺省 = 手写武器/技能等不参与流派加成的来源） */
   readonly weapon?: WeaponId;
-  /** 已命中过的敌人，防止同一发对同一目标重复结算 */
-  readonly hitSet = new Set<Enemy>();
+  /** 已命中过的敌人（按需懒分配 Set：单发命中仅存单个引用，避免每秒数百个无用 Set 引发 GC 抖动） */
+  private _hitSet: Set<Enemy> | null = null;
+  private _firstHit: Enemy | null = null;
+  private _hitCount = 0;
   dead = false;
   age = 0;
+  /** 穿透命中瞬闪计时（0~0.11s），用于绘制穿透高光脉冲 */
+  hitFlash = 0;
   /** v1.0.8：子弹外观（由发射它的武器解析一次；null 时按旧画法画） */
   visual: BulletVisual | null;
   /** v1.6.2：外观缩放，缺省 1 */
@@ -82,6 +86,49 @@ export class Projectile {
   private distanceLeft = 0;
   returning = false;
   caught = false;
+
+  get hitCount(): number {
+    return this._hitCount;
+  }
+
+  get hasHits(): boolean {
+    return this._hitCount > 0;
+  }
+
+  /** 兼容外部读取命中集合；仅在真正访问完整 Set 时才按需分配 */
+  get hitSet(): Set<Enemy> {
+    if (this._hitSet === null) {
+      this._hitSet = new Set<Enemy>();
+      if (this._firstHit !== null) {
+        this._hitSet.add(this._firstHit);
+        this._firstHit = null;
+      }
+    }
+    return this._hitSet;
+  }
+
+  hasHit(enemy: Enemy): boolean {
+    return this._hitSet !== null ? this._hitSet.has(enemy) : this._firstHit === enemy;
+  }
+
+  recordHit(enemy: Enemy): number {
+    this._hitCount++;
+    if (this._hitSet !== null) {
+      this._hitSet.add(enemy);
+    } else if (this._firstHit === null) {
+      this._firstHit = enemy;
+    } else {
+      this._hitSet = new Set<Enemy>([this._firstHit, enemy]);
+      this._firstHit = null;
+    }
+    return this._hitCount;
+  }
+
+  clearHits(): void {
+    this._hitCount = 0;
+    this._firstHit = null;
+    this._hitSet?.clear();
+  }
 
   constructor(init: ProjectileInit, finalSizeAndSpeed = false) {
     this.boomerang = init.boomerang;
@@ -128,7 +175,7 @@ export class Projectile {
   private flyBoomerang(dt: number, player: { x: number; y: number; radius: number }): void {
     if (!this.returning && this.distanceLeft <= 0) {
       this.returning = true;
-      this.hitSet.clear();
+      this.clearHits();
       this.pierce = 99;
       this.life = Math.hypot(player.x - this.x, player.y - this.y) / this.speed + 0.45;
     }
@@ -160,6 +207,7 @@ export class Projectile {
   update(dt: number, player?: { x: number; y: number; radius: number }): boolean {
     let turned = false;
     this.age += dt;
+    if (this.hitFlash > 0) this.hitFlash = Math.max(0, this.hitFlash - dt);
     if (this.boomerang && player) {
       this.flyBoomerang(dt, player);
       return false;

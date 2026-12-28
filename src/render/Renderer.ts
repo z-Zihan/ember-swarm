@@ -564,6 +564,27 @@ export class Renderer {
     this.drawStorm(world.storm, cam.x, cam.y, halfW, halfH);
     // 遗爆预警画在敌人之上，保证不被怪群遮住
     for (const b of world.blasts) if (this.visible(b.x, b.y, b.radius)) this.drawBlastWarning(b);
+    // 技能待爆落点预警圈（噬灵 / 火雨）：基于初始总时长 maxT 线性膨胀，让玩家清晰预判起爆瞬间
+    if (world.skill.passive.pending.length > 0) {
+      const sc = world.character.color;
+      for (const b of world.skill.passive.pending) {
+        if (b.t <= 0 || b.t >= 50 || !this.visible(b.x, b.y, b.r)) continue;
+        const prog = clamp(1 - b.t / Math.max(0.05, b.maxT), 0, 1);
+        ctx.save();
+        ctx.globalAlpha = 0.14 + prog * 0.24;
+        ctx.fillStyle = sc;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r * prog, 0, TAU);
+        ctx.fill();
+        ctx.globalAlpha = 0.55 + prog * 0.35;
+        ctx.strokeStyle = sc;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, TAU);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
     // Boss 火雨预警圈（落地前 0.7s 内渐显）
     const rain = world.bosses?.pendingRain();
     if (rain) {
@@ -611,6 +632,7 @@ export class Renderer {
     // v1.8.0：离场武器只补绘待爆落点、地面圈和碎片，弹丸由世界统一绘制。
     if (!world.player.dead) for (const w of world.inFlightWeapons()) w.drawInFlight(ctx);
     world.particles.draw(ctx, world.player.x, world.player.y, this.zoom);
+    this.drawSkillBolts(world);
     // v1.8.0：世界字与飘字按实际镜头倍率换算字号下限。
     world.texts.draw(ctx, this.zoom, world.player.x, world.player.y);
     ctx.restore();
@@ -622,7 +644,7 @@ export class Renderer {
       if (!world.ended) this.drawAllyBases(world);
       // v1.8.0：友方光效之后只补危险轮廓和印字，人物与敌弹仍在上层。
       this.drawWarningEdges(world, rain);
-      this.drawPlayer(world.player);
+      this.drawPlayer(world.player, world);
     }
     // 敌方子弹画在玩家之上，保证始终可见
     if (world.enemyProjectiles.length > 0) {
@@ -1008,12 +1030,68 @@ export class Renderer {
       const ky = fy * kick * 5;
       const x = p.x + Math.cos(a) * r + kx;
       const y = p.y - 8 + Math.sin(a) * r * 0.72 + ky + Math.sin(world.time * 3 + i) * 1.5;
+      ctx.save();
       ctx.fillStyle = 'rgba(0,0,0,0.3)';
       ctx.beginPath();
       ctx.ellipse(x, y + 10, 7, 2.4, 0, 0, TAU);
       ctx.fill();
+      // 已超构进化的武器在浮游炮位叠加柔和金芒光晕，一眼分辨满级觉醒武
+      const weapon = world.weapons[i];
+      if (weapon?.evolved && this.perfLevel < 2) {
+        ctx.globalCompositeOperation = 'lighter';
+        drawGlow(ctx, '#ffd98a', x, y, 17, 0.32);
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      ctx.restore();
       drawWeaponModel(ctx, key, x, y, 26, 0.95, weaponDefOf(wid || 'missile').color);
     }
+  }
+
+  /** 渲染技能瞬态特效：雷役锯齿闪电链（天罚/击杀放电）与冲锋/闪现残影光带 */
+  private drawSkillBolts(world: World): void {
+    const bolts = world.skill.bolts;
+    if (bolts.length === 0) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const b of bolts) {
+      if (b.pts.length < 2 || b.t <= 0) continue;
+      const alpha = clamp(b.t / b.max, 0, 1);
+      if (b.kind === 'lightning') {
+        ctx.globalCompositeOperation = 'lighter';
+        if (this.perfLevel < 2) {
+          ctx.globalAlpha = alpha * 0.55;
+          ctx.strokeStyle = b.color;
+          ctx.lineWidth = 6;
+          ctx.beginPath();
+          ctx.moveTo(b.pts[0]!.x, b.pts[0]!.y);
+          for (let i = 1; i < b.pts.length; i++) ctx.lineTo(b.pts[i]!.x, b.pts[i]!.y);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = alpha * 0.95;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(b.pts[0]!.x, b.pts[0]!.y);
+        for (let i = 1; i < b.pts.length; i++) ctx.lineTo(b.pts[i]!.x, b.pts[i]!.y);
+        ctx.stroke();
+      } else {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = alpha * 0.42;
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = 14 * alpha;
+        ctx.beginPath();
+        ctx.moveTo(b.pts[0]!.x, b.pts[0]!.y);
+        ctx.lineTo(b.pts[b.pts.length - 1]!.x, b.pts[b.pts.length - 1]!.y);
+        ctx.stroke();
+        ctx.globalAlpha = alpha * 0.72;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3 * alpha;
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   /**
@@ -1036,6 +1114,13 @@ export class Renderer {
       ctx.beginPath();
       ctx.ellipse(m.x, m.y + 13, 8, 2.6, 0, 0, TAU);
       ctx.fill();
+      // 技能随从主题色脚下光环，让玩家一眼分辨主角召唤的僚机与武器随从
+      ctx.globalAlpha = fade * 0.48;
+      ctx.strokeStyle = m.color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(m.x, m.y + 12, 11, 4, 0, 0, TAU);
+      ctx.stroke();
       ctx.restore();
       if (drawSummonSprite(ctx, 'drone', m.x, y, 30, m.facing ?? 0, fade)) continue;
       drawDroneFallback(ctx, m.x, y, m.facing ?? 0, m.color, fade);
@@ -1056,10 +1141,11 @@ export class Renderer {
     for (const weapon of world.weapons) {
       if (weapon instanceof GenericWeapon) this.drawBases(world, weapon.minionsForRender(), marked);
       if (weapon instanceof SpiritWolf) {
+        const wolfMaxHp = weapon.maxHpForRender();
         for (const wolf of weapon.wolvesForRender()) {
           if (wolf.dead || marked.has(wolf)) continue;
           marked.add(wolf);
-          this.drawBase(world, wolf.x, wolf.y, 11, false, false);
+          this.drawBase(world, wolf.x, wolf.y, 11, false, wolf.hp <= wolfMaxHp * 0.4);
         }
       }
     }
@@ -1145,14 +1231,49 @@ export class Renderer {
     ctx.restore();
   }
 
-  private drawPlayer(p: Player): void {
+  private drawPlayer(p: Player, world?: World): void {
     const ctx = this.ctx;
     const t = this.time;
 
     // 无敌帧闪烁；灰身（A8）期间整体半透明
     const blink = !reducedMotion && p.invuln > 0 && Math.floor(p.invuln * 20) % 2 === 0;
     const ash = this.ashForm;
-    ctx.globalAlpha = ash ? 0.3 : blink ? 0.35 : 1;
+    const ps = world?.skill.passive;
+    const vanishAlpha = ps && ps.vanishLeft > 0 && !ash ? 0.72 : 1;
+    ctx.globalAlpha = ash ? 0.3 : blink ? 0.35 : vanishAlpha;
+
+    // 主角持续型主动技能光环（圣盾 / 铁壁 / 镜面 / 战歌 / 狂怒 / 心静）：实时可视化当前技能状态
+    if (ps && (ps.shieldLeft > 0 || ps.fortifyLeft > 0 || ps.reflectLeft > 0 || ps.rallyLeft > 0 || ps.frenzyLeft > 0 || ps.slowTimeLeft > 0)) {
+      ctx.save();
+      const pulse = reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(t * 7);
+      const ringColor = ps.shieldLeft > 0 ? '#ffd166'
+        : ps.reflectLeft > 0 ? '#b388eb'
+        : ps.fortifyLeft > 0 ? '#b7c2cc'
+        : ps.rallyLeft > 0 ? '#ff9ecb'
+        : ps.frenzyLeft > 0 ? '#a8f0c8'
+        : '#e8e4da';
+      const auraR = p.radius + 14 + (reducedMotion ? 0 : pulse * 3);
+      ctx.globalCompositeOperation = 'lighter';
+      drawGlow(ctx, ringColor, p.x, p.y - 2, auraR * 1.45, 0.28 + (reducedMotion ? 0 : pulse * 0.14));
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.strokeStyle = ringColor;
+      ctx.globalAlpha = 0.62 + (reducedMotion ? 0 : pulse * 0.25);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, auraR, 0, TAU);
+      ctx.stroke();
+      if (ps.shieldLeft > 0 || ps.fortifyLeft > 0 || ps.reflectLeft > 0) {
+        ctx.globalAlpha = 0.32;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, auraR + 4, t * 1.4, t * 1.4 + TAU);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+      ctx.globalAlpha = ash ? 0.3 : blink ? 0.35 : vanishAlpha;
+    }
 
     ctx.globalCompositeOperation = 'lighter';
     drawGlow(ctx, PALETTE.player, p.x, p.y - 3, p.radius * 4 + Math.sin(t * 4) * 2, 0.45 * (blink ? 0.35 : 1));
@@ -1382,6 +1503,26 @@ export class Renderer {
     } else {
       this.drawBulletLegacy(p);
     }
+    // 穿透命中瞬闪 / 必暴击星芒：增强高穿透与暴击弹的战场打击辨识度（低档位仅保留瞬闪）
+    if (p.hitFlash > 0 || (p.crit && this.perfLevel < 2)) {
+      const flashK = p.hitFlash > 0 ? clamp(p.hitFlash / 0.11, 0, 1) : 0.72;
+      const starR = r * (p.hitFlash > 0 ? 2.1 : 1.55);
+      ctx.save();
+      ctx.globalAlpha = flashK * 0.85;
+      ctx.fillStyle = p.crit ? '#ffe899' : '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y - starR);
+      ctx.lineTo(p.x + starR * 0.28, p.y - starR * 0.28);
+      ctx.lineTo(p.x + starR, p.y);
+      ctx.lineTo(p.x + starR * 0.28, p.y + starR * 0.28);
+      ctx.lineTo(p.x, p.y + starR);
+      ctx.lineTo(p.x - starR * 0.28, p.y + starR * 0.28);
+      ctx.lineTo(p.x - starR, p.y);
+      ctx.lineTo(p.x - starR * 0.28, p.y - starR * 0.28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
     return v.tail === 'smoke' || v.tail === 'sparkle';
   }
 
@@ -1489,12 +1630,12 @@ export class Renderer {
       }
       ctx.globalAlpha = 1;
     } else if (tail === 'spiral') {
-      // 螺旋尾：回旋镖的弧线气浪
+      // 螺旋尾：回旋镖的弧线气浪（精简为 8 段流畅波浪，减轻高密弹幕绘线压力）
       ctx.strokeStyle = rgba('#ffffff', 0.22);
       ctx.lineWidth = r * 0.55;
       ctx.beginPath();
-      for (let i = 0; i <= 12; i++) {
-        const k = i / 12;
+      for (let i = 0; i <= 8; i++) {
+        const k = i / 8;
         const off = Math.sin(k * 8 + p.age * 20) * r * 1.6 * (1 - k);
         const px = p.x - ux * len * k - uy * off;
         const py = p.y - uy * len * k + ux * off;

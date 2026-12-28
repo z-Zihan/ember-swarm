@@ -61,6 +61,12 @@ const INVULN = 0.75;
 const LUNGE_TIME = 0.16;
 /** 体型放大（v0.7）：在怪堆里一眼能认出来 */
 const BODY_SCALE = 1.25;
+/** 狼群围猎：2 只及以上幽狼盯住同一目标时触发围猎协同伤害倍率 */
+const PACK_FLANK_MUL = 1.15;
+/** 烬狼王群（wolf_prime）：每第 3 次扑咬触发余烬狼啸 AoE */
+const PRIME_HOWL_EVERY = 3;
+const PRIME_HOWL_RADIUS = 56;
+const PRIME_HOWL_DMG_MUL = 0.55;
 
 interface Wolf {
   x: number;
@@ -92,6 +98,8 @@ export class SpiritWolf extends Weapon {
   /** 其他狼已锁定的目标，尽量让多只狼分散扑咬 */
   private readonly claimed = new Set<Enemy>();
   private readonly scratch: Enemy[] = [];
+  /** 狼群护航编队共享旋转相位（保证任意数量幽狼严格等角分布，不叠点） */
+  private packPhase = 0;
 
   constructor(private readonly prime = false) {
     super();
@@ -102,6 +110,10 @@ export class SpiritWolf extends Weapon {
   // v1.8.0：向战场开放只读视图，复活和死亡仍由武器维护。
   wolvesForRender(): readonly Readonly<Wolf>[] {
     return this.wolves;
+  }
+
+  maxHpForRender(): number {
+    return this.maxHp;
   }
 
   override deactivate(): void {
@@ -122,7 +134,12 @@ export class SpiritWolf extends Weapon {
     this.claimed.clear();
     for (const w of this.wolves) if (!w.dead && w.target && !w.target.dead) this.claimed.add(w.target);
 
-    for (const w of this.wolves) {
+    // 缓存移速倍率（追击与跟队游荡共用，防止加速流派/闪现后游荡狼脱节）
+    const speedBoost = world.player.mods.summonSpeedMul * (1 + 0.08 * world.base('T2'));
+    this.packPhase = (this.packPhase + ROAM_SPIN * dt) % TAU;
+    const total = this.wolves.length;
+    for (let wi = 0; wi < total; wi++) {
+      const w = this.wolves[wi]!;
       if (w.dead) {
         w.respawn -= dt;
         if (w.respawn <= 0) this.revive(world, w, maxHp);
@@ -141,18 +158,19 @@ export class SpiritWolf extends Weapon {
       }
       this.retarget(world, w, toPlayer2);
 
-      // 期望速度：有目标时全速追击，否则朝游荡点移动（越近越慢）
+      // 期望速度：有目标时全速追击，否则按编队槽位严格等角环绕玩家护航（不再重叠成一团）
       let tx: number;
       let ty: number;
       let maxSpeed: number;
       if (w.target) {
         tx = w.target.x;
         ty = w.target.y;
-        maxSpeed = CHASE_SPEED * world.player.mods.summonSpeedMul * (1 + 0.08 * world.base('T2'));
+        maxSpeed = CHASE_SPEED * speedBoost;
       } else {
-        tx = player.x + Math.cos(w.roam) * ROAM_RADIUS;
-        ty = player.y + Math.sin(w.roam) * ROAM_RADIUS;
-        maxSpeed = ROAM_SPEED;
+        const slotAngle = this.packPhase + (wi / Math.max(1, total)) * TAU;
+        tx = player.x + Math.cos(slotAngle) * ROAM_RADIUS;
+        ty = player.y + Math.sin(slotAngle) * ROAM_RADIUS;
+        maxSpeed = ROAM_SPEED * speedBoost;
       }
       const dx = tx - w.x;
       const dy = ty - w.y;
@@ -200,12 +218,29 @@ export class SpiritWolf extends Weapon {
     const dy = t.y - w.y;
     const d = Math.hypot(dx, dy) || 1;
     w.heading = Math.atan2(dy, dx);
-    const dmg = levelValue(WOLF_STATS.damage, this.level) * (this.prime ? WOLF_PRIME.damageMul : 1) * world.player.mods.summonDamageMul;
+    // 狼群围猎协同：同目标被 ≥2 只幽狼同时锁定时触发围猎增伤
+    let packCount = 0;
+    for (const other of this.wolves) {
+      if (!other.dead && other.target === t) packCount++;
+    }
+    const flankMul = packCount >= 2 ? PACK_FLANK_MUL : 1;
+    const dmg = levelValue(WOLF_STATS.damage, this.level) * (this.prime ? WOLF_PRIME.damageMul : 1) * flankMul * world.player.mods.summonDamageMul;
     damageEnemy(world, t, dmg, dx / d, dy / d, KNOCKBACK, { weapon: this.id }); // v1.2 道具：召唤物伤害
     if (world.character.id === 'beast' || this.prime) applyBurn(t, dmg * 0.3, world);
     if (world.base('T4') > 0 && w.swings % 4 === 0) applyBurn(t, dmg * 0.15 * world.base('T4'), world);
     world.links?.fire('summonFifth', t, t.x, t.y);
     world.particles.burst(t.x - (dx / d) * t.radius, t.y - (dy / d) * t.radius, this.prime ? WOLF_PRIME_COLOR : WOLF_COLOR, 5, 160, { life: 0.22, size: 1.5 });
+    // 烬狼王群（wolf_prime）：每第 3 次扑咬释放余烬狼啸，小范围溅射并引燃周围虫群
+    if (this.prime && w.swings % PRIME_HOWL_EVERY === 0) {
+      const howlDmg = dmg * PRIME_HOWL_DMG_MUL;
+      const near = world.enemiesNear(t.x, t.y, PRIME_HOWL_RADIUS, this.scratch);
+      for (const e of near) {
+        if (e === t || e.dead || e.hp <= 0) continue;
+        damageEnemy(world, e, howlDmg, e.x - t.x, e.y - t.y, KNOCKBACK * 0.5, { weapon: this.id });
+        applyBurn(e, howlDmg * 0.3, world);
+      }
+      world.particles.ring(t.x, t.y, WOLF_PRIME_COLOR, PRIME_HOWL_RADIUS, 0.26, 3);
+    }
   }
 
   /** 敌人接触伤害：狼不会被玩家伤害，只会被敌人碰撞扣血 */
@@ -289,12 +324,13 @@ export class SpiritWolf extends Weapon {
       ctx.restore();
 
       if (w.hp < maxHp) {
-        const bw = 20;
+        const bw = 22;
         const y = w.y - RADIUS - 10;
-        ctx.fillStyle = 'rgba(0,0,0,0.5)';
-        ctx.fillRect(w.x - bw / 2, y, bw, 2.5);
-        ctx.fillStyle = color;
-        ctx.fillRect(w.x - bw / 2, y, (bw * Math.max(0, w.hp)) / maxHp, 2.5);
+        const ratio = Math.max(0, w.hp) / maxHp;
+        ctx.fillStyle = 'rgba(0,0,0,0.65)';
+        ctx.fillRect(w.x - bw / 2 - 0.5, y - 0.5, bw + 1, 3.5);
+        ctx.fillStyle = ratio <= 0.4 ? '#ff5a5f' : color;
+        ctx.fillRect(w.x - bw / 2, y, bw * ratio, 2.5);
       }
     }
   }

@@ -2,6 +2,7 @@ import { Projectile } from '../../entities/Projectile';
 import type { World } from '../World';
 import { distSq, removeWhere } from '../math';
 import { PALETTE } from '../../render/color';
+import { skillBulletVisual } from '../../render/bulletLook';
 import { damageEnemy } from '../../systems/Combat';
 import { updateStormGates } from '../../systems/BossProps';
 import { onReturnHit } from '../../systems/PassiveHooks';
@@ -23,7 +24,7 @@ export function updateProjectiles(
     const p = world.projectiles[i]!;
     if (p.dead) continue;
     if (p.turnRate > 0 && (!p.target || p.target.dead || p.target.phased)) {
-      p.target = nearestIn(world, retargetPool(world), p.x, p.y, RETARGET_RANGE, p.hitSet, true, p.ignore);
+      p.target = nearestIn(world, retargetPool(world), p.x, p.y, RETARGET_RANGE, p.hasHits ? p.hitSet : undefined, true, p.ignore);
     }
     if (p.update(dt, world.player) && p.homingAssisted) world.links.homingTurn(p.weapon);
     if (p.dead) continue;
@@ -37,12 +38,12 @@ export function updateProjectiles(
       if (p.dead) continue;
     }
     for (const e of world.enemiesNear(p.x, p.y, p.radius, world.scratch)) {
-      if (e === p.ignore || p.hitSet.has(e) || !canHitEnemy(e)) continue;
-      p.hitSet.add(e);
-      if (p.hitSet.size === 2) world.links.fire('pierceSecond', e, p.x, p.y);
+      if (e === p.ignore || p.hasHit(e) || !canHitEnemy(e)) continue;
+      const hits = p.recordHit(e);
+      if (hits === 2) world.links.fire('pierceSecond', e, p.x, p.y);
       if (p.pierce === 0) world.links.fire('lastHit', e, p.x, p.y);
       const dx = p.vx / p.speed, dy = p.vy / p.speed;
-      const hitDamage = p.pierceFalloff ? p.damage * Math.max(0.35, 0.85 ** (p.hitSet.size - 1)) : p.damage;
+      const hitDamage = p.pierceFalloff ? p.damage * Math.max(0.35, 0.85 ** (hits - 1)) : p.damage;
       const dealt = applyDamage(world, e, hitDamage * (p.dmgMul ?? 1), dx, dy, p.returning ? 40 : p.knockback, { crit: p.crit, weapon: p.weapon });
       if (dealt > 0 && p.returning && p.boomerang) onReturnHit(world, p.boomerang.owner, p.boomerang.baseCooldown, e, p.x, p.y);
       p.onHit?.(world, e, hitDamage, dealt, dx, dy, p);
@@ -53,6 +54,7 @@ export function updateProjectiles(
         world.particles.burst(p.x, p.y, p.color, 6, 200, { life: 0.25 });
         break;
       }
+      p.hitFlash = 0.11;
     }
     if (p.caught) p.dead = true;
   }
@@ -91,6 +93,7 @@ export function updateEnemyProjectiles(world: World, dt: number): void {
           x: b.x, y: b.y, angle: Math.atan2(t.y - b.y, t.x - b.x), speed: 520,
           damage: b.damage * 3, radius: 4, life: 1, pierce: 2, turnRate: 0,
           color: world.character.color, knockback: 80, target: null, crit: true,
+          visual: skillBulletVisual(world.character.color, 'star', 'sparkle'), scale: 1.15,
         }));
         b.dead = true;
         world.particles.burst(b.x, b.y, world.character.color, 6, 160, { life: 0.25 });

@@ -226,6 +226,28 @@ export function resolveBulletLook(
   };
 }
 
+/** 技能弹/炮台弹/镜面反击弹的轻量缓存外观表，消除战场中无样式的退化纯色小球 */
+const skillVisualCache = new Map<string, BulletVisual>();
+export function skillBulletVisual(color: string, shape: BulletShape = 'dart', tail?: BulletTail): BulletVisual {
+  const k = `${color}|${shape}|${tail ?? ''}`;
+  let v = skillVisualCache.get(k);
+  if (!v) {
+    const base = SHAPE_DEFAULTS[shape];
+    v = {
+      color,
+      core: mix(color, '#ffffff', 0.48),
+      shape,
+      tail: tail ?? base.tail,
+      tailLen: base.tailLen,
+      stretch: base.stretch,
+      spin: base.spin,
+      size: base.size,
+    };
+    if (skillVisualCache.size < 128) skillVisualCache.set(k, v);
+  }
+  return v;
+}
+
 /** 弹体的立体着色色：暗边 / 受光面（由主色派生，带缓存） */
 export interface BulletShade { readonly dark: string; readonly light: string }
 const shadeCache = new Map<string, BulletShade>();

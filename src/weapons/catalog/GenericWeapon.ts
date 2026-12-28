@@ -17,7 +17,7 @@
  */
 import type { World } from '../../game/World';
 import { chillEnemy, onNovaEnd } from '../../systems/PassiveHooks';
-import { randRange, removeWhere } from '../../game/math';
+import { TAU, randRange, removeWhere } from '../../game/math';
 import { canHitEnemy, damageEnemy, applyBurn } from '../../systems/Combat';
 import type { Enemy } from '../../entities/Enemy';
 import { Projectile } from '../../entities/Projectile';
@@ -152,6 +152,8 @@ export class GenericWeapon extends CooldownWeapon {
   private readonly modPierce: boolean;
   /** 复用弹体命中回调：全武器共享单一闭包，避免每发子弹新建 onHit 双层闭包 */
   private readonly boundOnHit: NonNullable<Projectile['onHit']>;
+  /** 炮台 T4 第 4 枪附灼烧复用回调，避免每轮重新分配闭包 */
+  private readonly boundTurretBurnOnHit: NonNullable<Projectile['onHit']>;
   /** 环绕物 */
   private orbs = 0;
   /** orbit：每个敌人对每颗球的上次命中时间（每球独立冷却）；WeakMap 不阻止死亡敌人被 GC */
@@ -178,10 +180,15 @@ export class GenericWeapon extends CooldownWeapon {
     this.modSlowzone = mods.includes('slowzone');
     this.modWeb = mods.includes('web');
     this.modPierce = mods.includes('pierce');
-    this.boundOnHit = (world, e, baseDmg, dealt, dx, dy) => {
+    this.boundOnHit = (world, e, baseDmg, dealt, dx, dy, _shot) => {
       this.hit(world, e, 0, dx, dy, this.spec.knock ?? 60, baseDmg, false, dealt);
       // v1.8.0：炮台退场后，已发出的弹仍可能在击杀时新建减速区
       if (e.dead) world.registerInFlight(this);
+    };
+    this.boundTurretBurnOnHit = (world, e, baseDmg, dealt, dx, dy, shot) => {
+      this.boundOnHit(world, e, baseDmg, dealt, dx, dy, shot);
+      const t4 = world.base('T4');
+      if (t4 > 0) applyBurn(e, baseDmg * 0.15 * t4, world);
     };
   }
 
@@ -320,7 +327,14 @@ export class GenericWeapon extends CooldownWeapon {
     // 召唤物（v1.0.8：索敌缓存 0.25s；带 sprite 的画精灵图；炮台原地射击）
     // v1.2.0：索敌半径 300 → SUMMON_TARGET_RANGE，攻击带小范围溅射（流派标志手感）
     if (this.minions.length > 0) {
-      for (const m of this.minions) {
+      const minionSpeedBoost = p.mods.summonSpeedMul * (1 + 0.08 * world.base('T2'));
+      const totalMinions = this.minions.length;
+      let petCount = 0;
+      let petSlot = 0;
+      for (let i = 0; i < totalMinions; i++) if (this.minions[i]!.kind === 'pet') petCount++;
+      for (let mi = 0; mi < totalMinions; mi++) {
+        const m = this.minions[mi]!;
+        const petIndex = m.kind === 'pet' ? petSlot++ : 0;
         m.life -= dt;
         m.tick -= dt;
         m.hitCd = Math.max(0, m.hitCd - dt);
@@ -329,52 +343,41 @@ export class GenericWeapon extends CooldownWeapon {
           if (m.kind === 'pet') {
             m.reviveT = (m.reviveT ?? PET_REVIVE) - dt;
             if (m.reviveT <= 0) {
-              const a = Math.random() * Math.PI * 2;
-              m.x = p.x + Math.cos(a) * 34;
-              m.y = p.y + Math.sin(a) * 34;
+              const a = (petIndex / Math.max(1, petCount)) * TAU;
+              m.x = p.x + Math.cos(a) * 38;
+              m.y = p.y + Math.sin(a) * 38;
               m.hp = m.maxHp;
               m.alive = true;
               m.tick = 0;
               this.setMinionTarget(world, m, null);
-              world.particles.burst(m.x, m.y, s.color, 14, 200, { life: 0.4, size: 2 });
+              world.particles.burst(m.x, m.y, this.effectColor(), 14, 200, { life: 0.4, size: 2 });
             }
           }
           continue; // 被摧毁的炮台 / 阵亡的宠物不登记、不开火
         }
         world.registerAlly?.(m); // 登记给敌人索敌（部分离线检查脚本用的是假 world）
         if (m.speed === 0) {
-          // 炮台：固定位置，周期性向射程内最近敌人发射
+          // 炮台：固定位置，周期性向射程内最近敌人发射（超构觉醒同时享受射程增益，零闭包分配）
           if (m.tick <= 0) {
-            const range = levelValue(s.stats.range, this.level);
-            const t = this.minionTarget(world, m, range, dt);
+            const turretRange = range;
+            const t = this.minionTarget(world, m, turretRange, dt);
             if (t) {
               m.tick = 0.9 * p.mods.turretFireRateMul * (1 - 0.04 * world.base('T1'));
               m.facing = Math.atan2(t.y - m.y, t.x - m.x);
               m.swings = (m.swings ?? 0) + 1;
               const d = dmg * 0.9 * p.mods.turretDamageMul;
-              if (world.base('T4') > 0 && m.swings % 4 === 0) {
-                world.projectiles.push(
-                  new Projectile({
-                    x: m.x, y: m.y, angle: m.facing, speed: s.speed ?? 520,
-                    damage: d, radius: s.radius ?? 4, life: range / (s.speed ?? 520),
-                    pierce: this.modPierce ? 3 : 0, pierceFalloff: this.modPierce, turnRate: 0,
-                    color: s.color, knockback: knock, target: null, visual: this.bulletVisual(),
-                    scale: this.bulletScale(), weapon: this.id,
-                    onHit: (w, enemy, bd, dealt, hx, hy, shot) => {
-                      this.boundOnHit(w, enemy, bd, dealt, hx, hy, shot);
-                      applyBurn(enemy, bd * 0.15 * world.base('T4'), w);
-                    },
-                  }),
-                );
-              } else world.projectiles.push(
+              const tSpeed = s.speed ?? 520;
+              const effSpeed = Math.max(1, tSpeed * p.mods.projSpeedMul);
+              const useT4 = world.base('T4') > 0 && m.swings % 4 === 0;
+              world.projectiles.push(
                 new Projectile({
                   x: m.x,
                   y: m.y,
                   angle: m.facing,
-                  speed: s.speed ?? 520,
+                  speed: tSpeed,
                   damage: d,
                   radius: s.radius ?? 4,
-                  life: range / (s.speed ?? 520),
+                  life: turretRange / effSpeed,
                   pierce: this.modPierce ? 3 : 0,
                   pierceFalloff: this.modPierce,
                   turnRate: 0,
@@ -383,22 +386,33 @@ export class GenericWeapon extends CooldownWeapon {
                   target: null,
                   visual: this.bulletVisual(),
                   scale: this.bulletScale(),
-                  onHit: this.boundOnHit,
+                  onHit: useT4 ? this.boundTurretBurnOnHit : this.boundOnHit,
                   weapon: this.id,
                 }),
               );
+              world.particles.burst(m.x + Math.cos(m.facing) * 10, m.y + Math.sin(m.facing) * 10, this.effectColor(), 3, 120, { kind: 'dot', life: 0.14, size: 1.4 });
             } else m.tick = 0.2;
           }
           continue;
         }
+        // 宠物远距急速归队（闪现/高速位移后不再掉队在屏幕外打酱油）
+        const distPlayer2 = (m.x - p.x) * (m.x - p.x) + (m.y - p.y) * (m.y - p.y);
+        if (distPlayer2 > 680 * 680) {
+          const a = world.time * 1.6 + (petIndex / Math.max(1, petCount)) * TAU;
+          m.x = p.x + Math.cos(a) * 42;
+          m.y = p.y + Math.sin(a) * 42;
+          this.setMinionTarget(world, m, null);
+          world.particles.burst(m.x, m.y, this.effectColor(), 8, 130, { kind: 'dot', life: 0.28, size: 1.6 });
+          continue;
+        }
         const target = this.minionTarget(world, m, SUMMON_TARGET_RANGE, dt);
+        const petSpeed = m.speed * minionSpeedBoost;
         if (target) {
           const dx = target.x - m.x;
           const dy = target.y - m.y;
           const len = Math.hypot(dx, dy) || 1;
           m.facing = Math.atan2(dy, dx);
           if (len > 22) {
-            const petSpeed = m.speed * (1 + 0.08 * world.base('T2'));
             m.x += (dx / len) * petSpeed * dt;
             m.y += (dy / len) * petSpeed * dt;
           }
@@ -421,20 +435,29 @@ export class GenericWeapon extends CooldownWeapon {
             }
           }
         } else {
-          // 没目标时跟随玩家
-          const dx = p.x - m.x;
-          const dy = p.y - m.y;
+          // 无目标时按槽位均匀护航环绕主人，避免多只随从叠成一团
+          const slotAngle = world.time * 1.6 + (petIndex / Math.max(1, petCount)) * TAU;
+          const tx = p.x + Math.cos(slotAngle) * 44;
+          const ty = p.y + Math.sin(slotAngle) * 44;
+          const dx = tx - m.x;
+          const dy = ty - m.y;
           const len = Math.hypot(dx, dy) || 1;
-          if (len > 1) m.facing = Math.atan2(dy, dx);
-          if (len > 40) {
-            m.x += (dx / len) * m.speed * dt;
-            m.y += (dy / len) * m.speed * dt;
+          if (len > 4) {
+            m.facing = Math.atan2(dy, dx);
+            const step = Math.min(len, petSpeed * dt);
+            m.x += (dx / len) * step;
+            m.y += (dy / len) * step;
           }
         }
       }
       // 炮台被摧毁即移除，并重新走一遍完整的放置冷却（一次性阵地：碎了不能马上补）；阵亡的宠物留在名单里等复活
       let turretLost = false;
-      for (const m of this.minions) if (m.kind === 'turret' && !m.alive) turretLost = true;
+      for (const m of this.minions) {
+        if (m.kind === 'turret' && !m.alive) {
+          turretLost = true;
+          world.particles.burst(m.x, m.y, this.effectColor(), 12, 180, { kind: 'dot', life: 0.42, size: 1.9 });
+        }
+      }
       if (turretLost) {
         // v1.8.0：空位已出现，换成真正的部署冷却，重置后不再等上次的满位检查
         this.retryAfter(0);
@@ -777,9 +800,9 @@ export class GenericWeapon extends CooldownWeapon {
     return list[0] ?? null;
   }
 
-  private nearestExcept(world: World, x: number, y: number, r: number, skip: Set<Enemy>): Enemy | null {
+  private nearestExcept(world: World, x: number, y: number, r: number, skip?: ReadonlySet<Enemy>): Enemy | null {
     const list = world.nearestEnemies(x, y, r, 24, this.scratch);
-    for (const e of list) if (!skip.has(e)) return e;
+    for (const e of list) if (!skip?.has(e)) return e;
     return null;
   }
 
@@ -840,6 +863,7 @@ export class GenericWeapon extends CooldownWeapon {
     const p = world.player;
     const speed = this.spec.speed ?? 520;
     const off = this.muzzleOffset(slot, n);
+    const effSpeed = Math.max(1, speed * p.mods.projSpeedMul);
     world.projectiles.push(
       new Projectile({
         x: p.x + Math.cos(angle + Math.PI / 2) * off,
@@ -848,9 +872,9 @@ export class GenericWeapon extends CooldownWeapon {
         speed,
         damage: dmg,
         radius: this.spec.radius ?? 4,
-        life: range / speed,
+        life: range / effSpeed,
         pierce: this.modPierce ? 3 : 0,
-                  pierceFalloff: this.modPierce,
+        pierceFalloff: this.modPierce,
         turnRate: 0,
         color: this.spec.color,
         knockback: knock,
@@ -877,7 +901,7 @@ export class GenericWeapon extends CooldownWeapon {
       if (split || dealt <= 0) return;
       split = true;
       for (let i = 0; i < 2; i++) {
-        const target = i === 0 && canHitEnemy(e) ? e : this.nearestExcept(world, shot.x, shot.y, range, shot.hitSet);
+        const target = i === 0 && canHitEnemy(e) ? e : this.nearestExcept(world, shot.x, shot.y, range, shot.hasHits ? shot.hitSet : undefined);
         const angle = target ? Math.atan2(target.y - shot.y, target.x - shot.x) : Math.atan2(dy, dx);
         // 沿用出膛时的尺寸、速度与整轮强化，不复制命中回调或再触发开火奖励
         const child = new Projectile({

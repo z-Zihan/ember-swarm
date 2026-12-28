@@ -9,8 +9,18 @@ import { ENEMY_DEFS, type Enemy } from '../entities/Enemy';
 import { Projectile } from '../entities/Projectile';
 import type { World } from '../game/World';
 import type { CharacterSpec, PassiveKey } from './Characters';
-import { randRange, removeWhere } from '../game/math';
+import { TAU, randRange, removeWhere } from '../game/math';
+import { PALETTE } from '../render/color';
+import { skillBulletVisual } from '../render/bulletLook';
 import { allyBase, type Ally } from '../game/Ally';
+
+export interface SkillBoltEffect {
+  readonly pts: readonly { readonly x: number; readonly y: number }[];
+  readonly color: string;
+  readonly kind: 'lightning' | 'dash';
+  t: number;
+  readonly max: number;
+}
 
 /** 技能运行时状态（每局一个） */
 export class SkillState {
@@ -68,8 +78,8 @@ export class PassiveState {
   turrets: (Ally & { life: number; tick: number; dmg: number; color: string })[] = [];
   /** 技能召唤物（与武器的 summon 分开） */
   minions: (Ally & { life: number; tick: number; dmg: number; speed: number; color: string; swings?: number; facing?: number; summonTarget?: Enemy | null; rethinkT?: number })[] = [];
-  /** 待爆（bomb/meteor） */
-  pending: { x: number; y: number; r: number; dmg: number; t: number; burn: boolean }[] = [];
+  /** 待爆（bomb/meteor）：记录初始总时长 maxT，供线性倒计时预警圈渲染 */
+  pending: { x: number; y: number; r: number; dmg: number; t: number; maxT: number; burn: boolean }[] = [];
   /** 圣盾：剩余无敌 */
   shieldLeft = 0;
   /** 铁壁：剩余 */
@@ -82,9 +92,44 @@ export class SkillSystem {
   private readonly scratch: Enemy[] = [];
   /** 最近一次释放的技能（供 HUD 播报） */
   lastCastAt = -99;
+  /** 技能瞬态视觉队列：链式闪电（天罚/击杀放电）、冲锋/闪现残影光带 */
+  readonly bolts: SkillBoltEffect[] = [];
+  /** 技能随从待机护航相位 */
+  private minionOrbit = 0;
 
   constructor(readonly spec: CharacterSpec) {
     this.state = new SkillState(spec);
+  }
+
+  /** 添加多段锯齿闪电链（按起终点一次性生成折线点，绘制阶段零随机） */
+  addLightning(x1: number, y1: number, x2: number, y2: number, color: string, life = 0.24): void {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+    const segs = len > 60 ? 4 : 2;
+    const amp = Math.min(18, len * 0.12);
+    const pts: { x: number; y: number }[] = [{ x: x1, y: y1 }];
+    for (let i = 1; i < segs; i++) {
+      const k = i / segs;
+      const off = (i % 2 ? 1 : -1) * amp * (0.65 + Math.random() * 0.55);
+      pts.push({ x: x1 + dx * k + nx * off, y: y1 + dy * k + ny * off });
+    }
+    pts.push({ x: x2, y: y2 });
+    if (this.bolts.length >= 28) this.bolts.shift();
+    this.bolts.push({ pts, color, kind: 'lightning', t: life, max: life });
+  }
+
+  /** 添加冲锋/闪现残影光带 */
+  addDashTrail(x1: number, y1: number, x2: number, y2: number, color: string, life = 0.28): void {
+    const pts = [
+      { x: x1, y: y1 },
+      { x: (x1 + x2) * 0.5, y: (y1 + y2) * 0.5 },
+      { x: x2, y: y2 },
+    ];
+    if (this.bolts.length >= 28) this.bolts.shift();
+    this.bolts.push({ pts, color, kind: 'dash', t: life, max: life });
   }
 
   /** 每帧推进 */
@@ -121,6 +166,13 @@ export class SkillSystem {
       p.stillTime = player.moving ? 0 : p.stillTime + dt;
     }
 
+    // 技能瞬态光效衰减（闪电链 / 冲锋残影）
+    if (this.bolts.length > 0) {
+      for (const b of this.bolts) b.t -= dt;
+      removeWhere(this.bolts, (b) => b.t <= 0);
+    }
+    this.minionOrbit = (this.minionOrbit + dt * 1.8) % TAU;
+
     // 炮塔（接入基地 T1 射速 / T4 每第 4 枪附灼烧 + summonFifth 联动）
     for (const t of p.turrets) {
       t.life -= dt;
@@ -137,9 +189,11 @@ export class SkillSystem {
           world.projectiles.push(new Projectile({
             x: t.x, y: t.y, angle: a, speed: 620, damage: shotDmg, radius: 4, life: 0.8, pierce: 1, turnRate: 0,
             color: t.color, knockback: 40, target: null,
+            visual: skillBulletVisual(t.color, 'needle', 'streak'), scale: 1.05,
             weapon: 'skill_turret',
             onHit: world.base('T4') > 0 && t.swings! % 4 === 0 ? (_w, e, baseDmg) => applyBurn(e, baseDmg * 0.15 * world.base('T4'), _w) : undefined,
           }));
+          world.particles.burst(t.x + Math.cos(a) * 10, t.y + Math.sin(a) * 10, t.color, 3, 120, { kind: 'dot', life: 0.14, size: 1.4 });
           world.links?.fire('summonFifth', target, target.x, target.y);
         }
       }
@@ -147,19 +201,35 @@ export class SkillSystem {
     for (let i = p.turrets.length - 1; i >= 0; i--) {
       const t = p.turrets[i];
       if (t && (t.life <= 0 || !t.alive)) {
+        if (!t.alive) world.particles.burst(t.x, t.y, t.color, 12, 180, { kind: 'dot', life: 0.4, size: 1.8 });
         world.unregisterAlly?.(t);
         p.turrets.splice(i, 1);
       }
     }
 
-    // 技能随从
+    // 技能随从（支持均匀护航编队与远距闪现归队）
     // T2 备用导轨：僚机移速 +8%×r
     const minionSpeedMul = (1 + 0.08 * world.base('T2')) * world.player.mods.summonSpeedMul; // v1.2 道具
-    for (const m of p.minions) {
+    const minionTotal = p.minions.length;
+    for (let mi = 0; mi < minionTotal; mi++) {
+      const m = p.minions[mi]!;
       m.life -= dt;
       m.tick -= dt;
       m.hitCd = Math.max(0, m.hitCd - dt);
       world.registerAlly?.(m);
+      // 远距闪现归队（避免主人闪现/冲刺后随从被甩在屏幕外）
+      const distP2 = (m.x - player.x) * (m.x - player.x) + (m.y - player.y) * (m.y - player.y);
+      if (distP2 > 680 * 680) {
+        const a = this.minionOrbit + (mi / Math.max(1, minionTotal)) * TAU;
+        m.x = player.x + Math.cos(a) * 44;
+        m.y = player.y + Math.sin(a) * 44;
+        if (m.summonTarget) {
+          world.releaseFocus?.(m, m.summonTarget);
+          m.summonTarget = null;
+        }
+        world.particles.burst(m.x, m.y, m.color, 8, 120, { kind: 'dot', life: 0.25, size: 1.6 });
+        continue;
+      }
       // v1.7.7 分火：技能随从也登记占用；发现同伴扎堆且附近有别人没被管时改去打它
       let target: Enemy | null = null;
       if (m.summonTarget && m.summonTarget.hp > 0 && !m.summonTarget.phased && Math.hypot(m.summonTarget.x - m.x, m.summonTarget.y - m.y) <= 280) {
@@ -200,12 +270,17 @@ export class SkillSystem {
           world.links.fire('summonFifth', target, target.x, target.y);
         }
       } else {
-        const dx = player.x - m.x;
-        const dy = player.y - m.y;
+        // 待机按槽位均匀护航环绕主人（不再重叠在同一点）
+        const a = this.minionOrbit + (mi / Math.max(1, minionTotal)) * TAU;
+        const tx = player.x + Math.cos(a) * 46;
+        const ty = player.y + Math.sin(a) * 46;
+        const dx = tx - m.x;
+        const dy = ty - m.y;
         const len = Math.hypot(dx, dy) || 1;
-        if (len > 50) {
-          m.x += (dx / len) * mSpeed * dt;
-          m.y += (dy / len) * mSpeed * dt;
+        if (len > 4) {
+          const step = Math.min(len, mSpeed * dt);
+          m.x += (dx / len) * step;
+          m.y += (dy / len) * step;
           m.facing = Math.atan2(dy, dx);
         }
       }
@@ -213,6 +288,7 @@ export class SkillSystem {
     for (let i = p.minions.length - 1; i >= 0; i--) {
       const m = p.minions[i];
       if (m && (m.life <= 0 || !m.alive)) {
+        if (!m.alive) world.particles.burst(m.x, m.y, m.color, 10, 160, { kind: 'dot', life: 0.35, size: 1.7 });
         world.unregisterAlly?.(m);
         if (m.summonTarget) world.releaseFocus?.(m, m.summonTarget);
         p.minions.splice(i, 1);
@@ -230,6 +306,7 @@ export class SkillSystem {
         }
         world.camera.shake(0.5);
         // v1.8.0：技能也从模拟前的按键入口触发，显式标出友方光效。
+        world.particles.ring(b.x, b.y, this.spec.color, b.r, 0.38, 5, true);
         world.particles.burst(b.x, b.y, this.spec.color, 30, 320, { friendly: true, life: 0.5 });
         b.t = 99;
       }
@@ -282,6 +359,8 @@ export class SkillSystem {
         const hit = world.enemiesNear(p.x, p.y, r, this.scratch);
         for (const e of hit) damageEnemy(world, e, dmgBase, e.x - p.x, e.y - p.y, 320);
         world.camera.shake(0.4);
+        world.particles.ring(p.x, p.y, color, r, 0.36, 5, true);
+        world.particles.ring(p.x, p.y, '#ffd98a', r * 0.62, 0.24, 2.5, true);
         world.particles.burst(p.x, p.y, color, 40, 360, { friendly: true, life: 0.5 });
         break;
       }
@@ -294,6 +373,7 @@ export class SkillSystem {
         const y0 = p.y;
         // v1.8.0：冲锋和闪现都在伤害前提交落点
         p.moveBy(fx * d, fy * d);
+        this.addDashTrail(x0, y0, p.x, p.y, color);
         if (sk.kind === 'dash') {
           // dash 的 sk.power 是位移距离（200），伤害倍率在 sk.power2（默认 1.2）
           const dashDmg = this.averageWeaponDps(world) * (sk.power2 ?? 1.2);
@@ -305,20 +385,24 @@ export class SkillSystem {
           const hit = world.enemiesNear(x0 + (fx * d) / 2, y0 + (fy * d) / 2, d / 2 + 16, this.scratch);
           for (const e of hit) applyBurn(e, blinkBurn, world);
         }
+        world.particles.ring(p.x, p.y, color, sk.kind === 'dash' ? 52 : 38, 0.24, 2.5, true);
         world.particles.burst(x0, y0, color, 20, 200, { friendly: true, life: 0.3 });
         break;
       }
       case 'shield': {
         ps.shieldLeft = sk.duration ?? 3;
         p.invuln = Math.max(p.invuln, sk.duration ?? 3);
+        world.particles.ring(p.x, p.y, color, 50, 0.35, 3.5, true);
         break;
       }
       case 'fortify': {
         ps.fortifyLeft = sk.duration ?? 5;
+        world.particles.ring(p.x, p.y, color, 64, 0.38, 4, true);
         break;
       }
       case 'slowTime': {
         ps.slowTimeLeft = sk.duration ?? 4;
+        world.particles.ring(p.x, p.y, color, sk.power2 ?? 260, 0.45, 3.5, true);
         break;
       }
       case 'freeze': {
@@ -328,23 +412,30 @@ export class SkillSystem {
           e.chillTime = Math.max(e.chillTime, sk.power);
           e.chillMul = 0.01;
         }
+        world.particles.ring(p.x, p.y, '#cfe8ff', r, 0.42, 4.5, true);
         world.particles.burst(p.x, p.y, '#cfe8ff', 40, 300, { friendly: true, life: 0.6 });
         break;
       }
       case 'summon': {
         const n = sk.power2 ?? 3;
         for (let i = 0; i < n; i++) {
-          const a = (i / n) * Math.PI * 2;
-          ps.minions.push({ kind: 'pet', x: p.x + Math.cos(a) * 24, y: p.y + Math.sin(a) * 24, life: sk.duration ?? 10, tick: 0, dmg: dmgBase / 3, speed: 240, color, ...allyBase(allyHp) });
+          const a = (i / n) * TAU;
+          ps.minions.push({ kind: 'pet', x: p.x + Math.cos(a) * 32, y: p.y + Math.sin(a) * 32, life: sk.duration ?? 10, tick: 0, dmg: dmgBase / 3, speed: 240, color, ...allyBase(allyHp) });
         }
+        world.particles.ring(p.x, p.y, color, 48, 0.3, 2.5, true);
         break;
       }
       case 'barrage': {
         const n = sk.power2 ?? 16;
+        const vis = skillBulletVisual(color, 'spark', 'sparkle');
         for (let i = 0; i < n; i++) {
-          const a = (i / n) * Math.PI * 2;
-          world.projectiles.push(new Projectile({ x: p.x, y: p.y, angle: a, speed: 500, damage: dmgBase / 2, radius: 5, life: 1.2, pierce: 2, turnRate: 0, color, knockback: 120, target: null }));
+          const a = (i / n) * TAU;
+          world.projectiles.push(new Projectile({
+            x: p.x, y: p.y, angle: a, speed: 500, damage: dmgBase / 2, radius: 5, life: 1.2, pierce: 2,
+            turnRate: 0, color, knockback: 120, target: null, visual: vis, scale: 1.1,
+          }));
         }
+        world.particles.ring(p.x, p.y, color, 52, 0.26, 3, true);
         break;
       }
       case 'heal': {
@@ -357,6 +448,8 @@ export class SkillSystem {
           dealt += Math.max(0, before - e.hp);
         }
         p.heal(dealt * 0.5, true);
+        world.particles.ring(p.x, p.y, color, r, 0.36, 4, true);
+        world.particles.burst(p.x, p.y, color, 22, 240, { friendly: true, life: 0.36 });
         break;
       }
       case 'chain': {
@@ -367,7 +460,9 @@ export class SkillSystem {
         let py = p.y;
         for (let i = 0; i < (sk.power2 ?? 8) && cur; i++) {
           seen.add(cur);
+          this.addLightning(px, py, cur.x, cur.y, color, 0.28);
           damageEnemy(world, cur, d, cur.x - px, cur.y - py, 40);
+          world.particles.burst(cur.x, cur.y, color, 5, 160, { friendly: true, life: 0.22, size: 1.6 });
           d *= 0.9;
           px = cur.x;
           py = cur.y;
@@ -388,49 +483,67 @@ export class SkillSystem {
           e.x += (dx / len) * pull;
           e.y += (dy / len) * pull;
         }
+        world.particles.ring(p.x, p.y, color, r, 0.38, 4, true);
+        world.particles.ring(p.x, p.y, '#eaffc2', r * 0.45, 0.28, 2.5, true);
+        world.particles.burst(p.x, p.y, color, 20, 220, { friendly: true, life: 0.34 });
         break;
       }
       case 'bomb': {
-        ps.pending.push({ x: p.x, y: p.y, r: sk.power2 ?? 200, dmg: dmgBase, t: 1, burn: false });
+        ps.pending.push({ x: p.x, y: p.y, r: sk.power2 ?? 200, dmg: dmgBase, t: 1, maxT: 1, burn: false });
         break;
       }
       case 'meteor': {
         const n = sk.power2 ?? 6;
         for (let i = 0; i < n; i++) {
-          const a = randRange(0, Math.PI * 2);
+          const a = randRange(0, TAU);
           const r = randRange(40, 220);
-          ps.pending.push({ x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r, r: 70, dmg: dmgBase / 2, t: 0.3 + i * 0.15, burn: true });
+          const delay = 0.3 + i * 0.15;
+          ps.pending.push({ x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r, r: 70, dmg: dmgBase / 2, t: delay, maxT: delay, burn: true });
         }
         break;
       }
       case 'frenzy': {
         ps.frenzyLeft = sk.duration ?? 5;
+        world.particles.ring(p.x, p.y, color, 52, 0.32, 3, true);
         break;
       }
       case 'execute': {
         const r = sk.power2 ?? 200;
         const hit = world.enemiesNear(p.x, p.y, r, this.scratch);
+        let executed = 0;
         for (const e of hit) {
-          if (!e.def.isBoss && e.hp < e.maxHp * sk.power) damageEnemy(world, e, e.hp + 999, 0, 0, 0);
+          if (!e.dead && !e.def.isBoss && e.hp > 0 && e.hp < e.maxHp * sk.power) {
+            damageEnemy(world, e, e.hp + 999, 0, 0, 0);
+            world.particles.burst(e.x, e.y, PALETTE.gold, 14, 240, { friendly: true, life: 0.35, size: 2 });
+            executed++;
+          }
         }
+        world.particles.ring(p.x, p.y, color, r, 0.32, executed > 0 ? 4.5 : 2.5, true);
+        if (executed > 0) world.camera.shake(0.28);
         break;
       }
       case 'turret': {
-        ps.turrets.push({ kind: 'turret', x: p.x + p.facing.x * 30, y: p.y + p.facing.y * 30, life: sk.power2 ?? 12, tick: 0, dmg: this.averageWeaponDps(world) * 0.5, color, ...allyBase(allyHp), taunt: 240, radius: 15 });
+        const tx = p.x + p.facing.x * 30;
+        const ty = p.y + p.facing.y * 30;
+        ps.turrets.push({ kind: 'turret', x: tx, y: ty, life: sk.power2 ?? 12, tick: 0, dmg: this.averageWeaponDps(world) * 0.5, color, ...allyBase(allyHp), taunt: 240, radius: 15 });
+        world.particles.ring(tx, ty, color, 34, 0.28, 2.5, true);
         break;
       }
       case 'vanish': {
         ps.lastVisible.x = p.x;
         ps.lastVisible.y = p.y;
         ps.vanishLeft = sk.duration ?? 3;
+        world.particles.burst(p.x, p.y, color, 20, 150, { friendly: true, kind: 'dot', life: 0.42, size: 2.2, drag: 2 });
         break;
       }
       case 'rally': {
         ps.rallyLeft = sk.duration ?? 6;
+        world.particles.ring(p.x, p.y, color, 64, 0.36, 3.5, true);
         break;
       }
       case 'reflect': {
         ps.reflectLeft = sk.duration ?? 5;
+        world.particles.ring(p.x, p.y, color, 54, 0.36, 3.5, true);
         break;
       }
     }
@@ -471,7 +584,10 @@ export class SkillSystem {
           ps.killCount++;
           if (ps.killCount % 5 === 0) {
             const t = this.nearest(world, p.x, p.y, 240);
-            if (t) damageEnemy(world, t, this.averageWeaponDps(world) * 0.5, t.x - p.x, t.y - p.y, 20);
+            if (t) {
+              this.addLightning(p.x, p.y, t.x, t.y, this.spec.color, 0.22);
+              damageEnemy(world, t, this.averageWeaponDps(world) * 0.5, t.x - p.x, t.y - p.y, 20);
+            }
           }
         }
         break;
@@ -494,15 +610,21 @@ export class SkillSystem {
           // v1.8.0：首次挡住贴身攻击后留出脱离时间
           ps.firstHitUsed = true;
           p.invuln = Math.max(p.invuln, 0.3);
+          world.particles.burst(p.x, p.y, PALETTE.steel, 8, 160, { friendly: true, life: 0.25, size: 1.6 });
           return 0;
         }
         break;
       }
       case 'dodge':
-        if (Math.random() < 0.15) return 0;
+        if (Math.random() < 0.15) {
+          world.texts.add(p.x, p.y - 22, '闪避', PALETTE.xp, 13);
+          world.particles.burst(p.x, p.y, PALETTE.xp, 6, 120, { friendly: true, life: 0.28, size: 1.5 });
+          return 0;
+        }
         break;
       case 'thorn': {
         const hit = world.enemiesNear(p.x, p.y, 60, this.scratch);
+        if (hit.length > 0) world.particles.burst(p.x, p.y, this.spec.color, 8, 180, { friendly: true, life: 0.26, size: 1.6 });
         for (const e of hit) damageEnemy(world, e, amount * 0.2 * world.player.mods.thornsMul, e.x - p.x, e.y - p.y, 60); // v1.2 道具
         break;
       }
@@ -535,6 +657,7 @@ export class SkillSystem {
         break;
     }
     if (this.spec.passiveKey === 'bossBane' && (enemy.def.isBoss || !!enemy.affix || enemy.def.kind === 'elite')) mul *= 1.35;
+    if (this.spec.passiveKey === 'eliteBane' && (!!enemy.affix || enemy.def.kind === 'elite')) mul *= 1.3;
     return mul;
   }
 

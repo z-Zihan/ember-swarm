@@ -431,6 +431,7 @@ export class World {
   addWeapon(id: WeaponId): void {
     if (this.ownsWeaponLine(id)) return;
     this.weapons.push(weaponDefOf(id).create());
+    this.weaponKick.push(0);
     this.refreshSynergies();
   }
 
@@ -489,8 +490,13 @@ export class World {
       if (replacement) this.trialWeapon.id = replacement.id;
       else this.trialWeapon = null;
     }
-    if (replacement) this.weapons[index] = replacement;
-    else this.weapons.splice(index, 1);
+    if (replacement) {
+      this.weapons[index] = replacement;
+      this.weaponKick[index] = 1;
+    } else {
+      this.weapons.splice(index, 1);
+      this.weaponKick.splice(index, 1);
+    }
     if (old instanceof GenericWeapon) this.registerInFlight(old);
     this.refreshSynergies();
   }
@@ -699,9 +705,15 @@ export class World {
     this.updateEnemies(enemyDt, bossDt);
     this.particles.weaponEffects = true;
     if (this.ashLeft <= 0) {
-      for (const w of this.weapons) {
+      for (let wi = 0; wi < this.weapons.length; wi++) {
+        const w = this.weapons[wi]!;
         const n0 = this.projectiles.length;
+        const cd0 = w.remainingCooldown;
         w.update(dt, this);
+        const cd1 = w.remainingCooldown;
+        if (this.projectiles.length > n0 || (cd0 !== null && cd1 !== null && cd1 > cd0 + 0.05)) {
+          this.weaponKick[wi] = 1;
+        }
         if (this.projectiles.length > n0) onVolley(this, w, n0);
       }
       for (let i = this.inFlight.length - 1; i >= 0; i--) {
