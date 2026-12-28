@@ -51,6 +51,7 @@ export class Player {
   /** recalcStats 算出的基础冷却/范围（技能 buff 在此之上叠乘，见 World.update） */
   baseCooldownMul = 1;
   baseAreaMul = 1;
+  baseMeleeAreaMul = 1;
   /** 再生苔回复计时 */
   regenTimer: number = REGEN_INTERVAL;
   /** 玩家自己的累计游戏时间（秒），用于判断「受伤后多久」 */
@@ -175,6 +176,7 @@ export class Player {
   }
 
   addXp(amount: number): void {
+    if (!Number.isFinite(amount) || amount <= 0) return;
     this.xp += amount;
     this.totalXp += amount;
     while (this.xp >= this.xpToNext) {
@@ -233,6 +235,7 @@ export class Player {
     this.pickupRange = base.pickupRange * this.mods.pickupMul;
     this.baseCooldownMul = this.mods.cooldownMul;
     this.baseAreaMul = this.mods.areaMul;
+    this.baseMeleeAreaMul = this.mods.meleeAreaMul;
     PROJ_MOD.speed = this.mods.projSpeedMul;
     PROJ_MOD.size = this.mods.projSizeMul;
     // 异变的最大生命倍率：按比例调整当前血量

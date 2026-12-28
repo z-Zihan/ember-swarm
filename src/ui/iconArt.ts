@@ -2,7 +2,7 @@ import { drawWeaponSprite, isWeaponIconId } from '../render/weaponSprites';
 import type { PassiveId } from '../systems/Passives';
 import type { UpgradeIcon } from '../systems/Upgrades';
 import { baseWeaponOf } from '../weapons/registry';
-import { EVOLVED_WEAPON_IDS, type WeaponId } from '../weapons/Weapon';
+import { isEvolvedWeaponId, type WeaponId } from '../weapons/Weapon';
 import { loadImage } from '../render/assets';
 import type { MutationId } from '../systems/Mutations';
 
@@ -58,7 +58,7 @@ function srcFor(id: string): string | null {
   if (MUTATION_ART_IDS.has(id)) return `${base}icons/mutation-${id}.webp`;
   if (id in UPGRADE_ART) return `${base}icons/${UPGRADE_ART[id as 'heal' | 'supply']}.webp`;
   if (id in PASSIVE_ART) return `${base}icons/${PASSIVE_ART[id as PassiveId]}.webp`;
-  if (EVOLVED_WEAPON_IDS.has(id as WeaponId)) id = baseWeaponOf(id as WeaponId);
+  if (isEvolvedWeaponId(id as WeaponId)) id = baseWeaponOf(id as WeaponId);
   if (id in WEAPON_ART) return `${base}icons/${WEAPON_ART[id as WeaponId]}.webp`;
   return null;
 }
@@ -93,12 +93,16 @@ export function drawIconArt(ctx: CanvasRenderingContext2D, id: UpgradeIcon, cx: 
   return true;
 }
 
+const MUTATION_SRC: ReadonlyMap<string, string> = new Map(
+  [...MUTATION_ART_IDS].map((id) => [id, `${base}icons/mutation-${id}.webp`]),
+);
+
 /**
  * v1.6.5：异变的生成图标（圆形裁切到 radius）。返回 false = 没有图或还没解码完成，调用方回退到线框图标。
  */
 export function drawMutationArt(ctx: CanvasRenderingContext2D, id: MutationId, cx: number, cy: number, radius: number, alpha = 1): boolean {
-  const src = `${base}icons/mutation-${id}.webp`;
-  if (!MUTATION_ART_IDS.has(id)) return false;
+  const src = MUTATION_SRC.get(id);
+  if (!src) return false;
   const img = loadImage(src);
   if (!img) return false;
   ctx.save();

@@ -114,11 +114,11 @@ export function damageEnemy(
   dirX: number,
   dirY: number,
   knockback: number,
-  opts?: { crit?: boolean; weapon?: WeaponId; fractional?: boolean },
+  opts?: { crit?: boolean; weapon?: WeaponId; fractional?: boolean; bypassShield?: boolean },
 ): number {
   // 虚化中的幻影免疫一切伤害
   if (!canHitEnemy(enemy)) return 0;
-  const blocked = shieldBlocks(world, enemy, dirX, dirY);
+  const blocked = !opts?.bypassShield && shieldBlocks(world, enemy, dirX, dirY);
   const mul = (blocked && enemy.def.shield ? enemy.def.shield.mul : 1) * armorMul(enemy);
   // v1.2.0 角色擅长流派：造成伤害的武器属于角色 affinity 时 ×1.1（召唤物/炮台/光环/区域的伤害都带武器 id，同样生效）
   const affinityMul = opts?.weapon && isAffinityWeapon(world.character.affinity, opts.weapon) ? AFFINITY_DAMAGE_MUL : 1;
@@ -163,9 +163,13 @@ export function damageEnemy(
   if (enemy.def.regen) enemy.regenHold = enemy.def.regen.delay;
   enemy.flash = 0.1;
 
+  // 统一归一化击退方向（防御 SkillSystem/Links 传入未归一化坐标差导致万级像素弹飞）
+  const dLen = Math.hypot(dirX, dirY);
+  const ndx = dLen > 1e-6 ? dirX / dLen : 0;
+  const ndy = dLen > 1e-6 ? dirY / dLen : 0;
   const k = knockback * (world.player.mods.knockMul ?? 1) * (1 - enemy.knockResist); // v1.2 道具：击退力度
-  enemy.vx += dirX * k;
-  enemy.vy += dirY * k;
+  enemy.vx += ndx * k;
+  enemy.vy += ndy * k;
 
   // 尖叫者蓄力中：单次重伤或被击退即打断（霜牙减速的打断在 World.updateScreamer 中判定）
   const scream = enemy.def.scream;
@@ -217,7 +221,9 @@ export function applyBurn(enemy: Enemy, baseDamage: number, world?: World): void
   }
   const dps = baseDamage * BURN_RATIO;
   if (!enemy.burning) enemy.burnTick = BURN_TICK;
-  enemy.burnDps = Math.min(enemy.burnDps + dps, dps * BURN_MAX_STACKS);
+  // 保底取高、叠层封顶：低 DPS 速射火武绝不把已有高额灼烧砸低
+  const stacked = Math.max(enemy.burnDps + dps * 0.5, dps);
+  enemy.burnDps = Math.min(stacked, Math.max(enemy.burnDps, dps) * BURN_MAX_STACKS);
   enemy.burnTime = duration;
 }
 
@@ -257,21 +263,26 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true, critical 
     // v1.8.0：只认签下的关主，不受血条切换及连锁击破顺序影响
     if (world.rewards.pact?.target === enemy) endPact(world, true);
   }
+  if (!dropLoot) {
+    // 自爆与临终礼炮不算击杀，不触发击杀被动、不掉落也不发幸运币
+    return;
+  }
   world.skill.onKill(world, enemy);
-  // L6 换色油：每局第一次击败精英掉幸运币（+45 信用点，不吃倍率；300 的进价约 7 局回本）
+  // L6 换色油：每局第一次真正击败精英掉幸运币（+45 信用点，不吃倍率）
   if (!enemy.def.isBoss && (enemy.def.kind === 'elite' || enemy.affix) && !world.firstEliteKilled && world.base('L6') > 0) {
     world.firstEliteKilled = true;
     world.baseBonus += 45;
     world.texts.add(enemy.x, enemy.y - enemy.radius - 26, '幸运币 +45', '#ffd878', 13);
   }
-  if (!dropLoot) {
-    // 自爆不算击杀，也不掉落，表现由调用方负责
-    return;
-  }
   // v1.8.0：两种挑战都只记实际击杀，排除自爆和临终礼炮。
-  // 红线账本：挑战期间每 15 杀记 12 信用点
+  // 红线账本：挑战期间每 15 杀记 12 信用点（红线账本单独记入 redLineCredits）
   const rs = world.rewards;
-  if (rs.pact?.def.op === 'pactRedLine') { rs.pactKills++; if (rs.pactKills % (rs.pact.def.args[2] ?? 15) === 0 && rs.pactCredits < (rs.pact.def.args[4] ?? 120)) rs.pactCredits += rs.pact.def.args[3] ?? 12; }
+  if (rs.pact?.def.op === 'pactRedLine') {
+    rs.pactKills++;
+    if (rs.pactKills % (rs.pact.def.args[2] ?? 15) === 0 && rs.redLineCredits < (rs.pact.def.args[4] ?? 120)) {
+      rs.redLineCredits += rs.pact.def.args[3] ?? 12;
+    }
+  }
   if (rs.pact?.def.op === 'pactOverdrive') rs.pactKills++;
   world.kills++;
   world.registerKill();

@@ -1,9 +1,7 @@
 /**
- * Boss 目录（v0.9）：8 个有阶段机制的 Boss。
- * 每个 Boss = 基础属性 + 2~3 个阶段（按血量切换），每阶段一条技能时间轴。
- * 技能原语复用 Enemy 既有机制：dash（冲锋）/ summon（召小怪）/ ring（环形弹）/ eggs（产卵）/ scream（尖啸召潮）
- * / barrage（瞄准弹）/ slam（落地冲击波）/ heal（回血）/ phase（虚化）。
- * 世界侧由 BossSystem 按时间轴驱动；Enemy 原有 dash/summonInterval 置 0，避免双触发。
+ * Boss 目录：16 个有阶段机制的 Boss（8 位原避难所前哨关主 + 8 位外环远征关主）。
+ * 每个 Boss = 基础属性 + 3 个阶段（按血量切换），每阶段一条技能时间轴。
+ * 技能原语覆盖 dash/summon/ring/eggs/scream/aimed/slam/heal/phase/storm/pull/rain 及 8 套场景机关。
  *
  * 谱系（v1.3，世界圣经）：每个 Boss 归一个派系（faction），登场横幅写「烬王 · 热窝 · 虫群的第一位王」；
  * 召唤的小怪取本关已到场的敌人（BossSystem.bossSummonKinds），虫群沿旧线搬家，召来的就是这条街上的虫。
@@ -48,6 +46,15 @@ export interface BossPhase {
 
 /** Boss 派系 */
 export type BossFaction = '热窝' | '铁甲' | '瓷霜' | '炉税' | '环闸';
+
+/** v1.9 五幕生态脉络：将每幕虫群生态、副关主与终局关主连成一条完整避难所故事线 */
+export const FACTION_ECOLOGY: Readonly<Record<BossFaction, { readonly act: number; readonly swarmRole: string; readonly bossLink: string }>> = {
+  热窝: { act: 0, swarmRole: '焰蛹与裂角兽啃食余烬管道，替王族清开产卵地', bossLink: '烬之母在热窝产卵，烬王率熔壳卫队护巢并沿旧线突入外环' },
+  铁甲: { act: 1, swarmRole: '哨戒晶与护盾虫背负盐铁甲片，为百叶圣甲筑起遮光墙', bossLink: '百叶圣甲借探照灯与掩体统治盐铁车场，失去灯光便失去防线' },
+  瓷霜: { act: 2, swarmRole: '冰蛞蝓留下寒泥，再生蛹藏在瓷渠深处供养母巢', bossLink: '经纬寡妇以瓷渠丝网圈养寒脉，维系避难所干涸的水闸' },
+  炉税: { act: 3, swarmRole: '自爆蛹充当炉火燃料，巡检虫沿泵站清点每一具尸骸', bossLink: '秤腹仲裁者用步税与炉账衡量活口价值，逼幸存者交出余烬' },
+  环闸: { act: 4, swarmRole: '钥卫与封瓷印虫封锁外环总闸，拦截一切逃离者', bossLink: '环钥女爵、封瓷祭主与铰冠帝蠊分层把守总闸，是第七避难所最后的锁' },
+};
 
 export interface BossSpec {
   readonly kind: EnemyKind;

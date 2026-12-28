@@ -3,9 +3,9 @@ import { levelValue, removeWhere } from '../game/math';
 import type { World } from '../game/World';
 import { rgba } from '../render/color';
 import { drawGlow } from '../render/glow';
-import { damageEnemy } from '../systems/Combat';
+import { canHitEnemy, damageEnemy } from '../systems/Combat';
 import { chillEnemy } from '../systems/PassiveHooks';
-import { CooldownWeapon, type StatLabel, type StatTable } from './Weapon';
+import { CooldownWeapon, MAX_WEAPON_LEVEL, type StatLabel, type StatTable, type WeaponId } from './Weapon';
 
 type FrostStat = 'damage' | 'count' | 'pierce' | 'cooldown';
 
@@ -24,6 +24,14 @@ export const FROST_LABELS: Readonly<Record<FrostStat, StatLabel>> = {
 };
 
 export const FROST_COLOR = '#9fdcff';
+export const FROST_PRIME_COLOR = '#d8f3ff';
+export const FROST_PRIME = {
+  extraCount: 2,
+  extraPierce: 2,
+  damageMul: 1.35,
+  slowMul: 0.35,
+  slowTime: 2.6,
+} as const;
 
 /** 命中减速：移速倍率与持续时间（不叠加，只刷新） */
 export const FROST_SLOW_MUL = 0.55;
@@ -53,13 +61,19 @@ interface Spike {
 
 const isSpikeDead = (s: Spike): boolean => s.life <= 0;
 
-/** 霜牙：发射直线穿透冰锥，命中造成伤害并施加减速 */
+/** 霜牙：发射直线穿透冰锥，命中造成伤害并施加减速；prime=true 进化为「绝对零度」 */
 export class Frost extends CooldownWeapon {
-  override readonly id = 'frost' as const;
+  override readonly id: WeaponId;
   // v1.8.0：整轮等待可由替换轴承和醒炉钟清空
   protected override cooldown = 0.5;
   private readonly spikes: Spike[] = [];
   private readonly scratch: Enemy[] = [];
+
+  constructor(private readonly prime = false) {
+    super();
+    this.id = prime ? 'frost_prime' : 'frost';
+    if (prime) this.level = MAX_WEAPON_LEVEL;
+  }
 
   override deactivate(): void {
     this.spikes.length = 0;
@@ -73,7 +87,10 @@ export class Frost extends CooldownWeapon {
       this.fire(world);
     }
 
-    const damage = levelValue(FROST_STATS.damage, this.level);
+    const color = this.prime ? FROST_PRIME_COLOR : FROST_COLOR;
+    const damage = levelValue(FROST_STATS.damage, this.level) * (this.prime ? FROST_PRIME.damageMul : 1);
+    const slowMul = this.prime ? FROST_PRIME.slowMul : FROST_SLOW_MUL;
+    const slowTime = this.prime ? FROST_PRIME.slowTime : FROST_SLOW_TIME;
     for (const s of this.spikes) {
       s.life -= dt;
       s.x += s.dirX * SPEED * dt;
@@ -82,12 +99,12 @@ export class Frost extends CooldownWeapon {
       const cx = s.x - s.dirX * LENGTH * 0.5;
       const cy = s.y - s.dirY * LENGTH * 0.5;
       for (const e of world.enemiesNear(cx, cy, LENGTH * 0.5 + HALF_WIDTH, this.scratch)) {
-        if (s.hit.has(e)) continue;
+        if (s.hit.has(e) || !canHitEnemy(e)) continue;
         if (!hitsSpike(s, e)) continue;
         s.hit.add(e);
         damageEnemy(world, e, damage, s.dirX, s.dirY, KNOCKBACK, { weapon: this.id });
-        chillEnemy(world, e, FROST_SLOW_TIME, FROST_SLOW_MUL);
-        world.particles.burst(e.x, e.y, FROST_COLOR, 5, 160, { kind: 'shard', life: 0.35, size: 2, drag: 4 });
+        chillEnemy(world, e, slowTime, slowMul);
+        world.particles.burst(e.x, e.y, color, this.prime ? 7 : 5, 160, { kind: 'shard', life: 0.35, size: 2, drag: 4 });
         world.particles.burst(e.x, e.y, '#e6f6ff', 3, 90, { kind: 'dot', life: 0.3, size: 1.4, drag: 3 });
         s.pierce--;
         if (s.pierce <= 0) {
@@ -105,8 +122,8 @@ export class Frost extends CooldownWeapon {
     const base = target
       ? Math.atan2(target.y - player.y, target.x - player.x)
       : Math.atan2(player.facing.y, player.facing.x);
-    const count = levelValue(FROST_STATS.count, this.level);
-    const pierce = levelValue(FROST_STATS.pierce, this.level);
+    const count = levelValue(FROST_STATS.count, this.level) + (this.prime ? FROST_PRIME.extraCount : 0);
+    const pierce = levelValue(FROST_STATS.pierce, this.level) + (this.prime ? FROST_PRIME.extraPierce : 0);
     for (let i = 0; i < count; i++) {
       const a = base + (i - (count - 1) / 2) * SPREAD;
       const dirX = Math.cos(a);
@@ -116,31 +133,32 @@ export class Frost extends CooldownWeapon {
         y: player.y + dirY * (player.radius + LENGTH),
         dirX,
         dirY,
-        life: LIFE,
+        life: LIFE * (this.prime ? 1.15 : 1),
         pierce,
         hit: new Set(),
       });
     }
-    world.particles.burst(player.x, player.y, FROST_COLOR, 4, 120, { life: 0.2, size: 1.4 });
+    world.particles.burst(player.x, player.y, this.prime ? FROST_PRIME_COLOR : FROST_COLOR, this.prime ? 7 : 4, 120, { life: 0.2, size: 1.4 });
     world.audio.play('shoot');
   }
 
   override draw(ctx: CanvasRenderingContext2D): void {
     if (this.spikes.length === 0) return;
+    const color = this.prime ? FROST_PRIME_COLOR : FROST_COLOR;
     ctx.save();
     const entryAlpha = ctx.globalAlpha;
     // 性能：拆为「辉光+冷雾（统一 lighter）」与「锥身（source-over）」两遍，避免逐根冰锥切换混合模式
     ctx.globalCompositeOperation = 'lighter';
-    ctx.lineWidth = HALF_WIDTH * 1.4;
+    ctx.lineWidth = HALF_WIDTH * (this.prime ? 1.6 : 1.4);
     ctx.lineCap = 'round';
     for (const s of this.spikes) {
       const alpha = Math.min(1, s.life / 0.12);
       const bx = s.x - s.dirX * LENGTH;
       const by = s.y - s.dirY * LENGTH;
-      drawGlow(ctx, FROST_COLOR, s.x - s.dirX * LENGTH * 0.35, s.y - s.dirY * LENGTH * 0.35, LENGTH * 0.75, entryAlpha * 0.55 * alpha);
+      drawGlow(ctx, color, s.x - s.dirX * LENGTH * 0.35, s.y - s.dirY * LENGTH * 0.35, LENGTH * 0.75, entryAlpha * 0.55 * alpha);
       ctx.globalAlpha = entryAlpha;
       // 冷雾拖尾
-      ctx.strokeStyle = rgba(FROST_COLOR, 0.3 * alpha);
+      ctx.strokeStyle = rgba(color, 0.35 * alpha);
       ctx.beginPath();
       ctx.moveTo(bx, by);
       ctx.lineTo(bx - s.dirX * 18, by - s.dirY * 18);
@@ -156,8 +174,8 @@ export class Frost extends CooldownWeapon {
       ctx.globalAlpha = entryAlpha * alpha;
       ctx.translate(s.x, s.y);
       ctx.rotate(Math.atan2(s.dirY, s.dirX));
-      ctx.fillStyle = rgba('#d8f1ff', 0.9);
-      ctx.strokeStyle = FROST_COLOR;
+      ctx.fillStyle = rgba(this.prime ? '#effaff' : '#d8f1ff', 0.92);
+      ctx.strokeStyle = color;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(0, 0);

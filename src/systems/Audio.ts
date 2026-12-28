@@ -71,7 +71,8 @@ export class SoundFx {
   private master: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private readonly lastPlayed = new Map<SoundName, number>();
-  private activeVoices = 0;
+  /** 活跃声部的预期结束时间（AudioContext.currentTime）：防止 iOS 挂起时 onended 缺失导致永久静音 */
+  private readonly voiceEnds: number[] = [];
   /** 连续拾取会逐步升调，增加爽感 */
   private pickupStreak = 0;
   private lastPickupAt = 0;
@@ -83,6 +84,14 @@ export class SoundFx {
     } catch {
       this._muted = false;
     }
+  }
+
+  private pruneVoices(now: number): void {
+    let w = 0;
+    for (let i = 0; i < this.voiceEnds.length; i++) {
+      if (this.voiceEnds[i]! > now) this.voiceEnds[w++] = this.voiceEnds[i]!;
+    }
+    this.voiceEnds.length = w;
   }
 
   get muted(): boolean {
@@ -100,6 +109,9 @@ export class SoundFx {
         this.ctx = ctx;
         this.master = master;
         this.noiseBuffer = this.createNoise(ctx);
+        ctx.onstatechange = () => {
+          if (ctx.state !== 'running') this.voiceEnds.length = 0;
+        };
       } catch {
         return; // 环境不支持 WebAudio 时静默降级
       }
@@ -120,7 +132,13 @@ export class SoundFx {
   play(name: SoundName): void {
     const ctx = this.ctx;
     if (!ctx || this._muted) return;
+    if (ctx.state !== 'running') {
+      this.voiceEnds.length = 0;
+      if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+      return;
+    }
     const now = ctx.currentTime;
+    this.pruneVoices(now);
     if (now - (this.lastPlayed.get(name) ?? -Infinity) < THROTTLE[name]) return;
     this.lastPlayed.set(name, now);
 
@@ -197,9 +215,12 @@ export class SoundFx {
   private tone(o: ToneOptions): void {
     const ctx = this.ctx;
     const master = this.master;
-    if (!ctx || !master || this.activeVoices >= MAX_ACTIVE_VOICES) return;
-    this.activeVoices++;
+    if (!ctx || !master) return;
     const t0 = ctx.currentTime + (o.delay ?? 0);
+    this.pruneVoices(ctx.currentTime);
+    if (this.voiceEnds.length >= MAX_ACTIVE_VOICES) return;
+    const endAt = t0 + o.dur + 0.04;
+    this.voiceEnds.push(endAt);
     const osc = ctx.createOscillator();
     osc.type = o.type;
     osc.frequency.setValueAtTime(o.freq, t0);
@@ -209,8 +230,13 @@ export class SoundFx {
     g.gain.exponentialRampToValueAtTime(o.gain, t0 + 0.005);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + o.dur);
     osc.connect(g).connect(master);
+    let released = false;
     osc.onended = () => {
-      this.activeVoices = Math.max(0, this.activeVoices - 1);
+      if (!released) {
+        released = true;
+        const idx = this.voiceEnds.indexOf(endAt);
+        if (idx >= 0) this.voiceEnds.splice(idx, 1);
+      }
       osc.disconnect();
       g.disconnect();
     };
@@ -221,9 +247,12 @@ export class SoundFx {
   private noise(o: NoiseOptions): void {
     const ctx = this.ctx;
     const master = this.master;
-    if (!ctx || !master || !this.noiseBuffer || this.activeVoices >= MAX_ACTIVE_VOICES) return;
-    this.activeVoices++;
+    if (!ctx || !master || !this.noiseBuffer) return;
     const t0 = ctx.currentTime + (o.delay ?? 0);
+    this.pruneVoices(ctx.currentTime);
+    if (this.voiceEnds.length >= MAX_ACTIVE_VOICES) return;
+    const endAt = t0 + o.dur + 0.04;
+    this.voiceEnds.push(endAt);
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const filter = ctx.createBiquadFilter();
@@ -234,8 +263,13 @@ export class SoundFx {
     g.gain.setValueAtTime(o.gain, t0);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + o.dur);
     src.connect(filter).connect(g).connect(master);
+    let released = false;
     src.onended = () => {
-      this.activeVoices = Math.max(0, this.activeVoices - 1);
+      if (!released) {
+        released = true;
+        const idx = this.voiceEnds.indexOf(endAt);
+        if (idx >= 0) this.voiceEnds.splice(idx, 1);
+      }
       src.disconnect();
       filter.disconnect();
       g.disconnect();

@@ -18,7 +18,7 @@ export function baseNodeArtOf(id: string): string | undefined {
 
 // 画在节点卡片左侧：图片没加载好就什么都不画
 export function drawNodeIcon(ctx: CanvasRenderingContext2D, key: string, x: number, y: number, h: number, compact: boolean, locked: boolean, alpha: number): void {
-  const img = loadImage(`base/${key}.webp`);
+  const img = loadImage(`${import.meta.env.BASE_URL}base/${key}.webp`);
   if (!img) return;
   const pad = compact ? 10 : 14;
   const size = Math.min(46, h - 14);

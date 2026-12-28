@@ -759,12 +759,21 @@ function countByArch(rows: readonly CatalogRow[]): Map<Archetype, number> {
 }
 const ORDER: readonly Archetype[] = ['bolt', 'missile', 'orbit', 'nova', 'chain', 'beam', 'zone', 'lob', 'boomerang', 'summon', 'turret', 'aura', 'burst'];
 const codexCount = countByArch(CODEX);
+/** v1.9 扩展精选：保留拥有独立修饰组合、双词条与剧情标志的 39 把扩展精造武器（从原 400 把中剔除同质化数值克隆） */
+const CURATED_V12_IDS: ReadonlySet<string> = new Set([
+  'g_bolt_18','g_bolt_19','g_bolt_22','g_bolt_25','g_bolt_30','g_bolt_36','g_missile_22','g_missile_25','g_orbit_24','g_orbit_26','g_nova_24','g_nova_26',
+  'g_chain_18','g_chain_19','g_chain_25','g_beam_18','g_beam_21','g_zone_19','g_zone_24','g_zone_30','g_lob_21','g_lob_22',
+  'g_boomerang_21','g_boomerang_24','g_summon_13','g_summon_21','g_summon_28','g_summon_30','g_summon_35','g_turret_18','g_turret_19',
+  'g_turret_20','g_turret_23','g_aura_20','g_aura_21','g_burst_22','g_burst_25','g_missile_41','g_beam_31','g_lob_35',
+  'g_boomerang_39','g_summon_49','g_turret_26',
+]);
+
 /** Codex 批各原型的起始序号 = 已有把数 + 1 */
 const codexFirst = new Map<Archetype, number>(ORDER.map((a) => [a, EXISTING_COUNT[a] + 1]));
 /** CC 批各原型的起始序号 = 已有把数 + Codex 把数 + 1 */
 const ccFirst = new Map<Archetype, number>(ORDER.map((a) => [a, EXISTING_COUNT[a] + (codexCount.get(a) ?? 0) + 1]));
-export const V12_CODEX_WEAPONS: readonly CatalogWeapon[] = buildCatalog(CODEX, codexFirst);
-export const V12_CC_WEAPONS: readonly CatalogWeapon[] = buildCatalog(CC, ccFirst);
-/** v1.2 新增的全部目录武器（400 把） */
+export const V12_CODEX_WEAPONS: readonly CatalogWeapon[] = buildCatalog(CODEX, codexFirst).filter((w) => CURATED_V12_IDS.has(w.id));
+export const V12_CC_WEAPONS: readonly CatalogWeapon[] = buildCatalog(CC, ccFirst).filter((w) => CURATED_V12_IDS.has(w.id));
+/** v1.9 精选扩展目录武器（39 把独立机制精造） */
 export const V12_WEAPONS: readonly CatalogWeapon[] = [...V12_CODEX_WEAPONS, ...V12_CC_WEAPONS];
 

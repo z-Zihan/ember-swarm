@@ -360,7 +360,8 @@ export function buildCatalog(rows: readonly CatalogRow[], firstIndexByArch: Read
       radius: row.radius,
       knock: row.knock,
       turnRate: row.turnRate,
-      spread: row.spread,
+      // Codex 批目录行中 spread 使用了角度值（10~88），统一转换为引擎消费的弧度制（≤3 视为已为弧度）
+      spread: row.spread !== undefined && row.spread > 3 ? (row.spread * Math.PI) / 180 : row.spread,
       tick: row.tick,
       burnMul: row.burnMul,
       chillMul: row.chillMul,
@@ -377,5 +378,25 @@ export function buildCatalog(rows: readonly CatalogRow[], firstIndexByArch: Read
   return out;
 }
 
-export const CATALOG_WEAPONS: readonly CatalogWeapon[] = buildCatalog(ALL);
+/**
+ * v1.9 精选构筑池：从原本 156 把核心目录武器中保留每原型最具手感辨识度的代表武器，
+ * 剔除重复倍率克隆，使升级池更紧凑、每把武器皆有明确打法定位，同时完整保留角色初武与经典编号。
+ */
+const CURATED_CORE_WEAPON_IDS: ReadonlySet<string> = new Set([
+  'g_bolt_01','g_bolt_04','g_bolt_05','g_bolt_06','g_bolt_07','g_bolt_08','g_bolt_09','g_bolt_10','g_bolt_12','g_bolt_13',
+  'g_missile_01','g_missile_02','g_missile_04','g_missile_05','g_missile_06','g_missile_07','g_missile_08','g_missile_09','g_missile_11','g_missile_12','g_missile_13',
+  'g_orbit_01','g_orbit_02','g_orbit_04','g_orbit_05','g_orbit_06','g_orbit_08','g_orbit_09','g_orbit_10','g_orbit_12',
+  'g_nova_01','g_nova_02','g_nova_04','g_nova_05','g_nova_07','g_nova_11','g_nova_12','g_nova_13',
+  'g_chain_01','g_chain_03','g_chain_04','g_chain_05','g_chain_06','g_chain_07','g_chain_08','g_chain_09','g_chain_10','g_chain_11','g_chain_12',
+  'g_beam_01','g_beam_02','g_beam_04','g_beam_05','g_beam_06','g_beam_08','g_beam_09','g_beam_11','g_beam_12','g_beam_13',
+  'g_zone_01','g_zone_02','g_zone_03','g_zone_04','g_zone_05','g_zone_06','g_zone_07','g_zone_09','g_zone_10','g_zone_11','g_zone_13',
+  'g_lob_01','g_lob_02','g_lob_03','g_lob_04','g_lob_05','g_lob_07','g_lob_08','g_lob_09','g_lob_11','g_lob_12',
+  'g_boomerang_01','g_boomerang_02','g_boomerang_03','g_boomerang_04','g_boomerang_05','g_boomerang_06','g_boomerang_07','g_boomerang_08','g_boomerang_10','g_boomerang_11','g_boomerang_12',
+  'g_summon_01','g_summon_03','g_summon_04','g_summon_05','g_summon_09','g_summon_10','g_summon_11','g_summon_12',
+  'g_turret_01','g_turret_02','g_turret_03','g_turret_04','g_turret_05','g_turret_06',
+  'g_aura_01','g_aura_02','g_aura_03','g_aura_05','g_aura_06','g_aura_08','g_aura_09','g_aura_11','g_aura_12',
+  'g_burst_01','g_burst_02','g_burst_04','g_burst_05','g_burst_06','g_burst_08','g_burst_09','g_burst_11','g_burst_12','g_burst_13',
+]);
+
+export const CATALOG_WEAPONS: readonly CatalogWeapon[] = buildCatalog(ALL).filter((w) => CURATED_CORE_WEAPON_IDS.has(w.id));
 export const CATALOG_BY_ID: ReadonlyMap<string, CatalogWeapon> = new Map(CATALOG_WEAPONS.map((w) => [w.id, w]));

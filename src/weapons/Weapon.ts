@@ -11,17 +11,41 @@ export type WeaponId =
   | 'frost'
   | 'wolf'
   | 'thorns'
-  // 进化形态（武器满级 + 指定被动达标后替换原武器）
+  // 进化形态（手写 10 把 + 目录武器超构觉醒 `evo:<id>`）
   | 'missile_prime'
   | 'orbit_prime'
-  // v0.9：目录武器（catalog/weapons.ts 的 150 把），id 形如 g_<archetype>_<n>
+  | 'nova_prime'
+  | 'arc_prime'
+  | 'flamethrower_prime'
+  | 'grenade_prime'
+  | 'boomerang_prime'
+  | 'frost_prime'
+  | 'wolf_prime'
+  | 'thorns_prime'
+  // v0.9：目录武器，id 形如 g_<archetype>_<n>；超构进化形态形如 evo:g_<archetype>_<n>
   | (string & {});
 export type WeaponLayer = 'under' | 'over';
 
 export const MAX_WEAPON_LEVEL = 5;
 
-/** 进化形态的武器 id：直接以满级形态出场，不再升级 */
-export const EVOLVED_WEAPON_IDS: ReadonlySet<WeaponId> = new Set<WeaponId>(['missile_prime', 'orbit_prime']);
+/** 手写进化形态的武器 id：直接以满级形态出场，不再升级 */
+export const EVOLVED_WEAPON_IDS: ReadonlySet<WeaponId> = new Set<WeaponId>([
+  'missile_prime',
+  'orbit_prime',
+  'nova_prime',
+  'arc_prime',
+  'flamethrower_prime',
+  'grenade_prime',
+  'boomerang_prime',
+  'frost_prime',
+  'wolf_prime',
+  'thorns_prime',
+]);
+
+/** 是否为已进化武器（含手写进化形态与目录武器超构觉醒 `evo:<baseId>`） */
+export function isEvolvedWeaponId(id: WeaponId): boolean {
+  return EVOLVED_WEAPON_IDS.has(id) || id.startsWith('evo:');
+}
 
 /** 数值表：每个字段一个按等级排列的数组（下标 0 = Lv1） */
 export type StatTable<K extends string> = Readonly<Record<K, readonly number[]>>;

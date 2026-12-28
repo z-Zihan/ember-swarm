@@ -459,7 +459,7 @@ export class Renderer {
       ctx.save();
       ctx.globalAlpha = 0.25 + 0.6 * k;
       // v1.6.11：挡弹板换成铆接钢板图（按板宽横向平铺）；图没就绪时退回色块
-      const plank = loadImage('fx/wall.webp');
+      const plank = loadImage(`${import.meta.env.BASE_URL}fx/wall.webp`);
       if (plank) {
         const ph = 30;
         ctx.beginPath();
@@ -1542,7 +1542,7 @@ export class Renderer {
     const r = g.radius;
     // v1.6.11：烫手纪念币（精英掉的热币）换成发红的硬币图，和普通经验晶体区分开；图没就绪时按普通晶体画
     if (g.hot !== undefined) {
-      const coin = loadImage('fx/hotcoin.webp');
+      const coin = loadImage(`${import.meta.env.BASE_URL}fx/hotcoin.webp`);
       if (coin) {
         const d = r * 5.6;
         ctx.save();

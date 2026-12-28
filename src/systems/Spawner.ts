@@ -170,6 +170,8 @@ export class Spawner {
   private kindTableWave = Number.NaN;
   /** 异变「远程潮」的权重增量（World 开局写入） */
   rangedAdd = 0;
+  /** 难度档远程混编增量（与异变 rangedAdd 隔离，独立计入关卡远程池） */
+  tierRangedAdd = 0;
   /** v1.1.0 关卡：有 level 时零散刷怪按关卡敌人池、Boss 按关卡时间表 */
   level: LevelDef | null = null;
   /** 噩梦难度：精英突袭带预警冲锋 */
@@ -226,9 +228,8 @@ export class Spawner {
       this.trickle -= 1;
       // 满员时这一只本来就生成不了（spawnAtEdge 会直接返回），跳过种类/词缀抽取
       if (world.enemiesFull) continue;
-      // v1.8.0：关卡仅接协议加权，不带入旧模式的关卡和难度混编量
       const kind = this.level
-        ? weightedPick<EnemyKind>(levelEnemyPool(this.level, world.time, this.rangedAdd))
+        ? weightedPick<EnemyKind>(levelEnemyPool(this.level, world.time, this.rangedAdd + this.tierRangedAdd + (this.level.rangedMixAdd ?? 0)))
         : Math.random() < p.newKindShare ? pickNewKind(wave) : weightedPick<EnemyKind>(this.kindWeights(wave, p));
       // 只有零散刷怪会升级为词缀精英（成群冲锋数量大，不参与）
       const affix = Math.random() < Math.min(0.35, affixChance(world.time, DEFAULT_AFFIX_CHANCE) * (world.difficulty.eliteChanceMul ?? 1)) ? AFFIX_IDS[randInt(0, AFFIX_IDS.length - 1)] : undefined;

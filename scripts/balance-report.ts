@@ -85,9 +85,9 @@ function measuredSingleTargetDps(
 import fs from 'node:fs';
 const gwSrc = fs.readFileSync(new URL('../src/weapons/catalog/GenericWeapon.ts', import.meta.url), 'utf8');
 const missileReusesTarget = gwSrc.includes('targets[i % targets.length]');
-const worldSrc = fs.readFileSync(new URL('../src/game/World.ts', import.meta.url), 'utf8');
-const bossAvoidsEnemyHpMul = /def\.isBoss\s*\?\s*hpMul\s*\*\s*d\.bossHpMul/.test(worldSrc)
-  || worldSrc.includes('def.isBoss ? d.bossHpMul : d.enemyHpMul');
+const enemiesSrc = fs.readFileSync(new URL('../src/game/world/enemies.ts', import.meta.url), 'utf8');
+const bossAvoidsEnemyHpMul = /def\.isBoss\s*\?\s*hpMul\s*\*\s*d\.bossHpMul\s*\*\s*dualBossMul/.test(enemiesSrc)
+  || enemiesSrc.includes('def.isBoss ? hpMul * d.bossHpMul * dualBossMul : hpMul * d.enemyHpMul');
 
 function printDpsTable(lv: number): void {
   console.log(`\n==================== 13 原型 × 5 稀有度 实测单体 DPS (Lv${lv}) ====================`);
@@ -175,7 +175,7 @@ for (let i = 0; i < LEVELS.length; i++) {
       const spec = BOSSES[bi]!;
       const wave = Math.floor((lv.bossTimes[idx] ?? 105) / CONFIG.waves.duration);
       const waveMul = 1 + wave * 0.15;
-      const dualMul = lv.bosses.length >= 2 && worldSrc.includes('bosses.length >= 2') ? 0.75 : 1;
+      const dualMul = lv.bosses.length >= 2 && enemiesSrc.includes('bosses.length >= 2') ? 0.75 : 1;
       const mul = bossAvoidsEnemyHpMul ? waveMul * d.bossHpMul * dualMul : waveMul * d.enemyHpMul * d.bossHpMul;
       return Math.round(spec.def.hp * mul);
     });

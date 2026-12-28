@@ -755,16 +755,29 @@ export class SaveScreen {
     } else if (this.foundRect && p.h < 392) {
       drawText(ctx, `${rec.credits.toLocaleString('en-US')} 信用点`, p.x + PAD, y, { size: 13, weight: 700, align: 'left', color: TOKENS.signal, alpha: fade });
     } else if (!compact) {
-      drawText(ctx, '信用点', p.x + PAD, y, { size: TYPE.note, weight: 600, spacing: 0.22, align: 'left', color: TOKENS.steel, alpha: fade });
-      // v1.8.0：局数放在标签行，钱包独占下一行。十二位余额带分隔符也要完整显示。
       const width = p.w - PAD * 2;
+      // 锻造黑曜资源金库盒（包住余额与战绩，与下方导出/导入按钮形成清晰块级节奏）
+      ctx.save();
+      ctx.globalAlpha = fade;
+      roundPath(ctx, p.x + PAD, y - 14, width, 64, 10);
+      const vGrad = ctx.createLinearGradient(0, y - 14, 0, y + 50);
+      vGrad.addColorStop(0, '#1e212e');
+      vGrad.addColorStop(1, '#12141c');
+      ctx.fillStyle = vGrad;
+      ctx.fill();
+      ctx.strokeStyle = rgba(TOKENS.signal, 0.28);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+      drawText(ctx, '信用点', p.x + PAD + 10, y, { size: TYPE.note, weight: 600, spacing: 0.22, align: 'left', color: TOKENS.steel, alpha: fade });
+      // v1.8.0：局数放在标签行，钱包独占下一行。十二位余额带分隔符也要完整显示。
       const stats = `共 ${rec.runs} 局 · 撤离 ${rec.evacs} 次`;
       const balance = rec.credits.toLocaleString('en-US');
-      drawText(ctx, stats, p.x + p.w - PAD, y, fitTextStyle(ctx, stats, width - 58,
-        { size: TYPE.note, mono: true, align: 'right', color: TOKENS.boneDim, alpha: fade }, 10));
-      drawText(ctx, balance, p.x + PAD, y + 34, fitTextStyle(ctx, balance, width,
-        { size: 32, weight: 900, mono: true, spacing: 0.02, align: 'left', color: TOKENS.signal, alpha: fade }, 20));
-      drawRule(ctx, p.x + PAD, y + 58, width, rgba(TOKENS.bone, 0.16), fade);
+      drawText(ctx, stats, p.x + p.w - PAD - 10, y, fitTextStyle(ctx, stats, width - 64,
+        { size: TYPE.note, mono: true, align: 'right', color: TOKENS.boneDim, alpha: fade }, 9.5));
+      drawText(ctx, balance, p.x + PAD + 10, y + 31, fitTextStyle(ctx, balance, width - 20,
+        { size: 30, weight: 900, mono: true, spacing: 0.02, align: 'left', color: TOKENS.signalHot, alpha: fade }, 20));
+      drawRule(ctx, p.x + PAD, y + 58, width, rgba('#ffe2ba', 0.14), fade);
     }
     const er = this.exportRect;
     const ir = this.importRect;
@@ -962,7 +975,7 @@ export class SaveScreen {
     // 左侧徽标：v1.6.11 每个成就一枚生成的徽章（未解锁为灰色版）；图没就绪时退回原来的菱形
     const cx = r.x + 26;
     const cy = y + r.h / 2;
-    const badge = loadImage(`ach/${a.id}${unlocked ? '' : '-off'}.webp`);
+    const badge = loadImage(`${import.meta.env.BASE_URL}ach/${a.id}${unlocked ? '' : '-off'}.webp`);
     ctx.save();
     ctx.globalAlpha = fade * (unlocked ? 1 : 0.7);
     if (badge) {

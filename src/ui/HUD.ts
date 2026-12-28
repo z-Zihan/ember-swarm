@@ -2,7 +2,7 @@ import { reducedMotion, stormSignal } from '../render/motion';
 import { ArmoryCard } from './ArmoryCard';
 import { CONFIG } from '../game/config';
 
-import { clamp, formatTime } from '../game/math';
+import { clamp, formatCount, formatTime } from '../game/math';
 import { BattleResults, battleRadio, canTeachBroodBurst, coversGround, crown, evacOrder, freeSpot, groundWarnings, MARKER_SIZE, markerLabelWidth, planPointers, project, SKILL_ACTION, type Radio } from './battleSignals';
 import { pactSkillLocked } from '../systems/Rewards';
 import type { Enemy } from '../entities/Enemy';
@@ -855,7 +855,7 @@ export class HUD {
     const x = w / 2 + CONTRACT_X;
     drawText(ctx, this.contractLabel(world), x, 45, { ...LABEL, size: 14, spacing: 0.05, color: c.done ? PALETTE.gold : TOKENS.steel });
     const label: TextStyle = { size: 14, weight: 600 };
-    const available = w - PAD - measureText(ctx, world.kills.toLocaleString('en-US'), { size: 30, mono: true, weight: 600 }) - x - 6;
+    const available = w - PAD - measureText(ctx, formatCount(world.kills), { size: 30, mono: true, weight: 600 }) - x - 6;
     const suffix = value.slice(def.name.length);
     const name = ellipsize(ctx, def.name, available - measureText(ctx, suffix, label), label);
     drawText(ctx, name + suffix, x, 60, {
@@ -1513,7 +1513,7 @@ export class HUD {
     const right = w - PAD;
     const tagW = drawTag(ctx, '击杀', right, 22, { size: 14, bg: TOKENS.bone, align: 'right' });
     drawText(ctx, 'KILLS', right - tagW - 10, 22, { ...LABEL, align: 'right', color: TOKENS.steel });
-    drawText(ctx, world.kills.toLocaleString('en-US'), right, 52, {
+    drawText(ctx, formatCount(world.kills), right, 52, {
       size: 30,
       weight: 600,
       mono: true,
@@ -1740,11 +1740,17 @@ export class HUD {
         this.drawSignalBars(ctx, left + pad, top - 10, b.color, t, alpha);
         drawText(ctx, from, left + pad + 22, top - 10, who);
       }
-      let remain = b.instant ? Infinity : Math.max(0, Math.floor((t - TYPE_DELAY) * TYPE_CPS));
-      for (let i = 0; i < lines.length && remain > 0; i++) {
-        const line = Array.from(lines[i] ?? '');
-        drawText(ctx, line.slice(0, remain).join(''), left + pad, top + (i + 0.5) * lh, style);
-        remain -= line.length;
+      if (b.instant) {
+        for (let i = 0; i < lines.length; i++) {
+          drawText(ctx, lines[i] ?? '', left + pad, top + (i + 0.5) * lh, style);
+        }
+      } else {
+        let remain = Math.max(0, Math.floor((t - TYPE_DELAY) * TYPE_CPS));
+        for (let i = 0; i < lines.length && remain > 0; i++) {
+          const line = Array.from(lines[i] ?? '');
+          drawText(ctx, line.slice(0, remain).join(''), left + pad, top + (i + 0.5) * lh, style);
+          remain -= line.length;
+        }
       }
     } };
   }

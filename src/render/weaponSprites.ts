@@ -26,16 +26,23 @@ const HAND: Readonly<Record<string, string>> = {
   thorns: 'zone1',
 };
 
+/** 剥离目录超构觉醒前缀 evo:，使进化体完整复用母模与 3D 武器精灵 */
+function stripEvo(id: string): string {
+  return id.startsWith('evo:') ? id.slice(4) : id;
+}
+
 /** 武器 id → 母模 key */
 export function weaponModelOf(id: string): string {
-  if (HAND[id]) return HAND[id];
-  const m = /^g_([a-z]+)_(\d+)$/.exec(id);
+  const baseId = stripEvo(id);
+  if (HAND[baseId]) return HAND[baseId];
+  const m = /^g_([a-z]+)_(\d+)$/.exec(baseId);
   return m?.[1] && m[2] ? `${m[1]}${(parseInt(m[2], 10) - 1) % 3}` : 'bolt0';
 }
 
 /** 是不是武器 id（图标层用来决定先试 3D 精灵） */
 export function isWeaponIconId(id: string): boolean {
-  return id in HAND || /^g_[a-z]+_\d+$/.test(id);
+  const baseId = stripEvo(id);
+  return baseId in HAND || /^g_[a-z]+_\d+$/.test(baseId);
 }
 
 /** 武器图标深色圆底预渲染画布（全局只建一次，消除手机 HUD 每帧 6 次 createRadialGradient） */
@@ -74,63 +81,130 @@ function drawRoundBg(ctx: CanvasRenderingContext2D, cx: number, cy: number, size
   ctx.fill();
 }
 
-/** 画某把武器的专属图标（带深色圆底）；返回 false = 还没加载好 */
+const weaponSrcCache = new Map<string, string>();
+function weaponSrcOf(id: string): string {
+  let s = weaponSrcCache.get(id);
+  if (!s) {
+    s = `${base}weapons/${stripEvo(id)}.webp`;
+    weaponSrcCache.set(id, s);
+  }
+  return s;
+}
+
+const modelSrcCache = new Map<string, string>();
+function modelSrcOf(key: string): string {
+  let s = modelSrcCache.get(key);
+  if (!s) {
+    s = `${base}wmodels/${key}.webp`;
+    modelSrcCache.set(key, s);
+  }
+  return s;
+}
+
+/** 画某把武器的专属图标（带深色圆底）；支持 evo:<id> 超构武器复用原型精灵并叠加金色外环；返回 false = 还没加载好 */
 export function drawWeaponSprite(ctx: CanvasRenderingContext2D, id: string, cx: number, cy: number, size: number, round = true): boolean {
+  const evolvedEvo = id.startsWith('evo:');
+  const baseId = stripEvo(id);
   const r = size / 2;
-  const img = CATALOG_SPRITE_IDS.has(id) || HAND[id] ? loadImage(`${base}weapons/${id}.webp`) : null;
+  const img = CATALOG_SPRITE_IDS.has(baseId) || HAND[baseId] ? loadImage(weaponSrcOf(baseId)) : null;
   if (!(img && img.complete && img.naturalWidth > 0)) {
     // 没有专属图，或专属图还没加载好 / 加载失败：目录武器用所在原型的 3D 母模（局内浮游炮同一套）顶上，
     // 保证卡片 / HUD 上不是空圈；手写武器交给调用方回退到几何线框
-    if (HAND[id] || !/^g_[a-z]+_\d+$/.test(id)) return false;
-    const model = loadImage(`${base}wmodels/${weaponModelOf(id)}.webp`);
+    if (HAND[baseId] || !/^g_[a-z]+_\d+$/.test(baseId)) return false;
+    const model = loadImage(modelSrcOf(weaponModelOf(baseId)));
     if (!model || !model.complete || model.naturalWidth === 0) return false;
     if (round) drawRoundBg(ctx, cx, cy, size);
-    drawComposedWeapon(ctx, id, model, cx, cy, size);
+    drawComposedWeapon(ctx, baseId, model, cx, cy, size);
+    if (evolvedEvo) {
+      ctx.save();
+      ctx.strokeStyle = '#ffd98a';
+      ctx.lineWidth = Math.max(1.2, size * 0.06);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r - 1, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
     return true;
   }
   if (round) drawRoundBg(ctx, cx, cy, size);
   ctx.drawImage(img, cx - r, cy - r, size, size);
+  if (evolvedEvo) {
+    ctx.save();
+    ctx.strokeStyle = '#ffd98a';
+    ctx.lineWidth = Math.max(1.2, size * 0.06);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 1, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
   return true;
 }
 
 const TINT_MAX = 64;
 const TINT_SIZE = 96;
-const tintCache = new Map<string, HTMLCanvasElement>();
+const tintBuckets = new Map<string, Map<string, HTMLCanvasElement>>();
+let tintTotal = 0;
 
 /** 切局时释放武器母模着色缓存 */
 export function clearWeaponTintCache(): void {
-  for (const c of tintCache.values()) {
-    c.width = 0;
-    c.height = 0;
+  for (const bucket of tintBuckets.values()) {
+    for (const c of bucket.values()) {
+      c.width = 0;
+      c.height = 0;
+    }
   }
-  tintCache.clear();
+  tintBuckets.clear();
+  tintTotal = 0;
 }
 
-/** 母模按武器自身配色着色（'color' 混合：只换色相与饱和度，保留模型的明暗）；同一母模 + 颜色只算一次，尺寸上限 96×96 */
+function evictOldestModelTint(): void {
+  for (const [src, bucket] of tintBuckets) {
+    const first = bucket.entries().next();
+    if (!first.done) {
+      const [col, canvas] = first.value;
+      canvas.width = 0;
+      canvas.height = 0;
+      bucket.delete(col);
+      tintTotal--;
+      if (bucket.size === 0) tintBuckets.delete(src);
+      return;
+    }
+  }
+}
+
+/** 母模按武器自身配色着色（'color' 混合：只换色相与饱和度，保留模型的明暗）；单条 LRU 淘汰，避免整池清空尖峰 */
 function tintedModel(model: HTMLImageElement, color: string): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  const key = `${model.src}|${color}`;
-  let c = tintCache.get(key);
-  if (!c) {
-    if (tintCache.size >= TINT_MAX) clearWeaponTintCache();
-    c = document.createElement('canvas');
-    const tw = Math.min(TINT_SIZE, model.naturalWidth);
-    const th = Math.min(TINT_SIZE, model.naturalHeight);
-    c.width = tw;
-    c.height = th;
-    const g = c.getContext('2d');
-    if (!g) return null;
-    g.drawImage(model, 0, 0, tw, th);
-    g.globalCompositeOperation = 'color';
-    g.globalAlpha = 0.9;
-    g.fillStyle = color;
-    g.fillRect(0, 0, tw, th);
-    // 混合模式在透明底上等同直接覆盖：着色后用模型本身当遮罩，把四角的透明通道还原回去
-    g.globalCompositeOperation = 'destination-in';
-    g.globalAlpha = 1;
-    g.drawImage(model, 0, 0, tw, th);
-    tintCache.set(key, c);
+  let bucket = tintBuckets.get(model.src);
+  let c = bucket?.get(color);
+  if (c) {
+    bucket!.delete(color);
+    bucket!.set(color, c);
+    return c;
   }
+  while (tintTotal >= TINT_MAX) evictOldestModelTint();
+  c = document.createElement('canvas');
+  const tw = Math.min(TINT_SIZE, model.naturalWidth);
+  const th = Math.min(TINT_SIZE, model.naturalHeight);
+  c.width = tw;
+  c.height = th;
+  const g = c.getContext('2d');
+  if (!g) return null;
+  g.drawImage(model, 0, 0, tw, th);
+  g.globalCompositeOperation = 'color';
+  g.globalAlpha = 0.9;
+  g.fillStyle = color;
+  g.fillRect(0, 0, tw, th);
+  // 混合模式在透明底上等同直接覆盖：着色后用模型本身当遮罩，把四角的透明通道还原回去
+  g.globalCompositeOperation = 'destination-in';
+  g.globalAlpha = 1;
+  g.drawImage(model, 0, 0, tw, th);
+  if (!bucket) {
+    bucket = new Map();
+    tintBuckets.set(model.src, bucket);
+  }
+  bucket.set(color, c);
+  tintTotal++;
   return c;
 }
 
@@ -218,7 +292,7 @@ function drawComposedWeapon(ctx: CanvasRenderingContext2D, id: string, model: HT
 
 /** 画母模（局内浮游炮用，不裁圆）；模型图没加载好时画一个矢量替身，不让浮游炮凭空消失 */
 export function drawWeaponModel(ctx: CanvasRenderingContext2D, key: string, cx: number, cy: number, size: number, alpha = 1, fallbackColor?: string): boolean {
-  const img = loadImage(`${base}wmodels/${key}.webp`);
+  const img = loadImage(modelSrcOf(key));
   if (!img || !img.complete || img.naturalWidth === 0) {
     drawWeaponFallback(ctx, cx, cy, size, alpha, fallbackColor ?? '#c9a86a');
     return false;

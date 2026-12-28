@@ -17,9 +17,10 @@ export function drawUpgradeIcon(
   size: number,
   color: string,
 ): void {
-  if (icon === 'missile_prime' || icon === 'orbit_prime') {
+  if (typeof icon === 'string' && (icon.endsWith('_prime') || icon.startsWith('evo:'))) {
     // 进化形态：沿用原武器图标，外加金色四角星芒
-    drawUpgradeIcon(ctx, icon === 'missile_prime' ? 'missile' : 'orbit', x, y, size, color);
+    const base = icon.startsWith('evo:') ? icon.slice(4) : icon.slice(0, -6);
+    drawUpgradeIcon(ctx, base as UpgradeIcon, x, y, size, color);
     drawEvolvedSparks(ctx, x, y, size);
     return;
   }

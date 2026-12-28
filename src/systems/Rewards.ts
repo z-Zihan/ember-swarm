@@ -195,7 +195,17 @@ export class RewardState {
   calmTime = 0;
   usedLethal = false;
   pactKills = 0;
-  pactCredits = 0;
+  /** 单挑契信用点（随撤离 ×2） */
+  duelCredits = 0;
+  /** 红线账本信用点（固定累加，不叠乘撤离倍率） */
+  redLineCredits = 0;
+  /** 挑战累计信用点（单挑契 + 红线账本） */
+  get pactCredits(): number {
+    return this.duelCredits + this.redLineCredits;
+  }
+  set pactCredits(value: number) {
+    this.duelCredits = Math.max(0, value - this.redLineCredits);
+  }
   // ── v1.0.3 接线的道具状态（实现在 PassiveHooks.ts）──
   soloVolleys = 0;
   steadyTime = 0;
@@ -343,6 +353,7 @@ export function endPact(w: World, won = false): void {
     const fm = w.skill.cachedFrameMods;
     p.mods.cooldownMul = p.baseCooldownMul * fm.cooldownMul;
     p.mods.areaMul = p.baseAreaMul * fm.areaMul;
+    p.mods.meleeAreaMul = p.baseMeleeAreaMul * fm.areaMul;
   }
   if (def.op === 'pactDarkCorridor') {
     const mul = def.args[1] ?? 1.8;
@@ -353,10 +364,9 @@ export function endPact(w: World, won = false): void {
     }
   }
   if (def.op === 'pactDuel' && won) {
-    // v1.8.0：单挑契随关主击破结算，奖励用飘字提示，给击破和剩余关主留出无线电
     const credits = def.args[1] ?? 80;
-    rs.pactCredits += credits;
-    // v1.8.0：普通合约固定在上方 44，单挑契和顺延药贴各上移一行。
+    rs.duelCredits += credits;
+    rs.pactCredits = rs.duelCredits + rs.redLineCredits;
     w.texts.add(p.x, p.y - 76, `${def.name} · +${credits} 信用点`, PALETTE.gold, 16);
   } else {
     w.announce('挑战', `${def.name} ${won ? '兑现' : '结束'}`, PALETTE.gold, 2.5);
@@ -401,7 +411,7 @@ export function updateRewards(dt: number, w: World): void {
       z.tick -= dt;
       if (z.tick <= 0) {
         z.tick = 0.5;
-        for (const e of w.enemiesNear(z.x, z.y, z.r, [])) if (!e.dead) applyBurn(e, REWARD_BY_ID.get('P02')?.args[2] ?? 6);
+        for (const e of w.enemiesNear(z.x, z.y, z.r, [])) if (!e.dead) applyBurn(e, REWARD_BY_ID.get('P02')?.args[2] ?? 6, w);
       }
     }
     removeWhere(w.emberPatches, (z) => z.life <= 0);

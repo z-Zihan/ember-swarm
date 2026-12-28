@@ -495,11 +495,13 @@ export class BossSystem {
     }
   }
 
-  /** 待落的雨点（Renderer 画预警圈） */
-  pendingRain(): { x: number; y: number; r: number; t: number }[] {
-    const out: { x: number; y: number; r: number; t: number }[] = [];
-    for (const rt of this.runtimes.values()) for (const r of rt.rain) if (r.t < 50) out.push(r);
-    return out;
+  private readonly rainScratch: { x: number; y: number; r: number; t: number }[] = [];
+
+  /** 待落的雨点（Renderer 画预警圈；复用缓冲数组减少每帧分配） */
+  pendingRain(): readonly { x: number; y: number; r: number; t: number }[] {
+    this.rainScratch.length = 0;
+    for (const rt of this.runtimes.values()) for (const r of rt.rain) if (r.t < 50) this.rainScratch.push(r);
+    return this.rainScratch;
   }
 
   /** 当前 Boss 的阶段数（HUD 用） */

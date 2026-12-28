@@ -324,22 +324,30 @@ export class MutationScreen {
 
     ctx.save();
     ctx.globalAlpha = alpha;
-    // ── 卡片底：深色 + 左侧异变色光柱渐隐（克制发光，契合值班台终端）──
+    // ── 卡片底：锻造黑曜石玻璃 + 底部阴影 + 顶 1.2px 玻璃高光 + 左侧异变色光柱 ──
+    roundPath(ctx, x, y + 3, cw, ch, 12);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fill();
     const grad = ctx.createLinearGradient(0, y, 0, y + ch);
-    grad.addColorStop(0, rgba(TOKENS.ink2, 0.98));
-    grad.addColorStop(1, rgba(TOKENS.ink, 0.98));
+    grad.addColorStop(0, on ? '#2b2720' : '#212432');
+    grad.addColorStop(0.55, on ? '#1c1915' : '#161923');
+    grad.addColorStop(1, '#0f1118');
     ctx.fillStyle = grad;
     roundPath(ctx, x, y, cw, ch, 12);
     ctx.fill();
-    // 左侧光柱：从异变色渐隐到透明，宽 ~70px
-    const beam = ctx.createLinearGradient(x, 0, x + Math.min(90, cw * 0.3), 0);
-    beam.addColorStop(0, rgba(accent, on ? 0.32 : active ? 0.22 : 0.13));
+    // 左侧光柱 + 顶部玻璃高光 + 底部暗唇（统一剪裁）
+    const beam = ctx.createLinearGradient(x, 0, x + Math.min(100, cw * 0.32), 0);
+    beam.addColorStop(0, rgba(accent, on ? 0.34 : active ? 0.24 : 0.14));
     beam.addColorStop(1, rgba(accent, 0));
     ctx.save();
     roundPath(ctx, x, y, cw, ch, 12);
     ctx.clip();
     ctx.fillStyle = beam;
-    ctx.fillRect(x, y, Math.min(90, cw * 0.3), ch);
+    ctx.fillRect(x, y, Math.min(100, cw * 0.32), ch);
+    ctx.fillStyle = rgba('#ffedd4', on || active ? 0.24 : 0.14);
+    ctx.fillRect(x, y, cw, 1.2);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(x, y + ch - 1.5, cw, 1.5);
     ctx.restore();
     // 右下角淡淡的余烬纹理点（几颗小火星，静止，不闪）
     ctx.fillStyle = rgba(accent, on ? 0.5 : 0.28);

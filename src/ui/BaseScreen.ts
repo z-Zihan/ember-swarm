@@ -6,7 +6,7 @@ import type { WeaponId } from '../weapons/Weapon';
 import { benefitsFromSleeve } from '../systems/ItemBenefit';
 import { ASSET } from '../render/assets';
 import { rgba, TOKENS } from '../render/color';
-import { BASE_BRANCHES, BASE_NODE_DEFS, baseNodeMaxLevel, baseNodePrice, baseNodesOfBranch, basePrereqMissing, baseGoalStatus, getBaseTarget, setBaseTarget, type BaseBranch, type BaseNodeId } from '../systems/BaseTree';
+import { BASE_BRANCHES, BASE_NODE_DEFS, BASE_NODE_IDS, baseNodeMaxLevel, baseNodePrice, baseNodesOfBranch, basePrereqMissing, baseGoalStatus, getBaseTarget, setBaseTarget, type BaseBranch, type BaseNodeId } from '../systems/BaseTree';
 import type { Input, PointerPoint } from '../systems/Input';
 import { baseNodeArtOf, drawNodeIcon } from './baseNodeArt';
 import { drawCreditIcon } from './icons';
@@ -362,7 +362,7 @@ export class BaseScreen {
 
     if (!this.narrow) {
       const { cx, cy, cw, ch } = this.panelRect;
-      drawPanel(ctx, { x: cx, y: cy, w: cw, h: ch }, TOKENS.signal, fade, 0.88);
+      drawPanel(ctx, { x: cx, y: cy, w: cw, h: ch }, TOKENS.signal, fade, 0.95);
     }
     this.drawHeader(ctx, w, fade, records, this.narrow);
 
@@ -435,10 +435,13 @@ export class BaseScreen {
     const titleY = this.short ? 66 : 74;
     const back = this.backRect ?? backRectFor(w);
 
+    const restored = BASE_NODE_IDS.filter(id => (records.base[id] ?? 0) > 0).length;
     const { titleEnd } = drawPageHeader(ctx, w, {
       title: '基地改装',
-      // v1.8.0：切分支时始终保留用途，购买回执和目标提示另占一行。
-      eyebrow: BASE_BRANCHES.find(b => b.id === this.branch)?.sub,
+      // v1.8.0：切分支时始终保留用途，桌面同时展示避难所修复进度。
+      eyebrow: mobile || this.short
+        ? BASE_BRANCHES.find(b => b.id === this.branch)?.sub
+        : `${BASE_BRANCHES.find(b => b.id === this.branch)?.sub ?? ''} · 避难所已修复 ${restored}/${BASE_NODE_IDS.length}`,
       topRight: { text: '信用点', mono: false, color: TOKENS.steel },
       backRect: back,
       titleY,
@@ -495,15 +498,33 @@ export class BaseScreen {
 
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.fillStyle = pressed
-      ? rgba(TOKENS.ink, 0.96)
-      : activeK > 0
-        ? rgba(def.color, 0.08 + 0.08 * activeK)
-        : locked
-          ? rgba(TOKENS.ink, 0.72)
-          : rgba(TOKENS.ink2, 0.85);
     roundPath(ctx, x, y, r.w, r.h, 10);
+    const nGrad = ctx.createLinearGradient(0, y, 0, y + r.h);
+    if (pressed) {
+      nGrad.addColorStop(0, rgba(TOKENS.ink2, 0.96));
+      nGrad.addColorStop(1, rgba(TOKENS.ink, 0.98));
+    } else if (activeK > 0) {
+      nGrad.addColorStop(0, '#262a3a');
+      nGrad.addColorStop(1, '#171a25');
+    } else if (locked) {
+      nGrad.addColorStop(0, rgba(TOKENS.ink2, 0.72));
+      nGrad.addColorStop(1, rgba(TOKENS.ink, 0.84));
+    } else {
+      nGrad.addColorStop(0, '#1f222f');
+      nGrad.addColorStop(1, '#13151e');
+    }
+    ctx.fillStyle = nGrad;
     ctx.fill();
+    ctx.save();
+    roundPath(ctx, x, y, r.w, r.h, 10);
+    ctx.clip();
+    if (!locked && lv > 0) {
+      ctx.fillStyle = rgba(def.color, isGoal ? 0.9 : 0.72);
+      ctx.fillRect(x, y + 6, 3.5, r.h - 12);
+    }
+    ctx.fillStyle = rgba('#ffe9cc', locked ? 0.05 : 0.12);
+    ctx.fillRect(x, y, r.w, 1);
+    ctx.restore();
     if (fb?.ok && fbK > 0) {
       ctx.fillStyle = rgba(TOKENS.signal, 0.32 * fbK);
       ctx.fill();
@@ -511,11 +532,12 @@ export class BaseScreen {
     ctx.strokeStyle = fb && !fb.ok && fbK > 0
       ? rgba(TOKENS.alarm, 0.45 + 0.55 * fbK)
       : isGoal
-        ? rgba(TOKENS.signal, 0.75)
+        ? rgba(TOKENS.signal, 0.8)
         : activeK > 0
           ? rgba(def.color, 0.85)
-          : rgba('#ffffff', locked ? 0.06 : 0.1);
+          : rgba('#ffe0b8', locked ? 0.07 : 0.14);
     ctx.lineWidth = 1;
+    roundPath(ctx, x, y, r.w, r.h, 10, 0.5);
     ctx.stroke();
     ctx.restore();
 
@@ -526,8 +548,22 @@ export class BaseScreen {
     const lx = x + 68;
     const rx = x + r.w - 12;
     drawText(ctx, def.name, lx, y + 17, { size: 15, weight: 700, align: 'left', color: TOKENS.bone, alpha });
-    drawText(ctx, price === null ? '已满级' : `等级 ${lv}/${max}`, rx, y + 17,
-      { size: TYPE.note, mono: true, align: 'right', color: TOKENS.steel, alpha });
+    const lvText = price === null ? '已满级' : `等级 ${lv}/${max}`;
+    drawText(ctx, lvText, rx, y + 17,
+      { size: TYPE.note, mono: true, align: 'right', color: price === null ? TOKENS.sage : TOKENS.steel, alpha });
+    // 右上角可视化等级刻度点（一眼看出改装进度）
+    const pips = Math.min(max, 6);
+    const pipsW = pips * 8 - 4;
+    const pipsX = rx - measureText(ctx, lvText, { size: TYPE.note, mono: true }) - 16 - pipsW;
+    if (pipsX > lx + measureText(ctx, def.name, { size: 15, weight: 700 }) + 10) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      for (let p = 0; p < pips; p++) {
+        ctx.fillStyle = p < lv ? def.color : rgba('#ffe2ba', 0.24);
+        ctx.fillRect(pipsX + p * 8, y + 13.5, 4, 6);
+      }
+      ctx.restore();
+    }
     this.effectLines(ctx, def, lv, r.w).forEach((line, i) => {
       drawText(ctx, line, lx, y + 38 + i * 16, { size: 12, align: 'left', color: TOKENS.boneDim, alpha });
     });

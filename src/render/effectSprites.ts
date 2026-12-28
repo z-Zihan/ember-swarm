@@ -15,47 +15,66 @@ export type SolidKey = 'orb' | 'chest' | 'crate' | 'evac' | 'decoy' | 'shard';
 
 const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
 
+const ALL_KEYS: readonly (GlowKey | SolidKey)[] = [
+  'aura', 'zone', 'orb', 'chest', 'crate', 'evac', 'ebullet',
+  'shock', 'spark', 'web', 'print', 'decoy', 'cone', 'shard',
+];
+
+const IMG_SRC: Readonly<Record<string, string>> = Object.fromEntries(
+  ALL_KEYS.map((k) => [k, `${base}${k === 'chest' || k === 'crate' || k === 'evac' ? 'pickups' : 'fx'}/${k}.webp`]),
+);
+
 function img(key: string): HTMLImageElement | null {
   if (typeof document === 'undefined') return null;
-  return loadImage(`${base}${key === 'chest' || key === 'crate' || key === 'evac' ? 'pickups' : 'fx'}/${key}.webp`);
+  return loadImage(IMG_SRC[key]!);
 }
 
 /** 开局预热 */
 export function prewarmEffectSprites(): void {
-  img('aura');
-  img('zone');
-  img('orb');
-  img('chest');
-  img('crate');
-  img('evac');
-  img('ebullet');
-  // v1.6.9：冲击环 / 星芒 / 蛛网 / 脚印 / 替身草人
-  img('shock');
-  img('spark');
-  img('web');
-  img('print');
-  img('decoy');
-  // v1.6.12：锥形光束的底色 / 敌人碎裂的甲壳碎片
-  img('cone');
-  img('shard');
+  for (const k of ALL_KEYS) img(k);
 }
 
-const tintCache = new Map<string, HTMLCanvasElement>();
+/** 二级 LRU 缓存（按贴图 key → color）：满额仅淘汰 1 条最久未用，避免整池清空导致尖峰卡顿 */
+const tintBuckets = new Map<string, Map<string, HTMLCanvasElement>>();
 const TINT_MAX = 96;
+let tintTotal = 0;
 
 /** 切局时释放着色缓存 */
 export function clearEffectTintCache(): void {
-  for (const c of tintCache.values()) {
-    c.width = 0;
-    c.height = 0;
+  for (const bucket of tintBuckets.values()) {
+    for (const c of bucket.values()) {
+      c.width = 0;
+      c.height = 0;
+    }
   }
-  tintCache.clear();
+  tintBuckets.clear();
+  tintTotal = 0;
+}
+
+function evictOldestTint(): void {
+  for (const [k, bucket] of tintBuckets) {
+    const first = bucket.entries().next();
+    if (!first.done) {
+      const [col, canvas] = first.value;
+      canvas.width = 0;
+      canvas.height = 0;
+      bucket.delete(col);
+      tintTotal--;
+      if (bucket.size === 0) tintBuckets.delete(k);
+      return;
+    }
+  }
 }
 
 function tinted(key: string, color: string, glow: boolean): HTMLCanvasElement | null {
-  const ck = `${key}|${color}`;
-  let c = tintCache.get(ck);
-  if (c) return c;
+  let bucket = tintBuckets.get(key);
+  let c = bucket?.get(color);
+  if (c) {
+    // LRU：命中移到桶尾
+    bucket!.delete(color);
+    bucket!.set(color, c);
+    return c;
+  }
   const el = img(key);
   if (!el || !el.complete || el.naturalWidth === 0) return null;
   const cap = glow ? 512 : 256;
@@ -81,8 +100,13 @@ function tinted(key: string, color: string, glow: boolean): HTMLCanvasElement | 
     g.globalAlpha = 1;
     g.drawImage(el, 0, 0, w, h);
   }
-  if (tintCache.size >= TINT_MAX) clearEffectTintCache();
-  tintCache.set(ck, c);
+  while (tintTotal >= TINT_MAX) evictOldestTint();
+  if (!bucket) {
+    bucket = new Map();
+    tintBuckets.set(key, bucket);
+  }
+  bucket.set(color, c);
+  tintTotal++;
   return c;
 }
 
@@ -113,26 +137,38 @@ export function drawEffectGlow(ctx: CanvasRenderingContext2D, key: GlowKey, colo
   const c = tinted(key, color, true);
   if (!c) return false;
   const size = radius / GLOW_RADIUS[key as Exclude<GlowKey, 'cone'>];
-  ctx.save();
-  if (rot) {
+  const half = size * 0.5;
+  if (rot !== 0) {
+    ctx.save();
     ctx.translate(x, y);
     ctx.rotate(rot);
-    ctx.drawImage(c, -size / 2, -size / 2, size, size);
+    ctx.drawImage(c, -half, -half, size, size);
+    ctx.restore();
   } else {
-    ctx.drawImage(c, x - size / 2, y - size / 2, size, size);
+    ctx.drawImage(c, x - half, y - half, size, size);
   }
-  ctx.restore();
   return true;
 }
 
 /** 画一个按颜色着色的实体小图（边长 size）；tint 省略时画原图 */
 export function drawEffectSolid(ctx: CanvasRenderingContext2D, key: SolidKey, color: string | undefined, x: number, y: number, size: number, rot = 0): boolean {
-  const c = color ? tinted(key, color, false) : (() => { const el = img(key); return el && el.complete && el.naturalWidth > 0 ? el : null; })();
+  let c: CanvasImageSource | null;
+  if (color) {
+    c = tinted(key, color, false);
+  } else {
+    const el = img(key);
+    c = el && el.complete && el.naturalWidth > 0 ? el : null;
+  }
   if (!c) return false;
-  ctx.save();
-  ctx.translate(x, y);
-  if (rot) ctx.rotate(rot);
-  ctx.drawImage(c, -size / 2, -size / 2, size, size);
-  ctx.restore();
+  const half = size * 0.5;
+  if (rot !== 0) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.drawImage(c, -half, -half, size, size);
+    ctx.restore();
+  } else {
+    ctx.drawImage(c, x - half, y - half, size, size);
+  }
   return true;
 }

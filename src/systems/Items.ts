@@ -64,8 +64,10 @@ export interface ItemDef {
   readonly desc: string;
   /** 卡面主色（按稀有度） */
   readonly color: string;
-  /** 出处幕（0~4）；-1 = 通用件，每一幕的升级池都出 */
+  /** 出处幕（0~4）；-1 = 通用件 / 角色专属信物，每一幕的升级池都出 */
   readonly homeAct: ItemAct;
+  /** v1.9 角色绑定 ID：专属随身信物只由该角色高权优先刷出，跨幕生效 */
+  readonly characterId?: string;
   /** 配装时的一句用途；不替换已有出处。 */
   readonly fieldUse?: string;
   /** 物件来历：街坊班组撤走前留下的东西，一句话 */
@@ -565,9 +567,53 @@ const FIELD_USE: Readonly<Record<string, string>> = {
   i105: '只催射速，比管道那根还快。', i109: '炮台打快些，你身上也多层护甲。', i153: '炮台开火更勤，两拨虫潮之间也能多歇会儿。',
 };
 
+/** v1.9 角色随身信物（20 位主角各一件）：把人物背景、武装流派与战利品连成闭环，跨幕出勤均可优先刷出 */
+interface HeroKeepsakeRow extends ItemRow {
+  readonly characterId: string;
+  readonly charName: string;
+  readonly name: string;
+  readonly flavor: string;
+}
+
+const HERO_KEEPSAKE_ROWS: readonly HeroKeepsakeRow[] = [
+  { id: 'h_survivor', characterId: 'survivor', charName: '幸存者', name: '旧表铜灯芯', rarity: 2, pref: 'free', max: 3, effects: { playerDamageMul: 1.08, healMul: 1.1 }, flavor: '第七避难所最后没灭过的灯，握在手里不抖。' },
+  { id: 'h_scout', characterId: 'scout', charName: '斥候', name: '巡线风速针', rarity: 2, pref: 'ranged', max: 3, effects: { playerSpeedMul: 1.07, playerPickupMul: 1.12 }, flavor: '跑完这一圈，风替我记账。' },
+  { id: 'h_bulwark', characterId: 'bulwark', charName: '壁垒', name: '隘口铆钉板', rarity: 2, pref: 'melee', max: 3, effects: { playerArmorAdd: 0.04, playerHpMul: 1.08 }, flavor: '墙厚一寸，后面的人就多活一晚。' },
+  { id: 'h_pyro', characterId: 'pyro', charName: '纵火者', name: '焦油火柴盒', rarity: 2, pref: 'element', max: 3, effects: { burnMul: 1.14, playerDamageMul: 1.05 }, flavor: '地是烫的，火柴划着就能烧穿。' },
+  { id: 'h_frostwitch', characterId: 'frostwitch', charName: '霜巫', name: '瓷渠霜晶瓶', rarity: 2, pref: 'element', max: 3, effects: { chillMul: 1.12, playerCooldownMul: 0.96 }, flavor: '渠里没水了，冰先替我说话。' },
+  { id: 'h_volt', characterId: 'volt', charName: '雷役', name: '泵站铜线圈', rarity: 2, pref: 'element', max: 3, effects: { playerCooldownMul: 0.95, playerCritAdd: 0.04 }, flavor: '旧泵站的余电还在指缝里跳。' },
+  { id: 'h_vampire', characterId: 'vampire', charName: '血裔', name: '暗红吸管瓶', rarity: 3, pref: 'melee', max: 2, effects: { playerLifestealAdd: 0.02, playerDamageMul: 1.06 }, flavor: '管道和虫血都还是热的。' },
+  { id: 'h_engineer', characterId: 'engineer', charName: '工匠', name: '车场双头扳手', rarity: 2, pref: 'engineer', max: 3, effects: { turretFireRateMul: 0.94, turretDamageMul: 1.1 }, flavor: '扳手还在腰上，阵地就在。' },
+  { id: 'h_beast', characterId: 'beast', charName: '驭兽者', name: '哨站骨哨', rarity: 2, pref: 'summon', max: 3, effects: { summonDamageMul: 1.1, summonSpeedMul: 1.08 }, flavor: '一吹哨，狼群就知道方向。' },
+  { id: 'h_duelist', characterId: 'duelist', charName: '决斗者', name: '金边决斗巾', rarity: 3, pref: 'melee', max: 3, effects: { critDamageMul: 1.14, playerSpeedMul: 1.05 }, flavor: '车场的账，一击算清。' },
+  { id: 'h_alchemist', characterId: 'alchemist', charName: '炼金师', name: '双色蒸馏瓶', rarity: 2, pref: 'element', max: 3, effects: { zoneAreaMul: 1.1, playerPickupMul: 1.12 }, flavor: '每口箱子都是一副新药剂。' },
+  { id: 'h_monk', characterId: 'monk', charName: '行者', name: '静心铜钵', rarity: 2, pref: 'melee', max: 3, effects: { meleeAreaMul: 1.1, playerDamageMul: 1.07 }, flavor: '内廷越吵，心越像一口静止的钟。' },
+  { id: 'h_reaper', characterId: 'reaper', charName: '收割者', name: '漆黑计量尺', rarity: 3, pref: 'melee', max: 3, effects: { playerDamageMul: 1.07, critDamageMul: 1.1 }, flavor: '这一段的路，由我来收尾。' },
+  { id: 'h_bard', characterId: 'bard', charName: '诗人', name: '泵站铜哨片', rarity: 2, pref: 'ranged', max: 3, effects: { playerCooldownMul: 0.95, playerPickupMul: 1.12 }, flavor: '泵声一响，整条街踩上节拍。' },
+  { id: 'h_assassin', characterId: 'assassin', charName: '刺客', name: '闸口烟幕扣', rarity: 2, pref: 'ranged', max: 3, effects: { dodgeAdd: 0.04, playerSpeedMul: 1.06 }, flavor: '影子比探灯先过线。' },
+  { id: 'h_knight', characterId: 'knight', charName: '骑士', name: '不值班徽章', rarity: 2, pref: 'melee', max: 3, effects: { playerHpMul: 1.1, meleeAreaMul: 1.08 }, flavor: '荣誉在肩上，不在旧编号里。' },
+  { id: 'h_witchdoctor', characterId: 'witchdoctor', charName: '巫医', name: '巡渠药草囊', rarity: 2, pref: 'summon', max: 3, effects: { playerRegenAdd: 0.4, playerHpMul: 1.08 }, flavor: '认得每一只虫，也认得每一味草。' },
+  { id: 'h_gunslinger', characterId: 'gunslinger', charName: '枪手', name: '六发铜弹匣', rarity: 2, pref: 'ranged', max: 3, effects: { projSpeedMul: 1.1, projSizeMul: 1.08 }, flavor: '六发，刚好清一段路。' },
+  { id: 'h_saint', characterId: 'saint', charName: '圣者', name: '褪色圣像灯', rarity: 2, pref: 'melee', max: 3, effects: { healMul: 1.14, playerArmorAdd: 0.04 }, flavor: '瓷宫的灯灭了，我自己点回去。' },
+  { id: 'h_trickster', characterId: 'trickster', charName: '诡术师', name: '双面总闸匙', rarity: 2, pref: 'ranged', max: 3, effects: { creditMul: 1.14, dodgeAdd: 0.03 }, flavor: '镜子里的钥匙也能开锁。' },
+];
+
+/** v1.9 精简后的分区道具保留名单（剔除 220+ 同倍率重复项，保留全部 32 个效果键与清晰梯队） */
+const CURATED_SECTOR_ITEM_IDS: ReadonlySet<string> = new Set([
+  'i001','i002','i003','i004','i005','i006','i007','i008','i011','i012','i013','i014','i015','i016',
+  'i021','i022','i023','i024','i025','i026','i028','i030','i031','i032','i033','i034','i035','i036',
+  'i041','i042','i044','i045','i046','i048','i051','i052','i053','i054','i055','i056','i057','i058',
+  'i059','i060','i062','i063','i065','i066','i068','i069','i072','i082','i083','i101','i105','i108',
+  'i109','i111','i112','i113','i114','i115','i116','i117','i118','i119','i120','i124','i131','i145',
+  'i153','i159','i160','i161','i162','i164','i172','i177','i189','i193','i198','i200','i204','i209',
+  'i215','i230','i308','i330','i331','i334','i336','i338','i340','i342','i348','i353','i354','i357','i358',
+  'i388','i394',
+]);
+
 function finalizeItems(rows: readonly ItemRow[]): ItemDef[] {
   const kept = new Map<string, ItemRow>();
   for (const r of [...rows].sort((a, b) => a.id.localeCompare(b.id))) {
+    if (!CURATED_SECTOR_ITEM_IDS.has(r.id)) continue;
     const k = effectKey(r.effects);
     if (!kept.has(k)) kept.set(k, r);
   }
@@ -590,12 +636,35 @@ function finalizeItems(rows: readonly ItemRow[]): ItemDef[] {
       homeAct: act, flavor: FLAVOR_BY_KEY[key], fieldUse: FIELD_USE[r.id], benefit: BENEFIT_BY_KEY[key] ?? BENEFIT_SELF,
     });
   }
+  for (const h of HERO_KEEPSAKE_ROWS) {
+    const key = itemPrimaryKeyOf(h.effects);
+    out.push({
+      id: h.id,
+      name: h.name,
+      rarity: h.rarity,
+      pref: h.pref,
+      max: h.max,
+      effects: h.effects,
+      desc: effectsDesc(h.effects) + itemNote(h.id),
+      color: ITEM_RARITY_COLOR[h.rarity],
+      homeAct: -1,
+      characterId: h.characterId,
+      flavor: h.flavor,
+      fieldUse: `${h.charName}专属随身信物，本人出勤前几手优先出现。`,
+      benefit: BENEFIT_BY_KEY[key] ?? BENEFIT_SELF,
+    });
+  }
   return out;
 }
 
 export const ITEM_DEFS: readonly ItemDef[] = finalizeItems([...CODEX_ROWS, ...CC_ROWS]);
 export const ITEM_BY_ID: ReadonlyMap<string, ItemDef> = new Map(ITEM_DEFS.map((d) => [d.id, d]));
 export const ITEM_IDS: readonly string[] = ITEM_DEFS.map((d) => d.id);
+
+/** 查询某位角色的专属随身信物 */
+export function heroKeepsakeOf(characterId: string): ItemDef | undefined {
+  return ITEM_DEFS.find((d) => d.characterId === characterId);
+}
 
 // v1.8.0：税关钥匙与内廷钥匙胚只有掉率一项，满概率时不发。复合件仍能提供其他收益。
 export function itemAvailable(item: ItemDef, chestChance = 1): boolean {
@@ -779,6 +848,27 @@ const ITEM_OBJECT_ART: Readonly<Record<string, string>> = {
   '扬斗': 'obj-067',
   '铺料铲': 'obj-068',
   '漏灰筛': 'obj-069',
+  // v1.9：20 位主角专属随身信物具象物件映射（20/20 命中专属物件贴图，不再回落泛用属性图）
+  '旧表铜灯芯': 'obj-025',
+  '巡线风速针': 'obj-043',
+  '隘口铆钉板': 'obj-001',
+  '焦油火柴盒': 'obj-004',
+  '瓷渠霜晶瓶': 'obj-013',
+  '泵站铜线圈': 'obj-014',
+  '暗红吸管瓶': 'obj-038',
+  '车场双头扳手': 'obj-063',
+  '哨站骨哨': 'obj-058',
+  '金边决斗巾': 'obj-002',
+  '双色蒸馏瓶': 'obj-027',
+  '静心铜钵': 'obj-012',
+  '漆黑计量尺': 'obj-066',
+  '泵站铜哨片': 'obj-029',
+  '闸口烟幕扣': 'obj-045',
+  '不值班徽章': 'obj-059',
+  '巡渠药草囊': 'obj-031',
+  '六发铜弹匣': 'obj-019',
+  '褪色圣像灯': 'obj-026',
+  '双面总闸匙': 'obj-007',
 };
 /** 地名前缀（按长度降序，先匹长的：「中继灯」「压力房」是 3 个字） */
 const PLACE_PREFIXES: readonly string[] = [...new Set([...ACT_OBJECTS.flat(), ...COMMON_OBJECTS])].sort((a, b) => b.length - a.length);
@@ -796,9 +886,9 @@ export function itemObjectName(def: ItemDef): string {
   return n;
 }
 
-/** 道具图标实际用的图 key：物件专属图优先，没有就类别图 */
+/** 道具图标实际用的图 key：全名专属映射优先，其次去前缀物件图，最后类别图 */
 export function itemArtKey(def: ItemDef): string {
-  return ITEM_OBJECT_ART[itemObjectName(def)] ?? itemCategory(def);
+  return ITEM_OBJECT_ART[def.name] ?? ITEM_OBJECT_ART[itemObjectName(def)] ?? itemCategory(def);
 }
 
 /**

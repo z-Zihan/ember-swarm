@@ -9,6 +9,7 @@
  *   8s 轻技能 / 15s 中技能 / 25s 重技能 / 40s 终极技能。
  */
 import type { BuildPref } from './BuildPrefs';
+import { BOSSES } from './Bosses';
 import type { LevelDef } from './Levels';
 import type { WeaponId } from '../weapons/Weapon';
 
@@ -141,7 +142,33 @@ export function shiftAdvice(c: CharacterSpec, level: LevelDef, bossName: string)
     if (c.id === 'survivor') return '用余烬爆发推开虫群，再去踩卵。';
     return '躲开冲锋，趁卵没孵出来踩碎它。';
   }
-  return `留点空地，等${bossName}出招再躲。`;
+  const finalKind = BOSSES[level.bosses.at(-1) ?? 0]?.kind ?? 'boss';
+  const mobile = (c.mods.speed ?? 1) >= 1.08 || c.skill.kind === 'blink' || c.skill.kind === 'dash' || c.skill.kind === 'vanish';
+  const sturdy = (c.mods.hp ?? 1) >= 1.2 || (c.mods.armor ?? 1) < 1 || c.skill.kind === 'shield' || c.skill.kind === 'fortify' || c.skill.kind === 'heal';
+  const zoneOrSummon = c.affinity === 'summon' || c.affinity === 'engineer' || c.skill.kind === 'turret' || c.skill.kind === 'summon' || c.skill.kind === 'freeze' || c.skill.kind === 'slowTime';
+  switch (finalKind) {
+    case 'boss':
+      return mobile ? `留横向空地，等${bossName}冲锋落地再拉枪线。` : sturdy ? `正面顶住虫群，侧闪避开${bossName}的直线冲锋。` : `多绕障碍拉距，等${bossName}冲锋停稳再回击。`;
+    case 'broodmother':
+    case 'emberbrood':
+      return zoneOrSummon ? `压住${bossName}周围的卵区，别让小虫堆起来。` : `留好清场技能，优先踩碎${bossName}产下的虫卵。`;
+    case 'embergod':
+      return `贴着风暴内圈走位，留技能扛过${bossName}的二阶段狂暴。`;
+    case 'louverbeetle':
+      return sturdy ? `靠近${bossName}借掩体板影吃招，别在探照灯下硬站。` : `灯亮前先找好板影，边退边磨${bossName}。`;
+    case 'scalearbiter':
+      return zoneOrSummon ? `站稳输出${bossName}，少挪步就能白赚步税窗口。` : `少走碎步，趁${bossName}放「免」字印时一起清零步数。`;
+    case 'weaverwidow':
+      return mobile ? `被${bossName}线扣挂住立刻位移去碰白线头解开。` : `优先打掉线扣别被拖进${bossName}的经纬网。`;
+    case 'keyduchess':
+      return `盯紧${bossName}身边的金圈亮面，切门瞬间站进安全侧。`;
+    case 'sealpriest':
+      return mobile ? `按顺序快踩封印印，借位移抢在${bossName}收印前解开。` : `先把周围小虫推开，稳稳踩完${bossName}的封印顺序。`;
+    case 'jawemperor':
+      return sturdy ? `开减伤或位移绕到${bossName}轴心侧，避开剪颚尖端。` : `拉开距离看清${bossName}的剪颚张角，退到颚外输出。`;
+    default:
+      return `留点空地，看清${bossName}起手提示再交位移技能。`;
+  }
 }
 
 // v1.8.0：逐人核对伤害、治疗和技能的实际作用范围，避免把初武效果写成全局加成
@@ -251,19 +278,19 @@ export const CHARACTERS: readonly CharacterSpec[] = [
   {
     id: 'alchemist', homeAct: 2, homeLine: '渠边的水样，我拿去验一验。',
     name: '炼金师', title: '瓶子里什么都有', color: C.lime, coreColor: '#f3ffe0',
-    desc: '先铺好地面陷阱，再用引力瓶把虫群拉近。',
+    desc: '先铺好地面陷阱，开箱触发炼金爆雾，再用引力瓶聚怪。',
     startWeapon: 'g_zone_04',
     affinity: 'element',
     mods: { damage: 1.0, cooldown: 0.95, pickup: 1.1 },
-    passive: '宝箱基础回血翻倍', passiveKey: 'chestDouble',
+    passive: '宝箱基础回血翻倍并释放炼金爆雾', passiveKey: 'chestDouble',
     skill: { kind: 'pull', name: '引力瓶', desc: '把周围敌人向自己拉近两成', cooldown: 16, power: 0.8, power2: 260 },
   },
   {
     id: 'monk', homeAct: 4, homeLine: '内廷太吵，我先静一静。',
     name: '行者', title: '静如处子', color: C.bone, coreColor: '#ffffff',
-    desc: '站着不动时伤害极高。技能是时间减缓，让她安心输出。',
+    desc: '近身光环配合静心减速，站稳输出时伤害极高。',
     startWeapon: 'g_aura_01',
-    affinity: 'engineer',
+    affinity: 'melee',
     mods: { damage: 1.1, speed: 0.9 },
     passive: '静止 1 秒后伤害 +40%', passiveKey: 'steady',
     skill: { kind: 'slowTime', name: '心静', desc: '周围敌人减速 70%，持续 4 秒', cooldown: 22, power: 0.3, power2: 260, duration: 4 },
@@ -281,12 +308,12 @@ export const CHARACTERS: readonly CharacterSpec[] = [
   {
     id: 'bard', homeAct: 3, homeLine: '泵一响，这街就有了节拍。',
     name: '诗人', title: '用噪音杀人', color: C.rose, coreColor: '#fff0f6',
-    desc: '开局靠弹幕。想用上战歌，捡一把烬灭新星。',
+    desc: '开局靠弹幕。开战歌让新星、榴弹、环绕与全场武器范围大涨。',
     startWeapon: 'g_burst_01',
     affinity: 'ranged',
     mods: { cooldown: 0.9, pickup: 1.2 },
     passive: '击杀后 2 秒内移速 +30%', passiveKey: 'killSpeed',
-    skill: { kind: 'rally', name: '战歌', desc: '6 秒内烬灭新星、破片榴弹、环绕刃及其进化、荆棘领域范围 +50%', cooldown: 20, power: 0.5, duration: 6 },
+    skill: { kind: 'rally', name: '战歌', desc: '6 秒内新星、榴弹、环绕、荆棘与全范围武器范围 +50%', cooldown: 20, power: 0.5, duration: 6 },
   },
   {
     id: 'assassin', homeAct: 4, homeLine: '税关的眼线多，跟紧我的影子。',
@@ -331,9 +358,9 @@ export const CHARACTERS: readonly CharacterSpec[] = [
   {
     id: 'saint', homeAct: 2, homeLine: '瓷宫的灯灭了，我来点回去。',
     name: '圣者', title: '光不灭', color: C.gold, coreColor: '#fff8dc',
-    desc: '高生命高护甲。技能是圣盾：无敌 + 回复。',
+    desc: '高生命高护甲的护灯近战守卫，技能圣盾无敌并持续回血。',
     startWeapon: 'g_aura_05',
-    affinity: 'engineer',
+    affinity: 'melee',
     mods: { hp: 1.3, armor: 0.8, damage: 0.95, speed: 0.9 },
     passive: '每局复活一次，恢复 50% 生命', passiveKey: 'reviveOnce',
     skill: { kind: 'shield', name: '圣盾', desc: '4 秒内持续回血，免疫烬环以外的伤害', cooldown: 30, power: 4, duration: 4 },
@@ -341,12 +368,12 @@ export const CHARACTERS: readonly CharacterSpec[] = [
   {
     id: 'trickster', homeAct: 4, homeLine: '总闸的钥匙，镜子里有把一样的。',
     name: '诡术师', title: '镜子里的那个', color: C.void, coreColor: '#e8e2ff',
-    desc: '开镜面把敌弹打回去。附近得有虫子接招。',
+    desc: '开镜面把敌弹变成必暴击反击，顺手捞一笔信用点。',
     startWeapon: 'g_missile_09',
     affinity: 'ranged',
     mods: { speed: 1.1, hp: 0.85, cooldown: 1.05 },
     passive: '经验折算的信用点 +20%', passiveKey: 'greedy',
-    skill: { kind: 'reflect', name: '镜面', desc: '5 秒内把撞上的敌弹反弹给 400 内的敌人', cooldown: 24, power: 5, duration: 5 },
+    skill: { kind: 'reflect', name: '镜面', desc: '5 秒内反弹敌弹给 400 内的敌人（必暴击且 +3 信用点）', cooldown: 24, power: 5, duration: 5 },
   },
 ];
 

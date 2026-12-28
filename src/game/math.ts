@@ -84,6 +84,19 @@ export function weightedPick<T>(entries: readonly { value: T; weight: number }[]
   return last.value;
 }
 
+/** 整数千分位格式化（避免战斗 HUD 每帧调用 toLocaleString 触发 Intl 开销） */
+export function formatCount(n: number): string {
+  const v = Math.trunc(n);
+  if (v >= 0 && v < 1000) return String(v);
+  const s = String(Math.abs(v));
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 === 0) out += ',';
+    out += s[i];
+  }
+  return v < 0 ? '-' + out : out;
+}
+
 /** 秒 → mm:ss */
 export function formatTime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));

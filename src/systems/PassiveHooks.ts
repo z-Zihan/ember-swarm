@@ -13,7 +13,10 @@ import type { CooldownWeapon, Weapon } from '../weapons/Weapon';
 import { damageEnemy } from './Combat';
 import { PALETTE } from '../render/color';
 import { REWARD_BY_ID } from './Rewards';
-import { CATALOG_MAP } from '../weapons/registry';
+import { CATALOG_BY_ID } from '../weapons/catalog/weapons';
+import { V12_WEAPONS } from '../weapons/catalog/weapons-v12';
+
+const v12ArchetypeMap = new Map(V12_WEAPONS.map((w) => [w.id, { archetype: w.archetype, modifiers: w.modifiers }]));
 
 const scratch: Enemy[] = [];
 
@@ -87,9 +90,10 @@ export function onVolley(world: World, weapon: Weapon, start: number): void {
   // F2 加长夹具：直射 / 穿透类射程 +
   const f2 = world.base('F2');
   if (f2 > 0) {
-    const cat = CATALOG_MAP.get(weapon.id);
-    // 直射（bolt 原型）或穿透（手写飞弹及其进化 / 目录 pierce 修饰）；不 import Links 以免模块环
-    if (cat?.archetype === 'bolt' || cat?.modifiers.includes('pierce') || weapon.id === 'missile' || weapon.id === 'missile_prime') {
+    const baseId = weapon.id.startsWith('evo:') ? weapon.id.slice(4) : weapon.id;
+    const cat = CATALOG_BY_ID.get(baseId) ?? v12ArchetypeMap.get(baseId);
+    // 直射（bolt 原型）或穿透（手写飞弹及其进化 / 目录 pierce 修饰）；不依赖 registry 以消除循环依赖
+    if (cat?.archetype === 'bolt' || cat?.modifiers.includes('pierce') || baseId === 'missile' || baseId === 'missile_prime') {
       const lifeMul = 1 + 0.05 * f2;
       // v1.8.0：目录镖按射程折返，加长夹具不改两段寿命
       for (const q of volley) if (!q.boomerang) q.life *= lifeMul;
@@ -193,7 +197,10 @@ export function onChillEnd(world: World, e: Enemy): void {
   world.particles.ring(e.x, e.y, '#bfe8ff', r, 0.35, 3);
 }
 
-/** 击杀钩子：烫手纪念币 P13（精英掉热币）、开裂瓷釉 P18（精英碎瓷） */
+let p18Depth = 0;
+const P18_MAX_DEPTH = 6;
+
+/** 击杀钩子：烫手纪念币 P13（精英掉热币）、开裂瓷釉 P18（精英碎瓷，限深防爆栈） */
 export function onEnemyKilled(world: World, e: Enemy, elite: boolean): void {
   const rs = world.rewards;
   if (!elite) return;
@@ -201,13 +208,18 @@ export function onEnemyKilled(world: World, e: Enemy, elite: boolean): void {
     const g = world.pushGem(e.x, e.y, 1);
     if (g) g.hot = arg('P13', 0, 5);
   }
-  if (rs.owned.has('P18')) {
+  if (rs.owned.has('P18') && p18Depth < P18_MAX_DEPTH) {
     const r = arg('P18', 0, 120);
     const dmg = Math.max(6, Math.round(e.maxHp * 0.08));
     // v1.8.0：碎瓷可以触发下一次碎瓷，每层独立保存候选，跳过已被内层击倒的目标
-    for (const o of world.enemiesNear(e.x, e.y, r, [])) {
-      if (o === e || o.dead || o.hp <= 0) continue;
-      damageEnemy(world, o, dmg, (o.x - e.x) / r, (o.y - e.y) / r, 60);
+    p18Depth++;
+    try {
+      for (const o of world.enemiesNear(e.x, e.y, r, [])) {
+        if (o === e || o.dead || o.hp <= 0) continue;
+        damageEnemy(world, o, dmg, (o.x - e.x) / r, (o.y - e.y) / r, 60);
+      }
+    } finally {
+      p18Depth--;
     }
     world.particles.ring(e.x, e.y, '#e8e2d4', r, 0.4, 5);
   }
@@ -242,7 +254,7 @@ export function onSkillCast(world: World): void {
   for (const m of world.skill.passive.minions) {
     const t = world.nearestEnemies(m.x, m.y, 280, 1, scratch)[0];
     if (!t) continue;
-    damageEnemy(world, t, dmg, (t.x - m.x) / 280, (t.y - m.y) / 280, 40);
+    damageEnemy(world, t, dmg, t.x - m.x, t.y - m.y, 40);
     world.particles.burst(t.x, t.y, m.color, 5, 180, { life: 0.25 });
   }
 }
@@ -257,7 +269,7 @@ export function onSkillEnd(world: World, wasActive: boolean): void {
   const r = 170;
   for (const e of world.enemiesNear(p.x, p.y, r, scratch)) {
     if (e.dead) continue;
-    damageEnemy(world, e, dmg, (e.x - p.x) / r, (e.y - p.y) / r, 50);
+    damageEnemy(world, e, dmg, e.x - p.x, e.y - p.y, 50);
   }
   world.particles.ring(p.x, p.y, PALETTE.gold, r, 0.5, 6);
   world.texts.add(p.x, p.y - 50, '影印胶卷', PALETTE.gold, 13);

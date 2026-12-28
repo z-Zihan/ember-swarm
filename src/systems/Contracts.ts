@@ -34,10 +34,11 @@ const RING_KEEPER_SECONDS = 120;
 const FULL_KIT_ITEMS = C.fullKitItems;
 const FULL_KIT_PASSIVE_LEVELS = C.fullKitPassiveLevels;
 
-/** 当前持有道具件数（等级 > 0） */
+/** 当前持有道具件数（等级 > 0，零数组分配） */
 function ownedItemCount(world: World): number {
   let n = 0;
-  for (const lv of Object.values(world.player.items)) if (lv > 0) n++;
+  const items = world.player.items;
+  for (const k in items) if (Object.prototype.hasOwnProperty.call(items, k) && items[k]! > 0) n++;
   return n;
 }
 

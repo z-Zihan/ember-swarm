@@ -28,6 +28,12 @@ export const DPS_CURVE = [14, 22, 34, 47, 62] as const;
 
 /** 控制型修饰的 DPS 折扣 */
 const CONTROL_MUL = 0.82;
+/** 实战命中率 / 群伤溢出校准：回旋镖穿透略微收敛，直线/追踪弹微幅上调手感 */
+const ARCH_BUDGET_FACTOR: Readonly<Record<string, number>> = {
+  boomerang: 0.94,
+  bolt: 1.04,
+  missile: 1.03,
+};
 const positive = (v: number): boolean => Number.isFinite(v) && v > 0;
 
 /**
@@ -91,7 +97,8 @@ export function auditDps(spec: Parameters<typeof theoreticalDps>[0], rarity: Rar
   for (let lv = 1; lv <= 5; lv++) {
     const dps = theoreticalDps(spec, lv);
     const ctrl = 'modifiers' in spec && (spec.modifiers as readonly string[]).some((m) => m === 'chill' || m === 'knock' || m === 'web' || m === 'slowzone') ? CONTROL_MUL : 1;
-    const target = (DPS_CURVE[lv - 1] ?? DPS_CURVE[4]) * RARITY_MUL[rarity] * ctrl;
+    const archFactor = ARCH_BUDGET_FACTOR[spec.archetype] ?? 1;
+    const target = (DPS_CURVE[lv - 1] ?? DPS_CURVE[4]) * RARITY_MUL[rarity] * ctrl * archFactor;
     const dev = (dps - target) / target;
     if (Math.abs(dev) > band) out.push({ lv, dps: +dps.toFixed(1), target: +target.toFixed(1), dev: +dev.toFixed(2) });
   }
@@ -119,9 +126,10 @@ export function statsFromBudget(opts: {
 }): { damage: readonly number[]; cooldown: readonly number[]; count: readonly number[]; range: readonly number[]; area: readonly number[]; duration: readonly number[] } {
   const rm = RARITY_MUL[opts.rarity];
   const ctrl = opts.modifiers?.some((m) => m === 'chill' || m === 'knock' || m === 'web' || m === 'slowzone') ? CONTROL_MUL : 1;
+  const archFactor = ARCH_BUDGET_FACTOR[opts.archetype] ?? 1;
   const dmg: number[] = [];
   for (let lv = 1; lv <= 5; lv++) {
-    const target = (DPS_CURVE[lv - 1] ?? DPS_CURVE[4]) * rm * ctrl;
+    const target = (DPS_CURVE[lv - 1] ?? DPS_CURVE[4]) * rm * ctrl * archFactor;
     const cd = opts.cooldown[lv - 1] ?? 1;
     const cnt = Math.max(1, Math.round(opts.count[lv - 1] ?? 1));
     const dur = opts.duration?.[lv - 1] ?? 1;

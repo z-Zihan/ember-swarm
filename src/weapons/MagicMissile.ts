@@ -41,17 +41,17 @@ const KNOCKBACK = 90;
 /** 同一轮多发飞弹之间的发射间隔，形成连射节奏 */
 const VOLLEY_GAP = 0.06;
 
-/** 箭雨风暴（余烬飞弹进化）：一次扇形齐射 */
+/** 箭雨风暴（余烬飞弹进化）：高密扇形齐射，单体 Boss DPS 稳超 Lv5（修复原 0.85× 造成 -23.6% 负提升陷阱） */
 export const MISSILE_PRIME = {
   /** 每轮齐射发数（含两端） */
-  countMin: 6,
+  countMin: 7,
   countMax: 8,
-  /** 单发伤害相对满级的倍率（略降） */
-  damageMul: 0.85,
+  /** 单发伤害相对满级 11 的倍率（≥1.0，保障进化正收益） */
+  damageMul: 1.0,
   /** 扇形总张角（弧度） */
-  fanArc: 1.3,
+  fanArc: 1.15,
   /** 冷却（秒，仍受冷却倍率影响） */
-  cooldown: 0.6,
+  cooldown: 0.54,
 } as const;
 
 /** 箭雨风暴配色：淡金 */

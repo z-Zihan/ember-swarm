@@ -6,7 +6,7 @@ import { rgba } from '../render/color';
 import { reducedMotion } from '../render/motion';
 import { drawGlow } from '../render/glow';
 import { applyBurn, damageEnemy } from '../systems/Combat';
-import { Weapon, type StatLabel, type StatTable } from './Weapon';
+import { MAX_WEAPON_LEVEL, Weapon, type StatLabel, type StatTable, type WeaponId } from './Weapon';
 
 type WolfStat = 'damage' | 'count' | 'hp' | 'bite';
 
@@ -27,6 +27,14 @@ export const WOLF_LABELS: Readonly<Record<WolfStat, StatLabel>> = {
 };
 
 export const WOLF_COLOR = '#ff7a3d';
+export const WOLF_PRIME_COLOR = '#ffd166';
+export const WOLF_PRIME = {
+  extraCount: 1,
+  hpMul: 1.6,
+  damageMul: 1.4,
+  respawn: 2.5,
+  scaleMul: 1.22,
+} as const;
 
 /** 幽狼数量硬上限（协同「领地」可额外 +1） */
 const MAX_WOLVES = 5;
@@ -70,18 +78,26 @@ interface Wolf {
   lunge: number;
   /** 步态相位：驱动腿与尾巴摆动 */
   gait: number;
+  /** T4 双头插座：每 4 次扑咬附灼烧 */
+  swings: number;
   /** 游荡时在玩家周围的相位 */
   roam: number;
   target: Enemy | null;
 }
 
-/** 烬狼：召唤幽狼绕身游荡，锁定附近敌人扑咬；被打死后一段时间在玩家身边重生 */
+/** 烬狼：召唤幽狼绕身游荡，锁定附近敌人扑咬；被打死后一段时间在玩家身边重生；prime=true 进化为「烬狼王群」 */
 export class SpiritWolf extends Weapon {
-  override readonly id = 'wolf' as const;
+  override readonly id: WeaponId;
   private readonly wolves: Wolf[] = [];
   /** 其他狼已锁定的目标，尽量让多只狼分散扑咬 */
   private readonly claimed = new Set<Enemy>();
   private readonly scratch: Enemy[] = [];
+
+  constructor(private readonly prime = false) {
+    super();
+    this.id = prime ? 'wolf_prime' : 'wolf';
+    if (prime) this.level = MAX_WEAPON_LEVEL;
+  }
 
   // v1.8.0：向战场开放只读视图，复活和死亡仍由武器维护。
   wolvesForRender(): readonly Readonly<Wolf>[] {
@@ -92,10 +108,15 @@ export class SpiritWolf extends Weapon {
     this.wolves.length = 0;
   }
 
+  private get maxHp(): number {
+    return levelValue(WOLF_STATS.hp, this.level) * (this.prime ? WOLF_PRIME.hpMul : 1);
+  }
+
   override update(dt: number, world: World): void {
     const player = world.player;
-    const count = Math.min(MAX_WOLVES, levelValue(WOLF_STATS.count, this.level) + world.player.mods.extraWolves);
-    const maxHp = levelValue(WOLF_STATS.hp, this.level);
+    const rawCount = levelValue(WOLF_STATS.count, this.level) + (this.prime ? WOLF_PRIME.extraCount : 0) + world.player.mods.extraWolves;
+    const count = Math.min(this.prime ? MAX_WOLVES + 1 : MAX_WOLVES, rawCount);
+    const maxHp = this.maxHp;
     while (this.wolves.length < count) this.wolves.push(this.spawn(world, maxHp));
 
     this.claimed.clear();
@@ -127,7 +148,7 @@ export class SpiritWolf extends Weapon {
       if (w.target) {
         tx = w.target.x;
         ty = w.target.y;
-        maxSpeed = CHASE_SPEED * world.player.mods.summonSpeedMul; // v1.2 道具：召唤物移速
+        maxSpeed = CHASE_SPEED * world.player.mods.summonSpeedMul * (1 + 0.08 * world.base('T2'));
       } else {
         tx = player.x + Math.cos(w.roam) * ROAM_RADIUS;
         ty = player.y + Math.sin(w.roam) * ROAM_RADIUS;
@@ -172,16 +193,19 @@ export class SpiritWolf extends Weapon {
     if (!t || w.biteTimer > 0) return;
     const reach = RADIUS + t.radius + 4;
     if (distSq(w.x, w.y, t.x, t.y) > reach * reach) return;
-    w.biteTimer = levelValue(WOLF_STATS.bite, this.level) * world.player.mods.cooldownMul;
+    w.biteTimer = levelValue(WOLF_STATS.bite, this.level) * world.player.mods.cooldownMul * (1 - 0.04 * world.base('T1'));
     w.lunge = LUNGE_TIME;
+    w.swings++;
     const dx = t.x - w.x;
     const dy = t.y - w.y;
     const d = Math.hypot(dx, dy) || 1;
     w.heading = Math.atan2(dy, dx);
-    const dmg = levelValue(WOLF_STATS.damage, this.level) * world.player.mods.summonDamageMul;
+    const dmg = levelValue(WOLF_STATS.damage, this.level) * (this.prime ? WOLF_PRIME.damageMul : 1) * world.player.mods.summonDamageMul;
     damageEnemy(world, t, dmg, dx / d, dy / d, KNOCKBACK, { weapon: this.id }); // v1.2 道具：召唤物伤害
-    if (world.character.id === 'beast') applyBurn(t, dmg * 0.3, world);
-    world.particles.burst(t.x - (dx / d) * t.radius, t.y - (dy / d) * t.radius, WOLF_COLOR, 5, 160, { life: 0.22, size: 1.5 });
+    if (world.character.id === 'beast' || this.prime) applyBurn(t, dmg * 0.3, world);
+    if (world.base('T4') > 0 && w.swings % 4 === 0) applyBurn(t, dmg * 0.15 * world.base('T4'), world);
+    world.links?.fire('summonFifth', t, t.x, t.y);
+    world.particles.burst(t.x - (dx / d) * t.radius, t.y - (dy / d) * t.radius, this.prime ? WOLF_PRIME_COLOR : WOLF_COLOR, 5, 160, { life: 0.22, size: 1.5 });
   }
 
   /** 敌人接触伤害：狼不会被玩家伤害，只会被敌人碰撞扣血 */
@@ -194,9 +218,9 @@ export class SpiritWolf extends Weapon {
     w.flash = 0.12;
     if (w.hp > 0) return;
     w.dead = true;
-    w.respawn = RESPAWN;
+    w.respawn = this.prime ? WOLF_PRIME.respawn : RESPAWN;
     w.target = null;
-    world.particles.burst(w.x, w.y, WOLF_COLOR, 18, 240, { life: 0.5, size: 2 });
+    world.particles.burst(w.x, w.y, this.prime ? WOLF_PRIME_COLOR : WOLF_COLOR, 18, 240, { life: 0.5, size: 2 });
     world.particles.burst(w.x, w.y, '#ffc977', 6, 90, { kind: 'dot', life: 0.7, size: 2.2, drag: 2 });
   }
 
@@ -215,6 +239,7 @@ export class SpiritWolf extends Weapon {
       flash: 0,
       lunge: 0,
       gait: 0,
+      swings: 0,
       roam: Math.random() * TAU,
       target: null,
     };
@@ -235,29 +260,32 @@ export class SpiritWolf extends Weapon {
     w.dead = false;
     w.invuln = 1;
     w.target = null;
-    world.particles.burst(w.x, w.y, WOLF_COLOR, 12, 150, { life: 0.4, size: 1.6 });
-    world.particles.ring(w.x, w.y, WOLF_COLOR, 46, 0.4, 3);
+    const color = this.prime ? WOLF_PRIME_COLOR : WOLF_COLOR;
+    world.particles.burst(w.x, w.y, color, 12, 150, { life: 0.4, size: 1.6 });
+    world.particles.ring(w.x, w.y, color, 46, 0.4, 3);
   }
 
   override draw(ctx: CanvasRenderingContext2D): void {
-    const maxHp = levelValue(WOLF_STATS.hp, this.level);
+    const maxHp = this.maxHp;
+    const color = this.prime ? WOLF_PRIME_COLOR : WOLF_COLOR;
+    const scale = BODY_SCALE * (this.prime ? WOLF_PRIME.scaleMul : 1);
     for (const w of this.wolves) {
       if (w.dead) continue;
       // v1.8.0：减闪时保留狼的本色和透明度，不改变受击与复活计时。
       const blink = !reducedMotion && w.invuln > 0 && Math.floor(w.invuln * 16) % 2 === 0;
       const alpha = blink ? 0.55 : 0.92;
       ctx.globalCompositeOperation = 'lighter';
-      drawGlow(ctx, WOLF_COLOR, w.x, w.y, RADIUS * 3.2 * BODY_SCALE, 0.7 * alpha);
+      drawGlow(ctx, color, w.x, w.y, RADIUS * 3.2 * scale, 0.7 * alpha);
       ctx.globalCompositeOperation = 'source-over';
 
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.translate(w.x, w.y);
       ctx.rotate(w.heading);
-      ctx.scale(BODY_SCALE, BODY_SCALE);
+      ctx.scale(scale, scale);
       // 扑咬时整体前冲
       if (w.lunge > 0) ctx.translate(Math.sin((w.lunge / LUNGE_TIME) * Math.PI) * 5, 0);
-      drawWolfBody(ctx, w);
+      drawWolfBody(ctx, w, color);
       ctx.restore();
 
       if (w.hp < maxHp) {
@@ -265,7 +293,7 @@ export class SpiritWolf extends Weapon {
         const y = w.y - RADIUS - 10;
         ctx.fillStyle = 'rgba(0,0,0,0.5)';
         ctx.fillRect(w.x - bw / 2, y, bw, 2.5);
-        ctx.fillStyle = WOLF_COLOR;
+        ctx.fillStyle = color;
         ctx.fillRect(w.x - bw / 2, y, (bw * Math.max(0, w.hp)) / maxHp, 2.5);
       }
     }
@@ -273,9 +301,9 @@ export class SpiritWolf extends Weapon {
 }
 
 /** 俯视火狼剪影（朝 +x）：四腿交替摆动 + 尾巴甩动 + 尖吻 + 双耳 */
-function drawWolfBody(ctx: CanvasRenderingContext2D, w: Wolf): void {
+function drawWolfBody(ctx: CanvasRenderingContext2D, w: Wolf, color: string): void {
   const swing = Math.sin(w.gait * TAU);
-  const body = !reducedMotion && w.flash > 0 ? '#fff1c9' : WOLF_COLOR;
+  const body = !reducedMotion && w.flash > 0 ? '#fff1c9' : color;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 

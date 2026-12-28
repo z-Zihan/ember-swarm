@@ -596,7 +596,14 @@ class Game {
       case 'gameover': {
         const action = this.gameOver.update(dt, input, w, h);
         // v1.8.0：重试会基于最新进度重新结算，游戏实例同步保留更新后的结果。
-        if (this.gameOver.records) this.records = this.gameOver.records;
+        if (this.gameOver.records) {
+          if (!sameRecord(this.gameOver.records, this.records)) {
+            const w = this.world;
+            const cleared = !!w && w.bossesKilled >= w.level.bosses.length && !isLastLevel(w.levelIndex);
+            this.pendingNextLevel = cleared && (this.gameOver.records.levelProgress[w.level.id] ?? 0) > 0;
+          }
+          this.records = this.gameOver.records;
+        }
         if (action === 'retry') {
           if (!this.departureReady()) break;
           // 再来一局：沿用异变，合约重新随机
@@ -627,8 +634,16 @@ class Game {
             }
           }
         }
-        else if (action === 'base') this.leaveRun('base');
-        else if (action === 'menu') this.leaveRun('menu');
+        else if (action === 'base') {
+          this.pendingNextLevel = false;
+          this.leaveRun('base');
+        } else if (action === 'menu') {
+          if (this.pendingNextLevel && this.world && !isLastLevel(this.world.levelIndex)) {
+            this.runLevel = this.world.levelIndex + 1;
+          }
+          this.pendingNextLevel = false;
+          this.leaveRun('menu');
+        }
         break;
       }
     }
@@ -772,9 +787,12 @@ class Game {
   /** v1.1.0 本次出发的关卡与难度档（关卡选择屏设置） */
   runLevel = 0;
   runTier: DifficultyTier = 0;
+  /** 本局通关后待解锁的下一关（离开结算回标题/基地时才推进，避免覆盖「再来一局」的本关重打） */
+  private pendingNextLevel = false;
 
   // v1.8.0：玩家入口在确认时验锁，此处只负责建局，开发版模拟也从这里进入。
   private startRun(): void {
+    this.pendingNextLevel = false;
     this.levelUp.reset();
     // v1.7.8：本关专用图已直接请求；通用图仍等标题就绪后分批预载，不阻塞开局。
     afterTitleFrame(COMBAT_PRELOADS);
@@ -818,6 +836,8 @@ class Game {
     );
     // v1.8.0：保留本局统计和结算结果，读不到存档时暂不计算进度。
     this.records = submit.records;
+    // 通关且非最后一关时标记待推进：重试保留本关，回标题/基地时自动推进到已解锁下一关
+    this.pendingNextLevel = submit.saved && levelCleared && !isLastLevel(world.levelIndex);
     this.gameOver.open({
       time: world.time,
       kills: world.kills,
@@ -864,6 +884,7 @@ class Game {
   }
 
   private leaveRun(next: 'menu' | 'base'): void {
+    this.pendingNextLevel = false;
     this.releaseRun();
     if (next === 'base') this.openBase();
     else this.fsm.go('menu');
@@ -875,6 +896,7 @@ class Game {
       this.menuCamX = this.world.camera.x;
       this.menuCamY = this.world.camera.y;
     }
+    this.releaseSnapshot();
     this.levelUp.reset();
     if (this.world) this.world.onBattleResult = undefined;
     this.hud.results.reset();
@@ -889,6 +911,16 @@ class Game {
 
   // ───────────────────────── 绘制 ─────────────────────────
 
+  /** 主动释放冻结底图离屏画布显存（防回菜单或切局时滞留 14~33 MB） */
+  private releaseSnapshot(): void {
+    if (this.snapshot) {
+      this.snapshot.width = 0;
+      this.snapshot.height = 0;
+      this.snapshot = null;
+      this.snapshotKey = '';
+    }
+  }
+
   /**
    * 冻结界面的战场底图：首次调用时把当前战场画进主画布并复制到离屏画布，之后直接贴图。
    * 返回 false 表示本次没能提供底图（调用方应按普通方式绘制）。
@@ -900,18 +932,29 @@ class Game {
     renderer.syncResolution();
     // v1.8.0：暂停中切换减闪也要重新拍底图。
     const key = `${reducedMotion}:${this.fsm.state}:${renderer.width}x${renderer.height}@${world.viewZoom}`;
+    const pw = renderer.canvas.width;
+    const ph = renderer.canvas.height;
     // v1.8.0：逻辑尺寸不变时，设备像素比或性能档也可能改变实际画布大小。
-    if (!this.snapshot || this.snapshotKey !== key
-      || this.snapshot.width !== renderer.canvas.width || this.snapshot.height !== renderer.canvas.height) {
+    if (!this.snapshot || this.snapshotKey !== key || this.snapshot.width !== pw || this.snapshot.height !== ph) {
       drawBattle(renderer, world, 0);
       if (typeof document === 'undefined') return false;
-      const snap = document.createElement('canvas');
-      snap.width = renderer.canvas.width;
-      snap.height = renderer.canvas.height;
+      let snap = this.snapshot;
+      if (!snap || snap.width !== pw || snap.height !== ph) {
+        if (snap) {
+          snap.width = 0;
+          snap.height = 0;
+        }
+        snap = document.createElement('canvas');
+        snap.width = pw;
+        snap.height = ph;
+        this.snapshot = snap;
+      }
       const g = snap.getContext('2d');
-      if (!g) return false;
+      if (!g) {
+        this.releaseSnapshot();
+        return false;
+      }
       g.drawImage(renderer.canvas, 0, 0);
-      this.snapshot = snap;
       this.snapshotKey = key;
       return true;
     }
@@ -962,7 +1005,7 @@ class Game {
       }
       else if (state === 'gameover') this.gameOver.draw(ctx, w, h);
     } else {
-      this.snapshot = null;
+      this.releaseSnapshot();
       drawBattle(renderer, world, dt);
       // 暂停/升级时 HUD 的血条动画也随之冻结
       this.hud.draw(ctx, world, w, h, state === 'playing' ? dt : 0, state !== 'playing', this.input);

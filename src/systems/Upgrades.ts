@@ -4,10 +4,11 @@ import { ALL_REWARDS, REWARD_BY_ID, RARITY_NAME, RARITY_COLOR, applyReward, boss
 import type { World } from '../game/World';
 
 import { PALETTE } from '../render/color';
-import { ALL_WEAPON_IDS, CATALOG_MAP, EVOLUTIONS, MAX_WEAPON_SLOTS, RARITY_WEIGHT, weaponDefOf, weaponOriginOf, weaponPrefMul, weaponRarity, type EvolutionDef } from '../weapons/registry';
+import { ALL_WEAPON_IDS, CATALOG_MAP, EVOLUTIONS, MAX_WEAPON_SLOTS, RARITY_WEIGHT, catalogEvolutionFor, weaponDefOf, weaponOriginOf, weaponPrefMul, weaponRarity, type EvolutionDef } from '../weapons/registry';
+import { GenericWeapon } from '../weapons/catalog/GenericWeapon';
 import type { BuildPref } from './BuildPrefs';
 import { ITEM_BY_ID, ITEM_DEFS, itemAvailable, itemHash, itemLevelDesc, type ItemDef, type ItemEffectKey } from './Items';
-import { hasBeneficiary, itemNeeds, weaponArch } from './ItemBenefit';
+import { hasBeneficiary, itemNeeds, NEEDS_BY_KEY, weaponArch } from './ItemBenefit';
 import { MAX_WEAPON_LEVEL, type WeaponId } from '../weapons/Weapon';
 import { FEATURED_NEW_MUL, FEATURED_PASSIVE_MUL, FEATURED_UPGRADE_MUL, isFeaturedWeapon } from './Chapters';
 import { PASSIVE_DEFS, PASSIVE_IDS, passiveMaxLevel, type PassiveId } from './Passives';
@@ -94,8 +95,8 @@ const ITEM_DROUGHT = 3;
 const HELD_ITEM_GAP = 2;
 /** 初始武器升阶保底的目标等级：未到该等级前，每 2 手至少发出 1 次初始武器升阶卡 */
 const START_UP_LEVEL = 3;
-/** 满足进化条件时，每次升级出现进化卡的概率（由 0.1 提高到 0.35，让 3 分钟关卡内可稳定触达进化） */
-const EVOLVE_CHANCE = 0.35;
+/** 满足进化条件时，每次升级出现进化卡的概率（让 3 分钟关卡内可稳定触达手写及目录超构进化） */
+const EVOLVE_CHANCE = 0.55;
 
 const HEAL_RATIO = 0.4;
 
@@ -119,6 +120,17 @@ const RARE_PASSIVE_WEIGHT = 0.6;
  * 章节主推只乘在权重上（升级 ×3 / 新武器 ×2 / 被动 ×1.5），不增删任何选项。
  */
 // v1.8.0：提交时只重建指定键，避免重新生成几百张无关卡的描述。
+/** 道具是否具备进入当前手牌池的资格（角色专属随身信物严格绑定本人） */
+export function itemPoolEligible(world: World, d: ItemDef, lv = world.player.items[d.id] ?? 0): boolean {
+  if (lv >= d.max) return false;
+  if (d.characterId && d.characterId !== world.character.id) return false;
+  if (d.homeAct >= 0 && d.homeAct !== world.level.act) return false;
+  if (!itemAvailable(d, world.difficulty.chestChanceMul)) return false;
+  const needs = itemNeeds(d, world);
+  if (world.levelUpCount < 2 && world.player.level <= 3 && needs && !needs.includes('部分需要')) return false;
+  return (Object.keys(d.effects) as ItemEffectKey[]).some((k) => !(k in NEEDS_BY_KEY) || hasBeneficiary(world, k));
+}
+
 function buildPool(world: World, onlyKey?: string): PoolEntry[] {
   const pool: PoolEntry[] = [];
   // v1.3 出处：本关所属幕；出处幕 = 本幕的武器与道具权重 ×2
@@ -160,9 +172,11 @@ function buildPool(world: World, onlyKey?: string): PoolEntry[] {
         },
       });
     } else if (!world.ownsWeaponLine(id) && world.ownedWeaponCount < MAX_WEAPON_SLOTS) {
+      const heroArch = charactersTartArch(world);
+      const sameHeroArch = heroArch && CATALOG_MAP.get(id)?.archetype === heroArch ? 1.5 : 1;
       pool.push({
-        // v1.0.8 流派偏好：只加权「新武器」候选，本系 ×2 其它 ×1（不惩罚非本系）
-        weight: WEIGHT_WEAPON_NEW * rarityW * (isFeaturedWeapon(chapter, id) ? FEATURED_NEW_MUL : 1) * weaponPrefMul(id, buildPrefOf(world)) * homeMul(id),
+        // v1.0.8 流派偏好：只加权「新武器」候选，本系 ×2 其它 ×1（不惩罚非本系）；跨幕同初武谱系 ×1.5 延续手感
+        weight: WEIGHT_WEAPON_NEW * rarityW * (isFeaturedWeapon(chapter, id) ? FEATURED_NEW_MUL : 1) * weaponPrefMul(id, buildPrefOf(world)) * homeMul(id) * sameHeroArch,
         baseWeight: WEIGHT_WEAPON_NEW * rarityW * (isFeaturedWeapon(chapter, id) ? FEATURED_NEW_MUL : 1),
         value: {
           key: `weapon:${id}`,
@@ -187,6 +201,8 @@ function buildPool(world: World, onlyKey?: string): PoolEntry[] {
   const skipNeeds = world.levelUpCount < 2 && player.level <= 3;
   for (const d of ITEM_DEFS) {
     if (onlyKey && onlyKey !== `item:${d.id}`) continue;
+    // 角色专属随身信物严格绑定本人，绝不污染其他主角的升级卡池
+    if (d.characterId && d.characterId !== world.character.id) continue;
     if (d.homeAct >= 0 && d.homeAct !== act) continue;
     // v1.8.0：出身赠品和发牌共用当前掉率，点名重建与提交也经过这里。
     if (!itemAvailable(d, world.difficulty.chestChanceMul)) continue;
@@ -195,7 +211,8 @@ function buildPool(world: World, onlyKey?: string): PoolEntry[] {
     const needs = itemNeeds(d, world);
     if (skipNeeds && needs && !needs.includes('部分需要')) continue;
     const w = WEIGHT_ITEM * (RARITY_WEIGHT[ITEM_RARITY_NAME[d.rarity - 1] ?? 'common'] / RARITY_WEIGHT.common) * (prefNow !== 'free' && d.pref === prefNow ? 2 : 1)
-      * (lv > 0 ? HELD_ITEM_UPGRADE_MUL : 1) * (needs ? NO_BENEFICIARY_MUL : 1) * (d.homeAct >= 0 && d.homeAct === act ? HOME_ACT_MUL : 1);
+      * (lv > 0 ? HELD_ITEM_UPGRADE_MUL : 1) * (needs ? NO_BENEFICIARY_MUL : 1) * (d.homeAct >= 0 && d.homeAct === act ? HOME_ACT_MUL : 1)
+      * (d.characterId === world.character.id && lv === 0 ? 4 : 1);
     pool.push({ value: itemOption(d, lv, needs), weight: w, baseWeight: w });
   }
   // 被动栏位已满时只能升级已有被动（栏位上限受基地「扩容背包」影响）
@@ -238,6 +255,10 @@ export function itemOption(def: ItemDef, lv: number, needs = ''): UpgradeOption 
     needs: needs || undefined,
     apply: (w) => w.addItem(def.id),
   };
+}
+
+function wPlayerLv(world: World, id: string): number {
+  return world.player.items[id] ?? 0;
 }
 
 /** 已持有道具的升级卡（新道具卡不算） */
@@ -435,14 +456,23 @@ function boostPassiveOption(id: PassiveId, lv: number): UpgradeOption {
   };
 }
 
-/** 当前满足条件的进化线（基础武器满级 + 被动达标） */
+/** 当前满足条件的进化线（手写 10 把 + 持有满级目录武器的超构觉醒） */
 export function availableEvolutions(world: World): EvolutionDef[] {
-  return EVOLUTIONS.filter((evo) => {
+  const out: EvolutionDef[] = [];
+  for (const evo of EVOLUTIONS) {
     // v1.8.0：进化单独抽取，也要遵守放逐和试射票限制。
-    if (world.banished.has(`evolve:${evo.to}`) || world.trialWeapon?.id === evo.from) return false;
+    if (world.banished.has(`evolve:${evo.to}`) || world.trialWeapon?.id === evo.from) continue;
     const wpn = world.getWeapon(evo.from);
-    return !!wpn && wpn.isMaxed && world.player.passiveLevels[evo.passive] >= evo.passiveLevel;
-  });
+    if (wpn && wpn.isMaxed && world.player.passiveLevels[evo.passive] >= evo.passiveLevel) out.push(evo);
+  }
+  for (const wpn of world.weapons) {
+    if (!(wpn instanceof GenericWeapon) || wpn.prime || !wpn.isMaxed) continue;
+    if (world.trialWeapon?.id === wpn.spec.id) continue;
+    const evo = catalogEvolutionFor(wpn.spec.id);
+    if (!evo || world.banished.has(`evolve:${evo.to}`)) continue;
+    if (world.player.passiveLevels[evo.passive] >= evo.passiveLevel) out.push(evo);
+  }
+  return out;
 }
 
 function evolveOption(evo: EvolutionDef): UpgradeOption {
@@ -551,7 +581,14 @@ function injectRarityBoost(result: UpgradeOption[], picks: (PoolEntry | null)[],
   result[slot] = { ...boost(), slot: result[slot]?.slot };
 }
 
-// v1.8.0：同一局同一次升级共用资格。每次发牌重建键集合，旧手、跨局和重复点击都不能提交。
+// v1.9：记录本局是否已刷出过角色专属信物（保证前 3 手必现身一次，强化人物与道具联动）
+const keepsakeOffered = new WeakSet<World>();
+// v1.9：记录上次触发「已持有道具升级保底」的手号，避免玩家拒选拥有道具（如开局赠礼）时每手无限复刷挤死被动与奖励卡
+const heldOfferedAt = new WeakMap<World, number>();
+
+function charactersTartArch(world: World): string | undefined {
+  return CATALOG_MAP.get(world.character.startWeapon)?.archetype;
+}
 type Boss = NonNullable<World['boss']>;
 interface Bookmark {
   key: string;
@@ -1070,13 +1107,13 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
       }
     }
   }
-  // ⑤ 道具升阶保底（v1.6，试玩反馈「道具看得见、升不了」：750 局里道具卡只有 2.3% 是升级卡）：
-  //    手里有没满级的道具、且连续 HELD_ITEM_GAP 手没出过升级卡时，把 B / C 位一张「既不是新卡也不是道具」的卡换成升级卡。
-  //    只顶替被动升阶 / 补给 / 挑战这类卡；被钉的卡、手里唯一的新卡都不动。换不到位置就等下一手。
+  // ⑤ 道具升阶保底（优先于信物保底，不挤占道具升级与开局初武槽位；按上次保底间隔节流，防开局赠礼无限霸占 B 位）
   {
     const held = all.filter((e) => isItemCard(e.value) && isHeldItemUpgrade(e.value) && !inactive.has(e.value.key) && !seen.has(e.value.key));
-    if (held.length && world.levelUpCount - world.heldItemOfferHand >= HELD_ITEM_GAP && !buckets.some((bk) => bk.some(isHeldItemUpgrade))) {
+    const lastHeld = Math.max(world.heldItemOfferHand, heldOfferedAt.get(world) ?? 0);
+    if (held.length && world.levelUpCount > 0 && world.levelUpCount - lastHeld >= HELD_ITEM_GAP && !buckets.some((bk) => bk.some(isHeldItemUpgrade))) {
       const e = takeWeighted(held);
+      if (e) heldOfferedAt.set(world, world.levelUpCount);
       // 优先顶替「既不是新卡也不是道具」的卡；没有时才顶替一张道具卡，前提是手里还留着别的新卡
       const plain = (o: UpgradeOption | undefined): boolean => !!o && !isFreshCard(o) && !isItemCard(o) && !locked.has(o.key) && o.kind !== 'evolve';
       const itemSpare = (o: UpgradeOption | undefined): boolean => !!o && isItemCard(o) && !isHeldItemUpgrade(o) && !locked.has(o.key)
@@ -1088,6 +1125,24 @@ export function rollUpgrades(world: World, count = 3): UpgradeOption[] {
         seen.add(e.value.key);
         noteItem(e.value);
         locked.add(e.value.key);
+        const pi = (a.length ? 1 : 0) + (slot === c && b.length ? 1 : 0);
+        if (picks[pi] !== undefined) picks[pi] = null;
+      }
+    }
+  }
+  // ⑥ v1.9 角色专属信物保底：前 3 次升级里若尚未刷出本人随身信物且尚未持有，在第 3 手保底现身（不顶替第 1/2 手的武器与奖励）
+  if (world.levelUpCount > 0 && world.levelUpCount < 3 && !keepsakeOffered.has(world)) {
+    const heroItem = pool.find((e) => {
+      if (!isItemCard(e.value)) return false;
+      const d = ITEM_BY_ID.get(e.value.key.slice(ITEM_KEY_PREFIX.length));
+      return d?.characterId === world.character.id && wPlayerLv(world, d.id) === 0;
+    });
+    if (heroItem) {
+      keepsakeOffered.add(world);
+      const slot = replaceable.find((bk) => bk.length && !holdsPinned(bk) && bk[0]?.kind !== 'weapon' && bk[0]?.kind !== 'evolve' && !locked.has(bk[0]!.key));
+      if (slot) {
+        slot[0] = { ...heroItem.value, slot: slot === b ? 'B' : 'C' };
+        seen.add(heroItem.value.key);
         const pi = (a.length ? 1 : 0) + (slot === c && b.length ? 1 : 0);
         if (picks[pi] !== undefined) picks[pi] = null;
       }

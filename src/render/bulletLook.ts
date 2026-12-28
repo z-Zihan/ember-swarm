@@ -121,12 +121,13 @@ function hslToHex(h: number, s: number, l: number): string {
   const ss = Math.max(0, Math.min(1, s));
   const ll = Math.max(0, Math.min(1, l));
   const a = ss * Math.min(ll, 1 - ll);
-  const f = (n: number): number => {
-    const k = (n + hh) % 12;
-    return ll - a * Math.max(-1, Math.min(k - 3, Math.min(9 - k, 1)));
-  };
-  const to = (v: number): string => Math.round(v * 255).toString(16).padStart(2, '0');
-  return `#${to(f(0))}${to(f(8))}${to(f(4))}`;
+  const k0 = hh % 12;
+  const k8 = (hh + 8) % 12;
+  const k4 = (hh + 4) % 12;
+  const r = Math.round((ll - a * Math.max(-1, Math.min(k0 - 3, 9 - k0, 1))) * 255);
+  const g = Math.round((ll - a * Math.max(-1, Math.min(k8 - 3, 9 - k8, 1))) * 255);
+  const b = Math.round((ll - a * Math.max(-1, Math.min(k4 - 3, 9 - k4, 1))) * 255);
+  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
 }
 
 /** 弹体类别推导：先看元素修饰（改形状），再看原型 */
@@ -154,11 +155,17 @@ function turnHue(h: number, target: number, strength: number): number {
   return (h + d * strength + 360) % 360;
 }
 
+const BULLET_COLOR_CACHE_MAX = 256;
+const bulletColorCache = new Map<string, string>();
+
 /**
  * 弹体颜色：原型主色 + 武器 id 哈希 ±15° 色相；饱和度 / 亮度沿用武器自己的颜色（稀有度越高越鲜艳），
  * 但钳在深色地面上看得清的范围内。没有原型主色的未知原型直接用武器色。
  */
 export function bulletColorOf(color: string, mods: readonly string[], archetype = '', id = ''): string {
+  const ck = mods.length ? `${color}|${archetype}|${id}|${mods.join(',')}` : `${color}|${archetype}|${id}`;
+  const hit = bulletColorCache.get(ck);
+  if (hit !== undefined) return hit;
   const baseHue = BULLET_HUE[archetype];
   let out = color;
   if (baseHue !== undefined) {
@@ -186,6 +193,11 @@ export function bulletColorOf(color: string, mods: readonly string[], archetype 
     if (mods.includes('lifesteal')) out = mix(out, '#ff4f6a', 0.5);
     if (mods.includes('execute')) out = mix(out, '#ffe066', 0.25);
   }
+  if (bulletColorCache.size >= BULLET_COLOR_CACHE_MAX) {
+    const oldest = bulletColorCache.keys().next().value;
+    if (oldest !== undefined) bulletColorCache.delete(oldest);
+  }
+  bulletColorCache.set(ck, out);
   return out;
 }
 

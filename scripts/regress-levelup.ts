@@ -397,7 +397,7 @@ for (const pinEvo of [false, true]) test('军械强化与票根叠加 · ' + (pi
   ready(w);
   seed = 211;
   const h = draw();
-  assert.deepEqual(h.map(o => o.key), ['evolve:missile_prime', 'item:i161', 'reward:U15']);
+  assert.deepEqual(h.map(o => o.key), ['evolve:missile_prime', 'item:i111', 'reward:U15']);
   const pin = h[pinEvo ? 0 : 1]!;
   corner('pin', pin);
   commit(2);
@@ -425,7 +425,7 @@ for (const path of ['覆盖补给', '放逐票根', '未购橱窗', '自然抽�
     applyReward(REWARD_BY_ID.get('Q1')!, w);
     seed = 27;
     const h = draw();
-    assert.deepEqual(h.map(o => o.key), ['weapon:arc', 'item:i044', 'reward:U15']);
+    assert.deepEqual(h.map(o => o.key), ['weapon:arc', 'item:i025', 'reward:U15']);
     const pin = path === '放逐票根' || path === '自然抽到票根' ? undefined : h[path === '钉住票根' ? 2 : 1];
     if (pin) corner('pin', pin);
     commit(path === '钉住票根' ? 0 : 2);
@@ -474,7 +474,7 @@ test('唯一传说已在成长位时移到惊喜位，原位补牌且全手不�
 test('幸运橱窗避开书签同族，有其他传说武器时仍保送传说', () => {
   const {draw, corner, commit, check, reroll} = conflict(6);
   seed = 20;
-  const pin = draw()[0]!;
+  const pin = draw(h => h[0]?.key === 'weapon:g_missile_12')[0]!;
   assert.equal(pin.key, 'weapon:g_missile_12');
   const same = {...pin, key: 'weapon:g_missile_41', icon: 'g_missile_41'};
   assert.equal(effectFamily(pin), effectFamily(same));
@@ -495,7 +495,7 @@ test('幸运橱窗避开书签同族，有其他传说武器时仍保送传说',
 test('仅剩与书签同族的传说武器时，橱窗改发票根', () => {
   const {w, draw, corner, commit, check, reroll} = conflict(6);
   seed = 20;
-  const pin = draw()[0]!;
+  const pin = draw(h => h[0]?.key === 'weapon:g_missile_12')[0]!;
   corner('pin', pin);
   commit(1);
   restrict(w, [pin.key, 'weapon:g_missile_41', 'weapon:missile', 'reward:U15', 'reward:U05']);
@@ -511,7 +511,7 @@ test('仅剩与书签同族的传说武器时，橱窗改发票根', () => {
 test('固定候选先保留书签，冲突位从合法池重新保底', () => {
   const {draw} = conflict(6);
   seed = 20;
-  const pin: Card = {...draw()[0]!, slot: 'B'};
+  const pin: Card = {...draw(h => h[0]?.key === 'weapon:g_missile_12')[0]!, slot: 'B'};
   const same: Card = {...pin, key: 'weapon:g_missile_41', icon: 'g_missile_41', slot: 'A'};
   const other: Card = {...same, key: 'weapon:g_burst_13', icon: 'g_burst_13'};
   const pool = [same, pin, other].map(value => ({value, weight: 1}));
@@ -611,12 +611,12 @@ for (const more of [false, true]) test('禁疗进化边界，另有补给 ' + mo
       const cards = rollUpgrades(w);
       assert.ok(cards.length);
       const evolved = cards.some(key('evolve:missile_prime'));
-      assert.equal(evolved, (blocked && !more) || i < 35);
+      assert.equal(evolved, (blocked && !more) || i < 55);
       if (evolved) evolutions++;
       else if (cards.some(key('reward:U01'))) supplies++;
       else assert.deepEqual(cards.map(o => o.key), ['heal']);
     }
-    assert.deepEqual([evolutions, supplies], [blocked && !more ? 100 : 35, more ? 65 : 0]);
+    assert.deepEqual([evolutions, supplies], [blocked && !more ? 100 : 55, more ? 45 : 0]);
   }
 });
 for (const why of ['缺等级', '缺被动', '试射', '封条']) test('禁疗不能绕过' + why, () => {

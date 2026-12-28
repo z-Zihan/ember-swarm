@@ -35,6 +35,8 @@ export interface ProjectileInit {
   visual?: BulletVisual | null;
   /** v1.6.2：外观缩放（武器等级越高子弹略大；碰撞半径不变） */
   scale?: number;
+  /** 必暴击标志（诡术师镜面反弹弹等） */
+  crit?: boolean;
 }
 
 /** 通用投射物（目前用于飞弹，后续新武器可复用） */
@@ -103,6 +105,7 @@ export class Projectile {
     this.weapon = init.weapon;
     this.visual = init.visual ?? null;
     this.scale = init.scale ?? 1;
+    this.crit = init.crit;
   }
 
   // v1.8.0：复制成品弹，不再乘弹速与尺寸。保留来源和穿透规则，命中集合独立，不复制异常回调

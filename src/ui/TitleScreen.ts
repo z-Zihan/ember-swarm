@@ -1,15 +1,20 @@
 import { clamp, formatTime } from '../game/math';
 import type { Records } from '../game/save';
 import { ASSET, drawCover, loadImage } from '../render/assets';
+import { reducedMotion } from '../render/motion';
 import { rgba, TOKENS } from '../render/color';
 import { drawHeroSprite, HERO_PORTRAIT_FRAME, heroSpriteReady } from '../render/heroSprites';
 import { BASE_NODE_IDS, baseNodePrice, basePrereqMet } from '../systems/BaseTree';
+import { BUILD_PREF_BY_ID } from '../systems/BuildPrefs';
+import { CHARACTER_BY_ID } from '../systems/Characters';
 import { drawCreditIcon, drawSpeakerIcon } from './icons';
 import { touchDirections, type Input } from '../systems/Input';
 import {
   contains,
   drawEmberButton,
   drawActionButton,
+  drawPanel,
+  roundPath,
   wrapText,
   drawKeyRow,
   drawRule,
@@ -96,28 +101,6 @@ const MENU_W = 340;
  * 上下黑边 + 左侧/底部渐变压暗，文字压在左下角，右侧留给缓慢环绕的虫群剪影。
  */
 export class TitleScreen {
-  private heroHalo: HTMLCanvasElement | null = null;
-
-  private drawHeroHalo(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, alpha: number): void {
-    if (!this.heroHalo) {
-      const c = document.createElement('canvas');
-      c.width = c.height = 256;
-      const g = c.getContext('2d');
-      if (!g) return;
-      const grad = g.createRadialGradient(128, 128, 10, 128, 128, 128);
-      grad.addColorStop(0, 'rgba(255,173,72,0.22)');
-      grad.addColorStop(1, 'rgba(255,173,72,0)');
-      g.fillStyle = grad;
-      g.fillRect(0, 0, 256, 256);
-      this.heroHalo = c;
-    }
-    const r = size * 0.62;
-    ctx.save();
-    ctx.globalAlpha = alpha * 0.9;
-    ctx.drawImage(this.heroHalo, x - r, y - r, 2 * r, 2 * r);
-    ctx.restore();
-  }
-
   /** v1.0.6（Codex 第 8 节）：一个大入口 + 三个次入口 + 操作说明小链接；不再五个等权菜单项 */
   private readonly primary: Rect = { x: 0, y: 0, w: 0, h: 0 };
   private readonly subs: Rect[] = [
@@ -230,6 +213,7 @@ export class TitleScreen {
 
     this.drawKeyArt(ctx, w, h, intro);
     this.drawScrim(ctx, w, h);
+    this.drawAmbientEmbers(ctx, w, h, intro);
     this.drawBars(ctx, w, h, L.bars);
 
     this.drawMute(ctx, intro);
@@ -279,17 +263,30 @@ export class TitleScreen {
       this.drawGuide(ctx, L, w, h, intro);
     }
 
-    this.drawMenu(ctx, w, L, intro);
+    this.drawMenu(ctx, w, h, intro);
 
-    // 右上角（黑边下方）：持有信用点
+    // 右上角：锻造黑曜资源胶囊（改装快捷入口 + 信用点徽章）
     const creditText = futureSave ? '—' : this.creditText;
-    const cs = { size: 13, weight: 700, mono: true, align: 'right', color: TOKENS.signal, alpha: intro } as const;
+    const cs = { size: 13.5, weight: 800, mono: true, align: 'right', color: TOKENS.signalHot, alpha: intro } as const;
     const cr = w < 640 ? w - PAGE_SIDE : w - Math.max(24, w * 0.045);
     const cy = L.bars + 26;
-    if (this.baseRect) drawActionButton(ctx, this.baseRect, '改装', 'secondary', intro, { size: 14, spacing: 0 });
+    const numW = measureText(ctx, creditText, cs);
+    const hasLabel = !this.baseRect || creditText.length <= 8;
+    const labelW = hasLabel ? measureText(ctx, '信用点', { size: TYPE.note, weight: 600, spacing: 0.14 }) + 8 : 0;
+    const capLeft = cr - numW - 24 - labelW - 12;
+    ctx.save();
+    ctx.globalAlpha = intro;
+    roundPath(ctx, capLeft, cy - 17, cr - capLeft + 12, 34, 9);
+    ctx.fillStyle = 'rgba(18,20,28,0.82)';
+    ctx.fill();
+    ctx.strokeStyle = rgba(TOKENS.signal, 0.28);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+    if (this.baseRect) drawActionButton(ctx, this.baseRect, '改装', 'secondary', intro, { size: 14, spacing: 0.04, hovered: this.canBuy });
     drawText(ctx, creditText, cr, cy, cs);
-    drawCreditIcon(ctx, cr - measureText(ctx, creditText, cs) - 12, cy, 7, TOKENS.signal, intro);
-    if (!this.baseRect || creditText.length <= 8) drawText(ctx, '信用点', cr - measureText(ctx, creditText, cs) - 26, cy, { size: TYPE.note, weight: 600, spacing: 0.16, align: 'right', color: TOKENS.steel, alpha: intro });
+    drawCreditIcon(ctx, cr - numW - 12, cy, 7, TOKENS.signal, intro);
+    if (hasLabel) drawText(ctx, '信用点', cr - numW - 26, cy, { size: TYPE.note, weight: 600, spacing: 0.14, align: 'right', color: TOKENS.steel, alpha: intro });
 
     const narrow = w < 640;
     const note = narrow
@@ -306,12 +303,35 @@ export class TitleScreen {
     if (this.helpK > 0) this.drawHelp(ctx, w, h, L.bars);
   }
 
-  // v1.8.0：沿用暂停页的扬声器和按下态。
+  // v1.8.0：沿用暂停页的扬声器和按下态（锻造黑曜金属方钮）。
   private drawMute(ctx: CanvasRenderingContext2D, intro: number): void {
     const r = this.muteRect;
     const pressed = isPressed(r);
     drawEmberButton(ctx, r, 'secondary', intro, { pressed });
-    drawSpeakerIcon(ctx, r.x + 22, r.y + 22 + Number(pressed), 9, this.muted, this.muted ? TOKENS.alarm : TOKENS.bone, intro);
+    drawSpeakerIcon(ctx, r.x + 22, r.y + 22 + (pressed ? 2 : 0), 9, this.muted, this.muted ? TOKENS.alarm : TOKENS.bone, intro);
+  }
+
+  /** 缓慢上浮的暖色余烬火星（极轻量、尊重 reducedMotion，让标题卡像真正的篝火夜景） */
+  private drawAmbientEmbers(ctx: CanvasRenderingContext2D, w: number, h: number, intro: number): void {
+    if (reducedMotion) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const t = this.time;
+    for (let i = 0; i < 16; i++) {
+      const seed = i * 137.5;
+      const life = ((t * (0.045 + (i % 4) * 0.014) + (i * 0.083)) % 1);
+      const px = (w * ((seed * 0.0173) % 1)) + Math.sin(t * 0.8 + seed) * 24;
+      const py = h * (1.04 - life * 1.08);
+      const a = intro * Math.sin(life * Math.PI) * (0.28 + (i % 3) * 0.14);
+      if (a <= 0.01) continue;
+      const rad = 1.1 + (i % 3) * 0.65;
+      ctx.globalAlpha = a;
+      ctx.fillStyle = i % 3 === 0 ? TOKENS.signalHot : TOKENS.signal;
+      ctx.beginPath();
+      ctx.arc(px, py, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private drawEyebrow(ctx: CanvasRenderingContext2D, L: TitleLayout, w: number, h: number, intro: number): void {
@@ -367,7 +387,8 @@ export class TitleScreen {
     const cr = narrow ? w - PAGE_SIDE : w - Math.max(24, w * 0.045);
     this.muteRect.x = left;
     this.muteRect.y = bars + 4;
-    const creditSpace = Math.min(142, 82 + this.creditText.length * 8);
+    const hasCreditLabel = !this.canBuy || this.creditText.length <= 8;
+    const creditSpace = Math.min(210, (hasCreditLabel ? 108 : 74) + this.creditText.length * 8);
     this.baseRect = this.canBuy ? { x: cr - creditSpace - 64, y: bars + 4, w: 64, h: MIN_TOUCH } : null;
 
     // 同步按钮矩形（确保 update 与 draw 矩形严格一致）
@@ -386,64 +407,109 @@ export class TitleScreen {
     return { left, bars, titleSize, eyebrowY, titleY, subY, premiseY, menuY, noteY };
   }
 
-  /** 菜单区：实心琥珀主按钮（唯一主 CTA）+ 三个描边次入口 + 操作说明链接 */
-  private drawMenu(ctx: CanvasRenderingContext2D, w: number, L: TitleLayout, intro: number): void {
+  /** 菜单区：顶部黑曜出战铭牌 + 熔铸琥珀主按钮（唯一主 CTA）+ 三个精工次入口 + 操作说明链接。
+   *  保留右侧原画「守夜人与火狼」完整视觉不被重复小人遮挡。
+   */
+  private drawMenu(ctx: CanvasRenderingContext2D, w: number, h: number, intro: number): void {
     const narrow = w < 640;
     const mw = this.primary.w;
     const x = this.primary.x;
     const ph = this.primary.h;
     const py = this.primary.y;
+    const hero = CHARACTER_BY_ID.get(this.heroId);
     const heroReady = heroSpriteReady(this.heroId);
-    // 桌面宽屏保留右侧主角立绘；手机竖屏去掉悬浮在火狼背上的重复立绘（留给原画与主按钮内小立绘）
-    if (!narrow && heroReady && L.eyebrowY > 50 && w >= 800) {
-      const heroSize = clamp(Math.min(py + 28 - L.bars - 16, py + 28 - (L.eyebrowY + 18)), 96, 220);
-      const titleW = measureText(ctx, '余烬虫群', { size: L.titleSize, weight: 900, spacing: 0.08, align: 'left', color: TOKENS.bone });
-      const hx = Math.min(Math.max(x + mw + 56 + heroSize / 2, L.left + titleW + heroSize / 2 + 16), w - heroSize / 2 - 12);
-      const hy = py + 28 - heroSize / 2;
-      this.drawHeroHalo(ctx, hx, hy, heroSize, intro);
-      // 缓慢呼吸浮动
-      drawHeroSprite(ctx, this.heroId, hx, hy + Math.sin(this.time * 1.6) * 4, heroSize, HERO_PORTRAIT_FRAME, 0);
-      drawText(ctx, this.heroName, hx, hy + heroSize / 2 + 14, { size: 12, weight: 700, spacing: 0.16, align: 'center', color: TOKENS.bone, alpha: intro, shadow: true });
+
+    // 桌面宽屏（非首局单行引导时）：在主按钮上方呈现紧凑黑曜「当前出击配置」铭牌，避免与首局三行说明重叠，也不再遮挡右侧原画
+    if (!narrow && !this.firstRun && w >= 820 && h >= 580) {
+      const cardY = py - 62;
+      const cardH = 48;
+      const cColor = hero?.color ?? TOKENS.signal;
+      drawPanel(ctx, { x, y: cardY, w: mw, h: cardH }, cColor, intro, 0.88);
+      // 左侧圆形微章框 + 角色头像
+      ctx.save();
+      ctx.globalAlpha = intro;
+      ctx.fillStyle = rgba(cColor, 0.16);
+      ctx.beginPath();
+      ctx.arc(x + 26, cardY + cardH / 2, 18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = rgba(cColor, 0.72);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+      if (heroReady) drawHeroSprite(ctx, this.heroId, x + 26, cardY + cardH / 2 + 1, 32, HERO_PORTRAIT_FRAME, 0);
+      drawText(ctx, `当前主角 · ${this.heroName}`, x + 54, cardY + 18, { size: 13.5, weight: 800, spacing: 0.08, align: 'left', color: TOKENS.bone, alpha: intro });
+      const pref = hero ? BUILD_PREF_BY_ID.get(hero.affinity) : undefined;
+      const subInfo = pref ? `擅长流派：${pref.name}` : '第七避难所守夜班';
+      drawText(ctx, subInfo, x + 54, cardY + 35, { size: 11.5, weight: 600, spacing: 0.04, align: 'left', color: pref?.color ?? TOKENS.steel, alpha: intro });
+      // 右侧状态小标签
+      drawTag(ctx, '已就绪', x + mw - 12, cardY + cardH / 2, { size: 10.5, bg: cColor, variant: 'outline', align: 'right', h: 20, alpha: intro });
     }
 
-    // 主按钮（琥珀实底 + 按下态下沉 1px）
+    // 主按钮（熔铸琥珀实底 + 按下态下沉 2px）
     if (this.locked) {
       drawActionButton(ctx, this.primary, this.levelLabel, 'disabled', intro);
       return this.drawSecondary(ctx, x, intro);
     }
     const pPressed = isPressed(this.primary);
-    const pDy = pPressed ? 1 : 0;
+    const pDy = pPressed ? 2 : 0;
     drawEmberButton(ctx, this.primary, 'primary', intro, { cut: 12, pressed: pPressed, hovered: this.hover === 'primary' });
-    if (heroReady) drawHeroSprite(ctx, this.heroId, x + 32, py + ph / 2 - 2 + pDy, 44, HERO_PORTRAIT_FRAME, 0);
-    const titleStartX = x + (heroReady ? 60 : 20);
-    const mainStyle = { size: narrow ? 17 : 18, weight: 800, spacing: 0.14, align: 'left', color: TOKENS.ink, alpha: intro } as const;
+    // 左侧黑曜圆环微章框衬托角色小人，避免深色剪影直接压在亮金底上显脏
+    if (heroReady) {
+      ctx.save();
+      ctx.globalAlpha = intro;
+      ctx.fillStyle = 'rgba(26,15,5,0.22)';
+      ctx.beginPath();
+      ctx.arc(x + 31, py + ph / 2 - 1 + pDy, 18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(26,15,5,0.34)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+      drawHeroSprite(ctx, this.heroId, x + 31, py + ph / 2 - 1 + pDy, 34, HERO_PORTRAIT_FRAME, 0);
+    }
+    const titleStartX = x + (heroReady ? 58 : 20);
+    const mainStyle = { size: narrow ? 17 : 18, weight: 900, spacing: 0.14, align: 'left', color: '#160c04', alpha: intro } as const;
     const main = this.firstRun ? '立即开战' : '出发前准备';
     const mainW = measureText(ctx, main, mainStyle);
     const subLabel = this.levelLabel || `以${this.heroName}出击`;
-    const subMaxW = Math.max(80, x + mw - 14 - (titleStartX + mainW + 12));
-    const stack = measureText(ctx, subLabel, { size: 11, weight: 700, spacing: 0.06 }) > subMaxW;
+    const arrowReserve = narrow ? 14 : 18;
+    const subMaxW = Math.max(80, x + mw - 16 - (titleStartX + mainW + 12 + arrowReserve));
+    const stack = measureText(ctx, subLabel, { size: 11.5, weight: 700, spacing: 0.06 }) > subMaxW;
     drawText(ctx, main, titleStartX, py + ph / 2 + 1 + pDy - (stack ? 9 : 0), mainStyle);
     drawText(
       ctx,
       subLabel,
-      stack ? titleStartX : x + mw - 14,
+      stack ? titleStartX : x + mw - 26,
       py + ph / 2 + 1 + pDy + (stack ? 11 : 0),
-      fitTextStyle(ctx, subLabel, stack ? x + mw - 12 - titleStartX : subMaxW, { size: 12, weight: 700, spacing: 0.06, align: stack ? 'left' : 'right', color: 'rgba(24,20,16,0.78)', alpha: intro }, 10.5),
+      fitTextStyle(ctx, subLabel, stack ? x + mw - 26 - titleStartX : subMaxW, { size: 12, weight: 700, spacing: 0.06, align: stack ? 'left' : 'right', color: 'rgba(24,14,5,0.82)', alpha: intro }, 10.5),
     );
+    // 右端锐利暗墨出发三角符
+    const ax = x + mw - 17;
+    const ay = py + ph / 2 + pDy;
+    ctx.save();
+    ctx.globalAlpha = intro * 0.85;
+    ctx.fillStyle = '#160c04';
+    ctx.beginPath();
+    ctx.moveTo(ax - 3, ay - 5.5);
+    ctx.lineTo(ax + 4, ay);
+    ctx.lineTo(ax - 3, ay + 5.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
 
     this.drawSecondary(ctx, x, intro);
   }
 
   private drawSecondary(ctx: CanvasRenderingContext2D, x: number, intro: number): void {
-    // 三个次入口：描边变体 + 按下态 + 副标 11px
+    // 三个次入口：锻造黑曜板 + 按下态 + 副标 11px + 顶部微光指示
     this.SUB_LABELS.forEach(([label, sub], i) => {
       const r = this.subs[i] as Rect;
       const hov = this.hoverSub === i;
       const down = isPressed(r);
-      const dy = down ? 1 : 0;
+      const dy = down ? 2 : 0;
       drawEmberButton(ctx, r, 'secondary', intro, { cut: 8, pressed: down, hovered: hov });
-      drawText(ctx, label, r.x + r.w / 2, r.y + 18 + dy, { size: 14, weight: 800, spacing: 0.14, align: 'center', color: hov ? TOKENS.bone : rgba(TOKENS.bone, 0.92), alpha: intro });
-      drawText(ctx, sub, r.x + r.w / 2, r.y + 36 + dy, { size: TYPE.note, weight: 500, spacing: 0.06, align: 'center', color: TOKENS.steel, alpha: intro });
+      drawText(ctx, label, r.x + r.w / 2, r.y + 18 + dy, { size: 14, weight: 800, spacing: 0.14, align: 'center', color: hov ? TOKENS.signalHot : TOKENS.bone, alpha: intro });
+      drawText(ctx, sub, r.x + r.w / 2, r.y + 36 + dy, { size: TYPE.note, weight: 500, spacing: 0.06, align: 'center', color: hov ? TOKENS.boneDim : TOKENS.steel, alpha: intro });
     });
 
     // 操作说明小链接：44px 高热区，不与上方次按钮重叠
@@ -453,7 +519,7 @@ export class TitleScreen {
       weight: 600,
       spacing: 0.12,
       align: 'left',
-      color: this.hover === 'help' || helpDown ? TOKENS.signal : TOKENS.steel,
+      color: this.hover === 'help' || helpDown ? TOKENS.signalHot : TOKENS.steel,
       alpha: intro,
     });
   }

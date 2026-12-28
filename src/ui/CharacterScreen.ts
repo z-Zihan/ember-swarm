@@ -10,6 +10,8 @@ import type { Input } from '../systems/Input';
 import { CHARACTERS, CHARACTER_BY_ID, DEFAULT_CHARACTER_ID, describeMods, shiftAdvice, type CharacterSpec } from '../systems/Characters';
 import { ACT_INFO, LEVELS, levelAt, type LevelDef } from '../systems/Levels';
 import { itemsForAct } from '../systems/Items';
+import { ITEM_EFFECT_NAME } from '../systems/ItemBenefit';
+import { effectText, heroKeepsakeOf, itemBonuses, type ItemEffectKey } from '../systems/Items';
 import { BOSSES } from '../systems/Bosses';
 import {
   backRectFor,
@@ -106,7 +108,7 @@ export class CharacterScreen {
       if (!this.inGrid(click) || (click.bounds && (!this.inGrid(click.bounds.min) || !this.inGrid(click.bounds.max)))) return null;
       for (let i = 0; i < this.cells.length; i++) {
         const r = this.cells[i];
-        if (!r || this.time <= i * 0.02) continue;
+        if (!r || this.time <= Math.min(i, 5) * 0.01) continue;
         if (contains(r, click)) {
           const c = CHARACTERS[i];
           if (c && c.id !== this.selected) this.selected = c.id;
@@ -221,31 +223,58 @@ export class CharacterScreen {
       const c = CHARACTERS[i];
       if (!c || r.y + r.h < gt - 20 || r.y > gt + this.gridH + 20) return;
       const sel = c.id === this.selected;
-      const k = easeOutCubic(clamp((this.time - i * 0.02) / 0.3, 0, 1));
+      const k = easeOutCubic(clamp((this.time - Math.min(i, 5) * 0.01) / 0.16, 0, 1));
       const alpha = fade * k;
       const y = r.y;
       ctx.save();
       ctx.globalAlpha = alpha;
-      // 底
-      // 圆角卡片；选中为角色色描边 + 轻微抬亮
+      // 锻造黑曜队员卡：深暖黑曜石渐变 + 选中态顶能量条 + 柔和顶高光 + 角色色外框
       roundPath(ctx, r.x, y, r.w, r.h, 12);
-      ctx.fillStyle = sel ? rgba(c.color, 0.2) : rgba('#ffffff', 0.05);
+      const cGrad = ctx.createLinearGradient(0, y, 0, y + r.h);
+      if (sel) {
+        cGrad.addColorStop(0, '#2a2d3d');
+        cGrad.addColorStop(1, '#181b26');
+      } else {
+        cGrad.addColorStop(0, '#1d202b');
+        cGrad.addColorStop(1, '#12141c');
+      }
+      ctx.fillStyle = cGrad;
       ctx.fill();
-      ctx.strokeStyle = sel ? c.color : rgba('#ffffff', 0.09);
-      ctx.lineWidth = sel ? 2 : 1;
+      ctx.save();
+      roundPath(ctx, r.x, y, r.w, r.h, 12);
+      ctx.clip();
+      if (sel) {
+        const topGlow = ctx.createLinearGradient(0, y, 0, y + r.h * 0.55);
+        topGlow.addColorStop(0, rgba(c.color, 0.28));
+        topGlow.addColorStop(1, rgba(c.color, 0));
+        ctx.fillStyle = topGlow;
+        ctx.fillRect(r.x, y, r.w, r.h * 0.55);
+        ctx.fillStyle = c.color;
+        ctx.fillRect(r.x + 8, y, r.w - 16, 3);
+      } else {
+        ctx.fillStyle = 'rgba(255,240,220,0.09)';
+        ctx.fillRect(r.x, y, r.w, 1);
+      }
+      ctx.restore();
+      ctx.strokeStyle = sel ? rgba(c.color, 0.92) : rgba('#ffe0b8', 0.11);
+      ctx.lineWidth = sel ? 1.8 : 1;
+      roundPath(ctx, r.x, y, r.w, r.h, 12, 0.5);
       ctx.stroke();
-      // 头像：画一个小人（用玩家画法）
+      // 头像：黑曜圆盘徽章 + 角色立绘
       const cx = r.x + r.w / 2;
-      const cy = y + r.h * 0.46;
+      const cy = y + r.h * 0.44;
       const pr = Math.min(r.w, r.h) * 0.2;
       ctx.save();
       ctx.translate(cx, cy);
       if (heroSpriteReady(c.id)) {
-        ctx.fillStyle = rgba(c.color, sel ? 0.22 : 0.08);
+        ctx.fillStyle = sel ? rgba(c.color, 0.2) : 'rgba(10,11,16,0.58)';
         ctx.beginPath();
-        ctx.arc(0, 0, pr * 2.05, 0, Math.PI * 2);
+        ctx.arc(0, 0, pr * 2.02, 0, Math.PI * 2);
         ctx.fill();
-        drawHeroSprite(ctx, c.id, 0, pr * 0.25, pr * 4.4, HERO_PORTRAIT_FRAME, 0);
+        ctx.strokeStyle = sel ? rgba(c.color, 0.78) : rgba('#ffe0b8', 0.14);
+        ctx.lineWidth = sel ? 1.4 : 1;
+        ctx.stroke();
+        drawHeroSprite(ctx, c.id, 0, pr * 0.25, pr * 4.2, HERO_PORTRAIT_FRAME, 0);
         ctx.restore();
       } else {
         ctx.fillStyle = c.color;
@@ -289,35 +318,57 @@ export class CharacterScreen {
   }
 
   private drawDetail(ctx: CanvasRenderingContext2D, c: CharacterSpec, r: Rect, fade: number): void {
-    // 底卡
+    // 锻造黑曜详情卡 + 顶部角色色能量条 + 剪裁右上角角色氛围光（彻底修复原版圆晕溢出卡片边框）
     ctx.save();
     ctx.globalAlpha = fade;
     drawPanel(ctx, r, c.color, fade, 0.94);
     ctx.save();
-    ctx.globalAlpha = fade * 0.9;
-    ctx.beginPath();
-    ctx.arc(r.x + r.w, r.y, 70, 0, Math.PI * 2);
-    ctx.fillStyle = rgba(c.color, 0.14);
-    ctx.fill();
+    roundPath(ctx, r.x, r.y, r.w, r.h, 12);
+    ctx.clip();
+    ctx.fillStyle = c.color;
+    ctx.fillRect(r.x, r.y, r.w, 3);
+    const rg = ctx.createRadialGradient(r.x + r.w - 64, r.y + 64, 8, r.x + r.w - 64, r.y + 64, 150);
+    rg.addColorStop(0, rgba(c.color, 0.22));
+    rg.addColorStop(1, rgba(c.color, 0));
+    ctx.fillStyle = rg;
+    ctx.fillRect(r.x, r.y, r.w, r.h);
     ctx.restore();
     ctx.restore();
-    const pad = 14;
-    const x = r.x + pad + 4;
-    // 右侧留给角色立绘（增加 12px 安全边距防止与台词紧贴）
+    const pad = 16;
+    const x = r.x + pad + 2;
+    // 右侧留给角色立绘（增加 14px 安全边距防止与台词紧贴）
     const compact = r.h < 260 || (r.w < 300 && r.h < 305);
-    const ps = compact ? 0 : r.w > 520 ? 148 : 80;
-    const iw = r.w - pad * 2 - 4 - (ps > 0 ? ps + 12 : 0);
+    const ps = compact ? 0 : r.w > 520 ? 144 : 84;
+    const iw = r.w - pad * 2 - 4 - (ps > 0 ? ps + 16 : 0);
     const fullW = r.w - pad * 2 - 4;
-    const portraitBottom = ps > 0 ? r.y + pad + ps + 6 : r.y;
+    const portraitBottom = ps > 0 ? r.y + pad + ps + 8 : r.y;
     if (ps > 0 && heroSpriteReady(c.id)) {
+      const mcx = r.x + r.w - pad - ps / 2;
+      const mcy = r.y + pad + ps / 2 + 2;
+      const mr = ps * 0.46;
       ctx.save();
-      ctx.globalAlpha = fade * 0.9;
-      ctx.fillStyle = rgba(c.color, 0.1);
+      ctx.globalAlpha = fade;
+      // 蚀刻黑曜立绘底座（双层细环 + 内暖光环）
+      const med = ctx.createRadialGradient(mcx, mcy, mr * 0.15, mcx, mcy, mr * 1.15);
+      med.addColorStop(0, rgba(c.color, 0.24));
+      med.addColorStop(0.75, rgba('#101219', 0.85));
+      med.addColorStop(1, rgba('#101219', 0));
+      ctx.fillStyle = med;
       ctx.beginPath();
-      ctx.arc(r.x + r.w - pad - ps / 2, r.y + pad + ps / 2 - 2, ps / 2, 0, Math.PI * 2);
+      ctx.arc(mcx, mcy, mr * 1.15, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = rgba(c.color, 0.55);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(mcx, mcy, mr, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = rgba('#ffe5c2', 0.16);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(mcx, mcy, mr + 5, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
-      drawHeroSprite(ctx, c.id, r.x + r.w - pad - ps / 2, r.y + pad + ps / 2 + 2, ps, HERO_PORTRAIT_FRAME, 0);
+      drawHeroSprite(ctx, c.id, mcx, mcy + 3, ps * 0.96, HERO_PORTRAIT_FRAME, 0);
     }
     let y = r.y + 15;
     // v1.8.0：矮卡收紧行距，补高触区后保留技能行的位置。
@@ -421,6 +472,17 @@ export class CharacterScreen {
       wrapped(describeMods(c), { ...dim, color: TOKENS.bone }, 2);
     }
     if (!compactAction) behavior();
+    // 角色专属信物（在余量充足且未展开故事时展示，让玩家一眼看到主角与专属升级卡的羁绊）
+    const keepsake = heroKeepsakeOf(c.id);
+    if (keepsake && !compact && !this.storyOpen && y + lh + 12 <= bottom) {
+      y += 4;
+      const bonus = itemBonuses({ [keepsake.id]: 1 });
+      const effSummary = (Object.keys(keepsake.effects) as ItemEffectKey[])
+        .map((k) => `${ITEM_EFFECT_NAME[k]} ${effectText(k, bonus[k] ?? 0)}`)
+        .slice(0, 2)
+        .join('，');
+      tagRow('专属信物', TOKENS.signalHot, `${keepsake.name}${effSummary ? ` · ${effSummary}` : ''}`, TOKENS.signalHot, 2);
+    }
     y += 4;
     // 出身故事：折叠（首屏不占地方；点一下展开）
     const rowY = Math.min(y, storyTop + 12);

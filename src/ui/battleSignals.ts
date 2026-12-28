@@ -351,6 +351,15 @@ export function groundWarnings(world: World, w: number, h: number,
   const zoom = world.viewZoom;
   const blocks: GroundArea[] = [];
   const screen = { x:0, y:0, w, h };
+  // 视口粗裁边界：世界坐标远离屏幕的实体直接跳过投影与对象分配
+  const margin = 360;
+  const halfW = (w * 0.5) / zoom + margin;
+  const halfH = (h * 0.5) / zoom + margin;
+  const minX = world.camera.x - halfW;
+  const maxX = world.camera.x + halfW;
+  const minY = world.camera.y - halfH;
+  const maxY = world.camera.y + halfH;
+  const onScreen = (x: number, y: number, pad = 0) => x + pad >= minX && x - pad <= maxX && y + pad >= minY && y - pad <= maxY;
   const reserve = (x: number, y: number, radius: number, x2 = x, y2 = y) => {
     const p = project(world, { x: Math.min(x,x2), y: Math.min(y,y2) }, w,h,zoom);
     const pad = radius * zoom + 4;
@@ -381,17 +390,18 @@ export function groundWarnings(world: World, w: number, h: number,
     reserve(b.x-dx*b.h/2,b.y-dy*b.h/2,b.w/2,b.x+dx*200,b.y+dy*200);
   }
   for (const b of world.walls) reserve(b.x-b.w/2-4,b.y-15,0,b.x+b.w/2+4,b.y+15);
-  for (const egg of world.eggs) if (!egg.dead) reserve(egg.x,egg.y,15);
-  for (const c of world.chests) if (!c.dead) {
+  for (const egg of world.eggs) if (!egg.dead && onScreen(egg.x, egg.y, 30)) reserve(egg.x,egg.y,15);
+  for (const c of world.chests) if (!c.dead && onScreen(c.x, c.y, 80)) {
     const half = c.radius * (c.big ? 3.3 : 2.6) + 2;
     reserve(c.x,c.y,half,c.x,c.y-(c.armory ? 16 : 0));
   }
   const crate = world.events.crate;
   if (crate) reserve(crate.x,crate.y,CRATE_RADIUS*(crate.warn>0 ? 3 : 2.4));
-  for (const g of world.gems) if (!g.dead && g.hot !== undefined) reserve(g.x,g.y,g.radius*4+2);
+  for (const g of world.gems) if (!g.dead && g.hot !== undefined && onScreen(g.x, g.y, 48)) reserve(g.x,g.y,g.radius*4+2);
   const gem = options.gem;
   if (gem) reserve(gem.x,gem.y,gem.radius+2+10/zoom);
   for (const e of world.enemies) {
+    if (!onScreen(e.x, e.y, 260)) continue;
     if (e.screamPhase === 'channel' && e.def.scream) reserve(e.x,e.y,e.def.scream.ringRadius);
     if (e.fusing && e.def.bomb) reserve(e.x,e.y,e.def.bomb.blastRadius);
     if (e.dashPhase === 'windup') {
@@ -400,10 +410,10 @@ export function groundWarnings(world: World, w: number, h: number,
       reserve(e.x,e.y,e.radius * 0.4,e.x + e.dashDirX * len,e.y + e.dashDirY * len);
     }
   }
-  for (const b of world.blasts) reserve(b.x,b.y,b.radius);
-  for (const r of world.bosses.pendingRain()) if (r.t <= 0.7) reserve(r.x,r.y,r.r);
-  for (const p of world.tracePrints) reserve(p.x,p.y,17);
-  for (const p of world.puddles) reserve(p.x,p.y,p.radius);
+  for (const b of world.blasts) if (onScreen(b.x, b.y, b.radius + 20)) reserve(b.x,b.y,b.radius);
+  for (const r of world.bosses.pendingRain()) if (r.t <= 0.7 && onScreen(r.x, r.y, r.r + 20)) reserve(r.x,r.y,r.r);
+  for (const p of world.tracePrints) if (onScreen(p.x, p.y, 30)) reserve(p.x,p.y,17);
+  for (const p of world.puddles) if (onScreen(p.x, p.y, p.radius + 20)) reserve(p.x,p.y,p.radius);
   for (const wall of world.foldWalls) reserve(wall.x1,wall.y1,wall.thickness+world.player.radius,wall.x2,wall.y2);
   for (const line of world.weftLines) reserve(line.x1,line.y1,8,line.x2,line.y2);
   for (const j of world.jaws) if (!j.hit) {

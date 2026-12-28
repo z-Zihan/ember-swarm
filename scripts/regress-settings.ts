@@ -395,12 +395,12 @@ try {
     };
     const arc = hero==='survivor';
     if (!arc) {
-      for (const [id,pick] of [['arc',0.021484375],['g_boomerang_39',0.91162109375]] as const) {
+      for (const [id,pick] of [['arc',0.064],['g_boomerang_39',0.9815]] as const) {
         assert.ok(draw(id,pick)[0]!.apply(world));
         world.levelUpCount++;
       }
     }
-    const cards = arc ? draw('arc',0.01525) : draw('g_zone_30',0.5234375);
+    const cards = arc ? draw('arc',0.052) : draw('g_zone_30',0.9135);
     const expected = arc ? /冷却 -15%.*追打.*选后武器 2\/4/ : /炸开点火.*掉经验石.*减速.*选后武器 4\/4/;
     spawn(world);
     for (const mark of ['封','钉','']) {

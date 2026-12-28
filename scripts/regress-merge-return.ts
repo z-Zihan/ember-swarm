@@ -127,7 +127,7 @@ for(const page of ['paused','levelup']) {
     if(page==='paused') press('Escape');
     else {
       world.player.pendingLevelUps=1;
-      seededLevelUp(2070+world.levelUpCount,tick);
+      seededLevelUp(1210,tick);
     }
     // v1.8.0：第二关的第一手必出烬狼，继续用真实触点选中。
     if(page==='levelup' && mode==='已有摇杆') assertWolfDrawn(()=>tick(28));

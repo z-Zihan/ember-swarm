@@ -206,6 +206,7 @@ for (const path of ['签约', '邮袋', '失效', '满血', '差一点五']) {
   w.player.base = {...w.player.base!, E5:1};
   w.time = 110;
   w.levelUpCount = 7;
+  w.heldItemOfferHand = 6;
   w.player.level = 10;
   w.player.pendingLevelUps = 2;
   w.player.hp = path === '满血' ? 100 : path === '差一点五' ? 98.5 : 60;

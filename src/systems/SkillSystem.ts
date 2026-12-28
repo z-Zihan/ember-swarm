@@ -121,7 +121,7 @@ export class SkillSystem {
       p.stillTime = player.moving ? 0 : p.stillTime + dt;
     }
 
-    // 炮塔
+    // 炮塔（接入基地 T1 射速 / T4 每第 4 枪附灼烧 + summonFifth 联动）
     for (const t of p.turrets) {
       t.life -= dt;
       t.tick -= dt;
@@ -130,9 +130,17 @@ export class SkillSystem {
       if (t.tick <= 0) {
         const target = this.nearest(world, t.x, t.y, 320);
         if (target) {
-          t.tick = 0.35 * world.player.mods.turretFireRateMul; // v1.2 道具
+          t.tick = 0.35 * (1 - 0.04 * world.base('T1')) * world.player.mods.turretFireRateMul; // v1.2 道具 + T1
+          t.swings = (t.swings ?? 0) + 1;
           const a = Math.atan2(target.y - t.y, target.x - t.x);
-          world.projectiles.push(new Projectile({ x: t.x, y: t.y, angle: a, speed: 620, damage: t.dmg * world.player.mods.turretDamageMul, radius: 4, life: 0.8, pierce: 1, turnRate: 0, color: t.color, knockback: 40, target: null }));
+          const shotDmg = t.dmg * world.player.mods.turretDamageMul;
+          world.projectiles.push(new Projectile({
+            x: t.x, y: t.y, angle: a, speed: 620, damage: shotDmg, radius: 4, life: 0.8, pierce: 1, turnRate: 0,
+            color: t.color, knockback: 40, target: null,
+            weapon: 'skill_turret',
+            onHit: world.base('T4') > 0 && t.swings! % 4 === 0 ? (_w, e, baseDmg) => applyBurn(e, baseDmg * 0.15 * world.base('T4'), _w) : undefined,
+          }));
+          world.links?.fire('summonFifth', target, target.x, target.y);
         }
       }
     }
@@ -363,7 +371,7 @@ export class SkillSystem {
           d *= 0.9;
           px = cur.x;
           py = cur.y;
-          const list = world.nearestEnemies(px, py, 200, 6, this.scratch);
+          const list = world.nearestEnemies(px, py, 200, 24, this.scratch);
           cur = list.find((e) => !seen.has(e)) ?? null;
         }
         world.camera.shake(0.3);
@@ -458,12 +466,12 @@ export class SkillSystem {
         ps.speedBoost = 2;
         break;
       case 'critChain':
-        // 雷役专属：每 5 次击杀放一次电弧（伤害随武器成长）
+        // 雷役专属：每 5 次击杀放一次电弧（averageWeaponDps 已含全局伤害倍率，不再重复相乘）
         if (this.spec.id === 'volt') {
           ps.killCount++;
           if (ps.killCount % 5 === 0) {
             const t = this.nearest(world, p.x, p.y, 240);
-            if (t) damageEnemy(world, t, this.averageWeaponDps(world) * 0.5 * p.mods.damageMul, t.x - p.x, t.y - p.y, 20);
+            if (t) damageEnemy(world, t, this.averageWeaponDps(world) * 0.5, t.x - p.x, t.y - p.y, 20);
           }
         }
         break;

@@ -436,7 +436,12 @@ function measureCard(ctx: CanvasRenderingContext2D, text: CardText, title: strin
       if (snug && text.shortHints) {
         const short = text.shortHints.join(' · ');
         variants.push(short);
-        if (pad < padding) variants.push(short.replaceAll('、', ' '));
+        if (pad < padding) {
+          variants.push(short.replaceAll('、', ' '));
+          // 协同叠加多联动在极矮卡仍溢出一行时，省去前置“配武器名 · ”，保留全部数值与联动效果
+          const concise = short.replace(/配[^·]+·\s*/g, '');
+          if (concise !== short) variants.push(concise.replaceAll('、', ' '));
+        }
       }
       for (const phrase of variants) {
         hints = breakHeadline(phrase, ctx, { size: bodySize }, tw);
@@ -475,6 +480,8 @@ function measureCard(ctx: CanvasRenderingContext2D, text: CardText, title: strin
   if (col.free < 0) col = column(0, 'packed', text.slots ? 10.5 : 11);
   // v1.8.0：最窄的多联动卡再收两侧留白，主行和效果一起重排，角键保持原尺寸。
   if (col.free < 0 && text.slots && col.hints.length) col = column(0, 'packed', 10.5, cw < 180 ? 3 : 8);
+  // v1.9：双词条高叠加道具在极矮屏兜底微调底距，保证「当前受益：…」不被挤掉
+  if (col.free < 0 && !!text.benefit && !text.slots) col = { ...col, bottom: Math.min(ch - 2, col.bottom + 5) };
   let shift = 0;
   if (!wideCard && !col.tight) {
     const room = col.free - (compact ? 64 : 88);
@@ -542,12 +549,13 @@ export class LevelUpScreen {
   }
 
   // v1.8.0：重掷和失效重发仍是同一次决策，保留首次提示和开关，只重置这手牌的交互。
-  replaceHand(options: UpgradeOption[]): void {
+  replaceHand(options: UpgradeOption[], keepReady = false): void {
     this.cancelledSealTap = false;
     this.sealing = null;
     this.cardTexts.clear();
     this.options = options;
-    this.time = 0;
+    // 重掷后不重新触发 600ms 首次弹窗触控防误触锁死，保留灵敏键盘与触控响应
+    this.time = keepReady ? Math.max(this.time, INPUT_DELAY) : 0;
     this.tapped = null;
   }
 
@@ -581,7 +589,18 @@ export class LevelUpScreen {
     this.touch = input.isTouch || !input.showKeyHints;
     this.layout(w, h);
     if (this.time < INPUT_DELAY) {
-      input.consumeClick();
+      // 物理键盘操作不受触屏抬手防误触窗影响；触控/鼠标点击仍拦截防误触
+      if (!input.isTouch && input.showKeyHints) {
+        const nKeys = this.options.length;
+        if (nKeys > 0) {
+          for (let i = 0; i < nKeys; i++) {
+            const keys = PICK_KEYS[i];
+            if (keys && input.pressedAny(...keys)) return this.options[i] ?? null;
+          }
+        }
+      } else {
+        input.consumeClick();
+      }
       return null;
     }
     const n = this.options.length;
@@ -682,7 +701,7 @@ export class LevelUpScreen {
     if (!options.length) return;
     w.rewards.rerolls--;
     w.rewards.rerollsUsed++;
-    this.replaceHand(options);
+    this.replaceHand(options, true);
   }
 
   // v1.8.0：角标只暂选书签，确认别的卡时才占用机会。放逐同步撤销书签。
@@ -856,41 +875,54 @@ export class LevelUpScreen {
     }
     const { compact, pad } = col;
 
-    // ── 底板：竖向渐变 + 选中时克制外发光（进化/金卡保留高一档爽感） ──
+    // ── 底板：锻造黑曜石玻璃渐变 + 顶边玻璃高光 + 选中时四角取景框（进化/金卡用圆角金环，不再画生硬直角框） ──
     ctx.save();
     ctx.globalAlpha = alpha;
+    // 底部轻微落影增加质感厚度
+    roundPath(ctx, x, y + 3, cw, ch, 12);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fill();
     const grad = ctx.createLinearGradient(0, y, 0, y + ch);
-    grad.addColorStop(0, rgba(TOKENS.ink2, 0.97));
-    grad.addColorStop(1, rgba(TOKENS.ink, 0.97));
+    grad.addColorStop(0, golden ? '#2a2620' : '#212432');
+    grad.addColorStop(0.52, golden ? '#1b1916' : '#161923');
+    grad.addColorStop(1, '#0f1118');
     ctx.fillStyle = grad;
     roundPath(ctx, x, y, cw, ch, 12);
     ctx.fill();
-    // 左侧品质色光柱（横版卡：从图标方向渐隐），让卡片有余烬"能量"感而不是素色块
-    const beam = ctx.createLinearGradient(x, 0, x + Math.min(110, cw * 0.35), 0);
-    beam.addColorStop(0, rgba(q.color, active ? 0.22 : 0.12));
-    beam.addColorStop(1, rgba(q.color, 0));
     ctx.save();
     roundPath(ctx, x, y, cw, ch, 12);
     ctx.clip();
+    // 左侧品质色光柱
+    const beam = ctx.createLinearGradient(x, 0, x + Math.min(115, cw * 0.36), 0);
+    beam.addColorStop(0, rgba(q.color, active ? 0.26 : golden ? 0.18 : 0.12));
+    beam.addColorStop(1, rgba(q.color, 0));
     ctx.fillStyle = beam;
-    ctx.fillRect(x, y, Math.min(110, cw * 0.35), ch);
+    ctx.fillRect(x, y, Math.min(115, cw * 0.36), ch);
+    // 顶部 1.2px 温暖玻璃高光
+    ctx.fillStyle = rgba('#ffedd4', active || golden ? 0.24 : 0.14);
+    ctx.fillRect(x, y, cw, 1.2);
+    // 底部内收暗边
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(x, y + ch - 1.5, cw, 1.5);
     ctx.restore();
     // 右侧几颗静止小火星
-    ctx.fillStyle = rgba(q.color, active ? 0.45 : 0.25);
+    ctx.fillStyle = rgba(q.color, active ? 0.5 : 0.28);
     for (const [ex, ey, er] of [[0.82, 0.28, 1.8], [0.9, 0.6, 1.3], [0.74, 0.78, 1.1]] as const) {
       ctx.beginPath();
       ctx.arc(x + cw * ex, y + ch * ey, er, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.strokeStyle = active || golden ? q.color : rgba('#ffffff', 0.1);
-    ctx.lineWidth = active ? 1.5 : 1;
+    ctx.strokeStyle = active || golden ? rgba(q.color, active ? 0.92 : 0.7) : rgba('#ffe0b8', 0.14);
+    ctx.lineWidth = active ? 1.6 : 1;
     roundPath(ctx, x, y, cw, ch, 12, 0.5);
     ctx.stroke();
     if (golden) {
-      // 进化卡 / 强化金卡：常驻金色双描边，外圈呼吸闪烁
-      ctx.globalAlpha = alpha * (reducedMotion ? 0.45 : 0.45 + 0.35 * Math.sin(this.time * 4));
-      ctx.lineWidth = 2;
-      ctx.strokeRect(x - 3, y - 3, cw + 6, ch + 6);
+      // 进化卡 / 强化金卡：柔和圆角金色外环（取代原版生硬直角方框）
+      ctx.globalAlpha = alpha * (reducedMotion ? 0.42 : 0.42 + 0.3 * Math.sin(this.time * 4));
+      ctx.strokeStyle = PALETTE.gold;
+      ctx.lineWidth = 1.8;
+      roundPath(ctx, x - 3, y - 3, cw + 6, ch + 6, 15);
+      ctx.stroke();
       ctx.globalAlpha = alpha;
     }
     // 顶部品质色条
@@ -985,9 +1017,10 @@ export class LevelUpScreen {
     if (text.slots) nextY = y + shift + col.fullTop;
     // v1.8.0：测量和绘制共用整份排版，次要简介只能使用预留完全部效果后的空间。
     const { hints, inlineSlots, reserve } = col;
+    const detailReserve = text.slots ? reserve : (text.benefit ? 1 : 0) + (active && text.flavor ? 1 : 0);
     for (const group of col.details) {
-      const important = !text.slots && (opt.kind === 'supply' || isItemCard(opt) || opt.kind === 'evolve' || group.some(s => s.includes('→')));
-      if (nextY + (group.length - 1 + (important ? 0 : reserve)) * lh <= bottom) group.forEach(bodyLine);
+      const important = !text.slots && (opt.kind === 'supply' || opt.kind === 'evolve' || group.some(s => s.includes('→')));
+      if (nextY + (group.length - 1 + (important ? detailReserve : reserve)) * lh <= bottom) group.forEach(bodyLine);
     }
     let footY = bottom;
     const foot = (s: string | undefined, color: string) => {
@@ -1090,7 +1123,7 @@ export class LevelUpScreen {
     const top = dense ? 54 : small ? 58 : short ? 70 : 110;
     const bottom = (confirm || reroll ? barY : h - (small || short ? 4 : wide || grid ? 16 : 54)) - (dense ? 6 : 12);
     const maxCard = wide || grid ? CARD_H : 164;
-    const ch = Math.min(maxCard, Math.floor((bottom - top - gap * (rows - 1)) / rows));
+    const ch = Math.max(60, Math.min(maxCard, Math.floor((bottom - top - gap * (rows - 1)) / rows)));
     const y = top + Math.floor((bottom - top - ch * rows - gap * (rows - 1)) / 2);
     this.rects = this.options.map((_, i) => ({
       x: left + (i % cols) * (cw + gap), y: y + Math.floor(i / cols) * (ch + gap), w: cw, h: ch,

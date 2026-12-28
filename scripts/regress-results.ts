@@ -1057,6 +1057,7 @@ for (const mode of ['蓄力','停摆','眩晕']) {
   assert.doesNotMatch(settle(w,'contact','裂角兽'),/躲开冲锋/);
 }
 
+import { PASSIVE_DEFS } from '../src/systems/Passives';
 // v1.8.0：放过技能才中招、封印刚结束、烬环先结算、演出期间读数变化，都用死亡那一刻。
 const { applyReward, REWARD_BY_ID, weaponDefOf, EVOLUTIONS, CHARACTERS, CATALOG_MAP } = await import('./lib/hud');
 // v1.8.0：只回放首关幸存者接触焰蛹时能用的爆发，演出中的解封和冷却变化不算。
@@ -1131,7 +1132,7 @@ for (const [a,b] of [['orbit','boomerang'],['frost','flamethrower'],['grenade','
   assert.ok(!recipe([a,b]).includes('还差'+weaponDefOf(b).name));
 }
 for (const evo of EVOLUTIONS) {
-  const passive=evo.passive==='power'?'余烬核心':'疾风之靴';
+  const passive = PASSIVE_DEFS[evo.passive].name;
   const equip=(w: Battle) => {
     w.weapons[0]!.level=5;
     w.player.passiveLevels[evo.passive]=evo.passiveLevel-1;
@@ -1142,7 +1143,7 @@ for (const evo of EVOLUTIONS) {
   assert.ok(recipe([evo.to]).includes(weaponDefOf(evo.to).name));
   assert.equal(recipe([evo.from],w=>{w.trialWeapon={id:evo.from,left:1};}),'');
 }
-assert.equal(recipe(['g_chain_25']),'');
+assert.match(recipe(['g_chain_25']), /冷却晶簇 0\/2 级/);
 assert.match(recipe(['missile','orbit'],w=>{
   w.weapons[0]!.level=5;
   w.weapons[1]!.level=4;

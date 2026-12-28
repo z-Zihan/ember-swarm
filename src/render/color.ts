@@ -20,51 +20,67 @@ export function rgba(hex: string, alpha: number): string {
 }
 
 const mixCache = new Map<string, string>();
+const MIX_CACHE_MAX = 256;
 
-/** 两个 #rrggbb 颜色按 t 线性混合，返回 #rrggbb（带缓存，用于从主色派生暗部/亮部） */
+/** 仅供回归测试核验混色表上限，确保无无界增长 */
+export function mixCacheSize(): number {
+  return mixCache.size;
+}
+
+/** 两个 #rrggbb 颜色按 t 线性混合，返回 #rrggbb（32 档量化 + 有界缓存，防连续浮点造成内存泄漏） */
 export function mix(a: string, b: string, t: number): string {
-  const key = a + b + t;
+  const q = Math.round(Math.max(0, Math.min(1, t)) * 32);
+  const key = a + b + q;
   let out = mixCache.get(key);
   if (out === undefined) {
     const na = parseInt(a.slice(1), 16);
     const nb = parseInt(b.slice(1), 16);
-    let n = 0;
-    for (const shift of [16, 8, 0]) {
-      const ca = (na >> shift) & 255;
-      const cb = (nb >> shift) & 255;
-      n |= Math.round(ca + (cb - ca) * t) << shift;
+    const f = q / 32;
+    const r = Math.round(((na >> 16) & 255) + ((((nb >> 16) & 255) - ((na >> 16) & 255)) * f));
+    const g = Math.round(((na >> 8) & 255) + ((((nb >> 8) & 255) - ((na >> 8) & 255)) * f));
+    const bl = Math.round((na & 255) + (((nb & 255) - (na & 255)) * f));
+    out = `#${((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1)}`;
+    if (mixCache.size >= MIX_CACHE_MAX) {
+      const oldest = mixCache.keys().next().value;
+      if (oldest !== undefined) mixCache.delete(oldest);
     }
-    out = `#${n.toString(16).padStart(6, '0')}`;
     mixCache.set(key, out);
   }
   return out;
 }
 
 /**
- * 设计 tokens：「避难所标识牌 × 电影标题卡」。
- * 深墨底 + 高对比米白文字 + 琥珀信号色强调，其余颜色都从这几种派生。
+ * 设计 tokens：「余烬黑曜工坊 × 电影标题卡」（Obsidian & Forged Ember）。
+ * 暖黑曜石底 + 锻造金属层次面 + 高对比骨白文字 + 熔铸琥珀强调色。
  */
 export const TOKENS = {
-  /** 墨黑：底色 */
-  ink: '#0b0d0f',
-  ink2: '#14181b',
-  /** 抬升层：悬停/分段底色 */
-  ink3: '#1d2328',
+  /** 黑曜底色 */
+  ink: '#090a0e',
+  ink2: '#13151d',
+  /** 抬升层：悬停/分段/按钮底色 */
+  ink3: '#1e212d',
+  /** 锻造面板高光顶面色 */
+  inkSurface: '#252836',
   /** 骨白：主文字 */
-  bone: '#e8e4da',
+  bone: '#efeae0',
   /** 骨白 70% 叠在墨底上的实色（rgba() 需要 hex，故预先混合） */
-  boneDim: '#a8a399',
+  boneDim: '#aca69b',
   /** 固定灰：未解锁/禁用态文字（保证暗底对比度，不再低 alpha 叠暗） */
-  muted: '#6d767d',
-  /** 琥珀信号色：唯一的强调色 */
+  muted: '#727b85',
+  /** 琥珀信号色：核心强调色 */
   signal: '#ffb347',
-  signalHot: '#ffc977',
+  signalHot: '#ffd685',
+  signalDeep: '#d97524',
   /** 铁锈：余烬、次级暖色 */
-  rust: '#d2622a',
+  rust: '#d9622b',
   /** 钢灰：标签、说明文字 */
-  steel: '#8d9aa3',
+  steel: '#909da8',
   /** 警报红：伤害、Boss、危急 */
-  alarm: '#ff5a40',
+  alarm: '#ff5247',
+  /** 冰钢蓝：冰缓/护盾/战术信息 */
+  frost: '#7fd4ff',
+  /** 鼠尾草绿：治疗/撤离安全区 */
+  sage: '#7ce0a3',
 } as const;
 
 /** 全局调色板：保留原有语义键名，色值全部映射到 TOKENS 体系 */

@@ -4,7 +4,7 @@ import type { World } from '../game/World';
 import { rgba } from '../render/color';
 import { drawGlow } from '../render/glow';
 import { damageEnemy } from '../systems/Combat';
-import { CooldownWeapon, type StatLabel, type StatTable } from './Weapon';
+import { CooldownWeapon, MAX_WEAPON_LEVEL, type StatLabel, type StatTable, type WeaponId } from './Weapon';
 
 type ArcStat = 'damage' | 'jumps' | 'cooldown';
 
@@ -21,6 +21,13 @@ export const ARC_LABELS: Readonly<Record<ArcStat, StatLabel>> = {
 };
 
 export const ARC_COLOR = '#9fd4ff';
+export const ARC_PRIME_COLOR = '#d6eeff';
+export const ARC_PRIME = {
+  extraJumps: 2,
+  damageMul: 1.35,
+  rangeMul: 1.25,
+  cooldownMul: 0.8,
+} as const;
 
 /** 首个目标的索敌范围 */
 const RANGE = 380;
@@ -38,14 +45,20 @@ interface Bolt {
   life: number;
 }
 
-/** 震荡电弧：命中最近的敌人后，向附近未命中的敌人连续跳跃 */
+/** 震荡电弧：命中最近的敌人后，向附近未命中的敌人连续跳跃；prime=true 进化为「雷霆网」 */
 export class ChainArc extends CooldownWeapon {
-  override readonly id = 'arc' as const;
+  override readonly id: WeaponId;
   // v1.8.0：整轮等待可由替换轴承和醒炉钟清空
   protected override cooldown = 0.6;
   private readonly bolts: Bolt[] = [];
   /** 本次链条已命中的敌人，保证同一条链不会重复结算 */
   private readonly chained = new Set<Enemy>();
+
+  constructor(private readonly prime = false) {
+    super();
+    this.id = prime ? 'arc_prime' : 'arc';
+    if (prime) this.level = MAX_WEAPON_LEVEL;
+  }
 
   override deactivate(): void {
     this.bolts.length = 0;
@@ -58,15 +71,18 @@ export class ChainArc extends CooldownWeapon {
     // v1.8.0：空场只等待索敌
     if (!this.advanceCooldown(dt)) return;
     const player = world.player;
-    let target = world.findNearestEnemy(player.x, player.y, RANGE);
+    const range = RANGE * (this.prime ? ARC_PRIME.rangeMul : 1);
+    let target = world.findNearestEnemy(player.x, player.y, range);
     if (!target) {
       this.retryAfter(); // 没有目标时短间隔重试
       return;
     }
-    this.cooldown = levelValue(ARC_STATS.cooldown, this.level) * player.mods.cooldownMul;
+    const baseCd = levelValue(ARC_STATS.cooldown, this.level) * (this.prime ? ARC_PRIME.cooldownMul : 1);
+    this.cooldown = baseCd * player.mods.cooldownMul;
 
-    const damage = levelValue(ARC_STATS.damage, this.level);
-    const jumps = levelValue(ARC_STATS.jumps, this.level);
+    const damage = levelValue(ARC_STATS.damage, this.level) * (this.prime ? ARC_PRIME.damageMul : 1);
+    const jumps = levelValue(ARC_STATS.jumps, this.level) + (this.prime ? ARC_PRIME.extraJumps : 0);
+    const color = this.prime ? ARC_PRIME_COLOR : ARC_COLOR;
     this.chained.clear();
     let fromX = player.x;
     let fromY = player.y;
@@ -80,25 +96,26 @@ export class ChainArc extends CooldownWeapon {
       fromX = target.x;
       fromY = target.y;
       damageEnemy(world, target, damage, dx / d, dy / d, KNOCKBACK, { weapon: this.id });
-      world.particles.burst(fromX, fromY, ARC_COLOR, 4, 180, { life: 0.18, size: 1.4 });
-      target = world.findNearestEnemy(fromX, fromY, JUMP_RANGE, this.chained);
+      world.particles.burst(fromX, fromY, color, this.prime ? 6 : 4, 180, { life: 0.18, size: 1.4 });
+      target = world.findNearestEnemy(fromX, fromY, JUMP_RANGE * (this.prime ? 1.15 : 1), this.chained);
     }
     world.audio.play('zap');
   }
 
   override draw(ctx: CanvasRenderingContext2D): void {
     if (this.bolts.length === 0) return;
+    const color = this.prime ? ARC_PRIME_COLOR : ARC_COLOR;
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     for (const b of this.bolts) {
       const alpha = b.life / BOLT_LIFE;
       // 外层光晕 + 内层亮芯
-      for (const [width, color] of [
-        [6, rgba(ARC_COLOR, 0.35 * alpha)],
-        [2, rgba('#f4fbff', alpha)],
+      for (const [width, strokeColor] of [
+        [this.prime ? 7 : 6, rgba(color, 0.35 * alpha)],
+        [this.prime ? 2.5 : 2, rgba('#f4fbff', alpha)],
       ] as const) {
-        ctx.strokeStyle = color;
+        ctx.strokeStyle = strokeColor;
         ctx.lineWidth = width;
         ctx.beginPath();
         for (let i = 0; i < b.points.length; i++) {
@@ -109,7 +126,7 @@ export class ChainArc extends CooldownWeapon {
         ctx.stroke();
       }
       const end = b.points[b.points.length - 1];
-      if (end) drawGlow(ctx, ARC_COLOR, end.x, end.y, 18, alpha * 0.8);
+      if (end) drawGlow(ctx, color, end.x, end.y, this.prime ? 22 : 18, alpha * 0.8);
     }
     ctx.globalCompositeOperation = 'source-over';
   }

@@ -1,12 +1,12 @@
 /**
- * 武器联动（v1.0，Codex 设计）：两把**不同 ID** 的武器各带一个标签凑对时激活一条特效。
- * 与 Synergies（写死 ID 的乘区）互补：联动是"事件触发型"的小彩蛋——命中/拾取/护盾破时发生一次特效。
- * 每局最多激活 3 条（按发现顺序），每条有内置 CD；联动伤害标记 origin=link，不再触发联动/掉落/暴击。
+ * 武器联动（v1.0，Codex 设计）：两把**不同武器谱系**各带一个标签凑对时激活一条特效。
+ * 与 Synergies 互补：联动是"事件触发型"的小彩蛋——命中/拾取/护盾破时发生一次特效。
+ * 每局最多激活 3 条（按发现顺序），每条有内置 CD；直接走 damageEnemy/applyBurn，不经 GenericWeapon.hit 递归。
  */
 import type { World } from '../game/World';
 import type { Enemy } from '../entities/Enemy';
 import { canHitEnemy, damageEnemy, applyBurn } from './Combat';
-import { CATALOG_MAP, WEAPON_DEFS, weaponDefOf } from '../weapons/registry';
+import { baseWeaponOf, CATALOG_MAP, WEAPON_DEFS, weaponDefOf } from '../weapons/registry';
 import { pactLinkCdMul } from './Rewards';
 import type { WeaponId } from '../weapons/Weapon';
 
@@ -15,10 +15,11 @@ export type LinkTag = 'burn' | 'chill' | 'pierce' | 'knock' | 'lifesteal' | 'exe
 
 const VALID_TAGS: ReadonlySet<string> = new Set<string>(['burn', 'chill', 'pierce', 'knock', 'lifesteal', 'execute', 'slowzone', 'web', 'boomerang', 'beam', 'summon', 'zone', 'orbit', 'burst', 'nova', 'chain', 'lob', 'shield', 'pickup']);
 
-/** 一把武器的标签集合（修饰 + 原型各一） */
+/** 一把武器的标签集合（修饰 + 原型各一；进化形态自动继承基础武器标签） */
 export function tagsOf(id: WeaponId): LinkTag[] {
   const out: LinkTag[] = [];
-  const c = CATALOG_MAP.get(id);
+  const base = baseWeaponOf(id);
+  const c = CATALOG_MAP.get(base);
   if (c) {
     for (const m of c.modifiers) if (VALID_TAGS.has(m)) out.push(m as LinkTag);
     if (VALID_TAGS.has(c.archetype)) out.push(c.archetype as LinkTag);
@@ -26,8 +27,7 @@ export function tagsOf(id: WeaponId): LinkTag[] {
     if (c.archetype === 'aura') out.push('pickup');
     return out;
   }
-  // 手写 10 把：按 id 手工标；进化形态继承基础武器的标签（否则进化后联动永久丢失）
-  const base = id === 'missile_prime' ? 'missile' : id === 'orbit_prime' ? 'orbit' : id;
+  // 手写 10 把及进化形态
   const hand: Partial<Record<string, LinkTag[]>> = {
     missile: ['pierce'],
     orbit: ['orbit'],
@@ -62,7 +62,8 @@ export interface LinkDef {
 
 /** 一把武器 Lv1 的单次预算伤害（目录武器取 damage[0]，手写取 10） */
 function hitBudget(id: WeaponId): number {
-  const c = CATALOG_MAP.get(id);
+  const base = id.startsWith('evo:') ? id.slice(4) : id;
+  const c = CATALOG_MAP.get(base);
   if (c) return c.stats.damage[0] ?? 10;
   return 10;
 }
@@ -177,14 +178,22 @@ export interface ActiveLink {
 /** 每局最多激活的联动数 */
 export const MAX_LINKS = 3;
 
-/** 从当前武器栏计算激活的联动（保持发现顺序；超出上限的忽略） */
+/** 从当前武器栏计算激活的联动（保持发现顺序与冷却；武器原位进化不重置冷却；超出上限的忽略） */
 export function computeLinks(weaponIds: readonly WeaponId[], prev: readonly ActiveLink[] = []): ActiveLink[] {
   const out: ActiveLink[] = [];
   const seen = new Set<string>();
-  // 先保留之前已激活的（顺序稳定）
+  const baseSet = new Set(weaponIds.map((id) => baseWeaponOf(id)));
+  // 先保留之前已激活的（按基础武器谱系匹配，进化形态保留已有冷却）
   for (const p of prev) {
-    if (weaponIds.includes(p.weapons[0]) && weaponIds.includes(p.weapons[1]) && !seen.has(p.def.id)) {
-      out.push(p);
+    if (seen.has(p.def.id)) continue;
+    const b0 = baseWeaponOf(p.weapons[0]);
+    const b1 = baseWeaponOf(p.weapons[1]);
+    if (!baseSet.has(b0) || !baseSet.has(b1)) continue;
+    // 精确匹配或同谱系进化替换：保留原冷却，同步最新武器与倍率
+    const w0 = weaponIds.includes(p.weapons[0]) ? p.weapons[0] : weaponIds.find((id) => baseWeaponOf(id) === b0)!;
+    const w1 = weaponIds.includes(p.weapons[1]) ? p.weapons[1] : weaponIds.find((id) => baseWeaponOf(id) === b1)!;
+    if (w0 !== w1) {
+      out.push({ def: p.def, weapons: [w0, w1], H: (hitBudget(w0) + hitBudget(w1)) / 2, cdLeft: p.cdLeft });
       seen.add(p.def.id);
     }
   }
@@ -196,7 +205,7 @@ export function computeLinks(weaponIds: readonly WeaponId[], prev: readonly Acti
     for (const id of weaponIds) {
       const t = tagsOf(id);
       if (!wa && t.includes(def.a)) wa = id;
-      if (!wb && t.includes(def.b) && id !== wa) wb = id;
+      if (!wb && t.includes(def.b) && (wa === null || baseWeaponOf(id) !== baseWeaponOf(wa))) wb = id;
     }
     if (wa && wb) {
       out.push({ def, weapons: [wa, wb], H: (hitBudget(wa) + hitBudget(wb)) / 2, cdLeft: 0 });

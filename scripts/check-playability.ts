@@ -52,10 +52,10 @@ check(!isShortRangeStartWeapon('g_boomerang_11') && !isShortRangeStartWeapon('g_
 check(startWeaponMeleeBonus(5, 'g_orbit_01') === 0 && startWeaponMeleeBonus(6, 'g_orbit_01') === 1 && startWeaponMeleeBonus(20, 'g_bolt_01') === 0, '贴身类额外补给');
 // ── 9 关卡经验系数：随关卡序号线性上调，与敌人血量同幅度 ──
 check(levelXpMul(0) === 1 && Math.abs(levelXpMul(20) - 1.7) < 1e-9, '经验系数');
-// 拾取入口确实乘了它（读源码，避免为了测而造一个带方法的晶体对象）
+// 拾取入口确实乘了它（读 world/pickups.ts 源码）
 {
-  const src = (await import('node:fs')).readFileSync(new URL('../src/game/World.ts', import.meta.url), 'utf8');
-  check(/addXp\(\(g\.value \+ bonus\) \* \(this\.difficulty\.xpGainMul \?\? 1\) \* levelXpMul\(this\.levelIndex\)\)/.test(src), 'World 的经验拾取应乘关卡经验系数');
+  const src = (await import('node:fs')).readFileSync(new URL('../src/game/world/pickups.ts', import.meta.url), 'utf8');
+  check(/addXp\(\(g\.value \+ bonus\) \* \((?:this|world)\.difficulty\.xpGainMul \?\? 1\) \* levelXpMul\((?:this|world)\.levelIndex\)\)/.test(src), 'World 的经验拾取应乘关卡经验系数');
 }
 
 // v1.8.0：有效手按发牌前的升阶资格判定。至少一件已持有道具可进正常池才计时。
@@ -67,6 +67,7 @@ function eligible(world: InstanceType<typeof World>, id: string): boolean {
   const d = ITEM_BY_ID.get(id);
   const lv = world.player.items[id] ?? 0;
   if (!d || lv <= 0 || lv >= d.max || world.banished.has('item:' + id)) return false;
+  if (d.characterId && d.characterId !== world.character.id) return false;
   if (d.homeAct >= 0 && d.homeAct !== world.level.act) return false;
   if (world.levelUpCount < 2 && world.player.level <= 3) {
     const needs = itemNeeds(d, world);

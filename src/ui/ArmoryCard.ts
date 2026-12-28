@@ -4,7 +4,7 @@ import type { ArmoryOffer, World } from '../game/World';
 import { PALETTE, rgba, TOKENS } from '../render/color';
 import { pauseButtonRect, type Input, type PointerPoint } from '../systems/Input';
 import { freeSpot, type Radio } from './battleSignals';
-import { contains, drawEmberButton, drawKey, drawText, fitTextStyle, MIN_TOUCH, roundPath, type Rect } from './widgets';
+import { contains, drawEmberButton, drawKey, drawText, ellipsize, fitTextStyle, MIN_TOUCH, roundPath, type Rect } from './widgets';
 
 interface GateField extends Vec2 { inner: number; outer: number; side: 0 | 1 }
 
@@ -176,7 +176,8 @@ export class ArmoryCard {
     const to = `→ ${offer.next.name} ${offer.next.level} 级`;
     const line = (text: string, cy: number, color: string) => {
       const style = fitTextStyle(ctx, text, right - left, { size: tight ? 13 : 16, weight: 700, align: 'left', color }, 12);
-      drawText(ctx, text, left, cy, style);
+      const display = tight ? ellipsize(ctx, text, right - left, style) : text;
+      drawText(ctx, display, left, cy, style);
     };
     if (tight) {
       line(from, y + 23, TOKENS.bone);

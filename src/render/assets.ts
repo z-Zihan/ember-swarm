@@ -39,6 +39,9 @@ export function loadImage(src: string, onReady?: () => void): HTMLImageElement |
   if (typeof Image === 'undefined') return null;
   let img = cache.get(src);
   if (img && img.complete && img.naturalWidth > 0 && decoded.has(img)) {
+    // 命中时刷新 LRU 位置，避免高频战斗特效/图标被 FIFO 误逐
+    cache.delete(src);
+    cache.set(src, img);
     onReady?.();
     return img;
   }

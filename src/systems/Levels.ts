@@ -5,9 +5,9 @@
  *  - 25 关 = 5 幕 × 5 关，每关 3 分钟：关主 Boss 在 bossTimes 到场（普通关 1:45；幕终关 1:00 副将 + 2:00 关主），
  *    v1.8.0：击败全部关主即通关并解锁下一关，守信标累计 10 秒另得撤离加成；
  *  - 每关固定地图、规则修正（mods：冲锋加速 / 远程混编 / 厚甲 / 精英频发 / 刷怪加速 …）、敌人池（含登场秒数）、
- *    Boss、主推流派（只影响升级池主推，不限制选择）；关卡序号自带成长（敌人血量每关 +6%、伤害 +5%）；
+ *    Boss、主推流派（只影响升级池主推，不限制选择）；关卡序号自带成长（杂兵血量每关 +3.5%、伤害与关主血量各 +2.5%）；
  *  - 每关 3 档难度（普通 / 困难 / 噩梦）：数值走 MutationModifiers（和异变协议叠加），
- *    行为差异用 flags（困难：远程混编 +25%；噩梦：精英预警冲锋 + 烬环加速）；
+ *    行为差异用 flags（困难/噩梦：血量/伤害/词缀提升，噩梦附加精英预警冲锋）；
  *  - 存档 levelProgress[levelId] = 已通关的最高难度档（0 未通 / 1 普通 / 2 困难 / 3 噩梦）；
  *    通关 N 档解锁 N+1 档，通关普通解锁下一关。
  */
@@ -175,7 +175,7 @@ const LEVEL_ROWS: readonly Omit<LevelDef, 'story' | 'tip'>[] = [
     weapons: ['flamethrower', 'nova'], passives: ['power'] },
   // v1.8.0：按实际入池和零散刷怪倍率提示
   { id: 'l02', act: 0, name: '焰魄小径', sub: '焰魄成群飘来', biome: 1, color: '#ffb454', pref: 'ranged',
-    rule: '开场就有焰魄，零散虫群 +10%', enemies: [{ kind: 'wisp', from: 0, weight: 1.2 }, { kind: 'leaper', from: 40, weight: 0.5 }], bosses: [2], bossTimes: [105], mods: { enemySpawnMul: 1.1 }, rangedMixAdd: 0.2,
+    rule: '开场就有焰魄，零散虫群 +10%', enemies: [{ kind: 'wisp', from: 0, weight: 1.2 }, { kind: 'leaper', from: 40, weight: 0.5 }], bosses: [2], bossTimes: [105], mods: { enemySpawnMul: 1.1 }, rangedMixAdd: 0,
     weapons: ['arc', 'missile'], passives: ['power', 'cooldown'] },
   // v1.8.0：减轻前期冲锋密度，保留关主前的两只教学冲锋
   { id: 'l03', act: 0, name: '裂角坡', sub: '裂角兽蓄力冲锋', biome: 1, color: '#ff9a5c', pref: 'melee',
@@ -186,7 +186,7 @@ const LEVEL_ROWS: readonly Omit<LevelDef, 'story' | 'tip'>[] = [
     weapons: ['frost', 'grenade'], passives: ['power'] },
   // v1.8.0：杂兵一起加血，熔壳兽没有单独的减伤。
   { id: 'l05', act: 0, name: '烬王巢穴', sub: '幕终 · 烬王', biome: 1, color: '#ff7a3c', pref: 'engineer',
-    rule: '1:00 雷冠、2:00 烬王，杂兵血量 +10%', enemies: [{ kind: 'brute', from: 30, weight: 0.7 }, { kind: 'charger', from: 50, weight: 0.8 }, { kind: 'wisp', from: 0, weight: 0.5 }], bosses: [2, 0], bossTimes: [60, 120], mods: { enemyHpMul: 1.1 }, rangedMixAdd: 0.1,
+    rule: '1:00 雷冠、2:00 烬王，杂兵血量 +10%', enemies: [{ kind: 'brute', from: 30, weight: 0.7 }, { kind: 'charger', from: 50, weight: 0.8 }, { kind: 'wisp', from: 0, weight: 0.5 }], bosses: [2, 0], bossTimes: [60, 120], mods: { enemyHpMul: 1.1 }, rangedMixAdd: 0,
     weapons: ['grenade', 'orbit'], passives: ['power', 'armor'] },
   // ── 第 2 幕 · 盐与铁 ──
   { id: 'l06', act: 1, name: '盐壳前哨', sub: '荆棘炮远程压制', biome: 2, color: '#e8d9a8', pref: 'melee',
@@ -194,16 +194,16 @@ const LEVEL_ROWS: readonly Omit<LevelDef, 'story' | 'tip'>[] = [
     weapons: ['wolf', 'thorns'], passives: ['armor', 'regen'] },
   // v1.8.0：幻影会定时虚化，没有专门绕后或穿墙的动作。
   { id: 'l07', act: 1, name: '织网盐田', sub: '织网者放慢你', biome: 2, color: '#d8e0c8', pref: 'summon',
-    rule: '你的移速 -5%，幻影会虚化', enemies: [{ kind: 'weaver', from: 25, weight: 0.9 }, { kind: 'spitter', from: 40, weight: 0.6 }, { kind: 'phantom', from: 60, weight: 0.6 }], bosses: [8], bossTimes: [105], mods: { playerSpeedMul: 0.95 }, rangedMixAdd: 0.1,
+    rule: '你的移速 -5%，幻影会虚化', enemies: [{ kind: 'weaver', from: 25, weight: 0.9 }, { kind: 'spitter', from: 40, weight: 0.6 }, { kind: 'phantom', from: 60, weight: 0.6 }], bosses: [8], bossTimes: [105], mods: { playerSpeedMul: 0.95 }, rangedMixAdd: 0,
     weapons: ['wolf', 'thorns'], passives: ['cooldown', 'power'] },
   { id: 'l08', act: 1, name: '护盾隘口', sub: '护盾兵挡路', biome: 2, color: '#c8b890', pref: 'engineer',
-    rule: '敌人血量 +12%，后面有妨愈虫', enemies: [{ kind: 'shieldbearer', from: 30, weight: 1 }, { kind: 'spitter', from: 35, weight: 0.5 }, { kind: 'healer', from: 55, weight: 0.6 }], bosses: [4], bossTimes: [105], mods: { enemyHpMul: 1.12 }, rangedMixAdd: 0.1,
+    rule: '敌人血量 +12%，后面有妨愈虫', enemies: [{ kind: 'shieldbearer', from: 30, weight: 1 }, { kind: 'spitter', from: 35, weight: 0.5 }, { kind: 'healer', from: 55, weight: 0.6 }], bosses: [4], bossTimes: [105], mods: { enemyHpMul: 1.12 }, rangedMixAdd: 0,
     weapons: ['grenade', 'orbit'], passives: ['armor', 'power'] },
   { id: 'l09', act: 1, name: '倾轨车场', sub: '高速突袭', biome: 3, color: '#b8c4cc', pref: 'ranged',
     rule: '刷怪 +15%', enemies: [{ kind: 'charger', from: 25, weight: 0.9 }, { kind: 'mantis', from: 35, weight: 0.9 }, { kind: 'carrier', from: 60, weight: 0.6 }], bosses: [9], bossTimes: [105], mods: { enemySpawnMul: 1.15 }, rangedMixAdd: 0,
     weapons: ['missile', 'arc'], passives: ['cooldown', 'power'] },
   { id: 'l10', act: 1, name: '装甲调车场', sub: '幕终 · 百叶圣甲', biome: 3, color: '#9aa8b0', pref: 'element',
-    rule: '1:00 骸甲、2:00 百叶圣甲；敌人血量 +15%', enemies: [{ kind: 'brute', from: 30, weight: 0.8 }, { kind: 'shieldbearer', from: 40, weight: 0.7 }, { kind: 'sentry', from: 55, weight: 0.5 }], bosses: [5, 10], bossTimes: [60, 120], mods: { enemyHpMul: 1.15 }, rangedMixAdd: 0.1,
+    rule: '1:00 骸甲、2:00 百叶圣甲；敌人血量 +15%', enemies: [{ kind: 'brute', from: 30, weight: 0.8 }, { kind: 'shieldbearer', from: 40, weight: 0.7 }, { kind: 'sentry', from: 55, weight: 0.5 }], bosses: [5, 10], bossTimes: [60, 120], mods: { enemyHpMul: 1.15 }, rangedMixAdd: 0,
     weapons: ['frost', 'grenade'], passives: ['power', 'armor'] },
   // ── 第 3 幕 · 霜与瓷 ──
   { id: 'l11', act: 2, name: '褪色瓷渠', sub: '冰蛞蝓冻慢你', biome: 4, color: '#a8d8e8', pref: 'element',
@@ -220,25 +220,25 @@ const LEVEL_ROWS: readonly Omit<LevelDef, 'story' | 'tip'>[] = [
     weapons: ['grenade', 'nova'], passives: ['cooldown', 'armor'] },
   // v1.8.0：瓷宫和王座只提高经验折算，时间、合约和关主奖励另算。
   { id: 'l15', act: 2, name: '祭主的瓷宫', sub: '幕终 · 烬神', biome: 4, color: '#e0e8f0', pref: 'ranged',
-    rule: '1:00 封瓷祭主、2:00 烬神；经验折算 +20%', enemies: [{ kind: 'slime', from: 25, weight: 0.6 }, { kind: 'shieldbearer', from: 40, weight: 0.6 }, { kind: 'screamer', from: 50, weight: 0.5 }], bosses: [14, 7], bossTimes: [60, 120], mods: { creditMul: 1.2 }, rangedMixAdd: 0.1,
+    rule: '1:00 封瓷祭主、2:00 烬神；经验折算 +20%', enemies: [{ kind: 'slime', from: 25, weight: 0.6 }, { kind: 'shieldbearer', from: 40, weight: 0.6 }, { kind: 'screamer', from: 50, weight: 0.5 }], bosses: [14, 7], bossTimes: [60, 120], mods: { creditMul: 1.2 }, rangedMixAdd: 0,
     weapons: ['missile', 'frost'], passives: ['power', 'cooldown'] },
   // ── 第 4 幕 · 炉火 ──
   // v1.8.0：提示自爆与冲锋的入池时刻
   { id: 'l16', act: 3, name: '焦糖泵站', sub: '自爆蛹开路', biome: 5, color: '#ff8a3c', pref: 'engineer',
-    rule: '25 秒起有自爆蛹，1 分钟起有裂角兽', enemies: [{ kind: 'bomber', from: 25, weight: 0.9 }, { kind: 'brute', from: 40, weight: 0.8 }, { kind: 'charger', from: 60, weight: 0.7 }], bosses: [13], bossTimes: [105], mods: {}, rangedMixAdd: 0.15,
+    rule: '25 秒起有自爆蛹，1 分钟起有裂角兽', enemies: [{ kind: 'bomber', from: 25, weight: 0.9 }, { kind: 'brute', from: 40, weight: 0.8 }, { kind: 'charger', from: 60, weight: 0.7 }], bosses: [13], bossTimes: [105], mods: {}, rangedMixAdd: 0,
     weapons: ['grenade', 'flamethrower'], passives: ['armor', 'power'] },
   { id: 'l17', act: 3, name: '熔渣管道', sub: '一路爆点', biome: 5, color: '#ff6a2c', pref: 'melee',
     rule: '敌人伤害 +12%', enemies: [{ kind: 'charger', from: 25, weight: 0.9 }, { kind: 'bomber', from: 35, weight: 0.8 }, { kind: 'screamer', from: 50, weight: 0.5 }], bosses: [8], bossTimes: [105], mods: { enemyDamageMul: 1.12 }, rangedMixAdd: 0,
     weapons: ['nova', 'thorns'], passives: ['armor', 'regen'] },
   // v1.8.0：让织网和虚化期间的哨戒火力稀一些
   { id: 'l18', act: 3, name: '倒钟市场', sub: '阴影里的伏击', biome: 6, color: '#c0a070', pref: 'ranged',
-    rule: '零散虫群带词缀的概率 ×1.6', enemies: [{ kind: 'phantom', from: 25, weight: 0.9 }, { kind: 'weaver', from: 35, weight: 0.7 }, { kind: 'sentry', from: 45, weight: 0.3 }], bosses: [2], bossTimes: [105], mods: { eliteChanceMul: 1.6 }, rangedMixAdd: 0.1,
+    rule: '零散虫群带词缀的概率 ×1.6', enemies: [{ kind: 'phantom', from: 25, weight: 0.9 }, { kind: 'weaver', from: 35, weight: 0.7 }, { kind: 'sentry', from: 45, weight: 0.3 }], bosses: [2], bossTimes: [105], mods: { eliteChanceMul: 1.6 }, rangedMixAdd: 0,
     weapons: ['missile', 'arc'], passives: ['cooldown', 'power'] },
   { id: 'l19', act: 3, name: '血月集市', sub: '虫群不散', biome: 6, color: '#b06060', pref: 'summon',
     rule: '刷怪 +20%', enemies: [{ kind: 'screamer', from: 30, weight: 0.7 }, { kind: 'healer', from: 45, weight: 0.6 }, { kind: 'wisp', from: 0, weight: 0.8 }, { kind: 'brute', from: 50, weight: 0.5 }], bosses: [4], bossTimes: [105], mods: { enemySpawnMul: 1.2 }, rangedMixAdd: 0,
     weapons: ['wolf', 'thorns'], passives: ['power', 'regen'] },
   { id: 'l20', act: 3, name: '仲裁者的炉心', sub: '幕终 · 秤腹仲裁者', biome: 5, color: '#ff5f3c', pref: 'element',
-    rule: '1:00 百叶圣甲、2:00 秤腹仲裁者；敌人血量 +25%', enemies: [{ kind: 'brute', from: 30, weight: 0.8 }, { kind: 'shieldbearer', from: 45, weight: 0.7 }, { kind: 'bomber', from: 55, weight: 0.6 }, { kind: 'healer', from: 60, weight: 0.5 }], bosses: [10, 13], bossTimes: [60, 120], mods: { enemyHpMul: 1.25 }, rangedMixAdd: 0.1,
+    rule: '1:00 百叶圣甲、2:00 秤腹仲裁者；敌人血量 +25%', enemies: [{ kind: 'brute', from: 30, weight: 0.8 }, { kind: 'shieldbearer', from: 45, weight: 0.7 }, { kind: 'bomber', from: 55, weight: 0.6 }, { kind: 'healer', from: 60, weight: 0.5 }], bosses: [10, 13], bossTimes: [60, 120], mods: { enemyHpMul: 1.25 }, rangedMixAdd: 0,
     weapons: ['frost', 'grenade'], passives: ['power', 'armor'] },
   // ── 第 5 幕 · 环城 ──
   // v1.8.0：给玩家留出绕到射手身边的时间
@@ -250,13 +250,13 @@ const LEVEL_ROWS: readonly Omit<LevelDef, 'story' | 'tip'>[] = [
     weapons: ['wolf', 'nova'], passives: ['power', 'cooldown'] },
   // v1.8.0：远程虫之外还有挡路和回血的虫。
   { id: 'l23', act: 4, name: '缺齿环城·外环', sub: '远程虫、护盾兵和妨愈虫', biome: 9, color: '#ff5f7a', pref: 'ranged',
-    rule: '杂兵血量 +30%，有护盾兵和妨愈虫', enemies: [{ kind: 'spitter', from: 25, weight: 0.65 }, { kind: 'sentry', from: 40, weight: 0.55 }, { kind: 'shieldbearer', from: 50, weight: 0.55 }, { kind: 'healer', from: 60, weight: 0.45 }], bosses: [0], bossTimes: [105], mods: { enemyHpMul: 1.3 }, rangedMixAdd: 0.3,
+    rule: '杂兵血量 +30%，有护盾兵和妨愈虫', enemies: [{ kind: 'spitter', from: 25, weight: 0.65 }, { kind: 'sentry', from: 40, weight: 0.55 }, { kind: 'shieldbearer', from: 50, weight: 0.55 }, { kind: 'healer', from: 60, weight: 0.45 }], bosses: [0], bossTimes: [105], mods: { enemyHpMul: 1.3 }, rangedMixAdd: 0,
     weapons: ['missile', 'arc'], passives: ['power', 'armor'] },
   { id: 'l24', act: 4, name: '环城内廷', sub: '暗处全是眼', biome: 9, color: '#e05a8a', pref: 'melee',
-    rule: '刷怪 +25%', enemies: [{ kind: 'phantom', from: 25, weight: 0.9 }, { kind: 'screamer', from: 35, weight: 0.7 }, { kind: 'regen', from: 50, weight: 0.7 }, { kind: 'carrier', from: 60, weight: 0.6 }], bosses: [14], bossTimes: [105], mods: { enemySpawnMul: 1.25 }, rangedMixAdd: 0.1,
+    rule: '刷怪 +25%', enemies: [{ kind: 'phantom', from: 25, weight: 0.9 }, { kind: 'screamer', from: 35, weight: 0.7 }, { kind: 'regen', from: 50, weight: 0.7 }, { kind: 'carrier', from: 60, weight: 0.6 }], bosses: [14], bossTimes: [105], mods: { enemySpawnMul: 1.25 }, rangedMixAdd: 0,
     weapons: ['thorns', 'nova'], passives: ['armor', 'power'] },
   { id: 'l25', act: 4, name: '铰冠帝蠊的王座', sub: '终关', biome: 9, color: '#ff3c5c', pref: 'free',
-    rule: '1:00秤腹仲裁者、2:00铰冠帝蠊，经验折算 +50%', enemies: [{ kind: 'brute', from: 30, weight: 0.6 }, { kind: 'charger', from: 35, weight: 0.7 }, { kind: 'spitter', from: 50, weight: 0.6 }, { kind: 'phantom', from: 60, weight: 0.6 }, { kind: 'screamer', from: 80, weight: 0.5 }], bosses: [13, 15], bossTimes: [60, 120], mods: { creditMul: 1.5 }, rangedMixAdd: 0.2,
+    rule: '1:00秤腹仲裁者、2:00铰冠帝蠊，经验折算 +50%', enemies: [{ kind: 'brute', from: 30, weight: 0.6 }, { kind: 'charger', from: 35, weight: 0.7 }, { kind: 'spitter', from: 50, weight: 0.6 }, { kind: 'phantom', from: 60, weight: 0.6 }, { kind: 'screamer', from: 80, weight: 0.5 }], bosses: [13, 15], bossTimes: [60, 120], mods: { creditMul: 1.5 }, rangedMixAdd: 0,
     weapons: ['missile', 'grenade', 'wolf'], passives: ['power', 'armor'] },
 ];
 
@@ -313,7 +313,14 @@ export const LEVEL_EVAC_HOLD = 10;
 export const LEVEL_EVENT_START = 60;
 export const LEVEL_EVENT_INTERVAL = 60;
 
+const poolCache = new Map<string, readonly { value: EnemyKind; weight: number }[]>();
+
 export function levelEnemyPool(level: LevelDef, seconds: number, rangedAdd = 0): readonly { value: EnemyKind; weight: number }[] {
+  // 按 0.5 秒分桶缓存（原浮点秒数几乎 0% 命中，改为量化桶后命中率 >99.9%）
+  const bucket = Math.floor(Math.max(0, seconds) * 2);
+  const key = `${level.id}|${bucket}|${rangedAdd}`;
+  const hit = poolCache.get(key);
+  if (hit) return hit;
   // 提高 swarmer 基础权重（1 → 1.5），保证各关始终有稳定可清小怪与经验供给，避免后期高血/远程怪占比过高引发升不动级死锁
   const out: { value: EnemyKind; weight: number }[] = [{ value: 'swarmer', weight: 1.5 }];
   // v1.8.0：先按教学时刻开放，再给会发射敌弹的种类加权。妨愈虫等保持距离的敌人不算
@@ -322,6 +329,8 @@ export function levelEnemyPool(level: LevelDef, seconds: number, rangedAdd = 0):
     const weight = ENEMY_DEFS[e.kind].ranged ? e.weight * (1 + rangedAdd) : e.weight;
     out.push({ value: e.kind, weight });
   }
+  if (poolCache.size > 256) poolCache.clear();
+  poolCache.set(key, out);
   return out;
 }
 

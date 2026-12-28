@@ -12,7 +12,8 @@
 import { CONFIG } from './config';
 import { BASE_NODE_IDS, baseNodeMaxLevel, baseNodePrice, basePrereqMet, emptyBaseLevels, type BaseLevels, type BaseNodeId } from '../systems/BaseTree';
 import { WEAPON_DEFS } from '../weapons/registry';
-import { EVOLVED_WEAPON_IDS, type WeaponId } from '../weapons/Weapon';
+import { EVOLVED_WEAPON_IDS, isEvolvedWeaponId, type WeaponId } from '../weapons/Weapon';
+import { CATALOG_MAP } from '../weapons/registry';
 import { LEVELS } from '../systems/Levels';
 import { ACHIEVEMENT_BY_ID, achievementReward, checkAchievements, type AchievementId, type AchievementStats } from '../systems/Achievements';
 
@@ -520,16 +521,20 @@ export function normalizeWeaponId(raw: unknown): WeaponId | null {
   return Object.prototype.hasOwnProperty.call(WEAPON_DEFS, raw) ? (raw as WeaponId) : null;
 }
 
-/** 读取进化列表：只保留合法的进化 id，去重 */
+/** 读取进化列表：只保留合法的进化 id（手写进化与已注册目录超构进化），去重 */
 function readEvolutions(raw: unknown): WeaponId[] {
   if (!Array.isArray(raw)) return [];
   const out: WeaponId[] = [];
   for (const item of raw) {
-    const id = normalizeWeaponId(item);
-    if (id && EVOLVED_WEAPON_IDS.has(id) && !out.includes(id)) out.push(id);
+    if (typeof item !== 'string') continue;
+    if ((EVOLVED_WEAPON_IDS.has(item) || (item.startsWith('evo:') && !!CATALOG_MAP.get(item.slice(4)))) && !out.includes(item)) {
+      out.push(item);
+    }
   }
   return out;
 }
+
+void isEvolvedWeaponId;
 
 /** 某角色完成局数 +1 */
 function addCharRun(prev: Record<string, number>, id: string | undefined): Record<string, number> {
@@ -678,7 +683,11 @@ function settleRun(input: RunInput, opening?: Records): RunSubmitResult {
     room -= received;
     return received;
   };
-  const runCredits = receive(Math.max(0, Math.floor(credits)));
+  const safeFloor = (v: number): number => (Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0);
+  const runCredits = receive(safeFloor(credits));
+  const safeTime = safeFloor(time);
+  const safeKills = safeFloor(kills);
+  const safeBosses = safeFloor(bossesKilled);
   const bossBonus = receive(bossesKilled * CONFIG.credits.perBoss);
   const valid = time >= CONFIG.credits.validSeconds || kills >= CONFIG.credits.validKills;
   const floor = valid ? CONFIG.credits.guaranteeRun : CONFIG.credits.guaranteeShort;
@@ -708,16 +717,16 @@ function settleRun(input: RunInput, opening?: Records): RunSubmitResult {
   const records: Records = {
     version: SAVE_VERSION,
     ...(daily > 0 ? { daily: today } : prev.daily ? { daily: prev.daily } : {}),
-    bestTime: Math.max(prev.bestTime, time),
-    bestKills: Math.max(prev.bestKills, kills),
+    bestTime: Math.max(prev.bestTime, safeTime),
+    bestKills: Math.max(prev.bestKills, safeKills),
     runs: add(prev.runs, 1),
     evolutions: readEvolutions([...prev.evolutions, ...weaponIds]),
     credits: prev.credits + gained,
     base: prev.base,
     evacs: add(prev.evacs, evacuated ? 1 : 0),
     achievements: { ...prev.achievements },
-    totalKills: add(prev.totalKills, kills),
-    totalBosses: add(prev.totalBosses, bossesKilled),
+    totalKills: add(prev.totalKills, safeKills),
+    totalBosses: add(prev.totalBosses, safeBosses),
     totalCredits: add(prev.totalCredits, gained),
     charRuns,
     levelProgress,

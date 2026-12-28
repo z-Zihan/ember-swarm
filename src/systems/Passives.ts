@@ -151,8 +151,10 @@ export interface PlayerModifiers {
   readonly homingMul: number;
   /** 范围乘区（新星 / 荆棘领域 / 环绕刃 / 榴弹），协同套装可放大；每子步由 World.update 就地并入技能 buff */
   areaMul: number;
-  /** 额外幽狼数（协同「领地」） */
+  /** 额外幽狼/随从数（协同「领地」+ 道具召唤名额） */
   readonly extraWolves: number;
+  /** 仅来自协同「领地」的额外随从数（避免目录召唤物重复叠加道具 summonCountAdd） */
+  readonly extraSynergySummons: number;
   // ── v1.2 道具专属乘区（Items.ts；玩家侧 9 个键已并入上面同名字段，这里是其余战斗键） ──
   /** 治疗倍率（Player.heal） */
   readonly healMul: number;
@@ -167,8 +169,8 @@ export interface PlayerModifiers {
   readonly turretFireRateMul: number;
   /** 荆棘 / 反伤倍率（Thorns 武器、技能 thorn） */
   readonly thornsMul: number;
-  /** 近战范围倍率（目录近战原型；并入手写近战武器的 areaMul） */
-  readonly meleeAreaMul: number;
+  /** 近战/光环/脉冲范围乘区（含协同范围 × 近战道具范围；每子步由 World 就地并入主动技能 buff） */
+  meleeAreaMul: number;
   /** 击退倍率（Combat.damageEnemy） */
   readonly knockMul: number;
   /** 弹速 / 弹体倍率（Projectile 构造） */
@@ -225,6 +227,7 @@ export function computeModifiers(
     // 手写近战武器（新星 / 荆棘 / 环绕刃）都读 areaMul，道具的近战范围直接并进去；榴弹改读 zoneAreaMul
     areaMul: synArea * items.meleeAreaMul,
     extraWolves: extraWolves + Math.floor(items.summonCountAdd + 1e-9),
+    extraSynergySummons: extraWolves,
     healMul: items.healMul,
     dodgeAdd: items.dodgeAdd,
     summonDamageMul: items.summonDamageMul,
@@ -233,7 +236,7 @@ export function computeModifiers(
     turretDamageMul: items.turretDamageMul,
     turretFireRateMul: items.turretFireRateMul,
     thornsMul: items.thornsMul,
-    meleeAreaMul: items.meleeAreaMul,
+    meleeAreaMul: synArea * items.meleeAreaMul,
     knockMul: items.knockMul,
     projSpeedMul: items.projSpeedMul,
     projSizeMul: items.projSizeMul,

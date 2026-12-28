@@ -8,13 +8,16 @@
 import { clamp } from '../game/math';
 import { startWeaponBonusLevels } from '../game/config';
 import type { Input } from '../systems/Input';
-import { ACT_NAMES, DIFFICULTIES, LEVELS, difficultyOf, type DifficultyTier } from '../systems/Levels';
+import { ACT_INFO, ACT_NAMES, DIFFICULTIES, LEVELS, difficultyOf, type DifficultyTier } from '../systems/Levels';
+import { BOSSES, FACTION_ECOLOGY } from '../systems/Bosses';
 import { BUILD_PREF_BY_ID } from '../systems/BuildPrefs';
 import {
   backRectFor,
   contains,
   drawActionButton,
   drawPageHeader,
+  drawPanel,
+  drawRule,
   drawScreenBackdrop,
   drawSegmentedTabs,
   drawTag,
@@ -30,6 +33,7 @@ import {
   TYPE,
   type Rect,
   roundPath,
+  wrapText,
 } from './widgets';
 import { rgba, TOKENS } from '../render/color';
 import { ASSET, loadImage } from '../render/assets';
@@ -331,47 +335,72 @@ export class LevelScreen {
       }
       ctx.save();
       ctx.globalAlpha = fade;
-      // 圆角卡片；当前关卡为关卡色描边，未解锁整体压暗
+      // 锻造黑曜关卡卡：深暖曜渐变 + 选中态左能量竖条 + 内部氛围光 + 顶边玻璃高光
       roundPath(ctx, r.x, ry, r.w, r.h, 12);
-      ctx.fillStyle = pressed
-        ? '#101316'
-        : on
-          ? rgba(lv.color, 0.16)
-          : open
-            ? rgba('#ffffff', 0.055)
-            : rgba('#ffffff', 0.025);
+      const cGrad = ctx.createLinearGradient(0, ry, 0, ry + r.h);
+      if (pressed) {
+        cGrad.addColorStop(0, '#141720');
+        cGrad.addColorStop(1, '#0e1017');
+      } else if (on) {
+        cGrad.addColorStop(0, '#262938');
+        cGrad.addColorStop(1, '#171924');
+      } else {
+        cGrad.addColorStop(0, '#1e212d');
+        cGrad.addColorStop(1, '#13151e');
+      }
+      ctx.fillStyle = cGrad;
       ctx.fill();
-      ctx.strokeStyle = on ? lv.color : open ? rgba('#ffffff', 0.1) : rgba('#ffffff', 0.05);
+      ctx.save();
+      roundPath(ctx, r.x, ry, r.w, r.h, 12);
+      ctx.clip();
+      if (on) {
+        const beam = ctx.createLinearGradient(r.x, ry, r.x + r.w * 0.55, ry);
+        beam.addColorStop(0, rgba(lv.color, 0.2));
+        beam.addColorStop(1, rgba(lv.color, 0));
+        ctx.fillStyle = beam;
+        ctx.fillRect(r.x, ry, r.w * 0.55, r.h);
+        ctx.fillStyle = lv.color;
+        ctx.fillRect(r.x, ry + 6, 3.5, r.h - 12);
+      }
+      ctx.fillStyle = rgba('#ffe9cc', on ? 0.18 : 0.1);
+      ctx.fillRect(r.x, ry, r.w, 1);
+      ctx.restore();
+      ctx.strokeStyle = on ? rgba(lv.color, 0.85) : rgba('#ffe0b8', 0.12);
       ctx.lineWidth = on ? 1.5 : 1;
+      roundPath(ctx, r.x, ry, r.w, r.h, 12, 0.5);
       ctx.stroke();
       ctx.restore();
 
-      // 缩略图：去重印 5 次的 9px 幕名条，改清晰编号 01~05
+      // 缩略图：剪裁圆角框 + 地形实景图 + 底部渐变衬底编号
       // v1.8.0：幕终两位关主的时间最长，优先压缩缩略图，整条规则不裁切。
       const ruleWidth = measureText(ctx, lv.rule, { size: 10.5 });
       const th = Math.min(56, r.h - 14, Math.max(26, Math.floor(r.w - 28 - ruleWidth)));
       const base = import.meta.env.BASE_URL;
       const thumb = typeof Image !== 'undefined' ? (loadImage(`${base}biomes/act-${lv.act}.webp`) ?? loadImage(`${base}biomes/b${lv.biome}.webp`)) : null;
-      const tx0 = r.x + (th === 26 ? 4 : 8);
+      const tx0 = r.x + (th === 26 ? 4 : 10);
       const ty0 = ry + (r.h - th) / 2;
       ctx.save();
-      ctx.globalAlpha = fade * (open ? 0.92 : 0.45);
+      ctx.globalAlpha = fade;
+      roundPath(ctx, tx0, ty0, th, th, 8);
+      ctx.save();
+      ctx.clip();
       if (thumb && thumb.complete && thumb.naturalWidth > 0) {
         ctx.drawImage(thumb, tx0, ty0, th, th);
       } else {
         ctx.fillStyle = rgba(TOKENS.ink, 0.85);
         ctx.fillRect(tx0, ty0, th, th);
       }
-      roundPath(ctx, tx0, ty0, th, th, 8);
-      ctx.strokeStyle = rgba('#ffffff', 0.12);
+      // 底部柔和暗角衬托关卡编号
+      const nv = ctx.createLinearGradient(0, ty0 + th - 20, 0, ty0 + th);
+      nv.addColorStop(0, 'rgba(9,10,14,0)');
+      nv.addColorStop(1, 'rgba(9,10,14,0.88)');
+      ctx.fillStyle = nv;
+      ctx.fillRect(tx0, ty0 + th - 20, th, 20);
+      ctx.restore();
+      roundPath(ctx, tx0, ty0, th, th, 8, 0.5);
+      ctx.strokeStyle = on ? rgba(lv.color, 0.65) : rgba('#ffe0b8', 0.22);
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.restore();
-      // 左下角关卡编号（11px 等宽）
-      ctx.save();
-      ctx.globalAlpha = fade;
-      ctx.fillStyle = rgba(TOKENS.ink, 0.82);
-      ctx.fillRect(tx0 + 1, ty0 + th - 16, 24, 15);
       ctx.restore();
       drawText(ctx, String(idx + 1).padStart(2, '0'), tx0 + 13, ty0 + th - 8, {
         size: TYPE.note,
@@ -499,6 +528,80 @@ export class LevelScreen {
     }
     if (this.baseRect) {
       drawActionButton(ctx, this.baseRect, '改装基地（花信用点）', 'secondary', fade, { cut: 10, size: 14, spacing: 0.1 });
+    }
+
+    // 桌面右栏底部：战区情报与生态档案（紧凑贴合文案高度，叠加剪裁地形氛围图，把关卡、虫群生态与关主串成闭环）
+    if (!portrait && lv && this.baseRect && w >= 860) {
+      const py = this.baseRect.y + this.baseRect.h + 14;
+      const ph = Math.min(186, h - py - 18);
+      if (ph >= 136) {
+        const panel = { x: this.baseRect.x, y: py, w: this.baseRect.w, h: ph };
+        drawPanel(ctx, panel, lv.color, fade, 0.92);
+        // 右侧剪裁地形氛围图（极低透明度，不抢文字，但一眼辨识当前战区风貌）
+        const base = import.meta.env.BASE_URL;
+        const thumb = typeof Image !== 'undefined' ? (loadImage(`${base}biomes/act-${lv.act}.webp`) ?? loadImage(`${base}biomes/b${lv.biome}.webp`)) : null;
+        if (thumb && thumb.complete && thumb.naturalWidth > 0) {
+          ctx.save();
+          roundPath(ctx, panel.x, panel.y, panel.w, panel.h, 12);
+          ctx.clip();
+          ctx.globalAlpha = fade * 0.16;
+          const sh = panel.h;
+          const sw = Math.min(panel.w * 0.55, sh * (thumb.naturalWidth / Math.max(1, thumb.naturalHeight)));
+          ctx.drawImage(thumb, panel.x + panel.w - sw, panel.y, sw, sh);
+          const mask = ctx.createLinearGradient(panel.x + panel.w - sw, 0, panel.x + panel.w, 0);
+          mask.addColorStop(0, 'rgba(16,18,25,1)');
+          mask.addColorStop(0.45, 'rgba(16,18,25,0.45)');
+          mask.addColorStop(1, 'rgba(16,18,25,0.12)');
+          ctx.globalAlpha = fade;
+          ctx.fillStyle = mask;
+          ctx.fillRect(panel.x + panel.w - sw, panel.y, sw, sh);
+          ctx.restore();
+        }
+        const px = panel.x + 16;
+        const pw = panel.w - 32;
+        let cy = panel.y + 22;
+        const actInfo = ACT_INFO[lv.act];
+        drawTag(ctx, `第 ${lv.act + 1} 幕 · ${actInfo?.name ?? ACT_NAMES[lv.act] ?? ''}`, px, cy, {
+          size: 11,
+          bg: lv.color,
+          variant: 'outline',
+          h: 20,
+          alpha: fade,
+        });
+        const bossNames = lv.bosses.map((b) => BOSSES[b]?.name ?? '').filter(Boolean).join(' / ');
+        if (bossNames) {
+          const bStyle = fitTextStyle(ctx, `关主 · ${bossNames}`, pw * 0.58, {
+            size: 12,
+            weight: 700,
+            align: 'right',
+            color: TOKENS.signalHot,
+            alpha: fade,
+          }, 10.5);
+          drawText(ctx, `关主 · ${bossNames}`, panel.x + panel.w - 16, cy, bStyle);
+        }
+        cy += 23;
+        drawText(ctx, `${this.selected + 1}. ${lv.name}`, px, cy, { size: 17, weight: 900, spacing: 0.06, align: 'left', color: TOKENS.bone, alpha: fade });
+        cy += 19;
+        drawRule(ctx, px, cy, pw, rgba('#ffe2ba', 0.14), fade);
+        cy += 16;
+        const bioLines = wrapText(ctx, lv.story.brief, pw, 12.5).slice(0, 2);
+        bioLines.forEach((line) => {
+          if (cy > panel.y + panel.h - 16) return;
+          drawText(ctx, line, px, cy, { size: 12.5, align: 'left', color: TOKENS.boneDim, alpha: fade });
+          cy += 17;
+        });
+        const faction = BOSSES[lv.bosses.at(-1) ?? -1]?.faction;
+        const eco = faction ? FACTION_ECOLOGY[faction] : undefined;
+        if (eco && cy + 18 < panel.y + panel.h) {
+          cy += 6;
+          const ecoStyle = { size: 11.5, align: 'left' as const, color: TOKENS.steel, alpha: fade };
+          for (const line of wrapText(ctx, `生态链：${eco.swarmRole} · ${eco.bossLink}`, pw, 11.5).slice(0, 3)) {
+            if (cy > panel.y + panel.h - 14) break;
+            drawText(ctx, line, px, cy, ecoStyle);
+            cy += 16;
+          }
+        }
+      }
     }
   }
 }

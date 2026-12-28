@@ -206,7 +206,7 @@ assert.equal(atCast,1.15);
 game.input.pressedAny=()=>false;
 for (const state of ['paused','levelup','gameover'] as const) {
   if (state==='paused') game.openPause();
-  if (state==='levelup') { world.player.pendingLevelUps=1; seededLevelUp(2037,()=>game.update(1/60)); }
+  if (state==='levelup') { world.player.pendingLevelUps=1; seededLevelUp(1994,()=>game.update(1/60)); }
   if (state==='gameover') { world.player.dead=true;game.endRun(world); }
   assert.equal(game.fsm.state,state);
   draw();

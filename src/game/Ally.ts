@@ -18,6 +18,8 @@ export interface Ally {
   alive: boolean;
   /** 受击间隔（与玩家无敌帧一致 0.6s） */
   hitCd: number;
+  /** T4 双头插座：累计攻击次数，每第 4 次附带灼烧 */
+  swings?: number;
 }
 
 /** 技能召唤物（哨戒炮、群狼、道具临时随从）共用的仇恨 / 生命字段：炮台嘲讽 240、宠物 150，受击间隔 0.6s */

@@ -11,7 +11,7 @@ import { WISP_MINI } from '../entities/Enemy';
 import { type MutationId, mutationDefOf } from '../systems/Mutations';
 import { CHARACTER_BY_ID, type SkillKind } from '../systems/Characters';
 import { baseGoalStatus, baseNodePrice, type BaseNodeId } from '../systems/BaseTree';
-import { baseWeaponOf, EVOLUTIONS, weaponDefOf } from '../weapons/registry';
+import { baseWeaponOf, CATALOG_MAP, EVOLUTIONS, catalogEvolutionFor, weaponDefOf } from '../weapons/registry';
 import { MAX_WEAPON_LEVEL, type WeaponId } from '../weapons/Weapon';
 import { PASSIVE_DEFS } from '../systems/Passives';
 import { SYNERGIES } from '../systems/Synergies';
@@ -75,7 +75,14 @@ export function closestRecipe(world: World): string | undefined {
   const ready = availableEvolutions(world);
   let best: string | undefined;
   let gap = Infinity;
-  for (const evo of EVOLUTIONS) {
+  const evoCandidates: typeof EVOLUTIONS = [
+    ...EVOLUTIONS,
+    ...owned.flatMap((w) => {
+      const evo = catalogEvolutionFor(w.id);
+      return evo ? [evo] : [];
+    }),
+  ];
+  for (const evo of evoCandidates) {
     if (owned.some(w => w.id === evo.to) || world.banished.has('evolve:' + evo.to)) continue;
     const w = owned.find(w => w.id === evo.from);
     const lv = world.player.passiveLevels[evo.passive];
@@ -90,10 +97,20 @@ export function closestRecipe(world: World): string | undefined {
     else if (!dp) best = `${passive} ${lv} 级 · ${weapon}还差 ${dw} 级`;
     else best = `${weapon} ${w?.level ?? 0}/${MAX_WEAPON_LEVEL} 级 · ${passive} ${lv}/${evo.passiveLevel} 级`;
   }
-  if (gap > 1) for (const {weapons:[a,b]} of SYNERGIES) {
-    const first = owned.find(w => baseWeaponOf(w.id) === a);
-    const second = owned.find(w => baseWeaponOf(w.id) === b);
-    if (!!first !== !!second) return `${weaponDefOf((first ?? second)!.id).name} · 还差${weaponDefOf(first ? b : a).name}`;
+  if (gap > 1) {
+    const act = world.level?.act ?? 0;
+    for (const { weapons: [a, b] } of SYNERGIES) {
+      const first = owned.find(w => baseWeaponOf(w.id) === a || CATALOG_MAP.get(baseWeaponOf(w.id))?.archetype === a);
+      const second = owned.find(w => baseWeaponOf(w.id) === b || CATALOG_MAP.get(baseWeaponOf(w.id))?.archetype === b);
+      if (!!first !== !!second) {
+        const held = (first ?? second)!;
+        const missingId = first ? b : a;
+        const partnerId = CATALOG_MAP.has(held.id)
+          ? ([...CATALOG_MAP.values()].find(c => c.archetype === missingId && c.origin?.act === act)?.id ?? missingId)
+          : missingId;
+        return `${weaponDefOf(held.id).name} · 还差${weaponDefOf(partnerId).name}`;
+      }
+    }
   }
   return best;
 }
@@ -821,7 +838,7 @@ export class GameOverScreen {
         const badges = this.badges;
         let left = 0;
         for (const id of badges) {
-          const image = loadImage(`ach/${id}.webp`);
+          const image = loadImage(`${import.meta.env.BASE_URL}ach/${id}.webp`);
           if (!image) break;
           ctx.save();
           ctx.globalAlpha = a;

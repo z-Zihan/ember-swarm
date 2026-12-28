@@ -98,3 +98,5 @@ jobs:
       - run: node_modules/.bin/tsx scripts/regress-battle-guidance.ts
       # v1.8.0：登场故事、技能教学避让预警，核对合约进度、异变倍率和焰屑提示
       - run: node_modules/.bin/tsx scripts/regress-battle-overlays.ts
+      # v1.9.0：性能/边界安全、历史缺陷修复、10 手写+13 目录超构进化、精简构筑与 20 角色信物闭环
+      - run: node_modules/.bin/tsx scripts/regress-v19-fixes.ts

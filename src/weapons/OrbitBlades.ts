@@ -87,6 +87,7 @@ export class OrbitBlades extends Weapon {
   override deactivate(): void {
     this.blades.length = 0;
     this.nextHit.clear();
+    this.pushCd.clear();
   }
 
   override update(dt: number, world: World): void {
@@ -156,7 +157,6 @@ export class OrbitBlades extends Weapon {
     for (let i = 0; i < this.blades.length; i++) {
       const b = this.blades[i] as Vec2;
       const a = this.angle + (i / this.blades.length) * TAU;
-      ctx.globalCompositeOperation = 'lighter';
       drawGlow(ctx, color, b.x, b.y, R * 2.6, 0.55);
 
       // 拖尾：沿轨道往回画一段弧
@@ -167,9 +167,10 @@ export class OrbitBlades extends Weapon {
       ctx.arc(player.x, player.y, radius, a - 0.5, a);
       ctx.stroke();
 
-      // v1.6.1：刃身换成三刃环绕物实物图（自转）；贴图没就绪时回退到原来的细长菱形
+      // v1.6.1：刃身换成三刃环绕物实物图（自转）；贴图没就绪时恢复 lighter 画细长菱形
       ctx.globalCompositeOperation = 'source-over';
       if (drawEffectSolid(ctx, 'orb', this.prime ? ORBIT_PRIME_COLOR : color, b.x, b.y, R * 3.4, world.time * (this.prime ? 9 : 6))) continue;
+      ctx.globalCompositeOperation = 'lighter';
 
       // 刃身：沿切线方向的细长菱形
       ctx.save();

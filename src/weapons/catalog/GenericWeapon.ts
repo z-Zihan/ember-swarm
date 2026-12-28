@@ -139,6 +139,8 @@ export class GenericWeapon extends CooldownWeapon {
   private readonly minions: Minion[] = [];
   /** v1.0.8 子弹外观缓存（按武器 + 修饰解析一次） */
   private bulletVisualCache: BulletVisual | null = null;
+  /** 特效主色缓存（避免 draw 每帧重算 HSL） */
+  private fxColor: string | null = null;
   /** 预计算 modifier 标志位，消除每帧/每弹闭包与线性 includes 查找 */
   private readonly modBurn: boolean;
   private readonly modChill: boolean;
@@ -163,9 +165,10 @@ export class GenericWeapon extends CooldownWeapon {
   /** 抛掷物待爆队列（lob） */
   private readonly pendingBlast: { x: number; y: number; r: number; dmg: number; t: number; knock: number }[] = [];
 
-  constructor(readonly spec: WeaponSpec) {
+  constructor(readonly spec: WeaponSpec, readonly prime = false) {
     super();
-    this.id = spec.id as WeaponId;
+    this.id = (prime ? `evo:${spec.id}` : spec.id) as WeaponId;
+    if (prime) this.level = MAX_WEAPON_LEVEL;
     const mods = spec.modifiers;
     this.modBurn = mods.includes('burn');
     this.modChill = mods.includes('chill');
@@ -232,7 +235,15 @@ export class GenericWeapon extends CooldownWeapon {
     return this.pendingBlast.length + this.splinters.length + this.zones.length > 0;
   }
 
-  updateInFlight(dt: number, world: World, dmg = levelValue(this.spec.stats.damage, this.level)): void {
+  override get evolved(): boolean {
+    return this.prime;
+  }
+
+  private effectiveDamage(lv: number): number {
+    return levelValue(this.spec.stats.damage, lv) * (this.prime ? 1.32 : 1);
+  }
+
+  updateInFlight(dt: number, world: World, dmg = this.effectiveDamage(this.level)): void {
     const s = this.spec;
     // 抛掷物待爆：到点范围伤害
     for (const b of this.pendingBlast) {
@@ -259,7 +270,7 @@ export class GenericWeapon extends CooldownWeapon {
             if (s.archetype === 'zone') this.hit(world, e, dmg * dt * 2, 0, 0, 0, dmg, true);
             // v1.2.0（CC 试玩）：原来「留下减速区域」的武器（只有 slowzone、没有 burn/chill）一个分支都进不去，区域内 0 帧减速
             if (this.modSlowzone) chillEnemy(world, e, 0.3, s.chillMul ?? 0.6);
-            if (s.archetype !== 'zone' && (this.modBurn || this.modChill)) this.hit(world, e, 0.001, 0, 0, 0, dmg);
+            if (s.archetype !== 'zone' && (this.modBurn || this.modChill)) this.hit(world, e, 0, 0, 0, 0, dmg, true);
           }
         }
       }
@@ -281,8 +292,9 @@ export class GenericWeapon extends CooldownWeapon {
         sp.y += sp.vy * dt;
         const hit = world.enemiesNear(sp.x, sp.y, 6, this.scratch);
         for (const e of hit) {
-          this.hit(world, e, sp.dmg, sp.vx, sp.vy, 20, dmg);
+          this.hit(world, e, sp.dmg, sp.vx, sp.vy, 20, sp.dmg);
           sp.life = 0;
+          break;
         }
       }
       removeWhere(this.splinters, isExpiredLife);
@@ -294,12 +306,14 @@ export class GenericWeapon extends CooldownWeapon {
     const s = this.spec;
     const st = s.stats;
     const lv = this.level;
-    const dmg = levelValue(st.damage, lv);
-    const cd = levelValue(st.cooldown, lv) * p.mods.cooldownMul;
-    const cnt = levelValue(st.count, lv);
-    const range = levelValue(st.range, lv);
-    const area = levelValue(st.area, lv) * (s.archetype === 'zone' || s.archetype === 'lob' ? p.mods.zoneAreaMul : s.archetype === 'orbit' || s.archetype === 'nova' || s.archetype === 'aura' ? p.mods.meleeAreaMul : 1); // v1.2 道具：区域 / 近战范围
-    const dur = levelValue(st.duration, lv);
+    const dmg = this.effectiveDamage(lv);
+    const cd = levelValue(st.cooldown, lv) * (this.prime ? 0.85 : 1) * p.mods.cooldownMul;
+    const extraPrimeCnt = this.prime ? (s.archetype === 'orbit' || s.archetype === 'chain' ? 2 : 1) : 0;
+    const cnt = levelValue(st.count, lv) + extraPrimeCnt;
+    const range = levelValue(st.range, lv) * (this.prime ? 1.2 : 1);
+    // 近战原型（orbit/nova/aura）走 meleeAreaMul（已含协同范围 × 近战道具范围 × 主动技能范围 buff）；区域原型走 zoneAreaMul
+    const area = levelValue(st.area, lv) * (this.prime ? 1.2 : 1) * (s.archetype === 'zone' || s.archetype === 'lob' ? p.mods.zoneAreaMul : s.archetype === 'orbit' || s.archetype === 'nova' || s.archetype === 'aura' ? p.mods.meleeAreaMul : 1);
+    const dur = levelValue(st.duration, lv) * (this.prime ? 1.25 : 1);
     const knock = s.knock ?? 60;
 
     this.updateInFlight(dt, world, dmg);
@@ -334,10 +348,25 @@ export class GenericWeapon extends CooldownWeapon {
             const range = levelValue(s.stats.range, this.level);
             const t = this.minionTarget(world, m, range, dt);
             if (t) {
-              m.tick = 0.9 * p.mods.turretFireRateMul; // v1.2 道具：炮台射速
+              m.tick = 0.9 * p.mods.turretFireRateMul * (1 - 0.04 * world.base('T1'));
               m.facing = Math.atan2(t.y - m.y, t.x - m.x);
-              const d = dmg * 0.9 * p.mods.turretDamageMul; // v1.2 道具：炮台伤害
-              world.projectiles.push(
+              m.swings = (m.swings ?? 0) + 1;
+              const d = dmg * 0.9 * p.mods.turretDamageMul;
+              if (world.base('T4') > 0 && m.swings % 4 === 0) {
+                world.projectiles.push(
+                  new Projectile({
+                    x: m.x, y: m.y, angle: m.facing, speed: s.speed ?? 520,
+                    damage: d, radius: s.radius ?? 4, life: range / (s.speed ?? 520),
+                    pierce: this.modPierce ? 3 : 0, pierceFalloff: this.modPierce, turnRate: 0,
+                    color: s.color, knockback: knock, target: null, visual: this.bulletVisual(),
+                    scale: this.bulletScale(), weapon: this.id,
+                    onHit: (w, enemy, bd, dealt, hx, hy, shot) => {
+                      this.boundOnHit(w, enemy, bd, dealt, hx, hy, shot);
+                      applyBurn(enemy, bd * 0.15 * world.base('T4'), w);
+                    },
+                  }),
+                );
+              } else world.projectiles.push(
                 new Projectile({
                   x: m.x,
                   y: m.y,
@@ -369,15 +398,19 @@ export class GenericWeapon extends CooldownWeapon {
           const len = Math.hypot(dx, dy) || 1;
           m.facing = Math.atan2(dy, dx);
           if (len > 22) {
-            m.x += (dx / len) * m.speed * dt;
-            m.y += (dy / len) * m.speed * dt;
+            const petSpeed = m.speed * (1 + 0.08 * world.base('T2'));
+            m.x += (dx / len) * petSpeed * dt;
+            m.y += (dy / len) * petSpeed * dt;
           }
           if (len < 30 && m.tick <= 0) {
-            m.tick = 0.5 * p.mods.cooldownMul;
+            m.tick = 0.5 * p.mods.cooldownMul * (1 - 0.04 * world.base('T1'));
+            m.swings = (m.swings ?? 0) + 1;
             const sd = dmg * p.mods.summonDamageMul; // v1.2 道具：召唤物伤害（CC 试玩：合并时丢失，21 件道具无效）
             const beastBurn = world.character.id === 'beast';
             this.hit(world, target, sd, dx, dy, knock, sd);
             if (beastBurn) applyBurn(target, sd * 0.3, world);
+            if (world.base('T4') > 0 && m.swings % 4 === 0) applyBurn(target, sd * 0.15 * world.base('T4'), world);
+            world.links?.fire('summonFifth', target, target.x, target.y);
             // 溅射：复用 splashScratch 数组，避免每击 .slice() 分配
             const near = world.enemiesNear(target.x, target.y, SUMMON_SPLASH_RADIUS, this.splashScratch);
             for (const e of near) {
@@ -586,7 +619,7 @@ export class GenericWeapon extends CooldownWeapon {
         for (let i = 0; i < cnt; i++) {
           const a = (i / cnt) * Math.PI * 2;
           const off = cnt > 1 ? area * 0.8 : 0;
-          this.zones.push({ x: bx + Math.cos(a) * off, y: by + Math.sin(a) * off, r: area, life: dur, max: dur });
+          this.pushZone(bx + Math.cos(a) * off, by + Math.sin(a) * off, area, dur);
         }
         this.cooldown = cd;
         break;
@@ -611,13 +644,13 @@ export class GenericWeapon extends CooldownWeapon {
         break;
       }
       case 'summon': {
-        const n = cnt + Math.floor(p.mods.summonCountAdd + 1e-9); // v1.2 道具：召唤数量
+        const n = cnt + Math.floor(p.mods.summonCountAdd + 1e-9) + p.mods.extraSynergySummons; // v1.2 道具 + 协同领地：召唤数量
         const spd = (s.summonSpeed ?? 180) * p.mods.summonSpeedMul; // v1.2 道具：召唤物移速
         // v1.6.2：到冷却时不再整群重新生成（会闪现）。v1.6.4：宠物一直在场，阵亡的等 PET_REVIVE 秒复活，
         // 复活中的也算在数量里；这里只补足升级后多出来的那几只
         const owned = this.minions.filter((m) => m.kind === 'pet');
         // 升级后已有宠物的生命上限同步提高（补上差值）
-        const petMax = PET_HP_BASE + PET_HP_PER_LEVEL * (this.level - 1);
+        const petMax = Math.round((PET_HP_BASE + PET_HP_PER_LEVEL * (this.level - 1)) * (this.prime ? 1.35 : 1));
         for (const m of owned) {
           if (m.maxHp < petMax) {
             const add = petMax - m.maxHp;
@@ -659,7 +692,8 @@ export class GenericWeapon extends CooldownWeapon {
   /** v1.6.4：生成一只召唤物（宠物 / 炮台），生命随武器等级成长 */
   private makeMinion(kind: 'turret' | 'pet', x: number, y: number, speed: number, sprite: string, slot?: number): Minion {
     const lv = this.level - 1;
-    const maxHp = kind === 'turret' ? TURRET_HP_BASE + TURRET_HP_PER_LEVEL * lv : PET_HP_BASE + PET_HP_PER_LEVEL * lv;
+    const hpMul = this.prime ? 1.35 : 1;
+    const maxHp = Math.round((kind === 'turret' ? TURRET_HP_BASE + TURRET_HP_PER_LEVEL * lv : PET_HP_BASE + PET_HP_PER_LEVEL * lv) * hpMul);
     return {
       kind,
       x,
@@ -744,7 +778,7 @@ export class GenericWeapon extends CooldownWeapon {
   }
 
   private nearestExcept(world: World, x: number, y: number, r: number, skip: Set<Enemy>): Enemy | null {
-    const list = world.nearestEnemies(x, y, r, 6, this.scratch);
+    const list = world.nearestEnemies(x, y, r, 24, this.scratch);
     for (const e of list) if (!skip.has(e)) return e;
     return null;
   }
@@ -757,8 +791,7 @@ export class GenericWeapon extends CooldownWeapon {
     if (this.modBurn) applyBurn(e, baseDmg * (this.spec.burnMul ?? 0.3), world);
     if (this.spec.archetype === 'beam') world.links.fire('beamFocus', e, e.x, e.y);
     if (this.modChill) {
-      e.chillTime = Math.max(e.chillTime, 1.2);
-      e.chillMul = this.spec.chillMul ?? 0.6;
+      chillEnemy(world, e, 1.2, this.spec.chillMul ?? 0.6);
     }
     // 联动事件：看敌人身上的状态（不论哪把武器加的）
     if (world.links) {
@@ -778,7 +811,7 @@ export class GenericWeapon extends CooldownWeapon {
       world.player.heal(heal, true);
     }
     if (this.modExecute && !e.dead && e.hp > 0 && e.hp < e.maxHp * (this.spec.executeAt ?? 0.15) && !e.def.isBoss) {
-      damageEnemy(world, e, e.hp + 1, dx / len, dy / len, 0);
+      damageEnemy(world, e, e.hp * 4 + 20, dx / len, dy / len, 0, { weapon: this.id, bypassShield: true });
     }
     if (this.spec.splinter && e.dead) {
       for (let i = 0; i < this.spec.splinter; i++) {
@@ -787,7 +820,7 @@ export class GenericWeapon extends CooldownWeapon {
       }
     }
     if (this.modSlowzone && e.dead) {
-      this.zones.push({ x: e.x, y: e.y, r: 40, life: 2, max: 2 });
+      this.pushZone(e.x, e.y, 40, 2);
     }
     if (this.modWeb && !e.dead) {
       e.snareTime = Math.max(e.snareTime, 0.6);
@@ -959,7 +992,7 @@ export class GenericWeapon extends CooldownWeapon {
   }
 
   // v1.8.0：持有和离场后的命中区域共用底色、边线、贴图和到期渐隐。
-  private drawGroundZones(ctx: CanvasRenderingContext2D, fx = bulletColorOf(this.spec.color, this.spec.modifiers, this.spec.archetype, this.id)): void {
+  private drawGroundZones(ctx: CanvasRenderingContext2D, fx = this.effectColor()): void {
     const s = this.spec;
     // 区域
     for (const z of this.zones) {
@@ -984,11 +1017,24 @@ export class GenericWeapon extends CooldownWeapon {
     }
   }
 
+  private pushZone(x: number, y: number, r: number, life: number): void {
+    if (this.zones.length >= 24) this.zones.shift();
+    this.zones.push({ x, y, r, life, max: life });
+  }
+
+  private effectColor(): string {
+    if (this.fxColor === null) {
+      this.fxColor = bulletColorOf(this.spec.color, this.spec.modifiers, this.spec.archetype, this.id);
+    }
+    return this.fxColor;
+  }
+
   override draw(ctx: CanvasRenderingContext2D, world: World): void {
     const s = this.spec;
     const p = world.player;
-    // v1.6.1：局内特效贴图的颜色，与这把武器的子弹同色（灼烧偏橙、冰缓偏冰蓝）
-    const fx = bulletColorOf(s.color, s.modifiers, s.archetype, this.id);
+    const fx = this.zones.length || this.pulses.length || (s.archetype === 'orbit' && this.orbs > 0)
+      || s.archetype === 'beam' || s.archetype === 'aura'
+      ? this.effectColor() : s.color;
     this.drawPendingBlasts(ctx);
     this.drawGroundZones(ctx, fx);
     // 脉冲
@@ -1024,9 +1070,9 @@ export class GenericWeapon extends CooldownWeapon {
       ctx.stroke();
       ctx.restore();
     }
-    // 环绕物
+    // 环绕物（绘制半径与 update 判定半径完全一致：含 prime 1.2x + 协同 + 近战道具 + 诗人战歌）
     if (s.archetype === 'orbit' && this.orbs > 0) {
-      const outer = levelValue(s.stats.area, this.level) * p.mods.meleeAreaMul;
+      const outer = levelValue(s.stats.area, this.level) * (this.prime ? 1.2 : 1) * p.mods.meleeAreaMul;
       for (let i = 0; i < this.orbs; i++) {
         const r = this.orbitRadius(i, outer);
         const a = this.angle + (i / this.orbs) * Math.PI * 2;
@@ -1091,7 +1137,7 @@ export class GenericWeapon extends CooldownWeapon {
     if (s.archetype === 'beam') {
       const fa = this.angle;
       const half = (s.spread ?? 0.5) / 2;
-      const r = levelValue(s.stats.range, this.level);
+      const r = levelValue(s.stats.range, this.level) * (this.prime ? 1.2 : 1);
       // v1.6.12：锥形底色换成光锥贴图（按武器色着色，叠加混合）；贴图没就绪时退回纯色扇形
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
@@ -1132,9 +1178,9 @@ export class GenericWeapon extends CooldownWeapon {
       }
       ctx.restore();
     }
-    // 光环
+    // 光环（绘制半径与 update 判定半径完全一致）
     if (s.archetype === 'aura') {
-      const r = levelValue(s.stats.area, this.level) * p.mods.meleeAreaMul;
+      const r = levelValue(s.stats.area, this.level) * (this.prime ? 1.2 : 1) * p.mods.meleeAreaMul;
       ctx.save();
       ctx.globalAlpha = 0.08;
       ctx.fillStyle = s.color;
@@ -1159,7 +1205,7 @@ export class GenericWeapon extends CooldownWeapon {
   // v1.8.0：离场只画仍在结算的攻击。持有时保留落点、地面、武器本体、碎片的原顺序。
   drawInFlight(ctx: CanvasRenderingContext2D): void {
     this.drawPendingBlasts(ctx);
-    this.drawGroundZones(ctx);
+    this.drawGroundZones(ctx, this.effectColor());
     this.drawSplinters(ctx);
   }
 
