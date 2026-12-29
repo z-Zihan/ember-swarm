@@ -1,6 +1,8 @@
 # Ember Swarm · 余烬虫群
 
 > 手机竖屏优先的幸存者类游戏，用 TypeScript 和 Canvas 2D 开发，零运行时依赖。
+>
+> **在线试玩**：[https://z-zihan.github.io/ember-swarm/](https://z-zihan.github.io/ember-swarm/)
 
 ## 玩法
 
@@ -73,7 +75,7 @@ npm run typecheck:scripts # 用 tsconfig.scripts.json 一并检查 scripts
 npm run build             # 先做项目类型检查，再构建到 dist/
 ```
 
-单独检查菜单和设置可运行 `node_modules/.bin/tsx scripts/regress-settings.ts`。先通过上面两项类型检查，再从仓库根目录执行以下命令，就能按自动检查的顺序跑完 46 个脚本，其中 45 个做检查，另一个 `balance-report.ts` 输出数值报告。
+单独检查菜单和设置可运行 `node_modules/.bin/tsx scripts/regress-settings.ts`。先通过上面两项类型检查，再从仓库根目录执行以下命令，就能按自动检查的顺序跑完 47 个脚本，其中 46 个做检查，另一个 `balance-report.ts` 输出数值报告。
 
 ```bash
 sed -n 's|^.*tsx \(scripts/.*\.ts\)$|\1|p' .github/workflows/checks.yml |
