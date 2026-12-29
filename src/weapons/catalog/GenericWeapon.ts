@@ -22,6 +22,8 @@ import { canHitEnemy, damageEnemy, applyBurn } from '../../systems/Combat';
 import type { Enemy } from '../../entities/Enemy';
 import { Projectile } from '../../entities/Projectile';
 import { bulletColorOf, resolveBulletLook, type BulletVisual } from '../../render/bulletLook';
+import { mix, rgba } from '../../render/color';
+import { reducedMotion } from '../../render/motion';
 import { drawEffectCone, drawEffectGlow, drawEffectSolid } from '../../render/effectSprites';
 import type { Ally } from '../../game/Ally';
 import { drawGlow } from '../../render/glow';
@@ -154,6 +156,10 @@ export class GenericWeapon extends CooldownWeapon {
   private readonly boundOnHit: NonNullable<Projectile['onHit']>;
   /** 炮台 T4 第 4 枪附灼烧复用回调，避免每轮重新分配闭包 */
   private readonly boundTurretBurnOnHit: NonNullable<Projectile['onHit']>;
+  /** 光束内芯单位长度渐变缓存（每把武器只建一次，零每帧分配） */
+  private beamInnerGrad: CanvasGradient | null = null;
+  private beamCoreGrad: CanvasGradient | null = null;
+  private beamCoreColor = '';
   /** 环绕物 */
   private orbs = 0;
   /** orbit：每个敌人对每颗球的上次命中时间（每球独立冷却）；WeakMap 不阻止死亡敌人被 GC */
@@ -511,29 +517,57 @@ export class GenericWeapon extends CooldownWeapon {
       return;
     }
 
-    // 持续锥形（beam）：优先朝射程内最近敌人喷，无敌人时朝移动方向（移动端优先），tick 吃冷却加成
+    // 持续锥形（beam）：逐帧平滑瞄准射程内最近敌人，tick 结算伤害并向前喷涌烈焰/冰霜/蚀能粒子
     if (s.archetype === 'beam') {
+      const half = (s.spread ?? 0.5) / 2;
+      const hit = world.enemiesNear(p.x, p.y, range, this.scratch);
+      let target: Enemy | null = null;
+      let best = Infinity;
+      for (const e of hit) {
+        if (!canHitEnemy(e)) continue;
+        const dx = e.x - p.x, dy = e.y - p.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < best) { best = d2; target = e; }
+      }
+      const fa = target ? Math.atan2(target.y - p.y, target.x - p.x) : Math.atan2(p.facing.y, p.facing.x);
+      this.angle = fa;
       this.tickTimer -= dt;
       if (this.tickTimer <= 0) {
         this.tickTimer = (s.tick ?? 0.12) * p.mods.cooldownMul;
-        const half = (s.spread ?? 0.5) / 2;
-        const hit = world.enemiesNear(p.x, p.y, range, this.scratch);
-        let target: Enemy | null = null;
-        let best = Infinity;
-        for (const e of hit) {
-          const dx = e.x - p.x, dy = e.y - p.y;
-          const d2 = dx * dx + dy * dy;
-          if (d2 < best) { best = d2; target = e; }
-        }
-        const fa = target ? Math.atan2(target.y - p.y, target.x - p.x) : Math.atan2(p.facing.y, p.facing.x);
-        this.angle = fa;
+        const beamKnock = Math.max(knock, 16);
+        let hitAny = false;
         for (const e of hit) {
           const a = Math.atan2(e.y - p.y, e.x - p.x);
           let d = a - fa;
           while (d > Math.PI) d -= Math.PI * 2;
           while (d < -Math.PI) d += Math.PI * 2;
           if (Math.abs(d) > half) continue;
-          this.hit(world, e, dmg, Math.cos(fa), Math.sin(fa), knock, dmg);
+          this.hit(world, e, dmg, Math.cos(fa), Math.sin(fa), beamKnock, dmg);
+          hitAny = true;
+        }
+        // 实时沿喷射方向喷出池化火焰/冰晶/蚀能火星粒子（仅在锁敌开火时生成，零堆分配、零闲置噪点）
+        if (target || hitAny) {
+          const fx = this.effectColor();
+          const hot = mix(fx, '#fff3c4', 0.45);
+          const nx = p.x + Math.cos(fa) * 14;
+          const ny = p.y + Math.sin(fa) * 14;
+          const count = hitAny ? 3 : 2;
+          for (let i = 0; i < count; i++) {
+            const spreadA = fa + randRange(-half * 0.72, half * 0.72);
+            const spd = randRange(230, 360) * Math.min(1.4, range / 180);
+            world.particles.emit(
+              i === 0 && this.modBurn ? 'dot' : 'spark',
+              nx,
+              ny,
+              Math.cos(spreadA) * spd,
+              Math.sin(spreadA) * spd,
+              randRange(0.18, 0.34),
+              i === 0 ? randRange(2.4, 3.8) : randRange(1.4, 2.4),
+              i === 0 ? hot : fx,
+              2.1,
+              true,
+            );
+          }
         }
       }
       return;
@@ -588,10 +622,19 @@ export class GenericWeapon extends CooldownWeapon {
         break;
       }
       case 'burst': {
-        // 环形弹幕：若有敌人在射程附近，第一发对准最近敌人、其余等角分布（避免低发数散射全打空）
+        // 环形弹幕：有锁定目标时先对准目标双发聚焦点射，其余弹丸沿 360° 均匀散开，兼顾清群与点杀（总弹数仍严格等于 cnt）
         const t = this.nearest(world, p.x, p.y, range + 80);
         const base = t ? Math.atan2(t.y - p.y, t.x - p.x) : this.angle;
-        for (let i = 0; i < cnt; i++) this.fireBolt(world, (i / cnt) * Math.PI * 2 + base, dmg, range, knock);
+        if (t && cnt >= 3) {
+          this.fireBolt(world, base - 0.1, dmg, range, knock, 0, 2);
+          this.fireBolt(world, base + 0.1, dmg, range, knock, 1, 2);
+          const ringN = cnt - 2;
+          for (let i = 0; i < ringN; i++) {
+            this.fireBolt(world, base + Math.PI / ringN + (i / ringN) * TAU, dmg, range, knock);
+          }
+        } else {
+          for (let i = 0; i < cnt; i++) this.fireBolt(world, (i / cnt) * TAU + base, dmg, range, knock);
+        }
         this.angle += 0.3;
         this.cooldown = cd;
         break;
@@ -1015,27 +1058,26 @@ export class GenericWeapon extends CooldownWeapon {
     world.projectiles.push(proj);
   }
 
-  // v1.8.0：持有和离场后的命中区域共用底色、边线、贴图和到期渐隐。
+  // v1.8.0：持有和离场后的命中区域共用底色、边线、贴图和到期渐隐（统一采用元素色 fx，杜绝绿框套红焰）
   private drawGroundZones(ctx: CanvasRenderingContext2D, fx = this.effectColor()): void {
-    const s = this.spec;
     // 区域
     for (const z of this.zones) {
       const zk = Math.min(1, z.life / 0.3);
       ctx.save();
-      ctx.globalAlpha = 0.09 * zk;
-      ctx.fillStyle = s.color;
+      ctx.globalAlpha = 0.1 * zk;
+      ctx.fillStyle = fx;
       ctx.beginPath();
-      ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2);
+      ctx.arc(z.x, z.y, z.r, 0, TAU);
       ctx.fill();
-      ctx.globalAlpha = 0.3 * zk;
-      ctx.strokeStyle = s.color;
-      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.34 * zk;
+      ctx.strokeStyle = fx;
+      ctx.lineWidth = 1.25;
       ctx.stroke();
       ctx.restore();
-      // v1.6.1：焦裂地面贴图（按武器色发光）盖在底色上；边界线保留，方便看清范围
+      // v1.6.1：焦裂地面贴图（按语义元素色发光）盖在底色上；边界线保留，方便看清范围
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = 0.72 * zk;
+      ctx.globalAlpha = 0.78 * zk;
       drawEffectGlow(ctx, 'zone', fx, z.x, z.y, z.r, (z.x + z.y) * 0.01);
       ctx.restore();
     }
@@ -1053,44 +1095,79 @@ export class GenericWeapon extends CooldownWeapon {
     return this.fxColor;
   }
 
+  private ensureBeamGradients(ctx: CanvasRenderingContext2D, fx: string): void {
+    if (this.beamCoreColor !== fx) {
+      this.beamCoreColor = fx;
+      const core = mix(fx, '#fff8dc', 0.55);
+      const inner = ctx.createLinearGradient(0, 0, 1, 0);
+      inner.addColorStop(0, rgba(core, 0.5));
+      inner.addColorStop(0.32, rgba(fx, 0.3));
+      inner.addColorStop(0.76, rgba(fx, 0.08));
+      inner.addColorStop(1, rgba(fx, 0));
+      this.beamInnerGrad = inner;
+
+      const hot = ctx.createLinearGradient(0, 0, 1, 0);
+      hot.addColorStop(0, rgba('#ffffff', 0.62));
+      hot.addColorStop(0.38, rgba(core, 0.28));
+      hot.addColorStop(0.78, rgba(core, 0));
+      this.beamCoreGrad = hot;
+    }
+  }
+
   override draw(ctx: CanvasRenderingContext2D, world: World): void {
     const s = this.spec;
     const p = world.player;
-    const fx = this.zones.length || this.pulses.length || (s.archetype === 'orbit' && this.orbs > 0)
-      || s.archetype === 'beam' || s.archetype === 'aura'
-      ? this.effectColor() : s.color;
+    const fx = this.effectColor();
     this.drawPendingBlasts(ctx);
     this.drawGroundZones(ctx, fx);
     // 脉冲
     for (const pu of this.pulses) {
       const k = 1 - pu.t / 0.35;
       ctx.save();
-      ctx.globalAlpha = (1 - k) * 0.6;
-      ctx.strokeStyle = s.color;
+      ctx.globalAlpha = (1 - k) * 0.65;
+      ctx.strokeStyle = fx;
       ctx.lineWidth = 3 * (1 - k);
       ctx.beginPath();
-      ctx.arc(pu.x, pu.y, pu.max * k, 0, Math.PI * 2);
+      ctx.arc(pu.x, pu.y, pu.max * k, 0, TAU);
       ctx.stroke();
       ctx.restore();
       // v1.6.1：扩散的符文光环
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = (1 - k) * 0.7;
+      ctx.globalAlpha = (1 - k) * 0.72;
       drawEffectGlow(ctx, 'aura', fx, pu.x, pu.y, pu.max * k);
       ctx.restore();
     }
-    // 链式电弧
+    // 链式电弧：双层高能辉光（外层元素辉光 + 内层白亮核心，3 段锯齿高频跳电）
     for (const b of this.bolts) {
+      const a = Math.min(1, b.t / 0.1);
+      const dx = b.x2 - b.x1;
+      const dy = b.y2 - b.y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const j1 = randRange(-9, 9);
+      const j2 = randRange(-9, 9);
+      const p1x = b.x1 + dx * 0.35 + nx * j1;
+      const p1y = b.y1 + dy * 0.35 + ny * j1;
+      const p2x = b.x1 + dx * 0.7 + nx * j2;
+      const p2y = b.y1 + dy * 0.7 + ny * j2;
       ctx.save();
-      ctx.globalAlpha = Math.min(1, b.t / 0.1);
-      ctx.strokeStyle = s.color;
-      ctx.lineWidth = 2;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = fx;
+      ctx.globalAlpha = a * 0.55;
+      ctx.lineWidth = 4.5;
       ctx.beginPath();
       ctx.moveTo(b.x1, b.y1);
-      const mx = (b.x1 + b.x2) / 2 + randRange(-8, 8);
-      const my = (b.y1 + b.y2) / 2 + randRange(-8, 8);
-      ctx.lineTo(mx, my);
+      ctx.lineTo(p1x, p1y);
+      ctx.lineTo(p2x, p2y);
       ctx.lineTo(b.x2, b.y2);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = a * 0.92;
+      ctx.lineWidth = 1.7;
       ctx.stroke();
       ctx.restore();
     }
@@ -1099,19 +1176,27 @@ export class GenericWeapon extends CooldownWeapon {
       const outer = levelValue(s.stats.area, this.level) * (this.prime ? 1.2 : 1) * p.mods.meleeAreaMul;
       for (let i = 0; i < this.orbs; i++) {
         const r = this.orbitRadius(i, outer);
-        const a = this.angle + (i / this.orbs) * Math.PI * 2;
+        const a = this.angle + (i / this.orbs) * TAU;
         const ox = p.x + Math.cos(a) * r;
         const oy = p.y + Math.sin(a) * r;
+        // 旋刃尾迹弧光（按元素色绘制，增强高速切割动感）
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
-        drawGlow(ctx, s.color, ox, oy, (s.radius ?? 9) * 3.2, 0.5);
+        ctx.strokeStyle = fx;
+        ctx.globalAlpha = 0.34;
+        ctx.lineWidth = Math.max(2, (s.radius ?? 9) * 0.32);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, a - 0.44, a);
+        ctx.stroke();
+        drawGlow(ctx, fx, ox, oy, (s.radius ?? 9) * 3.1, 0.52);
         ctx.restore();
-        // v1.6.1：三刃环绕物实物图（按武器色着色）；贴图没就绪时回退到色块
+        // v1.6.1：三刃环绕物实物图（按语义元素色着色）；贴图没就绪时回退到色块
         if (drawEffectSolid(ctx, 'orb', fx, ox, oy, (s.radius ?? 9) * 3.8 * (1 + 0.05 * (this.level - 1)), a + Math.PI / 2 + world.time * 6)) continue;
         ctx.save();
-        ctx.fillStyle = s.color;
+        ctx.fillStyle = fx;
         ctx.beginPath();
-        ctx.arc(ox, oy, s.radius ?? 9, 0, Math.PI * 2);
+        ctx.arc(ox, oy, s.radius ?? 9, 0, TAU);
         ctx.fill();
         ctx.restore();
       }
@@ -1130,7 +1215,7 @@ export class GenericWeapon extends CooldownWeapon {
         ctx.strokeStyle = MINION_TIER_COLOR[tier];
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.ellipse(m.x, m.y + mSize * 0.36, mSize * 0.42, mSize * 0.16, 0, 0, Math.PI * 2);
+        ctx.ellipse(m.x, m.y + mSize * 0.36, mSize * 0.42, mSize * 0.16, 0, 0, TAU);
         ctx.stroke();
         ctx.restore();
       }
@@ -1151,25 +1236,29 @@ export class GenericWeapon extends CooldownWeapon {
       }
       ctx.save();
       ctx.globalAlpha = 1;
-      ctx.fillStyle = s.color;
+      ctx.fillStyle = fx;
       ctx.beginPath();
-      ctx.arc(m.x, m.y, 7 * (mSize / 40), 0, Math.PI * 2);
+      ctx.arc(m.x, m.y, 7 * (mSize / 40), 0, TAU);
       ctx.fill();
       ctx.restore();
     }
-    // 锥形（与 update 自动锁敌方向同步）
+    // 锥形喷射（火焰喷射器 / 极寒冷雾 / 裂解光束）：统一语义元素色 fx + 有机光锥贴图 + 平滑渐变火舌内芯 + 喷口炽光 + 流动光丝，彻底消除硬切扇形贴片与绿焰错色
     if (s.archetype === 'beam') {
       const fa = this.angle;
       const half = (s.spread ?? 0.5) / 2;
       const r = levelValue(s.stats.range, this.level) * (this.prime ? 1.2 : 1);
-      // v1.6.12：锥形底色换成光锥贴图（按武器色着色，叠加混合）；贴图没就绪时退回纯色扇形
+      const cosF = Math.cos(fa);
+      const sinF = Math.sin(fa);
+      const pulse = reducedMotion ? 1 : 0.9 + 0.1 * Math.sin(world.time * 22);
+      const core = mix(fx, '#fff5d0', 0.58);
+      // 1. 底层：按语义元素色 fx 着色的有机喷射锥贴图
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = 0.5;
-      if (!drawEffectCone(ctx, s.color, p.x, p.y, fa, r, half)) {
+      ctx.globalAlpha = 0.82 * pulse;
+      if (!drawEffectCone(ctx, fx, p.x, p.y, fa, r, half)) {
         ctx.globalCompositeOperation = 'source-over';
-        ctx.globalAlpha = 0.14;
-        ctx.fillStyle = s.color;
+        ctx.globalAlpha = 0.2 * pulse;
+        ctx.fillStyle = fx;
         ctx.beginPath();
         ctx.moveTo(p.x, p.y);
         ctx.arc(p.x, p.y, r, fa - half, fa + half);
@@ -1177,46 +1266,70 @@ export class GenericWeapon extends CooldownWeapon {
         ctx.fill();
       }
       ctx.restore();
-      // v1.6.1：锥形不再是一块纯色——中间叠一层更亮的内芯，再加几条随时间流动的光丝
+
+      // 2. 中层：无硬边平滑渐消火舌内芯（局部坐标单位长度渐变，远端柔和衰减至 0）
+      this.ensureBeamGradients(ctx, fx);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(fa);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.scale(r, 1);
+      if (this.beamInnerGrad) {
+        ctx.fillStyle = this.beamInnerGrad;
+        ctx.beginPath();
+        ctx.moveTo(0.02, -0.06);
+        ctx.lineTo(0.76, -0.34);
+        ctx.quadraticCurveTo(0.92, 0, 0.76, 0.34);
+        ctx.lineTo(0.02, 0.06);
+        ctx.closePath();
+        ctx.fill();
+      }
+      if (this.beamCoreGrad) {
+        ctx.fillStyle = this.beamCoreGrad;
+        ctx.beginPath();
+        ctx.moveTo(0.02, -0.03);
+        ctx.lineTo(0.54, -0.15);
+        ctx.quadraticCurveTo(0.68, 0, 0.54, 0.15);
+        ctx.lineTo(0.02, 0.03);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // 3. 喷口炽热点燃辉光 + 流动火舌光丝
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = fx;
-      ctx.globalAlpha = 0.16;
-      ctx.beginPath();
-      ctx.moveTo(p.x, p.y);
-      ctx.arc(p.x, p.y, r * 0.92, fa - half * 0.45, fa + half * 0.45);
-      ctx.closePath();
-      ctx.fill();
-      ctx.globalAlpha = 0.34;
-      ctx.strokeStyle = fx;
+      drawGlow(ctx, fx, p.x + cosF * 15, p.y + sinF * 15, 24 * pulse, 0.52);
+      ctx.strokeStyle = core;
       ctx.lineCap = 'round';
-      for (let i = 0; i < 4; i++) {
-        const ph = world.time * 9 + i * 1.7 + this.angle * 3;
-        const len = r * (0.45 + 0.5 * ((Math.sin(ph) + 1) / 2));
-        const off = (i / 3 - 0.5) * half * 1.5;
-        ctx.lineWidth = 1 + (i % 2);
+      for (let i = 0; i < 6; i++) {
+        const ph = world.time * 13 + i * 1.37 + fa * 2.5;
+        const len = r * (0.34 + 0.56 * ((Math.sin(ph) + 1) / 2));
+        const off = (i / 5 - 0.5) * half * 1.55 + Math.sin(world.time * 16 + i * 2.1) * 0.04;
+        ctx.globalAlpha = 0.24 + 0.2 * ((Math.cos(ph) + 1) / 2);
+        ctx.lineWidth = 1 + (i % 2) * 0.9;
         ctx.beginPath();
-        ctx.moveTo(p.x + Math.cos(fa + off) * 14, p.y + Math.sin(fa + off) * 14);
+        ctx.moveTo(p.x + cosF * 12, p.y + sinF * 12);
         ctx.lineTo(p.x + Math.cos(fa + off) * len, p.y + Math.sin(fa + off) * len);
         ctx.stroke();
       }
       ctx.restore();
     }
-    // 光环（绘制半径与 update 判定半径完全一致）
+    // 光环（绘制半径与 update 判定半径完全一致，统一采用语义元素色 fx）
     if (s.archetype === 'aura') {
       const r = levelValue(s.stats.area, this.level) * (this.prime ? 1.2 : 1) * p.mods.meleeAreaMul;
       ctx.save();
-      ctx.globalAlpha = 0.08;
-      ctx.fillStyle = s.color;
+      ctx.globalAlpha = 0.09;
+      ctx.fillStyle = fx;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, r, 0, TAU);
       ctx.fill();
-      ctx.globalAlpha = 0.3;
-      ctx.strokeStyle = s.color;
-      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.34;
+      ctx.strokeStyle = fx;
+      ctx.lineWidth = 1.25;
       ctx.stroke();
       ctx.restore();
-      // v1.6.1：缓慢转动的符文光环（按武器色发光），替代单一的描边圆
+      // v1.6.1：缓慢转动的符文光环（按语义元素色发光），替代单一的描边圆
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = 0.9;
@@ -1234,14 +1347,15 @@ export class GenericWeapon extends CooldownWeapon {
   }
 
   private drawPendingBlasts(ctx: CanvasRenderingContext2D): void {
+    const fx = this.effectColor();
     // 待爆
     for (const b of this.pendingBlast) {
       ctx.save();
-      ctx.globalAlpha = 0.5;
-      ctx.strokeStyle = this.spec.color;
-      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.55;
+      ctx.strokeStyle = fx;
+      ctx.lineWidth = 1.25;
       ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r * (1 - b.t / 0.35), 0, Math.PI * 2);
+      ctx.arc(b.x, b.y, b.r * (1 - b.t / 0.35), 0, TAU);
       ctx.stroke();
       ctx.restore();
     }

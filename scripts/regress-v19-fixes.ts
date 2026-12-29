@@ -8,11 +8,12 @@ import { withSeed } from './lib/controls';
 
 const loader = await createServer({
   configFile: false,
+  define: { __APP_VERSION__: JSON.stringify('1.8.0') },
   server: { middlewareMode: true, hmr: false, watch: null },
   optimizeDeps: { noDiscovery: true },
 });
 
-const [worldMod, combatMod, rewardsMod, colorMod, audioMod, regMod, synMod, charMod, itemMod, bossMod, upMod, lvlMod, bulletMod, spritesMod, saveMod, benefitMod, baseMod, projMod, lookMod] = await Promise.all([
+const [worldMod, combatMod, rewardsMod, colorMod, audioMod, regMod, synMod, charMod, itemMod, bossMod, upMod, lvlMod, bulletMod, spritesMod, saveMod, benefitMod, baseMod, projMod, lookMod, titleMod] = await Promise.all([
   '/src/game/World.ts',
   '/src/systems/Combat.ts',
   '/src/systems/Rewards.ts',
@@ -32,6 +33,7 @@ const [worldMod, combatMod, rewardsMod, colorMod, audioMod, regMod, synMod, char
   '/src/systems/BaseTree.ts',
   '/src/entities/Projectile.ts',
   '/src/render/bulletLook.ts',
+  '/src/ui/TitleScreen.ts',
 ].map((p) => loader.ssrLoadModule(p))).finally(() => loader.close());
 
 const { World } = worldMod as typeof import('../src/game/World');
@@ -53,6 +55,7 @@ const { submitRun } = saveMod as typeof import('../src/game/save');
 const { emptyBaseLevels } = baseMod as typeof import('../src/systems/BaseTree');
 const { Projectile } = projMod as typeof import('../src/entities/Projectile');
 const { skillBulletVisual } = lookMod as typeof import('../src/render/bulletLook');
+const { TitleScreen } = titleMod as typeof import('../src/ui/TitleScreen');
 const emptyRecords = (): Records => ({
   version: 4,
   bestTime: 0,
@@ -623,6 +626,115 @@ check('人物系统：火雨线性预警、闪电/冲锋特效与镜面弹外观
   assert.ok(reflectShot, '镜面反弹应生成带星形技能弹外观的反击弹');
   assert.equal(reflectShot!.crit, true, '镜面反击弹应必暴击');
   assert.equal(reflectShot!.pierce, 2, '镜面反击弹应具备 2 次穿透');
+});
+
+// 20. 标题页桌面多分辨率零重叠与无 AI 标识回归
+check('标题页：移除 AI 生成标识且桌面宽屏铭牌与标题零重叠', () => {
+  const drawnTexts: string[] = [];
+  const mockCtx = {
+    save() {}, restore() {}, translate() {}, rotate() {}, scale() {},
+    beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, ellipse() {}, quadraticCurveTo() {},
+    fill() {}, stroke() {}, fillRect() {}, strokeRect() {}, clip() {}, rect() {}, drawImage() {},
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    measureText: (t: string) => ({ width: t.length * 10 }),
+    fillText(t: string) { drawnTexts.push(t); },
+    strokeText(t: string) { drawnTexts.push(t); },
+    setLineDash() {},
+    globalAlpha: 1, globalCompositeOperation: 'source-over', fillStyle: '', strokeStyle: '', lineWidth: 1,
+    lineCap: 'butt', lineJoin: 'miter', font: '12px sans-serif', textAlign: 'left', textBaseline: 'middle',
+    shadowColor: '', shadowBlur: 0,
+  } as unknown as CanvasRenderingContext2D;
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  const prevOffscreen = (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas;
+  (globalThis as { document?: unknown }).document = {
+    createElement: () => ({ width: 64, height: 64, getContext: () => mockCtx }),
+  };
+  (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = class {
+    width = 64; height = 64;
+    getContext() { return mockCtx; }
+  };
+  try {
+    const rec: Records = { ...emptyRecords(), runs: 3, bestTime: 176, bestKills: 1273, credits: 420 };
+    for (const [vw, vh] of [[1024, 580], [1280, 720], [1280, 800], [1920, 1080], [3022, 1386]] as const) {
+      drawnTexts.length = 0;
+      const ts = new TitleScreen();
+      ts['time'] = 2;
+      ts.draw(mockCtx, vw, vh, rec, false);
+      assert.ok(!drawnTexts.some((t) => /AI|生成|概念美术/.test(t)), `${vw}x${vh} 不应再绘制 AI 生成标识`);
+      const layout = ts['layout'](vw, vh, rec);
+      const primary = ts['primary'];
+      assert.ok(layout.heroCardY !== null, `${vw}x${vh} 桌面非首局应渲染当前主角铭牌`);
+      assert.ok(layout.premiseY + 8 < layout.heroCardY!, `${vw}x${vh} 简介底边 (${(layout.premiseY + 8).toFixed(1)}) 须高于当前主角铭牌顶边 (${layout.heroCardY})`);
+      assert.ok(layout.heroCardY! + 48 < primary.y, `${vw}x${vh} 当前主角铭牌底边须高于主按钮`);
+      assert.ok(layout.subY + layout.titleSize * 0.14 < layout.premiseY - 19, `${vw}x${vh} 英文副标须高于分隔线`);
+      assert.ok(layout.eyebrowY - 12 >= ts['muteRect'].y + 44, `${vw}x${vh} 版本标须低于静音键`);
+    }
+  } finally {
+    (globalThis as { document?: unknown }).document = prevDoc;
+    (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = prevOffscreen;
+  }
+});
+
+// 21. 光束烈焰视觉/粒子和 20 主角实玩机制强化回归
+check('光束粒子与 20 主角玩法：纵火者烈焰殉爆、霜巫碎冰、刺客匿踪暴击、收割者噬灵聚怪与诡术师镜面星弹', () => {
+  // 1. 纵火者烈焰喷射：生成暖橘火焰粒子（绝无毒绿），灼烧敌死亡触发殉爆波及周边虫子
+  const wPyro = fresh('pyro');
+  const burnTarget = spawn(wPyro, 'slime', 90, 0);
+  const nearSlime = spawn(wPyro, 'slime', 110, 0);
+  nearSlime.hp = 500;
+  applyBurn(burnTarget, 5, wPyro);
+  burnTarget.hp = 10;
+  wPyro.rebuildGrid();
+  for (let i = 0; i < 30; i++) wPyro.update(1 / 60, still);
+  const pyroItems = (wPyro.particles as unknown as { items: { friendly: boolean; color: string }[] }).items;
+  assert.ok(pyroItems.some((p) => p.friendly && p.color.toLowerCase() !== '#5fd651'), '纵火者喷火应产生友方非毒绿火焰粒子');
+  // 显式触发灼烧击杀殉爆
+  const victim = spawn(wPyro, 'slime', 80, 0);
+  const adj = spawn(wPyro, 'slime', 98, 0);
+  adj.hp = 500;
+  adj.burnTime = 0;
+  applyBurn(victim, 5, wPyro);
+  wPyro.rebuildGrid();
+  killEnemy(wPyro, victim, true);
+  assert.ok(adj.hp < 500 && adj.burnTime > 0, '纵火者击杀灼烧目标应殉爆伤害并引燃周边虫群');
+
+  // 2. 霜巫：极寒冰冻造成伤害且对冰缓目标 +30% 增伤
+  const wFrost = fresh('frostwitch');
+  const chilled = spawn(wFrost, 'brute', 90, 0);
+  chilled.hp = 1000;
+  chilled.chillTime = 2;
+  wFrost.rebuildGrid();
+  assert.ok(Math.abs(wFrost.skill.damageMulAgainst(chilled, wFrost) - 1.3) < 1e-6, '霜巫对冰缓敌人增伤应为 +30%');
+  wFrost.skill.state.cooldownLeft = 0;
+  assert.equal(wFrost.skill.cast(wFrost), true);
+  assert.ok(chilled.hp < 1000, '霜巫极寒应造成碎冰伤害');
+
+  // 3. 骑士冲锋后 0.25s 免接触伤害；诡术师镜面持续期无弹时亦自动射出必暴星弹；收割者噬灵微引力聚怪
+  const wKnight = fresh('knight');
+  wKnight.skill.state.cooldownLeft = 0;
+  assert.equal(wKnight.skill.cast(wKnight), true);
+  wKnight.time = wKnight.skill.lastCastAt + 0.1;
+  wKnight.player.invuln = 0;
+  assert.equal(wKnight.hurtPlayer(10, 'contact', 'slime'), false, '骑士冲锋落地 0.25s 内应免接触伤害');
+
+  const wTrickAuto = fresh('trickster');
+  spawn(wTrickAuto, 'brute', 120, 0);
+  wTrickAuto.rebuildGrid();
+  wTrickAuto.skill.passive.reflectLeft = 2;
+  wTrickAuto.skill.passive.reflectTick = 0.01;
+  wTrickAuto.update(0.05, still);
+  assert.ok(wTrickAuto.projectiles.some((p) => p.crit && p.visual?.shape === 'star'), '诡术师开镜面期间即使无敌弹也应自动发射必暴星弹');
+
+  const wReap = fresh('reaper');
+  const pulled = spawn(wReap, 'slime', 140, 0);
+  wReap.rebuildGrid();
+  wReap.skill.state.cooldownLeft = 0;
+  assert.equal(wReap.skill.cast(wReap), true);
+  const distBefore = Math.hypot(pulled.x - wReap.player.x, pulled.y - wReap.player.y);
+  wReap.update(0.2, still);
+  const distAfter = Math.hypot(pulled.x - wReap.player.x, pulled.y - wReap.player.y);
+  assert.ok(distAfter < distBefore, `收割者噬灵蓄力期应牵引周边虫群靠近 (${distBefore.toFixed(1)} -> ${distAfter.toFixed(1)})`);
 });
 
 process.stdout.write(`v1.9 综合回归通过：${passed} 组全绿。\n`);

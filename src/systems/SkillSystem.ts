@@ -78,8 +78,10 @@ export class PassiveState {
   turrets: (Ally & { life: number; tick: number; dmg: number; color: string })[] = [];
   /** 技能召唤物（与武器的 summon 分开） */
   minions: (Ally & { life: number; tick: number; dmg: number; speed: number; color: string; swings?: number; facing?: number; summonTarget?: Enemy | null; rethinkT?: number })[] = [];
-  /** 待爆（bomb/meteor）：记录初始总时长 maxT，供线性倒计时预警圈渲染 */
-  pending: { x: number; y: number; r: number; dmg: number; t: number; maxT: number; burn: boolean }[] = [];
+  /** 待爆（bomb/meteor）：记录初始总时长 maxT，供线性倒计时预警圈渲染；pull=true 时蓄力期微引力聚怪 */
+  pending: { x: number; y: number; r: number; dmg: number; t: number; maxT: number; burn: boolean; pull?: boolean }[] = [];
+  /** 镜面持续期自动发射追踪必暴星弹的冷却计时 */
+  reflectTick = 0;
   /** 圣盾：剩余无敌 */
   shieldLeft = 0;
   /** 铁壁：剩余 */
@@ -295,9 +297,18 @@ export class SkillSystem {
       }
     }
 
-    // 待爆（bomb / meteor）
+    // 待爆（bomb / meteor）：噬灵雷蓄力期微引力拉拽周围普通虫群，不再频繁空爆
     for (const b of p.pending) {
       b.t -= dt;
+      if (b.pull && b.t > 0 && b.t < 50) {
+        const pulled = world.enemiesNear(b.x, b.y, b.r * 0.9, this.scratch);
+        const k = Math.min(1, dt * 3.2);
+        for (const e of pulled) {
+          if (e.dead || e.def.isBoss) continue;
+          e.x += (b.x - e.x) * k;
+          e.y += (b.y - e.y) * k;
+        }
+      }
       if (b.t <= 0) {
         const hit = world.enemiesNear(b.x, b.y, b.r, this.scratch);
         for (const e of hit) {
@@ -320,6 +331,26 @@ export class SkillSystem {
         e.snareTime = Math.max(e.snareTime, 0.15);
         e.snareMul = Math.min(e.snareMul, this.spec.skill.power);
       }
+    }
+    // 诡术师镜面持续期：每 0.55s 自动发射一枚必暴追踪星弹（即使前期没有敌弹也始终有高爽感回报）
+    if (p.reflectLeft > 0) {
+      p.reflectTick -= dt;
+      if (p.reflectTick <= 0) {
+        const t = this.nearest(world, player.x, player.y, 360);
+        if (t) {
+          p.reflectTick = 0.55;
+          const a = Math.atan2(t.y - player.y, t.x - player.x);
+          const dmg = this.averageWeaponDps(world) * 1.15;
+          world.projectiles.push(new Projectile({
+            x: player.x, y: player.y, angle: a, speed: 540,
+            damage: dmg, radius: 5, life: 0.9, pierce: 2, turnRate: 6,
+            color: this.spec.color, knockback: 80, target: t, crit: true,
+            visual: skillBulletVisual(this.spec.color, 'star', 'sparkle'), scale: 1.15,
+          }));
+        }
+      }
+    } else {
+      p.reflectTick = 0;
     }
     // 圣盾回血（持续期内共回复 35% 最大生命）
     if (p.shieldLeft > 0 && this.spec.skill.kind === 'shield') {
@@ -402,7 +433,11 @@ export class SkillSystem {
       }
       case 'slowTime': {
         ps.slowTimeLeft = sk.duration ?? 4;
-        world.particles.ring(p.x, p.y, color, sk.power2 ?? 260, 0.45, 3.5, true);
+        const r = sk.power2 ?? 260;
+        const hit = world.enemiesNear(p.x, p.y, r * 0.65, this.scratch);
+        for (const e of hit) damageEnemy(world, e, dmgBase * 0.75, e.x - p.x, e.y - p.y, 160);
+        world.particles.ring(p.x, p.y, color, r, 0.45, 3.5, true);
+        world.particles.ring(p.x, p.y, PALETTE.gold, r * 0.55, 0.3, 2.5, true);
         break;
       }
       case 'freeze': {
@@ -411,6 +446,7 @@ export class SkillSystem {
         for (const e of hit) {
           e.chillTime = Math.max(e.chillTime, sk.power);
           e.chillMul = 0.01;
+          damageEnemy(world, e, dmgBase * 0.65, e.x - p.x, e.y - p.y, 30);
         }
         world.particles.ring(p.x, p.y, '#cfe8ff', r, 0.42, 4.5, true);
         world.particles.burst(p.x, p.y, '#cfe8ff', 40, 300, { friendly: true, life: 0.6 });
@@ -489,7 +525,7 @@ export class SkillSystem {
         break;
       }
       case 'bomb': {
-        ps.pending.push({ x: p.x, y: p.y, r: sk.power2 ?? 200, dmg: dmgBase, t: 1, maxT: 1, burn: false });
+        ps.pending.push({ x: p.x, y: p.y, r: sk.power2 ?? 200, dmg: dmgBase, t: 1, maxT: 1, burn: false, pull: true });
         break;
       }
       case 'meteor': {
@@ -566,10 +602,22 @@ export class SkillSystem {
   }
 
   // ───────── 被动钩子 ─────────
-  onKill(world: World, _enemy: Enemy): void {
+  onKill(world: World, enemy: Enemy, wasBurning = false): void {
     const p = world.player;
     const ps = this.passive;
     ps.totalKills++;
+    // 纵火者专属：灼烧中的虫子倒下时触发小范围余烬殉爆并引燃周围虫群
+    if (this.spec.id === 'pyro' && (wasBurning || enemy.burning)) {
+      const near = world.enemiesNear(enemy.x, enemy.y, 46, this.scratch);
+      const splash = this.averageWeaponDps(world) * 0.55;
+      for (const other of near) {
+        if (other === enemy || other.dead || other.hp <= 0) continue;
+        damageEnemy(world, other, splash, other.x - enemy.x, other.y - enemy.y, 35);
+        applyBurn(other, splash * 0.4, world);
+      }
+      world.particles.ring(enemy.x, enemy.y, '#ff7034', 46, 0.22, 2.5, true);
+      world.particles.burst(enemy.x, enemy.y, '#ff9e42', 8, 180, { friendly: true, life: 0.26, size: 1.8 });
+    }
     switch (this.spec.passiveKey) {
       case 'killHeal':
         // 每 4 次击杀回复 1 点生命（原每次击杀 +1 在后期高达 8~10 HP/s）
@@ -648,7 +696,7 @@ export class SkillSystem {
         if (enemy.burning) mul *= 1.25;
         break;
       case 'frostwitch':
-        if (enemy.chilled) mul *= 1.15;
+        if (enemy.chilled) mul *= 1.3;
         break;
       case 'gunslinger':
         if (Math.hypot(enemy.x - world.player.x, enemy.y - world.player.y) > 200) mul *= 1.2;

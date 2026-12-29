@@ -132,6 +132,7 @@ export function hurtPlayer(
   const { player } = world;
   if (world.ashLeft > 0) return false;
   if (source === 'contact' && world.character.id === 'scout' && world.time - world.skill.lastCastAt < 0.2 - 1e-9) return false;
+  if (source === 'contact' && world.character.id === 'knight' && world.time - world.skill.lastCastAt < 0.25 - 1e-9) return false;
   if (world.rewards.phaseLeft > 0 && source === 'contact') return false;
   amount = amount * (world.difficulty.enemyDamageMul ?? 1);
   if (world.evacuated) return false;

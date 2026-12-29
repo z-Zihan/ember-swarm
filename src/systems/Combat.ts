@@ -135,8 +135,9 @@ export function damageEnemy(
       world.texts.add(enemy.x, enemy.y - enemy.radius - 22, '蜂蜡保险', PALETTE.gold, 13);
     }
   }
-  // 暴击（角色 / 异变加成；opts.crit 为烫手纪念币的必暴击）
-  const crit = (world.player.character?.mods.crit ?? 0) + (world.player.mods.critAdd ?? 0);
+  // 暴击（角色 / 异变 / 刺客匿踪加成；opts.crit 为烫手纪念币或镜面反击的必暴击）
+  const vanishCrit = world.skill && world.skill.passive.vanishLeft > 0 ? 0.35 : 0;
+  const crit = (world.player.character?.mods.crit ?? 0) + (world.player.mods.critAdd ?? 0) + vanishCrit;
   // v1.8.0：复用本次判定给画面标出暴击，不能按伤害大小猜测。
   const critical = opts?.crit || (crit > 0 && Math.random() < crit);
   if (critical) {
@@ -255,6 +256,7 @@ export function tickBurn(world: World, enemy: Enemy, dt: number): void {
 export function killEnemy(world: World, enemy: Enemy, dropLoot = true, critical = false): void {
   // v1.8.0：雷役电弧和碎瓷会同步触发下一次击杀，先锁定死亡再发放任何奖励
   if (enemy.dead) return;
+  const wasBurning = enemy.burning;
   enemy.dead = true;
   enemy.clearBurn();
   enemy.fuse = -1;
@@ -267,7 +269,7 @@ export function killEnemy(world: World, enemy: Enemy, dropLoot = true, critical 
     // 自爆与临终礼炮不算击杀，不触发击杀被动、不掉落也不发幸运币
     return;
   }
-  world.skill.onKill(world, enemy);
+  world.skill.onKill(world, enemy, wasBurning);
   // L6 换色油：每局第一次真正击败精英掉幸运币（+45 信用点，不吃倍率）
   if (!enemy.def.isBoss && (enemy.def.kind === 'elite' || enemy.affix) && !world.firstEliteKilled && world.base('L6') > 0) {
     world.firstEliteKilled = true;

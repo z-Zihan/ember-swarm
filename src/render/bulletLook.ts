@@ -141,12 +141,12 @@ export function bulletShapeOf(archetype: string, mods: readonly string[]): Bulle
   return 'spark';
 }
 
-/** 元素染色的目标色相（度）与强度：把弹体色相朝元素色相转过去（而不是混色——青色混橙会发灰） */
+/** 元素染色的目标色相（度）与强度：把弹体/特效直接定到高辨识度元素主色，避免青→橙或绿→冰途经脏色 */
 const TINT_HUE: Readonly<Record<string, readonly [number, number]>> = {
-  burn: [22, 0.7],
-  chill: [203, 0.75],
-  lifesteal: [350, 0.6],
-  execute: [52, 0.3],
+  burn: [18, 1],
+  chill: [202, 1],
+  lifesteal: [350, 1],
+  execute: [46, 0.45],
 };
 
 /** 把色相 h 朝 target 转 strength（沿色环上较短的一段） */
@@ -183,7 +183,10 @@ export function bulletColorOf(color: string, mods: readonly string[], archetype 
       if (!t) continue;
       h = elemental ? turnHue(h, t[0], t[1]) : turnHue(h, t[0], t[1] >= 0.5 ? 1 : t[1]);
       elemental = true;
-      s = Math.max(s, 0.7);
+      if (m === 'burn') s = Math.max(s, 0.9);
+      else if (m === 'chill') s = Math.max(s, 0.86);
+      else if (m === 'lifesteal') s = Math.max(s, 0.86);
+      else s = Math.max(s, 0.72);
     }
     out = hslToHex(h, s, l);
   } else {

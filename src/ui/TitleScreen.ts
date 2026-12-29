@@ -89,6 +89,7 @@ interface TitleLayout {
   titleY: number;
   subY: number;
   premiseY: number;
+  heroCardY: number | null;
   menuY: number;
   noteY: number;
 }
@@ -263,7 +264,7 @@ export class TitleScreen {
       this.drawGuide(ctx, L, w, h, intro);
     }
 
-    this.drawMenu(ctx, w, h, intro);
+    this.drawMenu(ctx, L, w, h, intro);
 
     // 右上角：锻造黑曜资源胶囊（改装快捷入口 + 信用点徽章）
     const creditText = futureSave ? '—' : this.creditText;
@@ -293,11 +294,6 @@ export class TitleScreen {
       ? `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills}`
       : `最佳存活 ${formatTime(records.bestTime)} · 最多击杀 ${records.bestKills} · 共 ${records.runs} 局`;
     if (!this.firstRun && h >= 520) drawText(ctx, note, L.left, L.noteY, { size: TYPE.note, mono: true, spacing: 0.04, align: 'left', color: TOKENS.steel, alpha: intro });
-    if (!narrow && h >= 520) {
-      // 桌面右下角有键位说明时，脚注上移一行，避免叠字
-      const legend = !this.touch && w >= 1000 && h >= 560;
-      drawText(ctx, '概念美术与图标 · AI 生成', w - Math.max(24, w * 0.045), legend ? h - L.bars - 84 : L.noteY, { size: TYPE.note, mono: true, spacing: 0.08, align: 'right', color: TOKENS.steel, alpha: intro * 0.85 });
-    }
 
     if (!this.touch && w >= 1000 && h >= 560) this.drawLegend(ctx, w, h - L.bars - 28, intro * (1 - this.helpK));
     if (this.helpK > 0) this.drawHelp(ctx, w, h, L.bars);
@@ -368,11 +364,16 @@ export class TitleScreen {
     const compact = h < 520;
     const bars = h > w || compact ? 0 : clamp(h * 0.055, 14, 52);
     const left = narrow ? PAGE_SIDE : Math.max(24, w * 0.055);
-    const titleSize = compact ? Math.min(48, Math.round(h * 0.1)) : Math.round(clamp(Math.min(w * 0.11, (h - bars * 2 - 360) * 0.38), 40, 148));
+    const hasHeroCard = !narrow && !this.firstRun && w >= 820 && h >= 580;
+    const heroCardH = 48;
+    // 桌面老玩家主按钮上方有 48px「当前主角」铭牌（距主按钮 10px），整段标题/引导严格上移 54px，绝不压住英文副标与简介
+    const heroCardShift = hasHeroCard ? heroCardH + 6 + 18 : 0; // 72px（18px 留给铭牌与简介文字之间的呼吸间距）
+    const titleSize = compact ? Math.min(48, Math.round(h * 0.1)) : Math.round(clamp(Math.min(w * 0.11, (h - bars * 2 - 360 - heroCardShift) * 0.36), 40, 144));
     const noteY = h - bars - clamp(h * 0.045, 16, 52);
     const menuY = compact ? h - 152 : noteY - 182;
-    const premiseY = menuY - (compact ? 17 : 28) - (this.firstRun ? (compact ? 36 : 46) : 0);
-    const subY = premiseY - 48;
+    const heroCardY = hasHeroCard ? menuY - heroCardH - 10 : null;
+    const premiseY = menuY - heroCardShift - (compact ? 17 : 28) - (this.firstRun ? (compact ? 36 : 46) : 0);
+    const subY = premiseY - (hasHeroCard ? 50 : 48);
     const titleY = compact ? premiseY - 16 - titleSize / 2 : subY - titleSize * 0.64;
     const eyebrowY = compact ? 26 : titleY - titleSize * 0.5 - 18;
     // 旧档沿用树上的真实价格和前置，余额非零未必有能买的节点。
@@ -404,13 +405,13 @@ export class TitleScreen {
     }
     this.helpRect.x = left; this.helpRect.y = sy + 48 + 4; this.helpRect.w = 156; this.helpRect.h = MIN_TOUCH;
 
-    return { left, bars, titleSize, eyebrowY, titleY, subY, premiseY, menuY, noteY };
+    return { left, bars, titleSize, eyebrowY, titleY, subY, premiseY, heroCardY, menuY, noteY };
   }
 
   /** 菜单区：顶部黑曜出战铭牌 + 熔铸琥珀主按钮（唯一主 CTA）+ 三个精工次入口 + 操作说明链接。
    *  保留右侧原画「守夜人与火狼」完整视觉不被重复小人遮挡。
    */
-  private drawMenu(ctx: CanvasRenderingContext2D, w: number, h: number, intro: number): void {
+  private drawMenu(ctx: CanvasRenderingContext2D, L: TitleLayout, w: number, _h: number, intro: number): void {
     const narrow = w < 640;
     const mw = this.primary.w;
     const x = this.primary.x;
@@ -419,9 +420,9 @@ export class TitleScreen {
     const hero = CHARACTER_BY_ID.get(this.heroId);
     const heroReady = heroSpriteReady(this.heroId);
 
-    // 桌面宽屏（非首局单行引导时）：在主按钮上方呈现紧凑黑曜「当前出击配置」铭牌，避免与首局三行说明重叠，也不再遮挡右侧原画
-    if (!narrow && !this.firstRun && w >= 820 && h >= 580) {
-      const cardY = py - 62;
+    // 桌面宽屏非首局：在主按钮上方呈现紧凑黑曜「当前主角」铭牌，位置完全由 layout.heroCardY 预留，绝不与标题/简介重叠
+    const cardY = L.heroCardY;
+    if (cardY !== null) {
       const cardH = 48;
       const cColor = hero?.color ?? TOKENS.signal;
       drawPanel(ctx, { x, y: cardY, w: mw, h: cardH }, cColor, intro, 0.88);
